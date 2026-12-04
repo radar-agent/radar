@@ -21,6 +21,6 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 - GitHub reads are paged and batched, and a batch GitHub's gateway drops (a 502 or 504) is read again in halves, so following many PRs no longer times out.
 - A followed PR's stored read keeps its mergeability, so a PR in conflict gets a round and a green one settles.
 
-## [0.1.0]
+## [0.1.0] - 2026-12-04
 
 The first public version of Radar.
