@@ -1,7 +1,7 @@
 // `radar pr round <o/r#n> --brief "…"|--file f`: queue a round on the PR's own branch with your brief.
 import { readFileSync } from "node:fs";
-import { parsePrRef, prKey } from "../../../github/github.ts";
-import { getPr, PrError, queueRound } from "../../../github/prs.ts";
+import { parsePrRef, prKey } from "../../../forge/forge.ts";
+import { getPr, PrError, queueRound } from "../../../prs/prs.ts";
 import { flag, need, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

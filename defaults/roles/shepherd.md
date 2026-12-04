@@ -1,6 +1,5 @@
 ---
-description: Takes one of Radar's pull requests through a round of review fixes, CI and conflicts.
-use_for: A round of fixes on one of Radar's own pull requests (review comments, CI, conflicts). Radar files it from the PR follower.
+description: Takes one of Radar's own pull requests through a round of fixes: review comments, CI and conflicts. Radar files it from the PR follower.
 kind: system
 tools: [read, write, edit, bash, grep, find]
 tier: frontier

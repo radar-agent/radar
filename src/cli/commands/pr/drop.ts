@@ -1,6 +1,6 @@
 // `radar pr drop <url|o/r#n>`: stop following a PR.
-import { parsePrRef, prKey } from "../../../github/github.ts";
-import { dropPr, getPr, PrError } from "../../../github/prs.ts";
+import { parsePrRef, prKey } from "../../../forge/forge.ts";
+import { dropPr, getPr, PrError } from "../../../prs/prs.ts";
 import { need } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

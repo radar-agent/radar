@@ -168,3 +168,17 @@ export function outOfDiff<R extends { body: string; comments: ReviewComment[] }>
 
 /** The marker a forge without thread resolution leaves in its "resolved" reply, so the next read sees it resolved. */
 export const RESOLVED_MARK = "<!-- radar:resolved -->";
+
+/** A PR named as a URL (`https://<host>/<owner>/<name>/pull/<n>` on GitHub, `…/pulls/<n>` on Forgejo and Gitea, with
+ *  or without a trailing /files or #fragment) or as `owner/name#n`. */
+export function parsePrRef(ref: string): PrRef | null {
+  const s = ref.trim();
+  let m: RegExpExecArray | null = null;
+  try {
+    const u = new URL(s);
+    m = /^\/([\w.-]+)\/([\w.-]+)\/pulls?\/(\d+)(?:\/.*)?$/.exec(u.pathname);
+  } catch {
+    m = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(s);
+  }
+  return m ? { owner: m[1] as string, name: m[2] as string, number: Number(m[3]) } : null;
+}

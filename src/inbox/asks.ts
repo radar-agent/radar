@@ -17,15 +17,15 @@ import { askedTicketsAnswered } from "../data/queries/asks.ts";
 import * as asks from "../data/tables/asks.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
+import type { Forge } from "../forge/forge.ts";
 import { forgeFor } from "../forge/router.ts";
-import type { GitHub } from "../github/github.ts";
-import { postDraft } from "../github/review-draft.ts";
 import { loadConfig } from "../lib/config.ts";
 import { defaultHome } from "../lib/home.ts";
 import { newId } from "../lib/ids.ts";
 import { nowMs } from "../lib/time.ts";
 import { isRef, MemoryError } from "../memory/notes.ts";
 import { index } from "../memory/search.ts";
+import { postDraft } from "../prs/review-draft.ts";
 import { resumeStream } from "../tasks/autonomy.ts";
 import { getStream } from "../tasks/streams.ts";
 import { canQueue, getTicket, isLead, patchTicket, setStatus } from "../tasks/tickets.ts";
@@ -103,7 +103,7 @@ export function answerAsk(
   actor: Actor,
   id: string,
   a: { choice?: number; recommended?: boolean; text?: string },
-  deps: { gh?: GitHub } = {},
+  deps: { gh?: Forge } = {},
 ): Ask {
   const ask = getAsk(db, id);
   if (!ask) throw new MemoryError(`no ask ${id}`);

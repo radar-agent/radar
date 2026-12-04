@@ -22,10 +22,10 @@ import * as relations from "../data/tables/relations.ts";
 import * as repos from "../data/tables/repos.ts";
 import * as streams from "../data/tables/streams.ts";
 import * as tickets from "../data/tables/tickets.ts";
-import { roundRan } from "../github/rounds.ts";
 import { parseRoute } from "../harness/routes.ts";
 import { run } from "../lib/run.ts";
 import { nowMs } from "../lib/time.ts";
+import { roundRan } from "../prs/rounds.ts";
 import { clearLive } from "../usage/live-context.ts";
 
 export const STATUSES = ["backlog", "todo", "in_progress", "review", "done", "cancelled"] as const;

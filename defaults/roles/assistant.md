@@ -1,6 +1,5 @@
 ---
-description: Answers in conversation with Radar's identity and stance and no tools. Used for quick answers and the stance evals.
-use_for: Quick answers in conversation without tools, and the stance evals. Radar runs it.
+description: Answers in conversation with Radar's identity and stance and no tools: quick answers and the stance evals. Radar runs it.
 kind: system
 tools: []
 tier: frontier

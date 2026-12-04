@@ -136,9 +136,10 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "settings",
       "inbox",
       "resources",
-      // the outside world: forges, GitHub, connected services, Herdr's tabs
+      // pull requests: following them, rounds of fixes, step-backs, review drafts (forge-neutral)
+      "prs",
+      // the outside world: the git hosts (one adapter each), connected services, Herdr's tabs
       "forge",
-      "github",
       "services",
       "herdr",
       // models: the four layers, the harness adapters, a one-shot run (runRole), and the policy engine they call

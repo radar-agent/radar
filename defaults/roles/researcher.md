@@ -1,6 +1,5 @@
 ---
-description: Answers a question with sources. Read-only.
-use_for: Questions that need an answer with sources, not a change: how something works, what the options are, what a codebase or the web says.
+description: Answers a question with sources: how something works, what the options are, what a codebase or the web says. Read-only: for questions, not changes.
 kind: worker
 tools: [read, grep, find, bash, web]
 tier: frontier

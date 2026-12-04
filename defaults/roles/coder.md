@@ -1,6 +1,5 @@
 ---
-description: Writes code for one ticket in a pool checkout.
-use_for: Changing code in a repo: features, fixes, refactors, tests, config. Anything that ends in a commit.
+description: Changes code in a repo for one ticket, in a pool checkout: features, fixes, refactors, tests, config. Anything that ends in a commit.
 kind: worker
 tools: [read, write, edit, bash, grep, find]
 tier: frontier

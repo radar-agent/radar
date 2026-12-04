@@ -1,6 +1,5 @@
 ---
-description: Reviews a pull request the person was asked to review, and writes the review.
-use_for: Reviewing a pull request the person was asked to review. Radar files it from GitHub's review requests.
+description: Reviews a pull request the person was asked to review, and writes the review. Radar files it from the git host's review requests.
 kind: system
 tools: [read, bash, grep, find]
 tier: frontier

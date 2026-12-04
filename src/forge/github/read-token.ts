@@ -6,10 +6,10 @@
 // process with your login, never the agent's, and so does any `radar` command an agent runs (dropAgentGithub).
 // This guards against accidents, not intent: a process running as you can still reach your keychain login.
 
-import type { Db } from "../data/db.ts";
-import type { Config } from "../lib/config.ts";
-import type { Home } from "../lib/home.ts";
-import { readSecret } from "../secrets/vault.ts";
+import type { Db } from "../../data/db.ts";
+import type { Config } from "../../lib/config.ts";
+import type { Home } from "../../lib/home.ts";
+import { readSecret } from "../../secrets/vault.ts";
 
 const HOST = "credential.https://github.com.helper";
 /** Marks an environment Radar gave an agent the read-only token in, so a `radar` command run from it knows. */

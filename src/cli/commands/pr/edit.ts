@@ -1,6 +1,6 @@
 // `radar pr edit --title "…" [--body "…"|--file f]`: change the PR's title or description.
 import { readFileSync } from "node:fs";
-import { editPrNow } from "../../../github/prs.ts";
+import { editPrNow } from "../../../prs/prs.ts";
 import { flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

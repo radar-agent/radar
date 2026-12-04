@@ -56,10 +56,14 @@ const chars = (v: unknown): number => (typeof v === "string" ? v.length : v == n
 const est = (n: number) => Math.ceil(n / 4);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
-/** The skill a tool call loads: a file under a `skills/<name>/` folder read with Read (or cat, head, sed on the shell),
- *  or Claude Code's own Skill tool. */
+/** The skill a tool call loads: `radar skill <name>`, a file under a `skills/<name>/` folder read with Read (or cat,
+ *  head, sed on the shell), or Claude Code's own Skill tool. */
 export function skillOf(tool: string, input: Record<string, unknown> | undefined): string | null {
   if (!input) return null;
+  if (tool === "Bash" && typeof input.command === "string") {
+    const m = /^\s*radar\s+skills?\s+([A-Za-z0-9._-]+)\s*$/.exec(input.command);
+    if (m && !["list", "stats"].includes(m[1] as string)) return m[1] as string;
+  }
   if (tool === "Skill") {
     const s = input.skill ?? input.name ?? input.command;
     return typeof s === "string" && s ? s.replace(/^\//, "").split(/\s/)[0] || null : null;

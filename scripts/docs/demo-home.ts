@@ -40,7 +40,7 @@ const { appendOutput, deliver, tell } = await import("../../src/conductor/tell.t
 const { askFromWorker, recordExit } = await import("../../src/conductor/worker.ts");
 const { finish } = await import("../../src/tasks/finish.ts");
 const { event, openDb } = await import("../../src/data/db.ts");
-const { syncPrs } = await import("../../src/github/prs.ts");
+const { syncPrs } = await import("../../src/prs/prs.ts");
 const { recordUsage } = await import("../../src/harness/index.ts");
 const { accountOf, parseRoute } = await import("../../src/harness/routes.ts");
 const { loadConfig, patchConfig, writeDefaultConfig } = await import("../../src/lib/config.ts");
@@ -62,7 +62,7 @@ const { claim, createTicket, getTicket, heartbeat, setStatus } = await import(".
 const { recordContext, recordLedger, usageTags } = await import("../../src/usage/ledger.ts");
 const { FakeGitHub, snap } = await import("../../test/fakes.ts");
 type Ledger = import("../../src/harness/harness.ts").Ledger;
-type PrSnap = import("../../src/github/github.ts").PrSnap;
+type PrSnap = import("../../src/forge/forge.ts").PrSnap;
 type Vitals = import("../../src/machines/vitals.ts").Vitals;
 
 // ---------------------------------------------------------------------------------------------- the clock and dice

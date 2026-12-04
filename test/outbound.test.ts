@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { checkedSince, internalIds, OutboundError, outbound, pushLeaks } from "../src/forge/outbound.ts";
 import { ForgeRouter } from "../src/forge/router.ts";
-import { stackedBody } from "../src/github/prs.ts";
 import { run } from "../src/lib/run.ts";
+import { stackedBody } from "../src/prs/prs.ts";
 import { FakeGitHub } from "./fakes.ts";
 import { type World, world } from "./helpers.ts";
 

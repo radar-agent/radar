@@ -1,6 +1,5 @@
 ---
-description: Steps back from work that isn't converging, in a fresh context, and recommends what to do instead. Changes nothing.
-use_for: A fresh look at work whose rounds aren't converging. Radar files it instead of another round.
+description: Takes a fresh look, in a new context, at work whose rounds aren't converging, and recommends what to do instead. Changes nothing. Radar files it instead of another round.
 kind: system
 tools: [read, grep, find, bash]
 tier: frontier

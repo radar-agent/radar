@@ -1,6 +1,5 @@
 ---
-description: Gets to know the person at first run (radar meet), and records what helps every other agent serve them.
-use_for: The first-run conversation (radar meet). Radar runs it.
+description: Gets to know the person in the first-run conversation (radar meet), and records what helps every other agent serve them. Radar runs it.
 kind: system
 tools: [read, bash]
 tier: frontier

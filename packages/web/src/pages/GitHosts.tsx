@@ -7,7 +7,17 @@ import { Input, Label } from "@/components/ui/input";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { api, useAction, useApi } from "@/lib/api";
 
-type Kind = "github" | "forgejo" | "gitea" | "gitlab";
+type Kind = string;
+/** A kind of host, as its adapter describes it (src/forge/registry.ts). */
+type KindView = {
+  kind: Kind;
+  label: string;
+  auth: "token" | "login";
+  follows: boolean;
+  example: string | null;
+  setup: string;
+  hookNote: string;
+};
 type ForgeView = {
   host: string;
   kind: Kind;
@@ -20,10 +30,9 @@ type ForgeView = {
   tokenSet: boolean;
   hookUrls: string[];
 };
-type View = { forges: ForgeView[]; github: string[]; unknown: string[]; hookPort: number };
+type View = { forges: ForgeView[]; github: string[]; unknown: string[]; hookPort: number; kinds: KindView[] };
 type Hook = { urls: string[]; secret: string; events: string; vaultName: string; port: number };
 
-const KIND_LABEL: Record<Kind, string> = { github: "GitHub", forgejo: "Forgejo", gitea: "Gitea", gitlab: "GitLab" };
 const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => toast.success("Copied"));
 
 export function GitHosts() {
@@ -40,7 +49,7 @@ export function GitHosts() {
         <div className="flex flex-col gap-6">
           <GithubCard repos={v.data.github} />
           {v.data.forges.map((f) => (
-            <HostCard key={`${f.host}~${f.user ?? ""}`} f={f} hookPort={v.data.hookPort} />
+            <HostCard key={`${f.host}~${f.user ?? ""}`} f={f} k={v.data.kinds.find((k) => k.kind === f.kind)} hookPort={v.data.hookPort} />
           ))}
           {v.data.unknown.length ? (
             <section className="flex items-start gap-2 rounded-lg border bg-muted/40 px-5 py-3 text-sm">
@@ -51,7 +60,7 @@ export function GitHosts() {
               </span>
             </section>
           ) : null}
-          <AddHost />
+          <AddHost kinds={v.data.kinds.filter((k) => k.follows)} />
         </div>
       )}
     </>
@@ -79,7 +88,7 @@ function GithubCard({ repos }: { repos: string[] }) {
   );
 }
 
-function HostCard({ f, hookPort }: { f: ForgeView; hookPort: number }) {
+function HostCard({ f, k, hookPort }: { f: ForgeView; k: KindView | undefined; hookPort: number }) {
   const test = useAction(
     () => api<{ ok: boolean; message: string }>(`/api/forges/${encodeURIComponent(f.host)}/test`, { method: "POST" }),
     (r) => (r.ok ? r.message : null),
@@ -108,10 +117,10 @@ function HostCard({ f, hookPort }: { f: ForgeView; hookPort: number }) {
               f.secret ? `token in the vault as ${f.secret}` : null,
             ]
               .filter(Boolean)
-              .join(" · ") || "the GitHub CLI's login"}
+              .join(" · ") || `${k?.label ?? f.kind}'s CLI login`}
           </p>
         </div>
-        <Badge variant="signal">{KIND_LABEL[f.kind]}</Badge>
+        <Badge variant="signal">{k?.label ?? f.kind}</Badge>
         <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
           Test
         </Button>
@@ -172,12 +181,7 @@ function HostCard({ f, hookPort }: { f: ForgeView; hookPort: number }) {
                   ? `Set up: Radar reads ${f.host}'s pull requests as soon as it says one changed, at ${f.hookUrls[0] ?? `port ${hookPort}`}.`
                   : "Radar reads its pull requests once a minute. A webhook makes it read as soon as one changes."}
               </p>
-              {f.kind !== "github" ? (
-                <p className="text-xs">
-                  Forgejo and Gitea send webhooks to your own network only when their <code className="font-mono">app.ini</code> allows it:{" "}
-                  <code className="font-mono">[webhook] ALLOWED_HOST_LIST = private</code>.
-                </p>
-              ) : null}
+              {k?.hookNote ? <p className="text-xs">{k.hookNote}</p> : null}
               <Button size="sm" variant="outline" disabled={makeHook.isPending || !hookPort} onClick={() => makeHook.mutate()}>
                 {f.hook ? "Make a new secret" : "Set up a webhook"}
               </Button>
@@ -201,9 +205,11 @@ function Field({ label, value }: { label: string; value: string }) {
   );
 }
 
-function AddHost() {
+function AddHost({ kinds }: { kinds: KindView[] }) {
   const uid = useId();
-  const [f, setF] = useState({ host: "", kind: "forgejo" as Kind, url: "", token: "", user: "", owners: "" });
+  // Token hosts first: a login host (github.com) usually needs no entry at all.
+  const offered = [...kinds].sort((a, b) => (a.auth === b.auth ? 0 : a.auth === "token" ? -1 : 1));
+  const [f, setF] = useState({ host: "", kind: offered[0]?.kind ?? "", url: "", token: "", user: "", owners: "" });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const add = useAction(
     () =>
@@ -226,17 +232,14 @@ function AddHost() {
       return r.message;
     },
   );
-  const gh = f.kind === "github";
+  const k = offered.find((x) => x.kind === f.kind);
+  const gh = k?.auth === "login";
   return (
     <section className="rounded-lg border border-dashed p-5">
       <h2 className="flex items-center gap-2 font-heading text-heading">
         <PlusIcon className="size-4" /> Connect a host
       </h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        {gh
-          ? "A GitHub Enterprise server the GitHub CLI is logged in to needs nothing. Add GitHub here only to choose which gh account Radar uses, for the whole host or some owners."
-          : "Make an API token in the server (Settings → Applications) for the account Radar acts as, with read and write access to repositories and issues. Radar checks it before saving, and keeps it in its vault."}
-      </p>
+      <p className="mt-1 text-sm text-muted-foreground">{k?.setup}</p>
       <form
         className="mt-4 grid gap-3 sm:grid-cols-2"
         onSubmit={(e) => {
@@ -247,9 +250,11 @@ function AddHost() {
         <label className="flex flex-col gap-1.5">
           <Label>Kind</Label>
           <select className="h-9 rounded-md border bg-background px-2 text-sm" value={f.kind} onChange={set("kind")}>
-            <option value="forgejo">Forgejo</option>
-            <option value="gitea">Gitea</option>
-            <option value="github">GitHub (an account)</option>
+            {offered.map((x) => (
+              <option key={x.kind} value={x.kind}>
+                {x.auth === "login" ? `${x.label} (an account)` : x.label}
+              </option>
+            ))}
           </select>
         </label>
         <label htmlFor={`${uid}-host`} className="flex flex-col gap-1.5">
@@ -258,13 +263,13 @@ function AddHost() {
             id={`${uid}-host`}
             value={f.host}
             onChange={set("host")}
-            placeholder={gh ? "github.com" : "git.home.lan (or git.home.lan:3000)"}
+            placeholder={k?.example ?? "git.home.lan (or git.home.lan:3000)"}
           />
         </label>
         {gh ? (
           <>
             <label htmlFor={`${uid}-user`} className="flex flex-col gap-1.5">
-              <Label>gh account</Label>
+              <Label>Account</Label>
               <Input id={`${uid}-user`} value={f.user} onChange={set("user")} placeholder="my-work-account" />
             </label>
             <label htmlFor={`${uid}-owners`} className="flex flex-col gap-1.5">

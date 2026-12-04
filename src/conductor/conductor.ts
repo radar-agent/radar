@@ -97,7 +97,7 @@ export type ConductorCtx = {
   available?: (h: HarnessName) => boolean;
   /** Tells the lead about news that needs its judgement (src/lead/wake.ts). */
   waker?: { tick(): Promise<unknown> };
-  /** Follows pull requests and files their rounds (src/github/prs.ts). */
+  /** Follows pull requests and files their rounds (src/prs/prs.ts). */
   prWatcher?: { tick(): Promise<unknown> };
   /** Polls connected services' sources (src/services). */
   services?: { tick(): Promise<unknown> };

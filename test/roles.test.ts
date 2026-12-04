@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { situation } from "../src/context/situation.ts";
@@ -17,9 +17,12 @@ const PERSON = "cli";
 const LEAD = "agent:lead";
 
 describe("roles", () => {
-  test("every built-in role says what it's for and what kind it is; workers come first", () => {
+  test("every built-in role has a description and a kind, and no use_for line; workers come first", () => {
     const all = listRoleInfo(w.home);
-    for (const r of all) assert.ok(r.useFor.trim(), `${r.name} says what it's for`);
+    for (const r of all) {
+      assert.ok(r.description.trim(), `${r.name} has a description`);
+      assert.doesNotMatch(readFileSync(r.path, "utf8"), /^use_for:/m, `${r.name}: what it's for is in its description`);
+    }
     const kinds = all.map((r) => r.kind);
     assert.deepEqual(
       kinds,
@@ -35,11 +38,11 @@ describe("roles", () => {
     assert.equal(roleInfo(w.home, "lead").kind, "system");
   });
 
-  test("a new role starts read-only with the research tools, and needs a description and what it's for", () => {
-    assert.throws(() => createRole(w.db, w.home, PERSON, "triage", { description: "Sorts bugs" }), /what it's for/);
-    assert.throws(() => createRole(w.db, w.home, PERSON, "Bad Name", { description: "x", use_for: "y" }), /lowercase/);
-    assert.throws(() => createRole(w.db, w.home, PERSON, "coder", { description: "x", use_for: "y" }), /already a role/);
-    const r = createRole(w.db, w.home, LEAD, "triage", { description: "Sorts bugs", use_for: "Bug reports that need a first read" });
+  test("a new role starts read-only with the research tools, and needs a description", () => {
+    assert.throws(() => createRole(w.db, w.home, PERSON, "triage", { description: " " }), /needs a description/);
+    assert.throws(() => createRole(w.db, w.home, PERSON, "Bad Name", { description: "x" }), /lowercase/);
+    assert.throws(() => createRole(w.db, w.home, PERSON, "coder", { description: "x" }), /already a role/);
+    const r = createRole(w.db, w.home, LEAD, "triage", { description: "Sorts bugs" });
     assert.equal(r.readOnly, true);
     assert.equal(r.kind, "worker");
     assert.ok(!r.tools.includes("write") && !r.tools.includes("edit"));
@@ -48,7 +51,7 @@ describe("roles", () => {
   });
 
   test("a copy takes the role's tools but never what makes a role Radar itself", () => {
-    const r = createRole(w.db, w.home, PERSON, "my-lead", { from: "lead", description: "x", use_for: "y" });
+    const r = createRole(w.db, w.home, PERSON, "my-lead", { from: "lead", description: "x" });
     assert.equal(r.persona, false);
     assert.deepEqual(r.configures, []);
     assert.equal(r.kind, "worker");
@@ -70,7 +73,7 @@ describe("roles", () => {
   test("what a role may do is the person's: an agent can't change tools or read-only, even by undoing", () => {
     assert.throws(() => setRole(w.db, w.home, LEAD, "researcher", { tools: ["read", "write", "bash"] }), /only by the person/);
     assert.throws(() => setRole(w.db, w.home, LEAD, "researcher", { read_only: false }), /only by the person/);
-    assert.throws(() => createRole(w.db, w.home, LEAD, "rw", { description: "x", use_for: "y", read_only: false }), /only by the person/);
+    assert.throws(() => createRole(w.db, w.home, LEAD, "rw", { description: "x", read_only: false }), /only by the person/);
     // The person widens it; the lead can't take that back (nor put back a wider one) on its own.
     setRole(w.db, w.home, PERSON, "researcher", { read_only: false });
     const [change] = roleHistory(w.db, "researcher");
@@ -92,7 +95,7 @@ describe("roles", () => {
   });
 
   test("every change is in the history, and undo restores the text it replaced", () => {
-    createRole(w.db, w.home, PERSON, "triage", { description: "Sorts bugs", use_for: "Bug reports" });
+    createRole(w.db, w.home, PERSON, "triage", { description: "Sorts bugs" });
     setRole(w.db, w.home, PERSON, "triage", { prompt: "Be brief." });
     const h = roleHistory(w.db, "triage");
     assert.deepEqual(
@@ -110,16 +113,16 @@ describe("roles", () => {
   });
 
   test("a role of yours that open tickets name can't be removed", () => {
-    createRole(w.db, w.home, PERSON, "triage", { description: "Sorts bugs", use_for: "Bug reports" });
+    createRole(w.db, w.home, PERSON, "triage", { description: "Sorts bugs" });
     createTicket(w.db, PERSON, { title: "Look at bug 12", role: "triage" });
     assert.throws(() => removeRole(w.db, w.home, PERSON, "triage"), /open tickets use triage/);
   });
 
-  test("the lead's briefing lists the roles it can give tickets, with what each is for", () => {
-    createRole(w.db, w.home, PERSON, "triage", { description: "Sorts bugs", use_for: "Bug reports that need a first read" });
+  test("the lead's briefing lists the roles it can give tickets, with each one's description", () => {
+    createRole(w.db, w.home, PERSON, "triage", { description: "Sorts bug reports that need a first read. Read-only." });
     const s = situation(w);
     assert.match(s, /Roles for tickets/);
-    assert.match(s, /triage \(the person's\): Bug reports that need a first read/);
+    assert.match(s, /triage \(the person's\): Sorts bug reports that need a first read\. Read-only\./);
     assert.match(s, /researcher: /);
     assert.doesNotMatch(s, /- ingester: /, "Radar's own roles aren't offered");
   });
@@ -129,7 +132,7 @@ describe("roles", () => {
     const lead = loadRole(w.home, "lead");
     const coder = loadRole(w.home, "coder");
     assert.equal(decide(bash(`radar role set researcher --tier small`), lead, w.home).allow, true);
-    assert.equal(decide(bash(`radar role new triage --description "x" --use-for "y"`), lead, w.home).allow, true);
+    assert.equal(decide(bash(`radar role new triage --description "x"`), lead, w.home).allow, true);
     assert.equal(decide(bash(`radar role list`), coder, w.home).allow, true, "reading is anyone's");
     assert.equal(decide(bash(`radar role set coder --prompt "x"`), coder, w.home).allow, false);
     assert.equal(decide(bash(`radar role set researcher --tools read,write,bash`), lead, w.home).allow, false);
@@ -139,6 +142,23 @@ describe("roles", () => {
   test("the role file keeps its keys in order and stays readable", () => {
     setRole(w.db, w.home, PERSON, "writer", { description: "Writes things" });
     const text = readFileSync(join(w.home.roles, "writer.md"), "utf8");
-    assert.match(text, /^---\ndescription: Writes things\nuse_for: /);
+    assert.match(text, /^---\ndescription: Writes things\nkind: /);
+  });
+
+  test("a role file from before description and use_for were one field reads as one, and is written as one", () => {
+    const file = (name: string) => join(w.home.roles, `${name}.md`);
+    setRole(w.db, w.home, PERSON, "researcher", { tier: "small" });
+    const old = readFileSync(file("researcher"), "utf8").replace(
+      /^description: .*$/m,
+      "description: Answers questions.\nuse_for: Questions about the code.",
+    );
+    writeFileSync(file("researcher"), old);
+    assert.equal(roleInfo(w.home, "researcher").description, "Answers questions. Questions about the code.");
+    setRole(w.db, w.home, PERSON, "researcher", { budget: 9000 });
+    const text = readFileSync(file("researcher"), "utf8");
+    assert.match(text, /^description: Answers questions\. Questions about the code\.$/m);
+    assert.doesNotMatch(text, /use_for/);
+    setRole(w.db, w.home, PERSON, "researcher", { description: "Answers questions about the code, with sources." });
+    assert.equal(roleInfo(w.home, "researcher").description, "Answers questions about the code, with sources.");
   });
 });

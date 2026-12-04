@@ -16,16 +16,16 @@ radar role list
 <Output>
 
 ```text
-analyst         Numbers: metrics, finance, plans, comparisons. Anything where the arithmetic matters and should be done by code.
-coder           Changing code in a repo: features, fixes, refactors, tests, config. Anything that ends in a commit.
-researcher      Questions that need an answer with sources, not a change: how something works, what the options are, what a codebase or the web says.
-reviewer        A fresh-eyes check of something already made (a doc, a plan, a draft) against its brief, before it goes out.
-writer          Prose for people in a voice: emails, replies to customers (Intercom, Zendesk, a support inbox), Slack or Teams messages, social posts, PR descriptions, docs, release notes. Name the channel and the audience in the brief. Not code.
+analyst         Works through numbers: metrics, finance, plans and comparisons, anywhere the arithmetic matters. Does the arithmetic in code, never in prose.
+coder           Changes code in a repo for one ticket, in a pool checkout: features, fixes, refactors, tests, config. Anything that ends in a commit.
+researcher      Answers a question with sources: how something works, what the options are, what a codebase or the web says. Read-only: for questions, not changes.
+reviewer        Checks something already made (a doc, a plan, a draft) against its brief with fresh eyes, before it goes out. Read-only; never saw how it was made.
+writer          Writes prose for people in a voice, for a channel and an audience: emails, replies to customers (Intercom, Zendesk, a support inbox), Slack or Teams messages, social posts, PR descriptions, docs, release notes. Name the channel and the audience in the brief. Not code.
 ```
 
 </Output>
 
-Each line is the role's **what it's for**. That line is what Radar reads when it picks a ticket's role, so keep it about the kinds of task, not how the role works. `radar role list --all` adds Radar's own roles (Radar itself, the review gate's reviewers, the ingester and the rest), which Radar runs itself and tickets don't name.
+Each line is the role's **description**: the work it's for, what it's best at and its limits. It's what Radar reads when it picks a ticket's role, so it answers "should this ticket go here?", not how the role works inside. `radar role list --all` adds Radar's own roles (Radar itself, the review gate's reviewers, the ingester and the rest), which Radar runs itself and tickets don't name.
 
 To read one in full:
 
@@ -63,7 +63,18 @@ radar role set researcher --skills research,writing   # one skill, several roles
 radar role set analyst --skills ""                    # none: a smaller prompt
 ```
 
-On the **Roles** page, each role has a checkbox per skill. An agent sees only the skills its role names: nothing else is added. When a role's skills are short enough together (about 1,500 tokens), each `SKILL.md` goes into the agent's prompt whole; past that, the agent gets a list with where to read each one, and reads it when the work calls for it. The other pages in a skill's folder are always read on demand.
+On the **Roles** page, each role has a checkbox per skill. An agent sees only the skills its role names: nothing else is added. When a role's skills are short enough together (about 1,500 tokens), each `SKILL.md` goes into the agent's prompt whole; past that, the agent gets a list of them, each with when to use it, and loads one with `radar skill <name>` when the work calls for it. The other pages in a skill's folder are always read on demand.
+
+Radar's own role works this way: its operating guide is a short map, and how to plan work, drive a workstream, design a role, choose models, oversee workers, land work, handle pull requests, change settings and keep memory are each a skill it loads before that part of the job.
+
+### Is a skill being used?
+
+Every `radar skill <name>` is recorded, on every harness. `radar skill stats` shows, for each skill, how often it was loaded and by which roles, against how often each role started (`lead 3/12`: loaded in 3 of its 12 sessions). A skill that's never loaded is either not needed or not described well enough to be found: its `description` is what an agent decides by, so say there when to use it.
+
+```sh
+radar skill list              # every skill, and when to load it
+radar skill stats --since 30d
+```
 
 ## Make your own
 
@@ -73,8 +84,7 @@ On the **Roles** page, each role has a checkbox per skill. An agent sees only th
 ### Create it
 
 ```sh
-radar role new triage --description "Sorts incoming bug reports" \
-  --use-for "Bug reports and support threads that need a first read: reproduce, label, say who should take it."
+radar role new triage --description "Gives bug reports and support threads a first read: reproduces, labels, says who should take it. Read-only; fixes nothing."
 ```
 
 <Output>
@@ -88,7 +98,7 @@ Created triage: read, grep, find, bash, web (read-only). The lead can give it ti
 A new role starts read-only, with the research tools (read, search, the web, commands that change nothing), a short prompt and the `handoff` skill. To start from a role that's close instead, copy it:
 
 ```sh
-radar role new docs-writer --from writer --description "Writes our docs" --use-for "Pages for the docs site"
+radar role new docs-writer --from writer --description "Writes pages for our docs site, in its voice. Not code or release notes."
 ```
 
 A copy takes the role's prompt and tools, but never what makes a role Radar itself (talking as Radar, changing settings).
@@ -118,8 +128,7 @@ radar role show triage
 
 ```text
 triage (worker, yours)
-  Sorts incoming bug reports
-  For: Bug reports and support threads that need a first read: reproduce, label, say who should take it.
+  Gives bug reports and support threads a first read: reproduces, labels, says who should take it. Read-only; fixes nothing.
   Tools: read, grep, find, bash, web (read-only) · tier frontier · budget 8000 tokens
   Skills: handoff · rule domains: process
   Models: the harness default (the * list)   radar models route triage …
@@ -129,7 +138,7 @@ triage (worker, yours)
 
 </Output>
 
-`radar role list` now includes it, and Radar's briefing lists it with what it's for, so Radar can give it tickets (`radar new "…" --role triage`).
+`radar role list` now includes it, and Radar's briefing lists it with its description, so Radar can give it tickets (`radar new "…" --role triage`).
 
 </Step>
 </Steps>

@@ -15,8 +15,7 @@ export default defineCommand({
     return out(
       [
         `${r.name} (${r.kind}${r.builtIn ? (r.layer === "app" ? ", built in" : ", your copy of a built-in role") : ", yours"})`,
-        `  ${r.description}`,
-        `  For: ${r.useFor || "(not said)"}`,
+        `  ${r.description || `(no description: the lead can't tell what it's for; radar role set ${r.name} --description …)`}`,
         `  Tools: ${r.tools.join(", ") || "none"}${r.readOnly ? " (read-only)" : ""} · tier ${r.tier} · budget ${r.budget} tokens`,
         `  Skills: ${r.skills.join(", ") || "none"} · rule domains: ${r.domains.join(", ") || "none"}`,
         `  Models: ${routes?.length ? routes.join(" → ") : "the harness default"}${c.cfg.routes?.[r.name] ? "" : " (the * list)"}   radar models route ${r.name} …`,

@@ -3,12 +3,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Forge, type PollResult, type PrRef, type PrSnap, prKey, RESOLVED_MARK } from "../src/forge/forge.ts";
-import { threadsOf, WIP } from "../src/forge/gitea.ts";
+import { threadsOf, WIP } from "../src/forge/gitea/gitea.ts";
 import { entryFor, type ForgeHost, forgeProblem, forgeRepoOf } from "../src/forge/hosts.ts";
 import { ForgeRouter } from "../src/forge/router.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
 
-const noGhe = { githubHosts: () => [] as string[], resolve: (a: string) => (a === "github.com-work" ? "github.com" : a) };
+const noGhe = { knownHosts: () => [] as string[], resolve: (a: string) => (a === "github.com-work" ? "github.com" : a) };
 
 test("a repo's forge comes from its remote: GitHub by default, a connected host by its kind", () => {
   const forges: ForgeHost[] = [
@@ -31,7 +31,7 @@ test("a repo's forge comes from its remote: GitHub by default, a connected host 
     "an ssh alias, and the account for that owner",
   );
   assert.equal(
-    forgeRepoOf("https://ghe.corp.example/acme/app", forges, { githubHosts: () => ["ghe.corp.example"] })?.kind,
+    forgeRepoOf("https://ghe.corp.example/acme/app", forges, { knownHosts: () => ["ghe.corp.example"] })?.kind,
     "github",
     "GitHub Enterprise: a host gh is logged in to",
   );

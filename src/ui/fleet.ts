@@ -29,12 +29,12 @@ import {
   ticketsByIds,
   ticketsWaitingOnPerson,
 } from "../data/queries/fleet.ts";
-import { roundsRun } from "../github/rounds.ts";
 import { modelInfo } from "../harness/registry.ts";
 import { parseRoute } from "../harness/routes.ts";
 import type { Home } from "../lib/home.ts";
 import { nowMs } from "../lib/time.ts";
 import { getMachine, LOCAL } from "../machines/machines.ts";
+import { roundsRun } from "../prs/rounds.ts";
 import { GENERAL, listStreams, streamOf } from "../tasks/streams.ts";
 import { isLead } from "../tasks/tickets.ts";
 import { liveRows } from "../usage/live-context.ts";

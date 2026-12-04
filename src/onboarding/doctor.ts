@@ -3,8 +3,8 @@
 import { readdirSync } from "node:fs";
 import { repairSchema, schemaDrift } from "../data/db.ts";
 import { countExpiredClaims } from "../data/queries/onboarding.ts";
+import { githubReadProblem } from "../forge/github/read-token.ts";
 import { forgeStatus } from "../forge/manage.ts";
-import { githubReadProblem } from "../github/read-token.ts";
 import { pickHarness } from "../harness/index.ts";
 import { adapter } from "../harness/registry.ts";
 import type { AttendedCtx } from "../lead/attended.ts";

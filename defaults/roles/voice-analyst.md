@@ -1,6 +1,5 @@
 ---
-description: Describes a writing voice from samples or a description.
-use_for: Describing a writing voice from samples (radar voice). Radar runs it.
+description: Describes a writing voice from samples or a description (radar voice). Radar runs it.
 kind: system
 tools: []
 tier: small

@@ -1,6 +1,5 @@
 ---
-description: Interprets numbers: finance, metrics, plans. Arithmetic is done by code, not in prose.
-use_for: Numbers: metrics, finance, plans, comparisons. Anything where the arithmetic matters and should be done by code.
+description: Works through numbers: metrics, finance, plans and comparisons, anywhere the arithmetic matters. Does the arithmetic in code, never in prose.
 kind: worker
 tools: [read, grep, find, bash]
 tier: frontier

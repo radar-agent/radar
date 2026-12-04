@@ -522,7 +522,6 @@ export type CatalogOp =
 export type RoleInfo = {
   name: string;
   description: string;
-  useFor: string;
   kind: "worker" | "system";
   tools: string[];
   tier: "frontier" | "small";
@@ -654,7 +653,6 @@ export type LeadTranscript = { session: LeadSession; version: string; items: Fol
 export type RolesView = { roles: RoleInfo[]; tools: string[]; skills: string[]; history: RoleChange[] };
 export type RolePatch = Partial<{
   description: string;
-  use_for: string;
   kind: string;
   prompt: string;
   tier: string;

@@ -1,6 +1,5 @@
 ---
-description: Checks an artifact against its brief with fresh eyes. Read-only; never saw how it was made.
-use_for: A fresh-eyes check of something already made (a doc, a plan, a draft) against its brief, before it goes out.
+description: Checks something already made (a doc, a plan, a draft) against its brief with fresh eyes, before it goes out. Read-only; never saw how it was made.
 kind: worker
 tools: [read, grep, find, bash]
 tier: frontier

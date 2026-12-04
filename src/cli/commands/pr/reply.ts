@@ -1,6 +1,6 @@
 // `radar pr reply <thread> "<text>" | --file f`: answer a review thread.
 import { readFileSync } from "node:fs";
-import { replyThread } from "../../../github/prs.ts";
+import { replyThread } from "../../../prs/prs.ts";
 import { flag, need, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

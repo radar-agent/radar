@@ -14,7 +14,6 @@ import * as events from "../data/tables/events.ts";
 import * as relations from "../data/tables/relations.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
-import { getPr, listPrs, PrError, type PrRow, prStatus, setShepherd } from "../github/prs.ts";
 import { harnessNames } from "../harness/registry.ts";
 import { captureCodeEdit } from "../learn/code-edits.ts";
 import { type Config, ConfigError, DEFAULT_CONFIG, loadConfig, patchConfig } from "../lib/config.ts";
@@ -35,6 +34,7 @@ import { MemoryError } from "../memory/notes.ts";
 import { index as indexSearch, unindex } from "../memory/search.ts";
 import { deleteSlot, type PoolCtx, PoolError, removeRepo, repairSlot, slotsOf, updateRepo } from "../pool/pool.ts";
 import { addRepo, findRepo, LAND_BY, LANDS, listRepos, PUSH_ON, type Repo, remotesOf, TRUNK_PUSH } from "../pool/repos.ts";
+import { getPr, listPrs, PR_STAGES, PrError, type PrRow, prStage, prStatus, setShepherd } from "../prs/prs.ts";
 import { autonomyOf, holdText, LEVELS, leadQueueBlocked, setAutonomy } from "../tasks/autonomy.ts";
 import { contextPath, readContext, writeContext } from "../tasks/context.ts";
 import { FINISH_TO, type FinishTo, handBackClaimed } from "../tasks/finish.ts";
@@ -920,6 +920,8 @@ const prView = (r: PrRow) => {
     shepherd: Boolean(r.shepherd),
     waiting: s ? s.waiting : "not read yet",
     to_fix: s?.items.length ?? 0,
+    stage: s ? prStage(s.snap) : "other",
+    review_requested: s?.asked ?? false,
     head_ref: r.head_ref,
     base_ref: r.base_ref,
     draft: s?.snap.isDraft ?? null,
@@ -934,8 +936,15 @@ const pr: Resource = {
   plural: "prs",
   doc: "A pull request Radar follows: its own, one you handed it, or one where your review is requested. `shepherd` says whether Radar spends workers on it.",
   id: "owner/repo#n",
-  columns: ["id", "shepherd", "kind", "ticket", "waiting", "title"],
-  filters: { state: "open (default) or all", kind: "ours or review", shepherd: "true or false", repo: "repo name" },
+  columns: ["id", "shepherd", "kind", "stage", "ticket", "waiting", "title"],
+  filters: {
+    state: "open (default) or all",
+    kind: "ours or review",
+    shepherd: "true or false",
+    repo: "repo name",
+    stage: PR_STAGES.join(", "),
+    review_requested: "true: only PRs asking for your review now",
+  },
   why: { create: "Radar follows its own PRs by itself; hand it another with radar pr adopt", delete: "radar pr drop stops following one" },
   fields: {
     id: { type: "string", access: "ro", doc: "owner/repo#n" },
@@ -957,6 +966,19 @@ const pr: Resource = {
     state: { type: "string", access: "ro", doc: "OPEN, MERGED or CLOSED" },
     waiting: { type: "string", access: "ro", virtual: true, doc: "what it waits on, as of Radar's last read" },
     to_fix: { type: "int", access: "ro", virtual: true, doc: "things a round would fix" },
+    stage: {
+      type: "enum",
+      access: "ro",
+      virtual: true,
+      values: [...PR_STAGES],
+      doc: "where it stands, as of Radar's last read: ready (approved, green, mergeable, nothing open), approved_blocked (approved, but a failing check or a conflict), feedback (changes requested or an unresolved review thread), needs_review (green and mergeable, nothing open, no approval yet), other (the rest: failing or conflicting without an approval, a draft, checks still running)",
+    },
+    review_requested: {
+      type: "bool",
+      access: "ro",
+      virtual: true,
+      doc: "your review is requested on it, by name, as of Radar's last read (the request goes once you review)",
+    },
     head_ref: { type: "string", access: "ro", nullable: true, doc: "" },
     base_ref: { type: "string", access: "ro", nullable: true, doc: "" },
     updated_at: { type: "timestamp", access: "ro", doc: "" },
@@ -967,6 +989,8 @@ const pr: Resource = {
         (r) =>
           (!f.kind || r.kind === f.kind) &&
           (!f.repo || r.repo === f.repo) &&
+          (!f.stage || prView(r).stage === f.stage) &&
+          (f.review_requested === undefined || prView(r).review_requested === /^(true|1|on)$/i.test(f.review_requested)) &&
           (f.shepherd === undefined || Boolean(r.shepherd) === /^(true|1|on)$/i.test(f.shepherd)),
       )
       .map(prView);

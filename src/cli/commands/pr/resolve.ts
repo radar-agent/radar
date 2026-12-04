@@ -1,5 +1,5 @@
 // `radar pr resolve <thread>`: mark a review thread resolved.
-import { resolveThread } from "../../../github/prs.ts";
+import { resolveThread } from "../../../prs/prs.ts";
 import { need } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { forgePush, PrError } from "../src/github/prs.ts";
 import { addRepo, withCheckout } from "../src/pool/pool.ts";
+import { forgePush, PrError } from "../src/prs/prs.ts";
 import { createTicket } from "../src/tasks/tickets.ts";
 import { g, type World, world } from "./helpers.ts";
 

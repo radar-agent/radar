@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { adoptPr, getPr, pushPrFastForward } from "../src/github/prs.ts";
 import { addRepo, lease, releaseSlot, updateRepo } from "../src/pool/pool.ts";
 import {
   adoptTrunk,
@@ -18,6 +17,7 @@ import {
   rebaseOntoBase,
   trunkStatus,
 } from "../src/pool/trunk.ts";
+import { adoptPr, getPr, pushPrFastForward } from "../src/prs/prs.ts";
 import { claim, createTicket, getTicket, release, setStatus } from "../src/tasks/tickets.ts";
 import { g, NO_BUDGET, type World, world } from "./helpers.ts";
 

@@ -1,11 +1,11 @@
-// A review Radar drafted of a PR the person was asked to review, and posting it. Drafting is in src/github/prs.ts
+// A review Radar drafted of a PR the person was asked to review, and posting it. Drafting is in src/prs/prs.ts
 // (submitReview: it files an ask whose first option posts the draft); posting is here, below both prs.ts and the asks
 // (src/inbox/asks.ts), because answering that ask is what posts it.
 import { type Actor, type Db, event } from "../data/db.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
+import type { Forge } from "../forge/forge.ts";
 import { nowMs } from "../lib/time.ts";
-import type { GitHub } from "./github.ts";
 
 export class PrError extends Error {
   override name = "PrError";
@@ -18,7 +18,7 @@ export type ReviewDraft = {
 };
 
 /** Posts the stored draft (when the person picks "Post it as written" on its ask). */
-export function postDraft(c: { db: Db; gh: GitHub }, actor: Actor, key: string): string {
+export function postDraft(c: { db: Db; gh: Forge }, actor: Actor, key: string): string {
   const row = prs.get(c.db, key);
   if (!row) throw new PrError(`no PR ${key}`);
   const d = prItems.find(c.db, { pr: key, disposition: "draft" }, { order: [["at", "desc"]] });

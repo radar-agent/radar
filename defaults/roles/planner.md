@@ -1,6 +1,5 @@
 ---
-description: Plans a code change for a small model to carry out, read-only. Makes every judgement call so the small model doesn't have to.
-use_for: Radar files it before code work runs on a small model. Not for work a frontier model does itself.
+description: Plans a code change for a small model to carry out, making every judgement call so the small model doesn't have to. Read-only. Radar files it before code work runs on a small model; not for work a frontier model does itself.
 kind: system
 tools: [read, grep, find, bash]
 tier: frontier

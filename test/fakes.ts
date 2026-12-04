@@ -1,8 +1,7 @@
-// Fakes shared by the tests and the incident replays: GitHub as the PR follower sees it, and a pull request's snapshot;
+// Fakes shared by the tests and the incident replays: Forge as the PR follower sees it, and a pull request's snapshot;
 // the lead's tab as an agent's TUI, and the lead's harness process; and Herdr as Radar's launcher and pane sweep see it.
-import type { ForgeKind } from "../src/forge/forge.ts";
-import type { GitHub, PollResult, PrRef, PrSnap } from "../src/github/github.ts";
-import { GITHUB_CAPS, prKey } from "../src/github/github.ts";
+import type { Forge, ForgeKind, PollResult, PrRef, PrSnap } from "../src/forge/forge.ts";
+import { GITHUB_CAPS, prKey } from "../src/forge/github/github.ts";
 import { HerdrError, type HerdrIO, type PaneInfo, type TabInfo, type WorkspaceInfo } from "../src/herdr/client.ts";
 import type { LeadIO } from "../src/lead/deliver.ts";
 import type { LeadChild } from "../src/lead/sessions.ts";
@@ -32,7 +31,7 @@ export const snap = (number: number, o: Partial<PrSnap> = {}): PrSnap => ({
   ...o,
 });
 
-export class FakeGitHub implements GitHub {
+export class FakeGitHub implements Forge {
   readonly kind: ForgeKind = "github";
   readonly host: string = "github.com";
   readonly caps = GITHUB_CAPS;
@@ -72,7 +71,11 @@ export class FakeGitHub implements GitHub {
   }
   details(prs: PrRef[]) {
     this.calls.details++;
-    return prs.map((r) => this.prs.get(prKey(r)) ?? this.asked.find((a) => prKey(a) === prKey(r))).filter((x): x is PrSnap => !!x);
+    // Like GitHub's full read: no mergeability (it's asked separately, with `mergeability`).
+    return prs
+      .map((r) => this.prs.get(prKey(r)) ?? this.asked.find((a) => prKey(a) === prKey(r)))
+      .filter((x): x is PrSnap => !!x)
+      .map((p) => ({ ...p, mergeable: "UNKNOWN", mergeState: "UNKNOWN" }));
   }
   reply(_id?: string, _body?: string) {
     this.calls.reply++;

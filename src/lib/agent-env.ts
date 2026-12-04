@@ -3,7 +3,7 @@
 // transcript. So agents start from an allowlist: what tools need to run (paths, locale, terminal, toolchains), Radar's
 // own variables, and whatever you add by name in config (agentEnvPass). Credentials the agent needs to do its job go
 // through Radar (`radar pr`, `radar deps`, services), which reads them from the vault when it acts. The one token an
-// agent holds is a read-only GitHub token, when you've stored one (src/github/read-token.ts).
+// agent holds is a read-only GitHub token, when you've stored one (src/forge/github/read-token.ts).
 //
 // The harness's own login is the one exception: each harness must reach its model provider, so its adapter names the
 // variables it reads (src/harness/registry.ts). Claude Code is told to scrub its credentials from everything it starts

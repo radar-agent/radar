@@ -1,7 +1,7 @@
 // `radar pr show [--pr o/r#n]`: one PR as Radar last read it (no GitHub call).
-import { parsePrRef, prKey } from "../../../github/github.ts";
-import { getPr, PrError, prStatus } from "../../../github/prs.ts";
+import { parsePrRef, prKey } from "../../../forge/forge.ts";
 import { local } from "../../../lib/time.ts";
+import { getPr, PrError, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
 import { flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
@@ -25,6 +25,7 @@ export default defineCommand({
       p.url,
       `branch ${p.headRef} → ${p.baseRef}, head ${p.headSha.slice(0, 10)}; ${p.mergeable?.toLowerCase() ?? "mergeability not read yet"}${p.mergeState ? ` (${p.mergeState.toLowerCase()})` : ""}; review: ${p.reviewDecision?.toLowerCase() ?? "none yet"}`,
       `read ${local(s.readAt)}: ${s.waiting}`,
+      `stage: ${prStage(p)} (${STAGE_WORDS[prStage(p)]})${s.asked ? "; your review is requested" : ""}`,
       "",
       `checks: ${p.checks.length} (${p.checks.filter((x) => x.state === "fail").length} failing, ${p.checks.filter((x) => x.state === "pending").length} running)`,
       ...p.checks.filter((x) => x.state === "fail").map((x) => `  ✗ ${x.name} ${x.url ?? ""}`),

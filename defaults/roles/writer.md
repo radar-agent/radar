@@ -1,6 +1,5 @@
 ---
-description: Writes for people in a voice, for a channel and an audience: emails, support replies, chat, posts, docs, release notes.
-use_for: Prose for people in a voice: emails, replies to customers (Intercom, Zendesk, a support inbox), Slack or Teams messages, social posts, PR descriptions, docs, release notes. Name the channel and the audience in the brief. Not code.
+description: Writes prose for people in a voice, for a channel and an audience: emails, replies to customers (Intercom, Zendesk, a support inbox), Slack or Teams messages, social posts, PR descriptions, docs, release notes. Name the channel and the audience in the brief. Not code.
 kind: worker
 tools: [read, grep, find]
 tier: frontier

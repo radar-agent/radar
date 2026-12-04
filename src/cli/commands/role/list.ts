@@ -15,7 +15,7 @@ export default defineCommand({
       all
         .map(
           (r) =>
-            `${r.name.padEnd(15)} ${r.kind === "system" ? "(Radar's own) " : ""}${r.useFor || r.description}${r.layer === "app" ? "" : r.builtIn ? "  [yours, over the built-in]" : "  [yours]"}`,
+            `${r.name.padEnd(15)} ${r.kind === "system" ? "(Radar's own) " : ""}${r.description}${r.layer === "app" ? "" : r.builtIn ? "  [yours, over the built-in]" : "  [yours]"}`,
         )
         .join("\n"),
     );

@@ -1,6 +1,5 @@
 ---
-description: One of the gate's independent reviewers: reads a change at its head and reports real defects only, as JSON.
-use_for: The review gate's independent reviews of a change. Radar runs it after a worker hands back.
+description: One of the review gate's independent reviewers: reads a change at its head and reports real defects only, as JSON. Radar runs it after a worker hands back.
 kind: system
 tools: [read, grep, find]
 tier: frontier

@@ -170,6 +170,9 @@ import servicesSet from "./services/set.ts";
 import services from "./services.ts";
 import settings from "./settings.ts";
 import show from "./show.ts";
+import skillList from "./skill/list.ts";
+import skillStats from "./skill/stats.ts";
+import skill from "./skill.ts";
 import sleep from "./sleep.ts";
 import status from "./status.ts";
 import stop from "./stop.ts";
@@ -360,6 +363,9 @@ export const COMMANDS: Command[] = [
   resume,
   review,
   role,
+  skill,
+  skillList,
+  skillStats,
   roleHistory,
   roleList,
   roleNew,

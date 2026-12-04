@@ -8,7 +8,6 @@ import type { Actor, Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
 import { inProgressClaims, lastSlotRelease, lastStopAskedAt, lastStopRequest } from "../data/queries/conductor.ts";
 import * as workers from "../data/tables/workers.ts";
-import { forgePush } from "../github/prs.ts";
 import { noteHandback } from "../learn/code-edits.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -16,6 +15,7 @@ import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
 import { releaseSlot, withCheckout } from "../pool/pool.ts";
 import { pushTicketBranch } from "../pool/repos.ts";
+import { forgePush } from "../prs/prs.ts";
 import { mustGet, release, type Ticket } from "./tickets.ts";
 
 export type WorkerCtx = { db: Db; home: Home; cfg: Config; log: Logger };

@@ -1,4 +1,4 @@
-// The `pr_items` table. What's been handled on a PR and how many rounds each finding has survived (src/github/rounds.ts).
+// The `pr_items` table. What's been handled on a PR and how many rounds each finding has survived (src/prs/rounds.ts).
 // Row contract and CRUD (src/data/table.ts); single-table operations with their own SQL go below them.
 
 import { type Static, Type } from "typebox";

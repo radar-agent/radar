@@ -421,7 +421,7 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX tool_calls_run ON tool_calls(ticket, epoch, seq);
   `,
   // 17: what makes two findings "the same one again": a check's name, a file region, a reviewer. The step-back
-  // triggers (src/github/stepback.ts) count by it, not by the exact item, which changes with every commit.
+  // triggers (src/prs/stepback.ts) count by it, not by the exact item, which changes with every commit.
   `
   ALTER TABLE pr_items ADD COLUMN fingerprint TEXT;
   `,
@@ -473,7 +473,7 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE slots ADD COLUMN lane TEXT;
   `,
   // 21: a PR finding handed to a round that hasn't run yet. \`rounds\` counts only rounds a worker actually ran
-  // (src/github/rounds.ts); queuing or refreshing a round marks its items pending and counts nothing.
+  // (src/prs/rounds.ts); queuing or refreshing a round marks its items pending and counts nothing.
   `
   ALTER TABLE pr_items ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;
   `,

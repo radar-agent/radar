@@ -11,13 +11,29 @@ How a pull request opens (when the review gate passes, ready or as a draft), and
 
 ## Which pull requests Radar follows
 
-Radar reads your git host once a minute ([`prPollMs`](/docs/reference/config#prpollms)), in one batched request, plus full reads only for pull requests that changed. A webhook makes it read as soon as one changes ([GitHub](/docs/integrations/github) sets one up). It follows:
+Radar reads your git host once a minute ([`prPollMs`](/docs/reference/config#prpollms)): a light read of every open pull request, page by page, plus full reads only for pull requests that changed. Every read is paged or batched, and one the host doesn't answer in time is asked for again in smaller pieces, so a long list of pull requests doesn't time out. A webhook makes it read as soon as one changes ([GitHub](/docs/integrations/github) sets one up). It follows:
 
 - **Its own**: pull requests from its branches (`radar/…`) in your repos.
 - **Ones you hand it**: `radar pr adopt <url>`, for a pull request on any branch, yours included.
 - **Ones that ask for your review**: it reads them, and drafts a review for you (below).
 
 [`prWatch`](/docs/reference/config#prwatch) `off` stops all of it: Radar opens pull requests but never reads them again. When one is merged or closed, its ticket closes too (done if merged, cancelled if closed).
+
+## Where each one stands
+
+From each read, Radar also sorts every pull request into one of five piles, checked in this order. The **Pull requests** page has a tab for each, with a count, and `radar pr list --stage <stage>` lists one (Radar's lead sees the counts in its briefing):
+
+| Stage | Tab | What it means |
+|---|---|---|
+| `ready` | Ready to merge | Approved, every check passed, no conflict, and nothing open: it can go into the merge queue. |
+| `approved_blocked` | Approved, blocked | Approved, but a check is failing, it conflicts, or it's behind a base it must be up to date with. |
+| `feedback` | Feedback | Changes requested, or an unresolved review thread, a bot's included. |
+| `needs_review` | Needs review | Green, no conflict, nothing open, and no approval yet: it needs a reviewer. |
+| `other` | Everything else | Failing or conflicting with no approval, drafts, and pull requests whose checks are still running. |
+
+Threads count as they do for rounds (below): resolved and outdated ones don't, and neither do threads opened by outside accounts. It works the same on every git host.
+
+The **Your review** tab lists the pull requests asking for your review right now: requested from you by name (not through a team), as your git host's own list has it. Once you review one, the host drops the request and it leaves the tab, though Radar still follows it. `radar pr list --review` lists the same.
 
 ## Rounds
 
@@ -125,7 +141,7 @@ This queues a round with your brief as its scope.
 radar pr list
 ```
 
-Every pull request Radar follows, whether it's shepherded, its ticket, and what each is waiting on: "1 thing(s) to fix", "checks still running", "stepping back (rd-…)", "green and mergeable: waiting for a review". `radar pr list --off` lists only the ones that aren't shepherded.
+Every pull request Radar follows, by stage: its stage, whether it's shepherded, its ticket, and what each is waiting on: "1 thing(s) to fix", "checks still running", "stepping back (rd-…)", "green and mergeable: waiting for a review". `radar pr list --off` lists only the ones that aren't shepherded.
 
 </Step>
 </Steps>

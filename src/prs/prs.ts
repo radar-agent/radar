@@ -26,6 +26,7 @@ import * as jobRuns from "../data/tables/job-runs.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
+import { type Forge, ForgeError, fingerprint, type PrRef, type PrSnap, prKey, type Thread } from "../forge/forge.ts";
 import { forgeRepo } from "../forge/hosts.ts";
 import { checkedSince, pushLeaks } from "../forge/outbound.ts";
 import { createAsk } from "../inbox/asks.ts";
@@ -43,8 +44,6 @@ import { landing, listRepos, type Repo } from "../pool/repos.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { createTicket, getTicket, patchTicket, setStatus } from "../tasks/tickets.ts";
-import { fingerprint, type GitHub, GitHubError, type PrRef, type PrSnap, prKey, type Thread } from "./github.ts";
-import { type GitHubRepo, githubRepoOf, remoteUrl } from "./remote.ts";
 import { PrError, type ReviewDraft } from "./review-draft.ts";
 import { roundsRun } from "./rounds.ts";
 import { stepBack } from "./stepback.ts";
@@ -53,7 +52,9 @@ export { PrError, postDraft, type ReviewDraft } from "./review-draft.ts";
 
 export type PrRow = prs.PrRow;
 export type Item = { key: string; kind: "conflict" | "behind" | "check" | "thread" | "review"; text: string; fp?: string };
-export type PrStatus = { snap: PrSnap; items: Item[]; settled: boolean; waiting: string; readAt: number };
+/** `asked`: the forge listed it as asking for the person's review at the last read (a request to them by name; GitHub
+ *  drops it once they review). Absent on a read stored before it was kept. */
+export type PrStatus = { snap: PrSnap; items: Item[]; settled: boolean; waiting: string; readAt: number; asked?: boolean };
 
 export const getPr = (db: Db, key: string): PrRow | null => prs.get(db, key) ?? null;
 export const listPrs = (db: Db, o: { open?: boolean } = {}): PrRow[] =>
@@ -71,20 +72,6 @@ const ref = (r: { owner: string; name: string; number: number }): PrRef => ({ ow
 
 const BOTS = /\[bot\]$|^(coderabbitai|cursor|github-actions|codecov|sonarcloud|copilot-pull-request-reviewer)$/i;
 export const isBot = (login: string) => BOTS.test(login);
-
-/** The GitHub repo a Radar repo's fetch remote points at, resolved as git and ssh resolve it (src/github/remote.ts):
- *  an ssh profile alias (`git@github.com-personal:org/repo.git`), an insteadOf rewrite, or a GitHub Enterprise host. */
-export function githubRepo(repo: Pick<Repo, "path" | "fetch_remote">): GitHubRepo | null {
-  const url = remoteUrl(repo.path, repo.fetch_remote);
-  return url ? githubRepoOf(url) : null;
-}
-
-/** The `owner/name` Radar follows PRs for: a repo on github.com, where the GitHub CLI's default host points. (One on a
- *  GitHub Enterprise host is recognised, and `radar doctor` says it isn't followed yet.) */
-export function githubSlug(repo: Pick<Repo, "path" | "fetch_remote">): string | null {
-  const g = githubRepo(repo);
-  return g && g.host === "github.com" ? g.slug : null;
-}
 
 // ------------------------------------------------------------------------------------------------- what needs work
 /** A comment's text without the hidden HTML review bots wrap around it (CodeRabbit's markers, folded details). */
@@ -179,6 +166,43 @@ function waitingOn(p: PrSnap): { settled: boolean; waiting: string } {
   return { settled: true, waiting: "green and mergeable: waiting for a review" };
 }
 
+/** Where a PR stands on its way to merging, for sorting PRs (the PRs page's tabs), checked in this order:
+ *  - ready: approved, every check passed, mergeable, and no open feedback: it can go into the merge queue;
+ *  - approved_blocked: approved, but a check fails, it conflicts, or it's behind a base it must be up to date with;
+ *  - feedback: changes requested, or an unresolved review thread (a bot's too) from someone with standing in the repo;
+ *  - needs_review: green, mergeable, nothing open, and no approval yet: it needs a reviewer;
+ *  - other: the rest (failing or conflicting without an approval, a draft, checks still running). */
+export const PR_STAGES = ["ready", "approved_blocked", "feedback", "needs_review", "other"] as const;
+export type PrStage = (typeof PR_STAGES)[number];
+/** Each stage in a few words, for the CLI and the lead's briefing. */
+export const STAGE_WORDS: Record<PrStage, string> = {
+  ready: "ready to merge",
+  approved_blocked: "approved but blocked (failing check or conflict)",
+  feedback: "waiting on feedback (changes requested or open threads)",
+  needs_review: "green, needing a reviewer",
+  other: "other (failing without approval, draft, checks running)",
+};
+
+export function prStage(p: PrSnap & { rollup?: string | null; moreChecks?: boolean }): PrStage {
+  if (p.isDraft) return "other";
+  const conflict = p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY" || p.mergeState === "BEHIND";
+  const failing = p.checks.some((c) => c.state === "fail") || (!!p.moreChecks && ["FAILURE", "ERROR"].includes(p.rollup ?? ""));
+  const green = !conflict && !failing && p.mergeable === "MERGEABLE" && !p.checks.some((c) => c.state === "pending");
+  // Each reviewer's latest verdict (a later comment-only review doesn't take back a request for changes).
+  const verdict = new Map<string, string>();
+  for (const r of p.reviews)
+    if (counts(r) && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state)) verdict.set(r.author, r.state);
+  const feedback =
+    p.reviewDecision === "CHANGES_REQUESTED" ||
+    [...verdict.values()].includes("CHANGES_REQUESTED") ||
+    p.threads.some((t) => !t.isResolved && !t.isOutdated && !!t.comments[0] && counts(t.comments[0]));
+  const approved = p.reviewDecision === "APPROVED";
+  if (approved && green && !feedback) return "ready";
+  if (approved && (failing || conflict)) return "approved_blocked";
+  if (feedback) return "feedback";
+  return green ? "needs_review" : "other";
+}
+
 function brief(p: PrSnap, items: Item[], round: number): string {
   return [
     `Round ${round} on ${p.url} ("${p.title}"): branch \`${p.headRef}\` into \`${p.baseRef}\`, head ${p.headSha.slice(0, 10)}.`,
@@ -192,7 +216,7 @@ function brief(p: PrSnap, items: Item[], round: number): string {
 }
 
 // ------------------------------------------------------------------------------------------------- the poll
-export type PrCtx = { db: Db; home: Home; cfg: Config; log: Logger; gh: GitHub; actor?: Actor; slugOf?: (r: Repo) => string | null };
+export type PrCtx = { db: Db; home: Home; cfg: Config; log: Logger; gh: Forge; actor?: Actor; slugOf?: (r: Repo) => string | null };
 export type SyncReport = {
   read: number;
   detailed: number;
@@ -281,7 +305,10 @@ export function syncPrs(c: PrCtx): SyncReport {
     const fp = fingerprint(s.snap);
     // A new PR's switch: ours (opened or adopted) by prShepherd; one asking for your review by prReviews.
     const shepherd = s.kind === "review" ? c.cfg.prReviews !== "off" : c.cfg.prShepherd !== "off";
-    if (upsert(c.db, s.snap, s.kind, s.repo.name, fp, shepherd).changed && s.snap.state === "OPEN") changed.push(ref(s.snap));
+    // A read stored without mergeability (before mergeability-dropped was fixed) is read again, once, in full.
+    const stored = getPr(c.db, prKey(s.snap));
+    const unmerged = !!stored && prStatus(stored)?.snap.mergeable === undefined;
+    if ((upsert(c.db, s.snap, s.kind, s.repo.name, fp, shepherd).changed || unmerged) && s.snap.state === "OPEN") changed.push(ref(s.snap));
     else if (s.snap.state !== "OPEN") prs.patch(c.db, prKey(s.snap), { fingerprint: fp });
   }
   const full = changed.length ? c.gh.details(changed) : [];
@@ -293,7 +320,10 @@ export function syncPrs(c: PrCtx): SyncReport {
       closePr(c, actor, row, s.snap.state, wasOpen.get(key) ?? false, report);
       continue;
     }
-    const snap = full.find((f) => prKey(f) === key);
+    // The full read carries no mergeability on GitHub (it's asked apart, above): the poll's goes with it, or a conflict
+    // queued no round and a green PR never settled (test/incidents/mergeability-dropped.ts).
+    const read = full.find((f) => prKey(f) === key);
+    const snap = read && { ...read, ...merge.get(key) };
     if (!snap) {
       // Unchanged since the last read: nothing new to decide, but it was read now. Without this, `radar pr show`'s
       // "read at" was the last change, and an hour with no news looked like Radar's reads had frozen.
@@ -303,6 +333,14 @@ export function syncPrs(c: PrCtx): SyncReport {
     prs.patch(c.db, key, { fingerprint: fingerprint(s.snap) });
     if (s.kind === "review") reviewRound(c, actor, row, snap, s.repo, report);
     else shepherdRound(c, actor, row, snap, poll.viewer, s.repo, report);
+  }
+  // Whether each asks for the person's review now: the forge's own list, so each forge answers for its own login. A
+  // request going (they reviewed it) needn't move anything else, so it's kept here and not only on a full read.
+  const asked = new Set(poll.reviewRequests.map((p) => prKey(p)));
+  for (const key of seen.keys()) {
+    const row = getPr(c.db, key);
+    const st = row && row.state === "OPEN" ? prStatus(row) : null;
+    if (st && st.asked !== asked.has(key)) prs.patch(c.db, key, { status: JSON.stringify({ ...st, asked: asked.has(key) }) });
   }
   return report;
 }
@@ -403,7 +441,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
     if (next !== t.brief) patchTicket(c.db, actor, t.id, { brief: next });
     if (t.status !== "todo") setStatus(c.db, actor, t.id, "todo", { reason: `${row.key} needs another round` });
   }
-  // Handed to the round, pending until a worker runs it: only then does it count (src/github/rounds.ts).
+  // Handed to the round, pending until a worker runs it: only then does it count (src/prs/rounds.ts).
   // Anything handed over earlier that's gone from the latest read (fixed, resolved) isn't part of this round.
   prItems.unpendExcept(
     c.db,
@@ -567,7 +605,7 @@ export class PrWatcher {
       return r;
     } catch (e) {
       const why = (e as Error).message;
-      if (e instanceof GitHubError && /rate limit/i.test(why)) this.next = now + 15 * 60_000;
+      if (e instanceof ForgeError && /rate limit/i.test(why)) this.next = now + 15 * 60_000;
       jobRuns.insert(this.c.db, { job: "pr-poll", at: now, status: "error", note: why.slice(0, 500) });
       this.c.log.warn("pr.sync_failed", why);
       return null;
@@ -780,7 +818,7 @@ export function stackedBody(db: Db, repo: string | null, base: string, body: str
 }
 
 export function createPr(
-  c: { db: Db; cfg: Config; gh: GitHub; home?: Home; slugOf?: (r: Repo) => string | null },
+  c: { db: Db; cfg: Config; gh: Forge; home?: Home; slugOf?: (r: Repo) => string | null },
   actor: Actor,
   o: { ticket: Ticket; repo: Repo; cwd: string; title: string; body: string; draft: boolean; base?: string },
 ): { key: string; url: string; created: boolean } {
@@ -791,7 +829,7 @@ export function createPr(
   const slug = (c.slugOf ?? ((x: Repo) => forgeRepo(x, c.cfg)?.slug ?? null))(o.repo);
   if (!slug)
     throw new PrError(
-      `${o.repo.name}'s ${o.repo.fetch_remote} remote isn't on a git host Radar opens pull requests on (GitHub, or a Forgejo or Gitea host you connected: radar forge add)`,
+      `${o.repo.name}'s ${o.repo.fetch_remote} remote isn't on a git host Radar opens pull requests on (Forge, or a Forgejo or Gitea host you connected: radar forge add)`,
     );
   const [owner, name] = slug.split("/") as [string, string];
   const title = o.title.trim();
@@ -835,7 +873,7 @@ export function openTicketPr(
   c: {
     db: Db;
     cfg: Config;
-    gh: GitHub;
+    gh: Forge;
     home: Home;
     slugOf?: (r: Repo) => string | null;
     checkout: <T>(ticketId: string, fn: (cwd: string) => T) => T;
@@ -885,7 +923,7 @@ export function ownPr(row: PrRow): void {
     );
 }
 
-export function closePrNow(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, why: string): void {
+export function closePrNow(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, why: string): void {
   ownPr(row);
   needPowers(c.cfg, "reply");
   if (!why.trim()) throw new PrError('say why on the PR: --why "…" (superseded by #n, no longer needed…)');
@@ -895,14 +933,14 @@ export function closePrNow(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor,
   event(c.db, actor, "pr_closed_by_radar", row.ticket, { pr: row.key, why: why.trim().slice(0, 300) });
 }
 
-export function readyPrNow(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow): void {
+export function readyPrNow(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow): void {
   ownPr(row);
   needPowers(c.cfg, "push");
   c.gh.readyPr(nodeOf(row));
   event(c.db, actor, "pr_ready", row.ticket, { pr: row.key });
 }
 
-export function editPrNow(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, o: { title?: string; body?: string }): void {
+export function editPrNow(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, o: { title?: string; body?: string }): void {
   ownPr(row);
   needPowers(c.cfg, "reply");
   if (!c.cfg.attribution && AI_ATTRIBUTION.test(`${o.title ?? ""}\n${o.body ?? ""}`))
@@ -966,7 +1004,7 @@ const threadOf = (row: PrRow, id: string) => {
 export const dispose = (db: Db, pr: string, item: string, disposition: string, note?: string) =>
   prItems.dispose(db, pr, item, disposition, note ?? null, nowMs());
 
-export function replyThread(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, threadId: string, body: string): void {
+export function replyThread(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, threadId: string, body: string): void {
   ownPr(row);
   needPowers(c.cfg, "reply");
   const t = threadOf(row, threadId);
@@ -975,7 +1013,7 @@ export function replyThread(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor
   event(c.db, actor, "pr_replied", row.ticket, { pr: row.key, thread: t.id });
 }
 
-export function resolveThread(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, threadId: string): void {
+export function resolveThread(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, threadId: string): void {
   ownPr(row);
   needPowers(c.cfg, "reply");
   const t = threadOf(row, threadId);
@@ -987,7 +1025,7 @@ export function resolveThread(c: { db: Db; cfg: Config; gh: GitHub }, actor: Act
 }
 
 /** Re-runs the failed CI on the PR's current head, once per head commit. */
-export function rerunFailed(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow): string[] {
+export function rerunFailed(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow): string[] {
   ownPr(row);
   needPowers(c.cfg, "push");
   const snap = prStatus(row)?.snap;
@@ -1006,7 +1044,7 @@ export function rerunFailed(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor
 
 /** Adds or removes labels on one of Radar's own PRs: a label that starts CI (run-cypress) or marks it for a bot.
  *  Within the person's prPowers (push-reply), like a comment; someone else's PR is never labelled. */
-export function labelPr(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, o: { add: string[]; remove: string[] }): void {
+export function labelPr(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, o: { add: string[]; remove: string[] }): void {
   ownPr(row);
   needPowers(c.cfg, "reply");
   if (!o.add.length && !o.remove.length) throw new PrError("say which: --add <label> and/or --remove <label>");
@@ -1016,7 +1054,7 @@ export function labelPr(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, ro
 
 /** A review of a PR the person was asked to review: posted (postReviews), or kept as a draft with an ask in the
  * person's inbox whose first option posts it. */
-export function submitReview(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, r: ReviewDraft): string {
+export function submitReview(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, r: ReviewDraft): string {
   if (row.kind !== "review") throw new PrError(`${row.key} isn't a PR you were asked to review`);
   const sha = row.head_sha ?? "";
   // An approval is always the person's to give: Radar can recommend one, as a draft they post themselves.

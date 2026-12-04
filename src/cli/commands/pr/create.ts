@@ -2,9 +2,9 @@
 // opens one for its own ticket; the person or the lead name one (--ticket), e.g. one back from review.
 import { readFileSync } from "node:fs";
 import { event } from "../../../data/db.ts";
-import { createPr, PrError } from "../../../github/prs.ts";
 import { slotOfTicket, withCheckout } from "../../../pool/pool.ts";
 import { listRepos } from "../../../pool/repos.ts";
+import { createPr, PrError } from "../../../prs/prs.ts";
 import { perform } from "../../../resources/registry.ts";
 import { draftPath, readDraft } from "../../../tasks/pr-draft.ts";
 import { getTicket } from "../../../tasks/tickets.ts";

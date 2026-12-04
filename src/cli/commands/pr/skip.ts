@@ -1,5 +1,5 @@
 // `radar pr skip <item> --why "<reason>"`: an item of the PR's brief that won't come back to a worker.
-import { dispose } from "../../../github/prs.ts";
+import { dispose } from "../../../prs/prs.ts";
 import { flag, need } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
