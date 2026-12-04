@@ -1,5 +1,5 @@
 // `radar pr label --add L [--remove L]`: add or remove the PR's labels.
-import { labelPr } from "../../../github/prs.ts";
+import { labelPr } from "../../../prs/prs.ts";
 import { flags } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

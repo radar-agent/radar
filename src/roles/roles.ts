@@ -1,5 +1,6 @@
 // Roles: what kind of agent a job gets. A role is a small markdown file (defaults/roles/<name>.md, overridable in your
-// home) whose frontmatter says what it's for (use_for, which the lead reads to assign work), whether the lead may put it
+// home) whose frontmatter describes it (description: what it's for, what it's best at and its limits, which the lead
+// reads to assign work), whether the lead may put it
 // on a ticket (kind: worker) or Radar runs it itself (system), which tools it may use, which model tier runs it, which
 // rule domains apply to it, which skills it can see and how big its starting context may be; its body is the role's
 // prompt, kept short. Creating and editing them: src/roles/edit.ts.
@@ -14,9 +15,8 @@ export type RoleKind = (typeof ROLE_KINDS)[number];
 
 export type Role = {
   name: string;
+  /** What it's for, what it's best at and its limits: what the lead reads when it chooses a ticket's role. */
   description: string;
-  /** What kinds of tasks it's for, in a line: what the lead reads when it chooses a ticket's role. */
-  useFor: string;
   /** worker: the lead may give it tickets. system: Radar runs it itself (the lead, the gate's reviewers, the ingester). */
   kind: RoleKind;
   tools: Tool[];
@@ -48,6 +48,14 @@ export class RoleError extends Error {
 const list = (v: unknown): string[] =>
   Array.isArray(v) ? v.map(String) : typeof v === "string" && v ? v.split(",").map((s) => s.trim()) : [];
 
+/** The role's description. A file from before the two were one field may still have a `use_for` line: it's read as
+ * the rest of the description, and the next edit of the role writes them as one (src/roles/edit.ts). */
+export const describe = (data: Record<string, unknown>): string =>
+  [data.description, data.use_for]
+    .map((v) => String(v ?? "").trim())
+    .filter(Boolean)
+    .join(" ");
+
 export function loadRole(home: Home, name: string): Role {
   const text = readLayered(home, "roles", `${name}.md`);
   if (text === null) throw new RoleError(`no role ${name} (defaults/roles/${name}.md or ${home.roles}/${name}.md)`);
@@ -60,8 +68,7 @@ export function loadRole(home: Home, name: string): Role {
   if (!ROLE_KINDS.includes(kind as RoleKind)) throw new RoleError(`role ${name}: kind is ${ROLE_KINDS.join(" or ")}`);
   return {
     name,
-    description: String(data.description ?? ""),
-    useFor: String(data.use_for ?? ""),
+    description: describe(data),
     kind: kind as RoleKind,
     tools,
     tier,

@@ -4,7 +4,6 @@
 import type { Db } from "../data/db.ts";
 import { startHooks } from "../forge/hooks.ts";
 import { forgeFor } from "../forge/router.ts";
-import { PrWatcher } from "../github/prs.ts";
 import { Herdr } from "../herdr/client.ts";
 import { HerdrLauncher } from "../herdr/launcher.ts";
 import { HerdrWakeIO } from "../herdr/wake-io.ts";
@@ -14,6 +13,7 @@ import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { setKnown } from "../lib/redact.ts";
 import { RADAR_CMD, tabEnv } from "../lib/self.ts";
+import { PrWatcher } from "../prs/prs.ts";
 import { allValues } from "../secrets/vault.ts";
 import { allServices } from "../services/index.ts";
 import { pollServices } from "../services/service.ts";

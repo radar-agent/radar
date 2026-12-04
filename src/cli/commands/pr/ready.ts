@@ -1,5 +1,5 @@
 // `radar pr ready`: mark a draft PR ready for review.
-import { readyPrNow } from "../../../github/prs.ts";
+import { readyPrNow } from "../../../prs/prs.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
 import { PR_CONTEXT, prCtx, scoped } from "./shared.ts";

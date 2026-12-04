@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import type { PrSnap } from "../src/github/github.ts";
+import { situation } from "../src/context/situation.ts";
+import type { PrSnap } from "../src/forge/forge.ts";
+import { answerAsk, listAsks } from "../src/inbox/asks.ts";
+import { consoleLogger } from "../src/lib/log.ts";
+import { advanceClock, setClock } from "../src/lib/time.ts";
+import { decide } from "../src/policy/policy.ts";
+import { addRepo, lease, releaseSlot, withCheckout } from "../src/pool/pool.ts";
 import {
   adoptPr,
   closePrNow,
@@ -10,6 +16,8 @@ import {
   labelPr,
   openTicketPr,
   PrError,
+  type PrRow,
+  prStatus,
   replyThread,
   resolveThread,
   scopedPr,
@@ -17,12 +25,7 @@ import {
   submitReview,
   syncPrs,
   workItems,
-} from "../src/github/prs.ts";
-import { answerAsk, listAsks } from "../src/inbox/asks.ts";
-import { consoleLogger } from "../src/lib/log.ts";
-import { advanceClock, setClock } from "../src/lib/time.ts";
-import { decide } from "../src/policy/policy.ts";
-import { addRepo, lease, releaseSlot, withCheckout } from "../src/pool/pool.ts";
+} from "../src/prs/prs.ts";
 import { loadRole } from "../src/roles/roles.ts";
 import { createStream } from "../src/tasks/streams.ts";
 import { claim, createTicket, getTicket, release } from "../src/tasks/tickets.ts";
@@ -33,6 +36,7 @@ const runRound = (id: string) => {
   release(w.db, `agent:worker-${id}`, id, epoch, { to: "done" });
 };
 
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeGitHub, snap } from "./fakes.ts";
@@ -329,7 +333,7 @@ test("workItems: what an outside account writes on a PR never becomes a worker's
 });
 
 test("toSnap: a comment's author counts when they own, belong to or collaborate on the repo, or are an app", async () => {
-  const { toSnap } = await import("../src/github/github.ts");
+  const { toSnap } = await import("../src/forge/github/github.ts");
   const comment = (login: string, type: string, assoc: string) => ({
     id: login,
     author: { __typename: type, login },
@@ -574,6 +578,58 @@ test("taking over a PR Radar was reviewing moves it to shepherding, on the PR's 
   assert.notEqual(shepherd?.id, reviewTicket);
 });
 
+test("a PR is marked while your review is requested on it, and not once the request goes (you reviewed it)", () => {
+  const { gh, c } = setup();
+  const theirs = snap(9, { author: "sam", headRef: "sam/thing", reviewRequested: ["me"] });
+  gh.set(theirs);
+  gh.asked = [theirs];
+  gh.set(snap(1));
+  syncPrs(c);
+  const asked = (n: number) => prStatus(getPr(w.db, `acme/app#${n}`) as PrRow)?.asked;
+  assert.equal(asked(9), true, "the forge lists it as asking for your review");
+  assert.equal(asked(1), false, "your own PR isn't");
+  // You review it: GitHub drops the request. Radar still follows the PR, and the read says so even though nothing
+  // else about the PR changed.
+  gh.asked = [];
+  syncPrs(c);
+  assert.equal(getPr(w.db, "acme/app#9")?.kind, "review", "still followed");
+  assert.equal(asked(9), false, "no longer asking for you");
+});
+
+test("the lead sees where PRs stand: radar pr list filters by stage and by your review, and the briefing counts them", () => {
+  const { gh, c } = setup();
+  gh.set(snap(1, { reviewDecision: "APPROVED" }));
+  gh.set(snap(2, { reviewDecision: "APPROVED", mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+  gh.set(snap(3));
+  const theirs = snap(9, { author: "sam", headRef: "sam/thing", reviewRequested: ["me"] });
+  gh.set(theirs);
+  gh.asked = [theirs];
+  syncPrs(c);
+  const list = (...args: string[]) =>
+    execFileSync(process.execPath, [join(import.meta.dirname, "../src/cli/main.ts"), "pr", "list", ...args], {
+      env: { ...process.env, RADAR_HOME: w.home.root },
+      encoding: "utf8",
+    });
+  const keys = (s: string) =>
+    s
+      .trim()
+      .split("\n")
+      .map((l) => l.split(/\s+/)[0]);
+  assert.deepEqual(keys(list()), ["acme/app#1", "acme/app#2", "acme/app#3", "acme/app#9"], "every PR, by stage");
+  assert.deepEqual(keys(list("--stage", "ready")), ["acme/app#1"]);
+  assert.deepEqual(keys(list("--stage", "approved_blocked")), ["acme/app#2"]);
+  assert.deepEqual(keys(list("--review")), ["acme/app#9"]);
+  assert.match(list("--stage", "ready"), /acme\/app#1\s+ready\s+on/);
+  assert.throws(() => list("--stage", "merged"), /--stage is one of: ready \(ready to merge\)/);
+
+  const brief = situation({ ...w, cfg: c.cfg });
+  assert.match(
+    brief,
+    /By stage: 1 ready to merge \(app#1\); 1 approved but blocked[^;]*\(app#2\); 2 green, needing a reviewer \(app#3, app#9\)/,
+  );
+  assert.match(brief, /Asking the person's review now: 1 \(app#9\)/);
+});
+
 test("a branch stacked on another PR's branch opens its PR against that branch, not master", () => {
   g(w.clone, "checkout", "-q", "-b", "feature/base");
   writeFileSync(join(w.clone, "a.txt"), "a\n");
@@ -815,7 +871,7 @@ test("a round isn't queued on the PR's ticket while another ticket is working it
 });
 
 test("radar pr round: the lead queues a round with its own brief on the PR's branch, and later reads don't replace it", async () => {
-  const { queueRound } = await import("../src/github/prs.ts");
+  const { queueRound } = await import("../src/prs/prs.ts");
   const { gh, c } = setup();
   gh.set(snap(6, { checks: [{ name: "lint", state: "pending", url: null }] }));
   syncPrs(c); // read, nothing to fix yet: no ticket

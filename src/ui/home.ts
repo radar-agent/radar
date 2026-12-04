@@ -12,7 +12,6 @@ import {
   usageSince as usageRows,
 } from "../data/queries/home.ts";
 import { acksThrough } from "../evals/acks.ts";
-import { listPrs, prStatus } from "../github/prs.ts";
 import { budgetHold } from "../harness/catalog.ts";
 import { agentsFailing } from "../harness/holds.ts";
 import { inboxItems, type Kind, LABEL } from "../inbox/inbox.ts";
@@ -21,6 +20,7 @@ import { local, nowMs, systemZone } from "../lib/time.ts";
 import { healthRows } from "../machines/health.ts";
 import { LOCAL, listMachines } from "../machines/machines.ts";
 import { allVitals, vitalAlerts } from "../machines/vitals.ts";
+import { listPrs, prStatus } from "../prs/prs.ts";
 import type { Ctx } from "../resources/registry.ts";
 import { holdOverdue } from "../tasks/autonomy.ts";
 import { GENERAL, listStreams, streamOf } from "../tasks/streams.ts";

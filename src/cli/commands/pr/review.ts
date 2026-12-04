@@ -1,7 +1,7 @@
 // `radar pr review --event COMMENT|REQUEST_CHANGES|APPROVE --body "…" [--comment "path:line: text"]...`: a review on
 // the PR (an approval is always a draft the person posts).
 import { readFileSync } from "node:fs";
-import { submitReview } from "../../../github/prs.ts";
+import { submitReview } from "../../../prs/prs.ts";
 import { flag, need, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

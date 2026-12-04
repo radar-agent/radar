@@ -1,4 +1,4 @@
-// Reads the PR follower (src/github/prs.ts, rounds.ts, stepback.ts) makes across tables: rounds in the event log,
+// Reads the PR follower (src/prs/prs.ts, rounds.ts, stepback.ts) makes across tables: rounds in the event log,
 // the tickets tied to a PR, and the step-back counting window.
 
 import { type Static, Type } from "typebox";

@@ -95,7 +95,7 @@ function RoleList({ title, about, roles }: { title: string; about: string; roles
                 {r.name}
                 {origin(r) ? <Badge variant="secondary">{origin(r)}</Badge> : null}
               </span>
-              <span className="min-w-0 text-sm text-muted-foreground">{r.useFor || r.description}</span>
+              <span className="min-w-0 text-sm text-muted-foreground">{r.description}</span>
               <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 {r.readOnly ? (
                   <Badge variant="outline">
@@ -155,12 +155,12 @@ function History({ items, role }: { items: RoleChange[]; role?: string }) {
 }
 
 function NewRole({ open, onClose, roles }: { open: boolean; onClose: () => void; roles: RoleInfo[] }) {
-  const [f, setF] = useState({ name: "", description: "", use_for: "", from: "" });
+  const [f, setF] = useState({ name: "", description: "", from: "" });
   const create = useAction(
     (b: typeof f) => api<RoleInfo>("/api/roles", { method: "POST", body: { ...b, from: b.from || undefined } }),
     (r) => {
       onClose();
-      setF({ name: "", description: "", use_for: "", from: "" });
+      setF({ name: "", description: "", from: "" });
       location.hash = `#/roles/${encodeURIComponent(r.name)}`;
       return `Created ${r.name}`;
     },
@@ -170,8 +170,8 @@ function NewRole({ open, onClose, roles }: { open: boolean; onClose: () => void;
       <DialogContent>
         <DialogTitle>A role of your own</DialogTitle>
         <DialogDescription>
-          Say what it's for in a line: the lead reads that when it chooses a ticket's role. You can change its prompt, skills, tools and
-          models next.
+          Describe it: what it's for, what it's best at and its limits. The lead reads that when it chooses a ticket's role. You can change
+          its prompt, skills, tools and models next.
         </DialogDescription>
         <form
           className="flex flex-col gap-3"
@@ -185,19 +185,11 @@ function NewRole({ open, onClose, roles }: { open: boolean; onClose: () => void;
             <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value.toLowerCase() })} placeholder="triage" autoFocus />
           </Label>
           <Label className="flex flex-col gap-1.5">
-            What it is
-            <Input
+            Description
+            <Textarea
               value={f.description}
               onChange={(e) => setF({ ...f, description: e.target.value })}
-              placeholder="Sorts incoming bug reports"
-            />
-          </Label>
-          <Label className="flex flex-col gap-1.5">
-            What it's for
-            <Textarea
-              value={f.use_for}
-              onChange={(e) => setF({ ...f, use_for: e.target.value })}
-              placeholder="Bug reports and support threads that need a first read: reproduce, label, say who should take it."
+              placeholder="Gives bug reports and support threads a first read: reproduces, labels, says who should take it. Read-only; fixes nothing."
             />
           </Label>
           <Label className="flex flex-col gap-1.5">
@@ -215,7 +207,7 @@ function NewRole({ open, onClose, roles }: { open: boolean; onClose: () => void;
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={create.isPending || !f.name || !f.description || !f.use_for}>
+            <Button type="submit" disabled={create.isPending || !f.name || !f.description}>
               Create
             </Button>
           </div>
@@ -229,7 +221,6 @@ function NewRole({ open, onClose, roles }: { open: boolean; onClose: () => void;
 
 type Form = {
   description: string;
-  use_for: string;
   prompt: string;
   tier: "frontier" | "small";
   skills: string[];
@@ -240,7 +231,6 @@ type Form = {
 };
 const formOf = (r: RoleInfo): Form => ({
   description: r.description,
-  use_for: r.useFor,
   prompt: r.body,
   tier: r.tier,
   skills: r.skills,
@@ -256,7 +246,6 @@ function diff(r: RoleInfo, f: Form): RolePatch {
   const p: RolePatch = {};
   const o = formOf(r);
   if (f.description !== o.description) p.description = f.description;
-  if (f.use_for !== o.use_for) p.use_for = f.use_for;
   if (f.prompt.trim() !== o.prompt.trim()) p.prompt = f.prompt;
   if (f.tier !== o.tier) p.tier = f.tier;
   if (!same(f.skills, o.skills)) p.skills = f.skills;
@@ -334,15 +323,11 @@ export function RolePage({ name }: { name: string }) {
       >
         <section className="flex flex-col gap-4 rounded-lg border bg-card p-4">
           <Label className="flex flex-col gap-1.5">
-            What it is
-            <Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
-          </Label>
-          <Label className="flex flex-col gap-1.5">
-            What it's for
+            Description
             <span className="text-xs font-normal text-muted-foreground">
-              The lead reads this when it chooses a ticket's role: the kinds of task, in a line.
+              What it's for, what it's best at and its limits. The lead reads this when it chooses a ticket's role.
             </span>
-            <Textarea value={f.use_for} onChange={(e) => setF({ ...f, use_for: e.target.value })} />
+            <Textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
           </Label>
         </section>
 
@@ -462,7 +447,7 @@ export function RolePage({ name }: { name: string }) {
         <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center justify-end gap-2 border-t bg-background/95 px-1 py-3 backdrop-blur">
           {dirty ? (
             <span className="mr-auto text-sm text-muted-foreground">
-              Changed: {Object.keys(patch).join(", ").replace("use_for", "what it's for").replace("read_only", "read-only")}
+              Changed: {Object.keys(patch).join(", ").replace("read_only", "read-only")}
             </span>
           ) : null}
           <Button type="button" variant="outline" disabled={!dirty} onClick={() => setF(formOf(r))}>

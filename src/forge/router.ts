@@ -3,28 +3,25 @@
 // learns which forge a PR is on.
 //
 // Ids: a forge's own ids (a PR's, a thread's) go out with the forge's key in front (`git.home.lan@<id>`), so an action
-// on one comes back to the right forge. github.com's default account keeps its ids as they are, so PRs Radar already
-// follows keep working.
+// on one comes back to the right forge. The default forge's default account (github.com, gh's login) keeps its ids as
+// they are, so PRs Radar already follows keep working.
+//
+// Which adapter serves a host is src/forge/registry.ts's to say; nothing here knows one forge from another.
 
 import type { Db } from "../data/db.ts";
-import { GhCli, GITHUB_CAPS } from "../github/github.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
-import { run } from "../lib/run.ts";
 import { iso, nowMs } from "../lib/time.ts";
 import { listRepos } from "../pool/repos.ts";
 import { readSecret } from "../secrets/vault.ts";
 import { type Check, type Forge, ForgeError, type PollResult, type PrRef, type PrSnap, prKey } from "./forge.ts";
-import { GiteaForge } from "./gitea.ts";
 import { type ForgeHost, type ForgeRepo, forgeRepo, normalForgeHost } from "./hosts.ts";
 import { outbound } from "./outbound.ts";
+import { defaultForge, forgeAdapter, publicForge } from "./registry.ts";
 
 type Route = { key: string; forge: Forge };
 
 export class ForgeRouter implements Forge {
-  readonly kind = "github" as const;
-  readonly host = "github.com";
-  readonly caps = GITHUB_CAPS;
   private routes = new Map<string, Route>();
   private byKey = new Map<string, Route>();
   private readonly fallback: Route;
@@ -32,18 +29,29 @@ export class ForgeRouter implements Forge {
   private readonly make: (r: ForgeRepo) => Forge;
 
   /** `load`: where each of your repos' PRs live (read again before each poll); `make`: the adapter for one. */
-  constructor(load: () => ForgeRepo[], make: (r: ForgeRepo) => Forge, fallback: Forge = new GhCli()) {
+  constructor(load: () => ForgeRepo[], make: (r: ForgeRepo) => Forge, fallback: Forge = defaultForge()) {
     this.load = load;
     this.make = make;
     this.fallback = { key: "", forge: fallback };
     this.refresh();
   }
 
+  // As one Forge, the router is its default one; each call goes to the forge it's for.
+  get kind() {
+    return this.fallback.forge.kind;
+  }
+  get host() {
+    return this.fallback.forge.host;
+  }
+  get caps() {
+    return this.fallback.forge.caps;
+  }
+
   /** Re-reads which forge each repo is on (a repo added, a host connected). */
   refresh(): void {
     this.routes.clear();
     for (const r of this.load()) {
-      const key = r.host === "github.com" && !r.entry?.user ? "" : `${r.host}${r.entry?.user ? `~${r.entry.user}` : ""}`;
+      const key = r.host === this.fallback.forge.host && !r.entry?.user ? "" : `${r.host}${r.entry?.user ? `~${r.entry.user}` : ""}`;
       let route = this.byKey.get(key);
       if (!route) {
         route = key ? { key, forge: this.make(r) } : this.fallback;
@@ -53,7 +61,7 @@ export class ForgeRouter implements Forge {
     }
   }
 
-  /** The forge a repo's PRs are on; github.com for one Radar doesn't know (a PR adopted from elsewhere). */
+  /** The forge a repo's PRs are on; the default forge for one Radar doesn't know (a PR adopted from elsewhere). */
   forRepo(owner: string, name: string): Forge {
     return this.route(`${owner}/${name}`).forge;
   }
@@ -111,8 +119,8 @@ export class ForgeRouter implements Forge {
       }
       read++;
       if (!out.viewer || r === this.fallback) out.viewer = p.viewer;
-      // The budget that matters is the tightest one: GitHub's is per hour; other forges report none.
-      if (r.forge.kind === "github" && p.rate.remaining < out.rate.remaining) out.rate = p.rate;
+      // The budget that matters is the tightest real one (GitHub's hourly points); a forge with none reports none.
+      if (forgeAdapter(r.forge.kind).rateLimited && p.rate.remaining < out.rate.remaining) out.rate = p.rate;
       out.ours.push(...p.ours.map((s) => this.wrapSnap(r.key, s)));
       // Review requests from someone else (each forge has its own idea of who you are).
       out.reviewRequests.push(...p.reviewRequests.filter((s) => s.author !== p.viewer).map((s) => this.wrapSnap(r.key, s)));
@@ -191,52 +199,60 @@ export class ForgeRouter implements Forge {
   }
 }
 
-/** The adapter for one forge repo's host. */
-export function makeForge(c: { home: Home; db: Db }, r: ForgeRepo): Forge {
-  if (r.kind === "github") return new GhCli({ host: r.host, user: r.entry?.user ?? null });
-  const secret = r.entry?.secret;
-  const token = secret ? readSecret(c, secret) : { value: null, why: "no token set" };
-  if (!token.value)
-    throw new ForgeError(
-      `${r.host}: Radar has no token for it (${token.why ?? "none"}): radar forge add ${r.host} --kind ${r.kind} --secret <NAME>`,
-    );
-  if (r.kind === "forgejo" || r.kind === "gitea")
-    return new GiteaForge({ host: r.host, url: r.entry?.url, token: token.value, kind: r.kind });
-  throw new ForgeError(`${r.host}: Radar doesn't follow ${r.kind} pull requests yet (its branches still push)`);
+/** The token a host's entry names, from Radar's vault, when its adapter is reached by token. */
+function tokenOf(c: { home: Home; db: Db }, entry: { secret?: string } | null, pasted?: string): { value: string | null; why?: string } {
+  if (pasted) return { value: pasted };
+  if (!entry?.secret) return { value: null, why: "no token set" };
+  const t = readSecret(c, entry.secret);
+  return { value: t.value, why: t.why ?? undefined };
 }
 
-/** Whether Radar can reach a host with its entry, and as whom (`radar forge add` and `test`, the Git hosts page). */
+/** The adapter for one forge repo's host. */
+export function makeForge(c: { home: Home; db: Db }, r: ForgeRepo): Forge {
+  const a = forgeAdapter(r.kind);
+  if (!a.follows) return a.connect({ kind: r.kind, host: r.host });
+  let token: string | undefined;
+  if (a.auth === "token") {
+    const t = tokenOf(c, r.entry);
+    if (!t.value)
+      throw new ForgeError(
+        `${r.host}: Radar has no token for it (${t.why ?? "none"}): radar forge add ${r.host} --kind ${r.kind} --secret <NAME>`,
+      );
+    token = t.value;
+  }
+  return a.connect({ kind: r.kind, host: r.host, url: r.entry?.url, user: r.entry?.user, token });
+}
+
+/** Whether Radar can reach a host with its entry, and as whom (`radar forge add` and `test`, the Git hosts page). A
+ *  token pasted in (the Git hosts page) is tried before it's stored, so a wrong one never reaches the vault. */
 export function testForge(
   c: { home: Home; db: Db },
   entry: ForgeHost,
   pasted?: string,
 ): { ok: true; who: string } | { ok: false; why: string } {
   try {
-    if (entry.kind === "github") {
-      const env: NodeJS.ProcessEnv = { ...process.env, GH_HOST: normalForgeHost(entry.host) };
-      if (entry.user) {
-        const t = run("gh", ["auth", "token", "-u", entry.user, "-h", normalForgeHost(entry.host)], { timeoutMs: 15_000, input: "" });
-        if (!t.ok) return { ok: false, why: `gh has no login for ${entry.user} on ${entry.host} (gh auth login -h ${entry.host})` };
-        env[normalForgeHost(entry.host) === "github.com" ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN"] = t.stdout.trim();
-      }
-      const r = run("gh", ["api", "user", "-q", ".login"], { timeoutMs: 20_000, env, input: "" });
-      return r.ok ? { ok: true, who: r.stdout.trim() } : { ok: false, why: r.stderr.trim().split("\n")[0] || "gh couldn't reach it" };
+    const a = forgeAdapter(entry.kind);
+    const host = normalForgeHost(entry.host);
+    if (!a.follows) return { ok: false, why: `Radar doesn't follow ${a.label(entry.kind)} pull requests yet` };
+    let token: string | undefined;
+    if (a.auth === "token") {
+      const t = tokenOf(c, entry, pasted);
+      if (!t.value) return { ok: false, why: t.why ?? "no token" };
+      token = t.value;
     }
-    if (entry.kind === "gitlab") return { ok: false, why: "GitLab merge requests aren't followed yet" };
-    // A token pasted in (the Git hosts page) is tried before it's stored, so a wrong one never reaches the vault.
-    const token = pasted
-      ? { value: pasted, why: undefined }
-      : entry.secret
-        ? readSecret(c, entry.secret)
-        : { value: null, why: "no secret named" };
-    if (!token.value) return { ok: false, why: token.why ?? "no token" };
-    return {
-      ok: true,
-      who: new GiteaForge({ host: normalForgeHost(entry.host), url: entry.url, token: token.value, kind: entry.kind }).who(),
-    };
+    return { ok: true, who: a.who({ kind: entry.kind, host, url: entry.url, user: entry.user, token }) };
   } catch (e) {
     return { ok: false, why: (e as Error).message };
   }
+}
+
+/** The entry `radar forge test` tries for a host: the one you connected, or the host an adapter knows unasked. */
+export function entryToTest(forges: ForgeHost[], host: string, user?: string): ForgeHost | null {
+  const h = normalForgeHost(host);
+  const own = forges.find((f) => normalForgeHost(f.host) === h && (!user || f.user === user));
+  if (own) return own;
+  const pub = publicForge(h);
+  return pub ? { host: pub.host, kind: pub.kind, ...(user ? { user } : {}) } : null;
 }
 
 /** The forge Radar talks to for your repos: every connected host, each repo to its own. */
@@ -252,7 +268,7 @@ export function forgeFor(c: { db: Db; home: Home; cfg: Pick<Config, "forges"> })
         return makeForge(c, r);
       } catch (e) {
         // A host Radar can't talk to yet (no token): its calls fail with why, and the other hosts carry on.
-        const f = broken.get(r.host) ?? unreachable(r.host, (e as Error).message);
+        const f = broken.get(r.host) ?? unreachable(r, (e as Error).message);
         broken.set(r.host, f);
         return f;
       }
@@ -261,13 +277,13 @@ export function forgeFor(c: { db: Db; home: Home; cfg: Pick<Config, "forges"> })
 }
 
 /** A forge every call to which fails with `why`. */
-function unreachable(host: string, why: string): Forge {
+function unreachable(r: { kind: ForgeRepo["kind"]; host: string }, why: string): Forge {
   const fail = (): never => {
     throw new ForgeError(why);
   };
   return {
-    kind: "gitea",
-    host,
+    kind: r.kind,
+    host: r.host,
     caps: { replyInThread: false, resolveThread: "marker", rerunFailed: false, draft: "title-prefix", reviewRequests: false },
     poll: fail,
     mergeability: fail,

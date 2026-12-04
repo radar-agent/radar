@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compile } from "../context/compile.ts";
 import type { Db } from "../data/db.ts";
-import { githubReadEnv } from "../github/read-token.ts";
+import { githubReadEnv } from "../forge/github/read-token.ts";
 import { budgetHold, effortFor, layerOff } from "../harness/catalog.ts";
 import type { Harness } from "../harness/harness.ts";
 import { agentsFailing } from "../harness/holds.ts";

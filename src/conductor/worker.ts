@@ -9,6 +9,7 @@
 // the stuck detector run where the code is.
 
 import { forgeRepo } from "../forge/hosts.ts";
+import { forgeAdapter } from "../forge/registry.ts";
 import { forgeFor } from "../forge/router.ts";
 import {
   type GateResult,
@@ -35,7 +36,6 @@ import { eventCount, handedBack as handedBackRun, lastHandback, lastStuckStop } 
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
-import { openTicketPr, PUSH_TIMEOUT_MS } from "../github/prs.ts";
 import { isAgentDown } from "../harness/down.ts";
 import { type Harness, NO_USAGE } from "../harness/harness.ts";
 import { QUICK_CRASH_MS } from "../harness/holds.ts";
@@ -56,6 +56,7 @@ import { ensureDeps, type Slot, slotEnv, withCheckout } from "../pool/pool.ts";
 import { findRepo, landedBy, landing, type Repo } from "../pool/repos.ts";
 import { prepareCheckout, SetupFailed, STEP_TIMEOUT, stepEnv } from "../pool/steps.ts";
 import { pushFastForward } from "../pool/trunk.ts";
+import { openTicketPr, PUSH_TIMEOUT_MS } from "../prs/prs.ts";
 import { endWorker, finish, stopRequest, type WorkerCtx } from "../tasks/finish.ts";
 import { riskOf } from "../tasks/risk.ts";
 import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
@@ -396,7 +397,7 @@ const appendNote = (c: WorkerCtx, id: string, note: string) => [getTicket(c.db, 
 /** A repo's checkout steps, from this machine's own records (on a node, the hub's with the node's overrides). */
 const getRepoSteps = (db: Db, repo: string) => findRepo(db, repo)?.steps ?? {};
 
-/** What forgePush says when the repo's own pre-push hook stopped a push (src/github/prs.ts). */
+/** What forgePush says when the repo's own pre-push hook stopped a push (src/prs/prs.ts). */
 const HOOK_REFUSED = /stopped by the repo's pre-push hook/;
 
 /** The repo's own pre-push hook (its type-checks and tests) refused the push after the review passed: that's the
@@ -433,10 +434,10 @@ function openAfterGate(
     };
   }
   if (c.cfg.prOpen === "off" || c.cfg.prPowers === "none") return { below: [] };
-  // A repo with no git host Radar opens pull requests on (no remote, a plain git server, GitLab): its work waits on
-  // its branch, quietly. That's a setup, not a failure.
+  // A repo with no git host Radar opens pull requests on (no remote, a plain git server, one whose adapter doesn't
+  // follow PRs yet): its work waits on its branch, quietly. That's a setup, not a failure.
   const host = forgeRepo(repo, c.cfg);
-  if (!host || host.kind === "gitlab") {
+  if (!host || !forgeAdapter(host.kind).follows) {
     log.info("pr.skipped", `${t.id}: ${repo.name}'s remote isn't on a git host Radar opens pull requests on; the branch waits`);
     return {
       below: [],

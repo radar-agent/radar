@@ -9,13 +9,13 @@
 //     requests changes again);
 //   - the same CI check is still failing after two rounds on it;
 //   - the round budget is used up (3 rounds without converging).
-// A round is a worker's run of the PR's ticket (src/github/rounds.ts), never the follower queuing or refreshing one.
+// A round is a worker's run of the PR's ticket (src/prs/rounds.ts), never the follower queuing or refreshing one.
 import { type Actor, type Db, event } from "../data/db.ts";
 import { followerRoundsSince, openStepBack, stepBackSince } from "../data/queries/prs.ts";
 import * as prItems from "../data/tables/pr-items.ts";
+import type { PrSnap } from "../forge/forge.ts";
 import type { Repo } from "../pool/repos.ts";
 import { createTicket, getTicket } from "../tasks/tickets.ts";
-import type { PrSnap } from "./github.ts";
 import type { Item, PrRow } from "./prs.ts";
 
 export const ROUND_BUDGET = 3;

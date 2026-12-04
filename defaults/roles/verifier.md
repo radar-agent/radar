@@ -1,6 +1,5 @@
 ---
-description: Checks one review finding against the code and says whether it's real, as JSON.
-use_for: Checking one review finding against the code. Radar runs it inside the review gate.
+description: Checks one review finding against the code and says whether it's real, as JSON. Radar runs it inside the review gate.
 kind: system
 tools: [read, grep, find]
 tier: small

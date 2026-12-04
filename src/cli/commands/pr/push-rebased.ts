@@ -1,8 +1,9 @@
 // `radar pr push-rebased` (and `radar pr push`, its old name): after rebasing onto the base, force-push with a lease on
 // what Radar last read. `radar pr push-fast-forward` pushes new commits on top, never rewriting.
-import { dispose, PrError, pushPr, pushPrFastForward } from "../../../github/prs.ts";
+
 import { slotOfTicket } from "../../../pool/pool.ts";
 import { listRepos } from "../../../pool/repos.ts";
+import { dispose, PrError, pushPr, pushPrFastForward } from "../../../prs/prs.ts";
 import { type Args, flag } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import type { Ctx } from "../../context.ts";

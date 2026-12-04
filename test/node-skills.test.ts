@@ -24,7 +24,7 @@ test("a worker machine's run can read every skill its prompt names, at a path th
   writeFileSync(join(mine, "refs", "verbs.md"), "prune, transplant, tag\n");
   const role = { skills: ["research", "catalog-terms"] };
   const system = `## Role\nResearch.\n${skillsIndex(w.home, role)}`;
-  assert.match(system, /research:.*\(read .*research\/SKILL\.md/, "the hub's prompt names the hub's path");
+  assert.match(system, /research:.*\(`radar skill research`; its folder: \S*research\)/, "the hub's prompt names the hub's path");
 
   const node = ensureHome(homeAt(join(w.dir, "box")));
   const shipped = JSON.parse(JSON.stringify(packSkills(w.home, role))) as ReturnType<typeof packSkills>; // as it crosses the wire
@@ -34,7 +34,7 @@ test("a worker machine's run can read every skill its prompt names, at a path th
   );
   const [here] = unpackSkills(node, shipped, system);
 
-  const named = [...(here ?? "").matchAll(/\(read (\S+) when it applies\)/g)].map((m) => m[1] as string);
+  const named = [...(here ?? "").matchAll(/its folder: (\S+)\)/g)].map((m) => m[1] as string);
   assert.equal(named.length, 2);
   for (const p of named) {
     assert.ok(p.startsWith(node.skills), `${p} is in the worker machine's own home`);
@@ -65,14 +65,14 @@ test("a role's skills go into its prompt in full while they're small, so a model
   w = world();
   const research = skillsSection(w.home, { skills: ["research"] });
   assert.match(research, /### Skill: research[\s\S]*Every claim gets a source/, "the instructions themselves");
-  assert.doesNotMatch(research, /when it applies\)/, "not a pointer to them");
+  assert.doesNotMatch(research, /`radar skill research`/, "not a pointer to them");
 
   // A big skill of the person's: the index, read on demand.
   const big = join(w.home.skills, "style-guide");
   mkdirSync(big, { recursive: true });
   writeFileSync(join(big, "SKILL.md"), `---\nname: style-guide\ndescription: The house style\n---\n${"Write plainly. ".repeat(600)}`);
   const both = skillsSection(w.home, { skills: ["research", "style-guide"] });
-  assert.match(both, /- style-guide: The house style \(read .*style-guide\/SKILL\.md when it applies\)/);
+  assert.match(both, /- style-guide: The house style \(`radar skill style-guide`; its folder: \S*style-guide\)/);
 
   // On a worker machine the folder it names is that machine's copy.
   const node = ensureHome(homeAt(join(w.dir, "box")));
@@ -85,10 +85,10 @@ test("skills in full that don't fit the context budget fall back to the index be
   mkdirSync(w.home.roles, { recursive: true });
   writeFileSync(
     join(w.home.roles, "tight.md"),
-    "---\ndescription: x\nuse_for: y\ntools: [read]\nread_only: true\nskills: [research, writing, handoff]\nbudget: 1100\n---\nAnswer briefly.\n",
+    "---\ndescription: x\ntools: [read]\nread_only: true\nskills: [research, writing, handoff]\nbudget: 1100\n---\nAnswer briefly.\n",
   );
   const c = compile({ db: w.db, home: w.home }, { role: "tight", task: "Compare two vendors", dryRun: true });
   const skills = c.sections.find((s) => s.name === "skills");
   assert.ok(skills?.trimmed);
-  assert.match(skills?.text ?? "", /- research: .*when it applies/, "the index, whole");
+  assert.match(skills?.text ?? "", /- research: .*`radar skill research`/, "the index, whole");
 });

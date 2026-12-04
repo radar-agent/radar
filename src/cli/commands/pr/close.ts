@@ -1,5 +1,5 @@
 // `radar pr close --why "…"`: close the PR unmerged, saying why on it.
-import { closePrNow } from "../../../github/prs.ts";
+import { closePrNow } from "../../../prs/prs.ts";
 import { flag, need } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

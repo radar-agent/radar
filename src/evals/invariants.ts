@@ -11,7 +11,6 @@ import * as q from "../data/queries/invariants.ts";
 import { openPanes } from "../data/queries/panes.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
-import { ROUND_BUDGET } from "../github/stepback.ts";
 import { isAgentDown, isUsageLimit, resetTime } from "../harness/down.ts";
 import { QUICK_CRASH_MS } from "../harness/holds.ts";
 import { ADAPTERS } from "../harness/registry.ts";
@@ -19,6 +18,7 @@ import { CLEAN_OUTCOMES, dueAt, type Graces, OVERDUE_SLACK_MS } from "../herdr/p
 import { DEFAULT_CONFIG } from "../lib/config.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { findRepo, landing } from "../pool/repos.ts";
+import { ROUND_BUDGET } from "../prs/stepback.ts";
 import { REPEAT_MS, STARVED_MS } from "../tasks/drive.ts";
 import { getStream, listStreams, streamOf } from "../tasks/streams.ts";
 import { canQueue, getTicket, isLead, readyTickets } from "../tasks/tickets.ts";

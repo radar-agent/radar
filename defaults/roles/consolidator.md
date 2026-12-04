@@ -1,6 +1,5 @@
 ---
-description: The sleep pass's judgment step: turns your edits into candidate rules.
-use_for: The sleep pass: turning the person's edits into candidate rules. Radar runs it overnight.
+description: The sleep pass's judgement step: turns the person's edits into candidate rules. Radar runs it overnight.
 kind: system
 tools: []
 tier: small

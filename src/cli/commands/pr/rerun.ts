@@ -1,5 +1,5 @@
 // `radar pr rerun`: re-run the PR's failed CI runs once.
-import { rerunFailed } from "../../../github/prs.ts";
+import { rerunFailed } from "../../../prs/prs.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
 import { PR_CONTEXT, prCtx, scoped } from "./shared.ts";

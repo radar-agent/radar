@@ -9,7 +9,8 @@ export const ROLE_CONTEXT = { proc: "cli", console: "info" } as const;
 export function patchOf(a: Args): RolePatch {
   const p: RolePatch = {};
   if (a.flags.has("description")) p.description = flag(a, "description") ?? "";
-  if (a.flags.has("use-for")) p.use_for = flag(a, "use-for") ?? "";
+  if (a.flags.has("use-for"))
+    throw new UsageError("--use-for is now part of --description: one text saying what the role is for, what it's best at and its limits");
   if (a.flags.has("prompt")) p.prompt = flag(a, "prompt") ?? "";
   if (a.flags.has("kind")) p.kind = flag(a, "kind") as RoleKind;
   if (a.flags.has("tier")) p.tier = flag(a, "tier") as "frontier" | "small";

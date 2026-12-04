@@ -14,8 +14,8 @@
 // Synchronous, like the rest of the forge interface: each call is one `curl`, with the token passed on stdin (never on
 // the command line, where `ps` would show it).
 
-import { run } from "../lib/run.ts";
-import { iso, nowMs } from "../lib/time.ts";
+import { run } from "../../lib/run.ts";
+import { iso, nowMs } from "../../lib/time.ts";
 import {
   type Check,
   type Forge,
@@ -28,7 +28,7 @@ import {
   RESOLVED_MARK,
   type Review,
   type Thread,
-} from "./forge.ts";
+} from "../forge.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: the forge's JSON, read loosely field by field
 type J = Record<string, any>;

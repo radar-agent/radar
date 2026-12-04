@@ -25,7 +25,6 @@ import * as rules from "../data/tables/rules.ts";
 import * as sources from "../data/tables/sources.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workersTable from "../data/tables/workers.ts";
-import { listPrs, prStatus } from "../github/prs.ts";
 import { agentsFailing } from "../harness/holds.ts";
 import { accountOf, parseRoute } from "../harness/routes.ts";
 import { listAsks } from "../inbox/asks.ts";
@@ -39,6 +38,7 @@ import { commandVersion, prerequisites } from "../onboarding/onboarding.ts";
 import { capacity, slotOfTicket, slotsOf } from "../pool/pool.ts";
 import { credentialProblems } from "../pool/registries.ts";
 import { listRepos } from "../pool/repos.ts";
+import { listPrs, PR_STAGES, prStage, prStatus, STAGE_WORDS } from "../prs/prs.ts";
 import { briefLesson } from "../review/learn.ts";
 import { listRoleInfo } from "../roles/edit.ts";
 import { codexProblem } from "../services/codex.ts";
@@ -308,27 +308,23 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
   if (prs.length) {
     const st = prs.map((r) => ({ r, s: prStatus(r) }));
     const work = st.filter((x) => x.s?.items.length);
-    const ready = st.filter((x) => x.s?.settled && x.r.kind === "ours");
-    const reviews = st.filter((x) => x.r.kind === "review");
+    const asked = st.filter((x) => x.s?.asked);
+    const short = (xs: typeof st) => xs.map((x) => x.r.key.replace(/^[^/]+\//, ""));
+    const byStage = PR_STAGES.map((g) => ({ g, xs: st.filter((x) => (x.s ? prStage(x.s.snap) : "other") === g) })).filter(
+      (x) => x.xs.length,
+    );
     const poll = lastJobRun(db, "pr-poll");
     const rate = poll?.status === "ok" ? (JSON.parse(poll.note) as { rate?: { remaining: number; limit: number } | null }).rate : null;
     const off = prs.filter((r) => !r.shepherd).length;
     lines.push(
-      `- Pull requests Radar follows: ${prs.length} (${prs.length - off} shepherded, ${off} only watched); ${work.length} need work${
-        work.length
-          ? ` (${work
-              .slice(0, 5)
-              .map((x) => x.r.key.replace(/^[^/]+\//, ""))
-              .join(", ")})`
-          : ""
-      }, ${ready.length} ready for the person${
-        ready.length
-          ? ` (${ready
-              .slice(0, 5)
-              .map((x) => x.r.key.replace(/^[^/]+\//, ""))
-              .join(", ")})`
-          : ""
-      }, ${reviews.length} review(s) requested. Last read ${poll ? `${ago(poll.at)} ago` : "never"}${rate ? `; GitHub budget ${rate.remaining}/${rate.limit} this hour` : ""}. \`radar pr list\`. Shepherding spends workers on each PR's rounds: when higher-value work needs the budget, switch it off (\`radar pr shepherd off <o/r#n>…\` or \`--all\`) and back on later; a round you queue by hand still runs.`,
+      `- Pull requests Radar follows: ${prs.length} (${prs.length - off} shepherded, ${off} only watched); ${work.length} with things a round would fix${work.length ? ` (${short(work.slice(0, 5)).join(", ")})` : ""}. By stage: ${byStage
+        .map(
+          ({ g, xs }) =>
+            `${xs.length} ${STAGE_WORDS[g]}${g === "other" ? "" : ` (${short(xs.slice(0, 5)).join(", ")}${xs.length > 5 ? ", …" : ""})`}`,
+        )
+        .join(
+          "; ",
+        )}. Asking the person's review now: ${asked.length}${asked.length ? ` (${short(asked.slice(0, 5)).join(", ")})` : ""}. Last read ${poll ? `${ago(poll.at)} ago` : "never"}${rate ? `; GitHub budget ${rate.remaining}/${rate.limit} this hour` : ""}. \`radar pr list [--stage S] [--review]\`. Shepherding spends workers on each PR's rounds: when higher-value work needs the budget, switch it off (\`radar pr shepherd off <o/r#n>…\` or \`--all\`) and back on later; a round you queue by hand still runs.`,
     );
   }
 
@@ -373,10 +369,10 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
     `- Models: ${routed ? `configurations set for ${routed} role(s)` : `none chosen: every role runs on harness ${cfg.harness}`}${heldAccounts.length ? `; ${heldAccounts.join("; ")}: roles on it fall through to their next configuration` : ""}. \`radar models brief\` lists what you may use, with cost, speed and record.`,
   );
 
-  // Roles the lead may give tickets: what each is for, so a ticket gets the right one (src/roles/).
+  // Roles the lead may give tickets: what each is and what it's for, so a ticket gets the right one (src/roles/).
   const workers = listRoleInfo(c.home).filter((r) => r.kind === "worker");
   lines.push(
-    `- Roles for tickets (\`--role <name>\` on radar new or patch; none: coder with a repo, researcher without; \`radar role show <name>\`):${workers.map((r) => `\n  - ${r.name}${r.layer === "app" ? "" : " (the person's)"}: ${r.useFor || r.description}`).join("")}`,
+    `- Roles for tickets (\`--role <name>\` on radar new or patch; none: coder with a repo, researcher without; \`radar role show <name>\`):${workers.map((r) => `\n  - ${r.name}${r.layer === "app" ? "" : " (the person's)"}: ${r.description}`).join("")}`,
   );
 
   // Repos.

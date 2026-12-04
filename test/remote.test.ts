@@ -7,14 +7,20 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { parsePrRef } from "../src/github/github.ts";
-import { githubRepoOf, parseRemote, remoteUrl } from "../src/github/remote.ts";
+import { parsePrRef } from "../src/forge/forge.ts";
+import { forgeRepoOf } from "../src/forge/hosts.ts";
+import { parseRemote, remoteUrl } from "../src/forge/remote.ts";
 import { g } from "./helpers.ts";
 
 const aliases: Record<string, string> = { "github.com-personal": "github.com", "github.com-work": "github.com", gitbox: "git.home.lan" };
 const resolve = (h: string) => aliases[h] ?? h;
 const known = () => ["github.com", "github.example.com"];
-const gh = (url: string) => githubRepoOf(url, { resolve, knownHosts: known });
+/** The GitHub repo a remote points at, with no hosts connected: github.com, or a host gh is logged in to. */
+const github = (url: string, o: Parameters<typeof forgeRepoOf>[2]) => {
+  const f = forgeRepoOf(url, [], o);
+  return f && f.kind === "github" ? { host: f.host, owner: f.owner, name: f.name, slug: f.slug } : null;
+};
+const gh = (url: string) => github(url, { resolve, knownHosts: known });
 
 test("every form of git URL parses to a host and a path", () => {
   assert.deepEqual(parseRemote("git@github.com:o/r.git"), {
@@ -66,7 +72,7 @@ test("git's own URL for a remote: insteadOf rewrites apply, and ssh -G resolves 
     writeFileSync(cfg, "Host github.com-personal\n  HostName github.com\n  IdentityFile ~/.ssh/personal\n");
     const viaSsh = (h: string) => /^hostname\s+(\S+)$/m.exec(execFileSync("ssh", ["-F", cfg, "-G", h], { encoding: "utf8" }))?.[1] ?? h;
     assert.equal(viaSsh("github.com-personal"), "github.com");
-    const r = githubRepoOf(remoteUrl(dir, "origin") as string, { resolve: viaSsh, knownHosts: () => ["github.com"] });
+    const r = github(remoteUrl(dir, "origin") as string, { resolve: viaSsh, knownHosts: () => ["github.com"] });
     assert.equal(r?.slug, "acme/app");
   } finally {
     rmSync(dir, { recursive: true, force: true });

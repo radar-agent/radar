@@ -87,15 +87,19 @@ ${s.body.trim()}`,
   return `## Skills\nHow to do parts of this job well. Follow the ones that apply.\n\n${whole.join("\n\n")}`;
 }
 
-/** One line per skill the role can see: name, description and where to read it. */
+/** One line per skill the role can see: name, when to load it, and its folder (for the files beside its SKILL.md).
+ *  Loading through `radar skill` is what's counted (src/context/skills.ts), on every harness. */
 export function skillsIndex(home: Home, role: Pick<Role, "skills">): string {
   const lines = roleSkills(home, role).flatMap((s) => {
     const file = `${s.path}/SKILL.md`;
     if (!existsSync(file)) return [];
     const { data } = frontmatter(readFileSync(file, "utf8"));
-    return [`- ${data.name ?? s.name}: ${data.description ?? ""} (read ${file} when it applies)`];
+    const name = data.name ?? s.name;
+    return [`- ${name}: ${data.description ?? ""} (\`radar skill ${name}\`; its folder: ${s.path})`];
   });
-  return lines.length ? `## Skills\n${lines.join("\n")}` : "";
+  return lines.length
+    ? `## Skills\nEach is how to do one part of your job well. Load the one that fits with \`radar skill <name>\` before you start that part, and follow it.\n${lines.join("\n")}`
+    : "";
 }
 
 /** Who Radar works for: the `me` note's current beliefs (from `radar meet` and everything since) or, before there are

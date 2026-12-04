@@ -23,14 +23,35 @@ export type Pr = {
   draft: boolean | null;
   author: string | null;
   read_at: number | null;
+  stage: Stage;
+  review_requested: boolean;
 };
 type Config = { prShepherd: "on" | "off" };
 
-const FILTERS = [
-  ["all", "All"],
+/** Where a PR stands, as the server works it out from Radar's last read (prStage in src/prs/prs.ts), in its order. */
+type Stage = "ready" | "approved_blocked" | "feedback" | "needs_review" | "other";
+const STAGES: { id: Stage; label: string; why: string; badge: "signal" | "warning" | "secondary" | "outline" }[] = [
+  { id: "ready", label: "Ready to merge", why: "Approved, every check passed, no conflict, nothing open", badge: "signal" },
+  { id: "approved_blocked", label: "Approved, blocked", why: "Approved, but a check is failing or it needs a rebase", badge: "warning" },
+  { id: "feedback", label: "Feedback", why: "Changes requested, or a review thread (a bot's too) not resolved", badge: "warning" },
+  {
+    id: "needs_review",
+    label: "Needs review",
+    why: "Green, no conflict, nothing open, and no approval yet: it needs a reviewer",
+    badge: "secondary",
+  },
+  {
+    id: "other",
+    label: "Everything else",
+    why: "Failing or conflicting with no approval, drafts, and checks still running",
+    badge: "outline",
+  },
+];
+const ORDER = new Map(STAGES.map((s, i) => [s.id, i]));
+const SHEPHERD = [
+  ["all", "Shepherded and watched"],
   ["on", "Shepherded"],
   ["off", "Only watched"],
-  ["work", "Need work"],
 ] as const;
 
 /** Every open PR Radar follows, with a switch for whether it spends workers on each. */
@@ -38,7 +59,8 @@ export function Prs() {
   const uid = useId();
   const prs = useApi<Pr[]>(R("prs"));
   const cfg = useApi<Config>(R("config", "config"));
-  const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
+  const [stage, setStage] = useState<Stage | "all" | "mine">("all");
+  const [shepherd, setShepherd] = useState<(typeof SHEPHERD)[number][0]>("all");
   const [repo, setRepo] = useState("");
   const one = useAction(
     (v: { id: string; on: boolean }) => api(R("pr", v.id), { method: "PATCH", body: { shepherd: v.on } }),
@@ -54,12 +76,20 @@ export function Prs() {
 
   const all = prs.data ?? [];
   const repos = [...new Set(all.map((p) => p.repo).filter((r): r is string => !!r))].sort();
-  const shown = all.filter(
-    (p) =>
-      (!repo || p.repo === repo) && (filter === "all" || (filter === "on" ? p.shepherd : filter === "off" ? !p.shepherd : p.to_fix > 0)),
-  );
   const scope = repo ? all.filter((p) => p.repo === repo) : all;
   const on = scope.filter((p) => p.shepherd).length;
+  // The tabs count what the repo and shepherd filters leave; the list is one tab of that, or all of it by stage.
+  const pool = scope.filter((p) => shepherd === "all" || p.shepherd === (shepherd === "on"));
+  const count = (s: Stage) => pool.filter((p) => p.stage === s).length;
+  const mine = pool.filter((p) => p.review_requested);
+  const shown = (stage === "all" ? [...pool] : stage === "mine" ? mine : pool.filter((p) => p.stage === stage)).sort(
+    (a, b) => (ORDER.get(a.stage) ?? 9) - (ORDER.get(b.stage) ?? 9),
+  );
+  const tabs: { id: Stage | "all" | "mine"; label: string; why: string; n: number }[] = [
+    { id: "all", label: "All", why: "Every open PR, by where it stands", n: pool.length },
+    { id: "mine", label: "Your review", why: "Asking for your review now, by name (it goes once you review)", n: mine.length },
+    ...STAGES.map((s) => ({ id: s.id, label: s.label, why: s.why, n: count(s.id) })),
+  ];
 
   return (
     <>
@@ -78,21 +108,37 @@ export function Prs() {
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-card p-0.5">
-          {FILTERS.map(([f, label]) => (
+        <div className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-card p-0.5" role="tablist" aria-label="Where PRs stand">
+          {tabs.map((t) => (
             <button
-              key={f}
+              key={t.id}
               type="button"
-              onClick={() => setFilter(f)}
+              role="tab"
+              aria-selected={t.id === stage}
+              title={t.why}
+              onClick={() => setStage(t.id)}
               className={cn(
-                "rounded-md px-3 py-1 text-sm text-muted-foreground hover:text-foreground",
-                f === filter && "bg-background text-heading shadow-xs",
+                "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm text-muted-foreground hover:text-foreground",
+                t.id === stage && "bg-background text-heading shadow-xs",
               )}
             >
-              {label}
+              {t.label}
+              <span className={cn("font-mono text-xs tabular-nums", !t.n && "opacity-50")}>{t.n}</span>
             </button>
           ))}
         </div>
+        <select
+          className="h-8 rounded-md border bg-card px-2 text-sm"
+          value={shepherd}
+          onChange={(e) => setShepherd(e.target.value as (typeof SHEPHERD)[number][0])}
+          aria-label="Shepherding"
+        >
+          {SHEPHERD.map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
+            </option>
+          ))}
+        </select>
         {repos.length > 1 ? (
           <select
             className="h-8 rounded-md border bg-card px-2 text-sm"
@@ -162,8 +208,13 @@ export function Prs() {
                       <span className={cn("truncate", p.shepherd && "text-heading")}>{p.title}</span>
                     </div>
                     <div className="mt-1 flex flex-wrap gap-1.5">
+                      {stage === "all" || stage === "mine" ? <StageBadge stage={p.stage} /> : null}
                       {p.repo ? <Badge>{p.repo}</Badge> : null}
-                      {p.kind === "review" ? <Badge variant="outline">your review{p.author ? ` · ${p.author}` : ""}</Badge> : null}
+                      {p.review_requested ? (
+                        <Badge variant="signal">your review{p.author ? ` · ${p.author}` : ""}</Badge>
+                      ) : p.kind === "review" && p.author ? (
+                        <Badge variant="outline">{p.author}'s PR</Badge>
+                      ) : null}
                       {p.draft ? <Badge variant="outline">draft</Badge> : null}
                     </div>
                   </TD>
@@ -180,12 +231,32 @@ export function Prs() {
           </Table>
         </div>
       ) : (
-        <Empty icon={<GitPullRequestIcon />} title={all.length ? "None match" : "No open PRs"}>
+        <Empty
+          icon={<GitPullRequestIcon />}
+          title={
+            !all.length
+              ? "No open PRs"
+              : stage === "all"
+                ? "None match"
+                : stage === "mine"
+                  ? "Nothing waiting on your review"
+                  : `None in ${STAGES.find((s) => s.id === stage)?.label}`
+          }
+        >
           {all.length
             ? null
             : "Radar follows PRs from its own branches, ones you hand it (radar pr adopt), and ones where your review is requested."}
         </Empty>
       )}
     </>
+  );
+}
+
+function StageBadge({ stage }: { stage: Stage }) {
+  const s = STAGES.find((x) => x.id === stage) ?? (STAGES.at(-1) as (typeof STAGES)[number]);
+  return (
+    <Badge variant={s.badge} title={s.why}>
+      {s.label}
+    </Badge>
   );
 }

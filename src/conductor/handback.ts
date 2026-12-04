@@ -3,13 +3,13 @@
 // working on it to stop and hand it on.
 import { type Db, event } from "../data/db.ts";
 import * as tickets from "../data/tables/tickets.ts";
-import { settledRefs } from "../github/prs.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { run } from "../lib/run.ts";
 import { slotOfTicket } from "../pool/pool.ts";
 import { findRepo, landing } from "../pool/repos.ts";
+import { settledRefs } from "../prs/prs.ts";
 import { perform, type Record_ } from "../resources/registry.ts";
 import { openFindings } from "../review/gate.ts";
 import { type FinishTo, finish, handBackClaimed } from "../tasks/finish.ts";

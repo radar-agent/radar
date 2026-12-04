@@ -49,6 +49,7 @@ export type HubCtx = { db: Db; home: Home; log: Logger };
 /** Commands a worker on a node may run on the hub (the same ones its hook lets it type). Everything else is refused. */
 export const FORWARDED = new Set([
   "done",
+  "skill",
   "note",
   "new",
   "ask",

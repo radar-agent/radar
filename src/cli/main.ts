@@ -1,7 +1,7 @@
 // `radar`: the command line. Reads the words and the global flags, finds the command they name (one file each under
 // src/cli/commands/, listed in commands/index.ts), opens the context it runs in and runs it. Every command is a thin
 // layer over the modules; all state is in <home>/radar.db.
-import { dropAgentGithub } from "../github/read-token.ts";
+import { dropAgentGithub } from "../forge/github/read-token.ts";
 import { RADAR_VERSION } from "../lib/version.ts";
 import { FORWARDED } from "../node/hub.ts";
 import { forwardCli } from "../node/node.ts";

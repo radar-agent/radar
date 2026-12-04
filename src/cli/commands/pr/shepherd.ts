@@ -1,6 +1,6 @@
 // `radar pr shepherd on|off <o/r#n|url>... | --all [--repo R]`: spend workers on PRs' rounds, or only watch them.
-import { parsePrRef, prKey } from "../../../github/github.ts";
-import { setShepherd } from "../../../github/prs.ts";
+import { parsePrRef, prKey } from "../../../forge/forge.ts";
+import { setShepherd } from "../../../prs/prs.ts";
 import { bool, flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

@@ -19,7 +19,6 @@ import type { ForgeKind } from "../forge/forge.ts";
 import { normalForgeHost } from "../forge/hosts.ts";
 import { addForge, ForgeSetupError, forgeViews, hookForge, removeForge } from "../forge/manage.ts";
 import { testForge } from "../forge/router.ts";
-import { PrError, setShepherd } from "../github/prs.ts";
 import { applyCatalog, CatalogError, type CatalogOp } from "../harness/catalog.ts";
 import { TOOLS } from "../harness/harness.ts";
 import { afterCatalog, modelsView, testRoute } from "../harness/models-view.ts";
@@ -44,6 +43,7 @@ import { addMachine, hubAddresses, revokeMachine, TrustError } from "../machines
 import { allVitals, sampleHubSoon, vitalAlerts } from "../machines/vitals.ts";
 import { search } from "../memory/search.ts";
 import { health, listRepos, slotsOf } from "../pool/pool.ts";
+import { PrError, setShepherd } from "../prs/prs.ts";
 import { markdown } from "../render/markdown.ts";
 import { type Ctx, operations, perform, RESOURCES, type Record_, ResourceError } from "../resources/registry.ts";
 import { loopMetrics } from "../review/learn.ts";

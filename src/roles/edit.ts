@@ -13,7 +13,7 @@ import { openTicketsOnRole, roleChange, roleChanges } from "../data/queries/role
 import { TOOLS, type Tool } from "../harness/harness.ts";
 import { APP_DEFAULTS, type Home } from "../lib/home.ts";
 import { frontmatter, readLayered, resolveFile } from "../lib/layers.ts";
-import { listRoles, loadRole, ROLE_KINDS, type Role, RoleError, type RoleKind } from "./roles.ts";
+import { describe, listRoles, loadRole, ROLE_KINDS, type Role, RoleError, type RoleKind } from "./roles.ts";
 
 /** A role as the CLI and the UI show it: the role, where its file is, and whether it's Radar's or yours. */
 export type RoleInfo = Role & {
@@ -27,7 +27,6 @@ export type RoleInfo = Role & {
 /** What can change. `prompt` is the role's body. */
 export type RolePatch = {
   description?: string;
-  use_for?: string;
   kind?: RoleKind;
   prompt?: string;
   tier?: "frontier" | "small";
@@ -65,20 +64,7 @@ export function listRoleInfo(home: Home): RoleInfo[] {
 }
 
 // The frontmatter, in a stable order; keys this module doesn't know keep their place at the end.
-const ORDER = [
-  "description",
-  "use_for",
-  "kind",
-  "tools",
-  "tier",
-  "persona",
-  "configures",
-  "domains",
-  "skills",
-  "read_only",
-  "commits",
-  "budget",
-];
+const ORDER = ["description", "kind", "tools", "tier", "persona", "configures", "domains", "skills", "read_only", "commits", "budget"];
 function serialize(data: Record<string, string | string[] | number>, body: string): string {
   const line = (k: string, v: string | string[] | number) =>
     `${k}: ${Array.isArray(v) ? `[${v.join(", ")}]` : String(v).replace(/\s*\n\s*/g, " ")}`;
@@ -103,7 +89,11 @@ function check(patch: RolePatch, actor: Actor): void {
 }
 
 function apply(data: Record<string, string | string[] | number>, patch: RolePatch): void {
-  for (const k of ["description", "use_for", "kind", "tier"] as const) if (patch[k] !== undefined) data[k] = String(patch[k]).trim();
+  if ("use_for" in data) {
+    data.description = describe(data);
+    delete data.use_for;
+  }
+  for (const k of ["description", "kind", "tier"] as const) if (patch[k] !== undefined) data[k] = String(patch[k]).trim();
   for (const k of ["skills", "domains", "tools"] as const)
     if (patch[k] !== undefined) data[k] = (patch[k] as string[]).map((x) => x.trim()).filter(Boolean);
   if (patch.budget !== undefined) data.budget = patch.budget;
@@ -173,8 +163,10 @@ export function createRole(db: Db, home: Home, actor: Actor, name: string, patch
     };
     body = STARTER;
   }
-  if (!rest.description?.trim()) throw new RoleError('a new role needs a description (--description "…")');
-  if (!rest.use_for?.trim()) throw new RoleError('a new role needs to say what it\'s for, so the lead can choose it (--use-for "…")');
+  if (!rest.description?.trim())
+    throw new RoleError(
+      "a new role needs a description: what it's for, what it's best at and its limits, which is how the lead chooses it (--description \"…\")",
+    );
   apply(data, rest);
   return write(db, home, actor, name, serialize(data, rest.prompt ?? body), { created: true, from: from ?? null });
 }

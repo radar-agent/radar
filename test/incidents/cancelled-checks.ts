@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { toSnap } from "../../src/github/github.ts";
-import { getPr } from "../../src/github/prs.ts";
+import { toSnap } from "../../src/forge/github/github.ts";
+import { getPr } from "../../src/prs/prs.ts";
 import type { Incident } from "../sim.ts";
 
-/** A PR as GitHub's GraphQL answers for it (the detail fragment in src/github/github.ts), read through the real parser. */
+/** A PR as GitHub's GraphQL answers for it (the detail fragment in src/forge/github/github.ts), read through the real parser. */
 const fromGitHub = (n: number, rollup: string, runs: { conclusion: string | null; at: string; status?: string }[], more = false) =>
   toSnap({
     id: `PR_${n}`,

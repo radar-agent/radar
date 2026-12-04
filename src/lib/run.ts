@@ -12,7 +12,7 @@ export class RunError extends Error {
 /** Settings every git Radar runs gets, unless its caller set the same one: no hooks, and no fsmonitor command. Checkouts
  *  share the person's clone's .git, where an agent could plant a hook (a reference-transaction hook fires on any
  *  fetch, switch or commit), and Radar's git runs with Radar's environment, outside the agent's guardrails. A git `-c`
- *  wins over these, so the one place a repo's hook should run (the pre-push in forgePush, src/github/prs.ts) passes
+ *  wins over these, so the one place a repo's hook should run (the pre-push in forgePush, src/prs/prs.ts) passes
  *  `-c core.hooksPath=…`. Given as GIT_CONFIG_* variables, after any the caller set. */
 const SAFE_GIT: [string, string][] = [
   ["core.hooksPath", "/dev/null"],

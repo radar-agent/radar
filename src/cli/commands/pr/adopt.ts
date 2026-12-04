@@ -1,9 +1,10 @@
 // `radar pr adopt <url|o/r#n>`: hand Radar a PR that isn't on its own branch to shepherd. `radar pr takeover` runs the
 // same for a PR Radar was reviewing.
+
+import { parsePrRef, prKey } from "../../../forge/forge.ts";
 import { forgeRepo } from "../../../forge/hosts.ts";
-import { parsePrRef, prKey } from "../../../github/github.ts";
-import { adoptPr, getPr, PrError, prStatus } from "../../../github/prs.ts";
 import { listRepos } from "../../../pool/repos.ts";
+import { adoptPr, getPr, PrError, prStatus } from "../../../prs/prs.ts";
 import { type Args, need, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import type { Ctx } from "../../context.ts";

@@ -12,7 +12,7 @@ import { compile } from "../context/compile.ts";
 import { event } from "../data/db.ts";
 import { handedBack as handedBackRun, releasedBy as lastReleasedBy } from "../data/queries/conductor.ts";
 import * as workers from "../data/tables/workers.ts";
-import { githubReadEnv, READ_TOKEN_NOTE } from "../github/read-token.ts";
+import { githubReadEnv, READ_TOKEN_NOTE } from "../forge/github/read-token.ts";
 import { effortFor } from "../harness/catalog.ts";
 import type { Ledger, Tool, Usage } from "../harness/harness.ts";
 import { connectionEnv, recordUsage } from "../harness/index.ts";
@@ -234,7 +234,7 @@ export function startInfo(
       : (routesFor(c.cfg, roleName, ctx.role.tier, installed, ticket.model ?? null).routes[0] as Route);
   // The ticket's effort, moved to the nearest level this model has and you've left switched on (src/harness/catalog.ts).
   const effort = effortFor(c.cfg, route, level.effort as EffortLevel, modelInfo(route).efforts);
-  // A worker machine gets no GitHub token at all; here, a read-only one when it's set (src/github/read-token.ts).
+  // A worker machine gets no GitHub token at all; here, a read-only one when it's set (src/forge/github/read-token.ts).
   const github = o.remote ? {} : githubReadEnv(c);
   const env = { ...connectionEnv(c, route), ...github };
   // What the run pays before it does anything, by section (the usage ledger). Never in the way of the run.

@@ -1,0 +1,35 @@
+---
+name: workstreams
+description: Giving a project capacity of its own and driving it to done. Creating a workstream (which tickets it holds, workers and checkouts set aside), its goal, milestone and done-when, how far you drive it (autonomy), holding it, and what to do when one is starved, blocked or finished. Use when the person starts a project or initiative, asks for work to move faster or wait, or your briefing flags a stream.
+---
+# Workstreams
+
+A workstream is a named group of tickets with workers (`--reserve`) and checkouts (`--checkouts`) set aside for it. Everything no stream matches is General. `radar stream` shows each: what it holds, runs, and matches.
+
+## Make one
+
+Make a stream when a project needs capacity that other work can't take, or the person wants to see and steer it on its own. Small asks stay in General.
+
+- `radar stream new <name> --title "…" --epic <id>` (or `--repo R`, `--base <trunk>`, `--title-match "regex"`): which tickets are in it. Matching an epic is usually right: plan the work as an epic first (load `planning`).
+- `--reserve N --checkouts repo=N`: workers and checkouts only it may use. Reserving more spends more and can starve General: say so and ask the person when it's a real share of capacity.
+- `--lend`: lend its idle workers to others while it has nothing ready.
+- `--land local --base <trunk>` when its work should build up on a local trunk (load `landing`).
+
+## Drive it
+
+- Give it a direction: `radar stream set <name> --goal "<what it's for>" --milestone "<the next checkable step>" --done-when "<how to tell>"`. Update the milestone as each is met.
+- Autonomy says how far you drive it, within the ceiling the person set: 0 off (only the person queues its work; what you file becomes a proposal), 1 ask (your batches wait for their yes), 2 queue (you queue your planned work). Set it for the task, with a reason: `radar stream set <name> --autonomy N --why "…"`. A level the person pinned you may lower, never raise.
+- Keep its queue full: plan the next batch into todo before the current one runs out.
+
+## When it stalls
+
+Your briefing says what isn't happening. Act on each; idle workers are a choice to make out loud, not a default.
+
+- **Starved** (nothing ready or running): plan its next batch, or hold it.
+- **Dead chain** (todo tickets behind a blocker that isn't moving): queue, re-brief or cancel the blocker.
+- **Your planned work parked in backlog**: queue it, or say why it waits.
+- To stop a stream on purpose, hold it: `radar stream hold <name> --why "…" [--until <date>]`, and `radar stream resume <name>` later. Don't park a gate ticket in backlog instead. A held stream starts nothing and lends its workers.
+
+## Finish it
+
+When done-when is met, tell the person, land or open what's left, and remove the stream once its tickets are closed (`radar stream rm <name>`), so its capacity goes back to General.

@@ -10,6 +10,8 @@
 //   - Agents read the cached result (`radar pr show`), never GitHub, while they work.
 //   - Only actions (reply, resolve, comment, review, rerun) are requests of their own, one each.
 
+import { run } from "../../lib/run.ts";
+import { nowMs } from "../../lib/time.ts";
 import {
   type Check,
   type Forge,
@@ -21,9 +23,8 @@ import {
   type PrRef,
   type PrSnap,
   prKey,
-} from "../forge/forge.ts";
-import { run } from "../lib/run.ts";
-import { nowMs } from "../lib/time.ts";
+  type RateLimit,
+} from "../forge.ts";
 
 export {
   type Check,
@@ -36,24 +37,7 @@ export {
   type Review,
   type Thread,
   type ThreadComment,
-} from "../forge/forge.ts";
-
-/** GitHub is a forge (src/forge/forge.ts); the name stays for the code that only ever talks to GitHub. */
-export type GitHub = Forge;
-
-/** A PR named as a URL (on github.com or a GitHub Enterprise host: `https://<host>/<owner>/<name>/pull/<n>`, with or
- *  without a trailing /files or #fragment) or as `owner/name#n`. */
-export function parsePrRef(ref: string): { owner: string; name: string; number: number } | null {
-  const s = ref.trim();
-  let m: RegExpExecArray | null = null;
-  try {
-    const u = new URL(s);
-    m = /^\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:\/.*)?$/.exec(u.pathname);
-  } catch {
-    m = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(s);
-  }
-  return m ? { owner: m[1] as string, name: m[2] as string, number: Number(m[3]) } : null;
-}
+} from "../forge.ts";
 
 // The light fragment every poll reads, and the full one only PRs that changed get. Mergeability is neither: asking
 // GitHub for it on every PR the searches return (the person's own PRs and review requests, ~100) took the poll past
@@ -81,26 +65,63 @@ const alias = (prs: PrRef[], frag: string) =>
     .map((t, i) => `t${i}: repository(owner: ${str(t.owner)}, name: ${str(t.name)}) { pullRequest(number: ${t.number}) { ...${frag} } }`)
     .join("\n  ");
 
-/** The poll's single light query. */
-export function pollQuery(q: { repos: string[]; tracked: PrRef[] }): string {
-  const scope = q.repos.map((r) => `repo:${r}`).join(" ");
+// Every read is paged or batched, because GitHub's gateway gives up on a query after ten seconds (a 502 or 504) and
+// the whole poll failed with it. The poll used to be one query: both searches and every PR Radar follows (60 and more),
+// each with its checks' overall state. Now the searches page by cursor, the followed PRs the searches didn't return
+// go in batches, and a batch the gateway drops is read again in halves (`inBatches`).
+export const SEARCH_PAGE = 25;
+/** The most pages a search reads in one poll (SEARCH_PAGE × this PRs). */
+export const SEARCH_PAGES = 8;
+export const TRACK_BATCH = 20;
+export const MERGE_BATCH = 10;
+export const DETAIL_BATCH = 4;
+/** The smallest page a search shrinks to when the gateway drops one. */
+const MIN_PAGE = 5;
+
+export type SearchPage = { alias: "ours" | "asked"; query: string; after: string | null };
+
+/** The searches' next pages, in one query: the viewer the first time, and the rate limit every time. */
+export function searchQuery(q: { pages: SearchPage[]; first: number; viewer: boolean }): string {
+  const page = (p: SearchPage) =>
+    `${p.alias}: search(query: ${str(p.query)}, type: ISSUE, first: ${q.first}${p.after ? `, after: ${str(p.after)}` : ""}) { pageInfo { hasNextPage endCursor } nodes { ...L } }`;
   return `query {
-  viewer { login }
-  rateLimit { remaining limit resetAt cost }
-  ours: search(query: ${str(`is:pr is:open author:@me archived:false ${scope}`)}, type: ISSUE, first: 50) { nodes { ...L } }
-  asked: search(query: ${str(`is:pr is:open user-review-requested:@me archived:false ${scope}`)}, type: ISSUE, first: 30) { nodes { ...L } }
-  ${alias(q.tracked, "L")}
+  ${q.viewer ? "viewer { login }\n  " : ""}rateLimit { remaining limit resetAt cost }
+  ${q.pages.map(page).join("\n  ")}
 }
 ${LIGHT}`;
 }
 
+/** The light read of PRs Radar follows that the searches didn't return (closed, merged, or not the person's). */
+export const trackedQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "L")}\n}\n${LIGHT}`;
+
 /** Mergeability for a few PRs. */
 export const mergeQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "M")}\n}\nfragment M on PullRequest { mergeable mergeStateStatus }`;
-export const MERGE_BATCH = 10;
 
 /** Full reads for the PRs that changed, in one query. */
 export const detailQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "PR")}\n}\n${PR}`;
-export const DETAIL_BATCH = 8;
+
+/** GitHub didn't answer in time: its gateway's 502 or 504, a body cut off, or its own "timeout" error. Asking for less
+ *  is what helps. */
+const GATEWAY = /HTTP 50[234]|unexpected end of JSON|result of a timeout|timed out/i;
+export const isGateway = (e: unknown) => e instanceof GitHubError && GATEWAY.test(e.message);
+
+/** `read` over `items` in batches of `size`; a batch the gateway drops is read again as two halves, down to one item.
+ *  Any other error, or a single item that still times out, is thrown. */
+export function inBatches<T, R>(items: T[], size: number, read: (chunk: T[]) => R[]): R[] {
+  const out: R[] = [];
+  const go = (chunk: T[]) => {
+    try {
+      out.push(...read(chunk));
+    } catch (e) {
+      if (chunk.length < 2 || !isGateway(e)) throw e;
+      const mid = Math.ceil(chunk.length / 2);
+      go(chunk.slice(0, mid));
+      go(chunk.slice(mid));
+    }
+  };
+  for (let i = 0; i < items.length; i += size) go(items.slice(i, i + size));
+  return out;
+}
 
 // biome-ignore lint/suspicious/noExplicitAny: GitHub's GraphQL JSON, read loosely field by field
 type Node = Record<string, any>;
@@ -204,7 +225,7 @@ export const GITHUB_CAPS: ForgeCaps = {
 /** GitHub through `gh api graphql`, with gh's own login: the default account for the host, or `user`'s (one of the
  *  accounts `gh auth login` added), whose token goes into that one command's environment and nowhere else. A host
  *  other than github.com is a GitHub Enterprise server gh is logged in to. */
-export class GhCli implements GitHub {
+export class GhCli implements Forge {
   readonly kind = "github" as const;
   readonly host: string;
   readonly caps = GITHUB_CAPS;
@@ -234,7 +255,8 @@ export class GhCli implements GitHub {
     return env;
   }
 
-  private graphql(query: string, vars: Record<string, string> = {}): Node {
+  /** One GraphQL request through gh. Protected so a test can stand in for GitHub (test/github-paging.test.ts). */
+  protected graphql(query: string, vars: Record<string, string> = {}): Node {
     const args = ["api", "graphql", "-f", `query=${query}`, ...Object.entries(vars).flatMap(([k, v]) => ["-f", `${k}=${v}`])];
     const env = this.env();
     let r = run(this.bin, args, { timeoutMs: 60_000, ...(env ? { env } : {}) });
@@ -255,40 +277,67 @@ export class GhCli implements GitHub {
 
   poll(q: { repos: string[]; tracked: PrRef[] }): PollResult {
     if (!q.repos.length && !q.tracked.length) throw new GitHubError("no GitHub repos to follow");
-    const d = this.graphql(pollQuery(q));
+    const scope = q.repos.map((r) => `repo:${r}`).join(" ");
+    const found = { ours: [] as PrSnap[], asked: [] as PrSnap[] };
+    let pages: SearchPage[] = [
+      { alias: "ours", query: `is:pr is:open author:@me archived:false ${scope}`, after: null },
+      { alias: "asked", query: `is:pr is:open user-review-requested:@me archived:false ${scope}`, after: null },
+    ];
+    let viewer: string | null = null;
+    let rate: RateLimit | null = null;
+    let first = SEARCH_PAGE;
+    for (let read = 0; pages.length && read < SEARCH_PAGES; ) {
+      let d: Node;
+      try {
+        d = this.graphql(searchQuery({ pages, first, viewer: !viewer }));
+      } catch (e) {
+        if (first <= MIN_PAGE || !isGateway(e)) throw e;
+        first = Math.max(MIN_PAGE, Math.ceil(first / 2));
+        continue;
+      }
+      viewer ??= d.viewer.login as string;
+      rate = d.rateLimit;
+      read++;
+      const next: SearchPage[] = [];
+      for (const p of pages) {
+        const s = d[p.alias];
+        found[p.alias].push(...(s?.nodes ?? []).filter((n: Node) => n?.id).map(toSnap));
+        if (s?.pageInfo?.hasNextPage && s.pageInfo.endCursor) next.push({ ...p, after: s.pageInfo.endCursor });
+      }
+      pages = next;
+    }
+    // A followed PR the searches returned is already read; only the rest are asked for.
+    const searched = new Map([...found.ours, ...found.asked].map((p) => [prKey(p), p]));
     const tracked = new Map<string, PrSnap>();
-    q.tracked.forEach((_, i) => {
-      const n = d[`t${i}`]?.pullRequest;
-      if (n) tracked.set(prKey(toSnap(n)), toSnap(n));
+    const rest = q.tracked.filter((t) => {
+      const p = searched.get(prKey(t));
+      if (p) tracked.set(prKey(t), p);
+      return !p;
     });
-    const list = (s: Node) => (s?.nodes ?? []).filter((n: Node) => n?.id).map(toSnap);
-    return { viewer: d.viewer.login, rate: d.rateLimit, ours: list(d.ours), reviewRequests: list(d.asked), tracked };
+    for (const p of inBatches(rest, TRACK_BATCH, (chunk) => this.aliased(trackedQuery(chunk), chunk.length).map(toSnap)))
+      tracked.set(prKey(p), p);
+    return { viewer: viewer as string, rate: rate as RateLimit, ours: found.ours, reviewRequests: found.asked, tracked };
+  }
+
+  /** The `t0…tN` answers of an aliased query, the ones GitHub found. */
+  private aliased(query: string, n: number): Node[] {
+    const d = this.graphql(query);
+    return Array.from({ length: n }, (_, i) => d[`t${i}`]?.pullRequest).filter((x): x is Node => !!x);
   }
 
   mergeability(prs: PrRef[]): Map<string, { mergeable: string; mergeState: string }> {
-    const out = new Map<string, { mergeable: string; mergeState: string }>();
-    for (let i = 0; i < prs.length; i += MERGE_BATCH) {
-      const chunk = prs.slice(i, i + MERGE_BATCH);
+    const read = inBatches(prs, MERGE_BATCH, (chunk) => {
       const d = this.graphql(mergeQuery(chunk));
-      chunk.forEach((r, j) => {
+      return chunk.flatMap((r, j) => {
         const n = d[`t${j}`]?.pullRequest;
-        if (n) out.set(prKey(r), { mergeable: n.mergeable, mergeState: n.mergeStateStatus });
+        return n ? [[prKey(r), { mergeable: n.mergeable as string, mergeState: n.mergeStateStatus as string }] as const] : [];
       });
-    }
-    return out;
+    });
+    return new Map(read);
   }
 
   details(prs: PrRef[]): PrSnap[] {
-    const out: PrSnap[] = [];
-    for (let i = 0; i < prs.length; i += DETAIL_BATCH) {
-      const chunk = prs.slice(i, i + DETAIL_BATCH);
-      const d = this.graphql(detailQuery(chunk));
-      chunk.forEach((_, j) => {
-        const n = d[`t${j}`]?.pullRequest;
-        if (n) out.push(toSnap(n));
-      });
-    }
-    return out;
+    return inBatches(prs, DETAIL_BATCH, (chunk) => this.aliased(detailQuery(chunk), chunk.length).map(toSnap));
   }
 
   reply(threadId: string, body: string) {

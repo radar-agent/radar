@@ -168,6 +168,8 @@ test("the split is scaled to exactly what the provider reported, the rounding's 
   assert.equal(skillOf("Read", { file_path: SKILL }), "handoff");
   assert.equal(skillOf("Bash", { command: "cat ~/.radar/skills/research/notes.md" }), "research");
   assert.equal(skillOf("Skill", { skill: "pdf" }), "pdf");
+  assert.equal(skillOf("Bash", { command: "radar skill planning" }), "planning", "loaded through Radar");
+  assert.equal(skillOf("Bash", { command: "radar skill stats" }), null);
   assert.equal(skillOf("Read", { file_path: "/repo/src/skills.ts" }), null);
   assert.equal(skillOf("Bash", { command: "grep -r x skills/handoff/" }), null);
 });

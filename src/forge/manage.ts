@@ -2,7 +2,6 @@
 // Adding one checks its entry and its token, and connects to it, before anything is saved.
 import type { Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
-import { githubHosts, githubRepoOf, parseRemote, remoteUrl, sshHostname } from "../github/remote.ts";
 import { type Config, patchConfig } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { hubAddresses } from "../machines/trust.ts";
@@ -11,6 +10,8 @@ import { listSecrets, setSecret } from "../secrets/vault.ts";
 import type { ForgeKind } from "./forge.ts";
 import { newHookSecret } from "./hooks.ts";
 import { type ForgeHost, forgeProblem, forgeRepo, forgeRepoOf, normalForgeHost } from "./hosts.ts";
+import { ADAPTERS, forgeAdapter } from "./registry.ts";
+import { parseRemote, remoteUrl, sshHostname } from "./remote.ts";
 import { testForge } from "./router.ts";
 
 export class ForgeSetupError extends Error {
@@ -26,9 +27,40 @@ function personOnly(c: Ctx, what: string): void {
 type Ctx = { db: Db; home: Home; cfg: Config; actor: string };
 
 export type ForgeView = ForgeHost & { repos: string[]; tokenSet: boolean; hookUrls: string[] };
+/** A kind of host as the Git hosts page offers it: what it's called, how it's reached, whether PRs are followed. */
+export type ForgeKindView = {
+  kind: ForgeKind;
+  label: string;
+  auth: "token" | "login";
+  follows: boolean;
+  /** A host that is this kind with no entry (github.com), as a placeholder. */
+  example: string | null;
+  setup: string;
+  hookNote: string;
+};
 
-/** Each connected host, with the repos whose PRs go to it; and github.com's repos (gh's login), and repos on no host. */
-export function forgeViews(c: Ctx): { forges: ForgeView[]; github: string[]; unknown: string[]; hookPort: number } {
+export const forgeKinds = (): ForgeKindView[] =>
+  ADAPTERS.flatMap((a) =>
+    a.kinds.map((kind) => ({
+      kind,
+      label: a.label(kind),
+      auth: a.auth,
+      follows: a.follows,
+      example: Object.values(a.publicHosts ?? {})[0] ?? null,
+      setup: a.setup ?? "",
+      hookNote: a.hookNote ?? "",
+    })),
+  );
+
+/** Each connected host, with the repos whose PRs go to it; repos on a host known without an entry (github.com, through
+ *  gh's login); repos on no host; and the kinds of host there are. */
+export function forgeViews(c: Ctx): {
+  forges: ForgeView[];
+  github: string[];
+  unknown: string[];
+  hookPort: number;
+  kinds: ForgeKindView[];
+} {
   const repos = listRepos(c.db).map((r) => ({ r, f: forgeRepo(r, c.cfg) }));
   const secrets = new Set(listSecrets(c.db).map((m) => m.name));
   return {
@@ -38,11 +70,12 @@ export function forgeViews(c: Ctx): { forges: ForgeView[]; github: string[]; unk
       repos: repos
         .filter((x) => x.f?.entry && x.f.host === normalForgeHost(f.host) && (x.f.entry.user ?? null) === (f.user ?? null))
         .map((x) => x.r.name),
-      tokenSet: f.secret ? secrets.has(f.secret) : f.kind === "github",
+      tokenSet: f.secret ? secrets.has(f.secret) : forgeAdapter(f.kind).auth === "login",
       hookUrls: f.hook && c.cfg.hookPort ? hookUrls(c.cfg.hookPort, normalForgeHost(f.host)) : [],
     })),
-    github: repos.filter((x) => x.f?.kind === "github" && !x.f.entry).map((x) => x.r.name),
+    github: repos.filter((x) => x.f && !x.f.entry).map((x) => x.r.name),
     unknown: repos.filter((x) => !x.f).map((x) => x.r.name),
+    kinds: forgeKinds(),
   };
 }
 
@@ -72,7 +105,9 @@ export function addForge(
   };
   const why = forgeProblem(entry);
   if (why) throw new ForgeSetupError(why);
-  if (entry.kind === "gitlab") throw new ForgeSetupError("GitLab merge requests aren't followed yet; its branches push without an entry");
+  const adapter = forgeAdapter(entry.kind);
+  if (!adapter.follows)
+    throw new ForgeSetupError(`${adapter.label(entry.kind)} pull requests aren't followed yet; its branches push without an entry`);
   if (!i.token && entry.secret && !listSecrets(c.db).some((m) => m.name === entry.secret))
     throw new ForgeSetupError(
       `${entry.secret} isn't in Radar's vault: radar secret set ${entry.secret} (paste the host's API token), then add the host`,
@@ -120,10 +155,7 @@ export function hookForge(c: Ctx, host: string): { urls: string[]; secret: strin
     secret,
     vaultName: name,
     port: c.cfg.hookPort,
-    events:
-      entry.kind === "github"
-        ? "pull requests, pull request reviews and their comments, check runs and statuses"
-        : "pull request, pull request review, pull request comment, and status (or workflow run)",
+    events: forgeAdapter(entry.kind).hookEvents,
   };
 }
 
@@ -134,37 +166,21 @@ export function forgeStatus(r: Repo, cfg: Pick<Config, "forges"> = { forges: [] 
   if (!url) return null;
   const parsed = parseRemote(url);
   const f = forgeRepoOf(url, cfg.forges);
-  if (f && f.kind !== "github") {
-    const hint = f.entry?.secret ? "" : ` (no token: radar forge add ${f.host} --kind ${f.kind} --secret <NAME>)`;
-    return f.kind === "gitlab"
-      ? {
-          bad: false,
-          what: `${r.fetch_remote} is ${f.slug} on GitLab (${f.host}): branches push, but Radar doesn't follow GitLab merge requests yet`,
-        }
-      : {
-          bad: !f.entry?.secret,
-          what: `${r.fetch_remote} is ${f.slug} on ${f.kind === "forgejo" ? "Forgejo" : "Gitea"} (${f.host}): Radar can open and follow its PRs${hint}`,
-        };
+  const alias = parsed?.protocol === "ssh" && parsed.host ? parsed.host : null;
+  if (f) {
+    const a = forgeAdapter(f.kind);
+    const on = `${r.fetch_remote} is ${f.slug} on ${a.label(f.kind)} (${f.host})${alias && alias !== f.host ? ` (ssh alias ${alias} → ${f.host})` : ""}`;
+    if (!a.follows) return { bad: false, what: `${on}: branches push, but Radar doesn't follow its pull requests yet` };
+    if (a.auth === "token" && !f.entry?.secret)
+      return { bad: true, what: `${on}: no token, so no PRs (radar forge add ${f.host} --kind ${f.kind} --secret <NAME>)` };
+    const problem = a.problem?.(f.host, f.entry);
+    if (problem) return { bad: r.push_on !== "never", what: `${on}, but ${problem}: no PRs` };
+    return { bad: false, what: `${on}: Radar can open and follow its PRs` };
   }
-  const g = githubRepoOf(url);
-  const via = parsed?.protocol === "ssh" && parsed.host && g && parsed.host !== g.host ? ` (ssh alias ${parsed.host} → ${g.host})` : "";
-  if (g && g.host === "github.com") {
-    const logged = githubHosts().includes("github.com");
-    return logged
-      ? { bad: false, what: `${r.fetch_remote} is GitHub ${g.slug}${via}: Radar can open and follow its PRs` }
-      : {
-          bad: r.push_on !== "never",
-          what: `${r.fetch_remote} is GitHub ${g.slug}${via}, but the GitHub CLI isn't logged in (gh auth login): no PRs`,
-        };
-  }
-  if (g)
-    return {
-      bad: false,
-      what: `${r.fetch_remote} is ${g.slug} on GitHub Enterprise (${g.host})${via}: Radar can open and follow its PRs (the GitHub CLI is logged in there)`,
-    };
-  const host = parsed?.protocol === "ssh" && parsed.host ? sshHostname(parsed.host) : (parsed?.host ?? "");
+  const host = alias ? sshHostname(alias) : (parsed?.host ?? "");
+  const tokens = ADAPTERS.filter((a) => a.auth === "token").flatMap((a) => a.kinds.map((k) => a.label(k)));
   return {
     bad: false,
-    what: `${r.fetch_remote} is ${host || url}${host && parsed?.host !== host ? ` (ssh alias ${parsed?.host})` : ""}, not a git host Radar knows: branches push; work lands locally or by your own PRs. If it's Forgejo, Gitea or GitLab: radar forge add ${host || "<host>"} --kind forgejo --secret <NAME>`,
+    what: `${r.fetch_remote} is ${host || url}${host && alias && alias !== host ? ` (ssh alias ${alias})` : ""}, not a git host Radar knows: branches push; work lands locally or by your own PRs. If it's ${tokens.join(", ")}: radar forge add ${host || "<host>"} --kind <kind> --secret <NAME>`,
   };
 }

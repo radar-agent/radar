@@ -41,7 +41,8 @@ Radar runs its TypeScript directly on Node 26, so there's no build step while de
 | `src/conductor/` | The queue loop, the worker that runs in each tab, and talking to a running worker (`tell.ts`) |
 | `src/machines/` | Where workers run: this machine today, its switch, worker cap and labels; worker machines' join codes and tokens (`trust.ts`) |
 | `src/harness/` | The four layers ([docs/MODELS.md](docs/MODELS.md)): the harness adapters (Claude Code, pi, Codex, Grok Build, listed in `registry.ts`) and the kit they share (`kit.ts`), configurations and role lists (`routes.ts`), what may be used and spending caps (`catalog.ts`), discovery (`offers.ts`) |
-| `src/github/` | The PR follower: rounds, step-backs, the shepherd switch, opening PRs |
+| `src/prs/` | The PR follower: rounds, step-backs, the shepherd switch, opening PRs; forge-neutral |
+| `src/forge/` | The git hosts: one adapter per forge (`github/`, `gitea/`, `gitlab/`, listed in `registry.ts`), and the router in front of them ([src/forge/README.md](src/forge/README.md)) |
 | `src/review/` | The review gate |
 | `src/evals/` | Invariants Radar checks about its own processes (see AGENTS.md) |
 | `src/policy/` | The policy engine (`policy.ts`) and how it reads a shell command (`shell.ts`) |

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openTicketPr } from "../../src/github/prs.ts";
 import { landTicket } from "../../src/pool/land.ts";
 import { updateRepo } from "../../src/pool/pool.ts";
 import { getRepo } from "../../src/pool/repos.ts";
+import { openTicketPr } from "../../src/prs/prs.ts";
 import { createTicket, patchTicket, relate } from "../../src/tasks/tickets.ts";
 import { g } from "../helpers.ts";
 import type { Incident } from "../sim.ts";

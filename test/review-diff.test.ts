@@ -7,11 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { commentableLines, fitToDiff } from "../src/forge/forge.ts";
-import { GhCli } from "../src/github/github.ts";
-import { getPr, submitReview, syncPrs } from "../src/github/prs.ts";
+import { GhCli } from "../src/forge/github/github.ts";
 import { answerAsk, getAsk, listAsks } from "../src/inbox/asks.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { addRepo } from "../src/pool/pool.ts";
+import { getPr, submitReview, syncPrs } from "../src/prs/prs.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
 import { type World, world } from "./helpers.ts";
 

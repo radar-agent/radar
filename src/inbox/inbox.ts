@@ -22,7 +22,6 @@ import * as reviewRuns from "../data/tables/review-runs.ts";
 import * as snoozes from "../data/tables/snoozes.ts";
 import * as sources from "../data/tables/sources.ts";
 import { forgeFor } from "../forge/router.ts";
-import { createPr, settledRefs, stackBase } from "../github/prs.ts";
 import { runRole } from "../harness/index.ts";
 import { lineDiff } from "../learn/edits.ts";
 import { digest, resolveFlag } from "../learn/sleep.ts";
@@ -33,6 +32,7 @@ import { getBelief, getNote, listBeliefs, patchNote, trace } from "../memory/not
 import { getRule, patchRule } from "../memory/rules.ts";
 import { git } from "../pool/git.ts";
 import { findRepo } from "../pool/repos.ts";
+import { createPr, settledRefs, stackBase } from "../prs/prs.ts";
 import { type Ctx, perform } from "../resources/registry.ts";
 import { readContext } from "../tasks/context.ts";
 import { readDraft } from "../tasks/pr-draft.ts";

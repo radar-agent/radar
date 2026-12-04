@@ -1,10 +1,10 @@
 // A worker testing behaviour against the real API sent GraphQL ref updates to GitHub with the person's login. The
 // policy engine now refuses gh writes in the shell, but a script an agent runs isn't a shell command, so agents read
-// GitHub with a read-only token from the vault instead of the login in the keychain (src/github/read-token.ts).
+// GitHub with a read-only token from the vault instead of the login in the keychain (src/forge/github/read-token.ts).
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { startInfo } from "../src/conductor/worker-api.ts";
-import { dropAgentGithub, githubReadEnv, githubReadProblem } from "../src/github/read-token.ts";
+import { dropAgentGithub, githubReadEnv, githubReadProblem } from "../src/forge/github/read-token.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { setSecret } from "../src/secrets/vault.ts";
 import { claim, createTicket } from "../src/tasks/tickets.ts";

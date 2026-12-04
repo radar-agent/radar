@@ -1,6 +1,5 @@
 ---
-description: Reads one meeting (notes or a transcript) and returns its commitments, decisions and what was learned, each tied to a line.
-use_for: Reading one meeting into commitments and decisions. Radar runs it when meeting notes arrive.
+description: Reads one meeting (notes or a transcript) into its commitments, decisions and what was learned, each tied to a line. Radar runs it when meeting notes arrive.
 kind: system
 tools: []
 tier: frontier

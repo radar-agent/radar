@@ -113,9 +113,9 @@ export type ForgeHost = {
   kind: ForgeKind;
   /** Its web address, when it isn't https://<host> (another port, a path, or http on your own network). */
   url?: string;
-  /** The vault name of its API token (forgejo, gitea, gitlab). */
+  /** The vault name of its API token (a host whose adapter is reached by token: forgejo, gitea, gitlab). */
   secret?: string;
-  /** On a GitHub host: the gh account to use. */
+  /** On a host reached through a CLI's own login (GitHub's gh): which of its accounts to use. */
   user?: string;
   /** Only for repos of these owners (organisations, users, groups); without it, every repo on the host. */
   owners?: string[];
@@ -123,7 +123,8 @@ export type ForgeHost = {
   hook?: string;
 };
 
-/** What's wrong with a forge entry, or null. */
+/** What's wrong with a forge entry's shape, or null. What its adapter needs too (a token, an account) is checked where
+ *  the adapters are (src/forge/hosts.ts, forgeProblem). The kinds are the adapters' (test/forge-contract.test.ts). */
 export function forgeProblem(f: unknown): string | null {
   const x = f as ForgeHost;
   if (!x || typeof x !== "object") return "each is {host, kind, …}";
@@ -131,11 +132,9 @@ export function forgeProblem(f: unknown): string | null {
     return `host is a host name, with a port if it has one (git.example.com, git.home.lan:3000), not ${JSON.stringify(x.host)}: its web address goes in url`;
   if (!FORGE_KINDS.includes(x.kind)) return `kind is one of ${FORGE_KINDS.join(", ")}`;
   if (x.url !== undefined && (typeof x.url !== "string" || !/^https?:\/\/\S+$/.test(x.url))) return "url is http(s)://…";
-  if (x.kind !== "github" && !x.secret)
-    return `${x.host}: a ${x.kind} host needs secret, the vault name of its API token (radar forge add)`;
   if (x.secret !== undefined && (typeof x.secret !== "string" || !/^[A-Z][A-Z0-9_]*$/.test(x.secret)))
     return "secret is a vault name like FORGEJO_TOKEN";
-  if (x.user !== undefined && (typeof x.user !== "string" || x.kind !== "github")) return "user (a gh account) is for GitHub hosts";
+  if (x.user !== undefined && typeof x.user !== "string") return "user is an account name";
   if (x.hook !== undefined && (typeof x.hook !== "string" || !/^[A-Z][A-Z0-9_]*$/.test(x.hook)))
     return "hook is the vault name of its webhook secret";
   if (x.owners !== undefined && (!Array.isArray(x.owners) || !x.owners.every((o) => typeof o === "string" && o)))

@@ -21,7 +21,8 @@ Read the doc for the system you're changing before you change it, and update it 
 
 | System | Doc | Code |
 |---|---|---|
-| Records, tickets, the pool, the conductor, machines, the development loop and the review gate, PRs, landing, talking to workers | `docs/ARCHITECTURE.md` | `src/tasks/`, `src/pool/`, `src/conductor/`, `src/machines/`, `src/review/`, `src/github/` |
+| Records, tickets, the pool, the conductor, machines, the development loop and the review gate, PRs, landing, talking to workers | `docs/ARCHITECTURE.md` | `src/tasks/`, `src/pool/`, `src/conductor/`, `src/machines/`, `src/review/`, `src/prs/` |
+| Git host adapters: what one must and may do, what core gives it, adding one | `src/forge/README.md` | `src/forge/adapter.ts`, `src/forge/<name>/`, `src/forge/registry.ts`, `test/forge-contract.test.ts` |
 | Models: harness, connection, model, effort; what may be used; what each role runs on; the lead's choice | `docs/MODELS.md` | `src/harness/` |
 | Harness adapters: what one must and may do, what core gives it, adding one, verifying it safely | `src/harness/README.md` | `src/harness/kit.ts`, `src/harness/<name>`, `test/harness-contract.test.ts` |
 | Worker machines: the hub, joining, assignments, git over HTTP, the worker API boundary | `docs/ARCHITECTURE.md` ("Worker machines") | `src/node/`, `src/conductor/worker-api.ts` |

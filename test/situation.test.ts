@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { COMMANDS } from "../src/cli/commands/index.ts";
@@ -8,6 +8,7 @@ import { operatingSection } from "../src/context/compile.ts";
 import { clearHeartbeat, conductorState, setupProblems, situation, writeHeartbeat } from "../src/context/situation.ts";
 import { nowMs } from "../src/lib/time.ts";
 import { addRepo } from "../src/pool/pool.ts";
+import { loadRole } from "../src/roles/roles.ts";
 import { createTicket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -24,6 +25,14 @@ test("the operating manual names only commands that exist, and fills in the tick
   const known = new Set([...help.matchAll(/^\s+radar ([a-z]+)/gm)].map((m) => m[1]));
   for (const [, cmd] of text.matchAll(/`radar ([a-z]+)/g))
     assert.ok(known.has(cmd), `the manual mentions radar ${cmd}, which isn't a command`);
+  // The lead's skills hold the how-to the manual points at: what they name must exist too.
+  for (const s of loadRole(w.home, "lead").skills) {
+    const body = readFileSync(join(import.meta.dirname, "../defaults/skills", s, "SKILL.md"), "utf8");
+    for (const [, cmd] of body.matchAll(/`radar ([a-z]+)/g))
+      assert.ok(known.has(cmd), `the ${s} skill mentions radar ${cmd}, which isn't a command`);
+    // Each area of the controls names the skill for it (research is for the research itself, not an area).
+    if (s !== "research") assert.ok(text.includes(`(\`${s}\`)`), `the manual's controls point at the ${s} skill`);
+  }
 });
 
 test("the conductor counts as running only while its heartbeat is fresh and its process alive", () => {

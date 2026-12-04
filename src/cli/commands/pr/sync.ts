@@ -1,7 +1,8 @@
 // `radar pr sync [--dry-run]`: read GitHub now (--dry-run: show what it would file, change nothing).
+
+import type { Forge } from "../../../forge/forge.ts";
 import { forgeFor } from "../../../forge/router.ts";
-import type { GitHub } from "../../../github/github.ts";
-import { dryRunSync, prStatus, syncPrs } from "../../../github/prs.ts";
+import { dryRunSync, prStatus, syncPrs } from "../../../prs/prs.ts";
 import { type Args, bool } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import type { Ctx } from "../../context.ts";
@@ -9,7 +10,7 @@ import { out } from "../../output.ts";
 import { PR_CONTEXT } from "./shared.ts";
 
 /** The command, with the forge to read given (a test passes a fake one). */
-export function prSync(c: Ctx, a: Args, gh: GitHub = forgeFor(c)): number {
+export function prSync(c: Ctx, a: Args, gh: Forge = forgeFor(c)): number {
   const pc = { db: c.db, home: c.home, cfg: c.cfg, log: c.log, gh, actor: c.actor };
   if (bool(a, "dry-run")) {
     const { report: r, prs } = dryRunSync(pc);

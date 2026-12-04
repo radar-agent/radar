@@ -1,4 +1,4 @@
-// The `prs` table. Pull requests Radar looks after (src/github/prs.ts).
+// The `prs` table. Pull requests Radar looks after (src/prs/prs.ts).
 // Row contract and CRUD (src/data/table.ts); single-table operations with their own SQL go below them.
 
 import { type Static, Type } from "typebox";
@@ -21,7 +21,7 @@ export const PrRow = Type.Object({
   base_ref: Nullable(Type.String()),
   state: Type.String(),
   fingerprint: Nullable(Type.String()),
-  /** JSON text: the last read's summary (src/github/prs.ts prStatus parses it when it's wanted). Kept as text: the row
+  /** JSON text: the last read's summary (src/prs/prs.ts prStatus parses it when it's wanted). Kept as text: the row
    *  goes to many readers that never look at it, and one (`touchReadAt`) edits it in SQL. */
   status: Type.String(),
   adopted_by: Nullable(Type.String()),
