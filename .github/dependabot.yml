@@ -1,0 +1,13 @@
+# Keeps the workflows' actions current. They're pinned to commit hashes (a tag can be moved to other code; a hash
+# can't), so Dependabot opens one PR a week moving the hashes and the version comments beside them together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

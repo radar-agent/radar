@@ -1,0 +1,288 @@
+// The context compiler: builds an agent's starting context in code, from a role's recipe, within a token budget.
+// The system prompt is ordered from most to least stable (identity, stance, role, rules, skills index) so it caches;
+// the first message carries the task and what memory has that's relevant to it, retrieved, not loaded wholesale.
+//
+// What goes in, and why:
+//   soul (Radar only)        who Radar is: in charge of the whole operation, answerable to the person
+//   stance + role            how every agent works and disagrees, what this job is (short, shared, cached)
+//   rules in scope           accepted rules for the role's domains and this task's scopes, narrowest first, with ids so
+//                            the agent can cite which it applied; surfaced now because preferences left in history are
+//                            followed poorly
+//   skills                   their instructions, in full while they're small (SKILL_INLINE_TOKENS); past that, an
+//                            index of names and descriptions whose bodies are read on demand. A small local model
+//                            hardly ever opens a file it's only told about (box, 2026-12-02: no skill read in a run)
+//   task                     the ticket: brief, acceptance, last handoff, pointer to its context file
+//   memory                   the top search hits for the task's words (notes, beliefs, journal, sources)
+//   extra                    whatever the caller adds (a voice card and examples for the writer)
+// Sections over budget are trimmed, lowest priority first (memory, then skills: to the index, then cut), and every compile reports its
+// size so "lean" is a number.
+
+import { existsSync, readFileSync } from "node:fs";
+import type { Db } from "../data/db.ts";
+import { countParked, lastJobAt, latestDecisions, recentNotes, repoNames, ticketStatusCounts, voiceCard } from "../data/queries/context.ts";
+import * as asks from "../data/tables/asks.ts";
+import * as deltas from "../data/tables/deltas.ts";
+import * as notesTable from "../data/tables/notes.ts";
+import * as rules from "../data/tables/rules.ts";
+import { gaps } from "../identity/identity.ts";
+import type { Config } from "../lib/config.ts";
+import type { Home } from "../lib/home.ts";
+import { frontmatter, listLayered, readLayered } from "../lib/layers.ts";
+import { getNote, listBeliefs } from "../memory/notes.ts";
+import { markApplied, rulesInScope } from "../memory/rules.ts";
+import { search } from "../memory/search.ts";
+import { loadRole, type Role } from "../roles/roles.ts";
+import { contextPath } from "../tasks/context.ts";
+import type { Ticket } from "../tasks/tickets.ts";
+import { TRANSITIONS } from "../tasks/tickets.ts";
+import { situation } from "./situation.ts";
+
+export const tokens = (s: string) => Math.ceil(s.length / 4);
+
+export type Section = { name: string; text: string; tokens: number; trimmed?: boolean };
+export type Compiled = { role: Role; system: string; prompt: string; sections: Section[]; rules: string[]; tokens: number };
+
+export type CompileOpts = {
+  role: string;
+  ticket?: Ticket | null;
+  /** A task without a ticket (a one-shot): its text. */
+  task?: string;
+  /** Scopes beyond the ticket's repo (voice:x, project:x, path:…). */
+  scopes?: string[];
+  /** Extra first-message sections (name -> text), kept whole. */
+  extra?: Record<string, string>;
+  /** How the worker should operate, appended to the task (e.g. the slot and branch for a coder). */
+  howTo?: string;
+  /** Don't count rules as applied (previews, tests). */
+  dryRun?: boolean;
+};
+
+/** The skill folders a role can see, by name, from the layers (yours over the app's). */
+export function roleSkills(home: Home, role: Pick<Role, "skills">): { name: string; path: string }[] {
+  if (!role.skills.length) return [];
+  const all = listLayered(home, "skills", { dirs: true });
+  return role.skills.includes("*") ? all : all.filter((s) => role.skills.includes(s.name));
+}
+
+/** Skills whose instructions together fit in this many tokens go into the prompt whole. Radar's own are 200 to 400
+ *  each, so every built-in role's go in; a big skill of yours is listed instead, to be read when it applies. */
+export const SKILL_INLINE_TOKENS = 1500;
+
+/** The skills a role can see, for its prompt: each one's instructions in full when they all fit in `inlineTokens`, so
+ *  a model that wouldn't go and read a file still follows them; otherwise the index. A skill's other files are read
+ *  on demand from its folder either way. */
+export function skillsSection(home: Home, role: Pick<Role, "skills">, inlineTokens = SKILL_INLINE_TOKENS): string {
+  const skills = roleSkills(home, role).flatMap((s) => {
+    const file = `${s.path}/SKILL.md`;
+    return existsSync(file) ? [{ ...s, file, ...frontmatter(readFileSync(file, "utf8")) }] : [];
+  });
+  if (!skills.length) return "";
+  const whole = skills.map(
+    (s) => `### Skill: ${s.data.name ?? s.name}
+(${s.data.description ?? ""} Its folder: ${s.path})
+
+${s.body.trim()}`,
+  );
+  if (tokens(whole.join("\n\n")) > inlineTokens) return skillsIndex(home, role);
+  return `## Skills\nHow to do parts of this job well. Follow the ones that apply.\n\n${whole.join("\n\n")}`;
+}
+
+/** One line per skill the role can see: name, description and where to read it. */
+export function skillsIndex(home: Home, role: Pick<Role, "skills">): string {
+  const lines = roleSkills(home, role).flatMap((s) => {
+    const file = `${s.path}/SKILL.md`;
+    if (!existsSync(file)) return [];
+    const { data } = frontmatter(readFileSync(file, "utf8"));
+    return [`- ${data.name ?? s.name}: ${data.description ?? ""} (read ${file} when it applies)`];
+  });
+  return lines.length ? `## Skills\n${lines.join("\n")}` : "";
+}
+
+/** Who Radar works for: the `me` note's current beliefs (from `radar meet` and everything since) or, before there are
+ * any, the start of the note's own text (an imported profile), capped so it never crowds out the task. Empty until
+ * there is a `me` note. */
+export function personSection(db: Db, maxTokens = 400): string {
+  const me = getNote(db, "me");
+  if (!me) return "";
+  const lines: string[] = [];
+  let used = tokens(me.title) + 10;
+  for (const b of listBeliefs(db, { note: "me", current: true }).reverse()) {
+    const line = `- ${b.claim}`;
+    if (used + tokens(line) > maxTokens) break;
+    lines.push(line);
+    used += tokens(line);
+  }
+  if (!lines.length && me.body.trim()) {
+    const body = me.body.replace(/^#.*\n/, "").trim();
+    const cut = body.slice(0, (maxTokens - used) * 4);
+    lines.push(cut.length < body.length ? `${cut.slice(0, cut.lastIndexOf("\n"))}\n…` : cut);
+  }
+  return `## Who you work for\n${me.title}${lines.length ? `\n${lines.join("\n")}` : ""}\n(More: radar get note me.)`;
+}
+
+/** Radar's own voice, compactly (traits, do, don't; no examples): how it sounds when it talks as itself. */
+export function selfVoiceSection(db: Db, name: string): string {
+  if (!name) return "";
+  const card = voiceCard(db, name);
+  if (!card) return "";
+  const list = (label: string, xs: string[] = []) => (xs.length ? `${label}:\n${xs.map((x) => `- ${x}`).join("\n")}` : "");
+  const body = [list("How you sound", card.traits), list("Do", card.do), list("Don't", card.dont)].filter(Boolean).join("\n");
+  return body ? `## Your voice\n${body}` : "";
+}
+
+/** Where things stand, built by code for the roles that talk with the person: what's waiting on them, the queue, and
+ * what's been active. Pointers, not content: the agent looks things up when it needs them. */
+export function stateSection(db: Db): string {
+  const counts = ticketStatusCounts(db);
+  const c = (s: string) => counts.find((x) => x.status === s)?.n ?? 0;
+  const waiting =
+    asks.count(db, { status: "open", for_whom: "person" }) +
+    c("review") +
+    countParked(db) +
+    rules.count(db, { status: "proposed" }) +
+    deltas.count(db, { status: "proposed" });
+  const notes = recentNotes(db);
+  const decisions = latestDecisions(db);
+  const repos = repoNames(db);
+  const orient = (["goals", "org", "team"] as const).filter((id) => notesTable.count(db, { id }));
+  return [
+    "## Where things stand",
+    `- Waiting on the person: ${waiting} (radar inbox). Tickets: ${c("in_progress")} running, ${c("review")} in review, ${c("todo")} queued, ${c("backlog")} in backlog.`,
+    `- Repos: ${repos.length ? repos.join(", ") : "none added yet"}.`,
+    notes.length ? `- Recently active: ${notes.map((x) => `${x.title} (note:${x.id})`).join("; ")}.` : "",
+    decisions.length ? `- Latest decisions: ${decisions.map((x) => `${x.title} (journal:${x.id})`).join("; ")}.` : "",
+    orient.length ? `- Background, when you need it: ${orient.map((id) => `radar get note ${id}`).join(", ")}.` : "",
+    "Look anything up before you answer from memory: radar search, radar get, radar inbox.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** What Radar doesn't know yet, for the roles that talk with the person: to be learned as it comes up, not asked all
+ * at once. */
+export function gapsSection(db: Db, home: Home): string {
+  const g = gaps(db, home);
+  if (!g.length) return "";
+  return `## What you don't know yet\nLearn these as they come up naturally, one at a time and only when it's relevant; never as a questionnaire.\n${g.map((x) => `- ${x.what} (${x.how})`).join("\n")}`;
+}
+
+/** How Radar works, for the roles that talk with the person: the shipped manual, with the parts that would drift
+ * (the allowed ticket moves, the home's path) filled in from code. */
+export function operatingSection(home: Home): string {
+  const text = readLayered(home, "prompts", "operating.md");
+  if (!text) return "";
+  const moves = Object.entries(TRANSITIONS)
+    .filter(([, to]) => to.length)
+    .map(([from, to]) => `${from} → ${to.join(" | ")}`)
+    .join("; ");
+  return text.replaceAll("{{lifecycle}}", moves).replaceAll("{{home}}", home.root);
+}
+
+/** When the person last talked with the lead (the end of that conversation), for "since you last talked". */
+export const lastTalked = (db: Db): number | null => lastJobAt(db, "lead");
+
+const isConfig = (cfg: Partial<Config> | undefined): cfg is Config => !!cfg && typeof cfg.maxWorkers === "number" && !!cfg.budget;
+
+export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: CompileOpts): Compiled {
+  const role = loadRole(c.home, o.role);
+  const t = o.ticket ?? null;
+  const scopes = [...(t?.repo ? [`repo:${t.repo}`] : []), ...(o.scopes ?? [])];
+
+  const rules = role.domains.length ? rulesInScope(c.db, role.domains, scopes) : [];
+  const ruleText = rules.length
+    ? `## Rules for this work\nThe person's standing rules and accepted preferences. Follow them by default. Break one on purpose only when that clearly serves the person better, and record it: \`radar rule depart <id> --why "…"\`.\n${rules
+        .map((r) => `- [${r.id}] (${r.strength}${r.scope === "global" ? "" : `, ${r.scope}`}) ${r.statement}`)
+        .join("\n")}`
+    : "";
+
+  const persona = role.persona;
+  const system: Section[] = [
+    // Radar's own identity: who it is and what it answers for. Only Radar (the persona roles) is Radar; a worker told
+    // "you are Radar" blurs who's in charge, so workers get their role ("one of Radar's workers") and the stance.
+    { name: "soul", text: persona ? (readLayered(c.home, ".", "soul.md") ?? "") : "" },
+    { name: "persona", text: persona ? (readLayered(c.home, ".", "persona.md") ?? "") : "" },
+    { name: "voice", text: persona ? selfVoiceSection(c.db, c.cfg?.selfVoice ?? "radar") : "" },
+    { name: "stance", text: readLayered(c.home, ".", "stance.md") ?? "" },
+    { name: "person", text: personSection(c.db) },
+    { name: "role", text: `## Your role: ${role.name}\n${role.body}` },
+    { name: "rules", text: ruleText },
+    { name: "skills", text: skillsSection(c.home, role) },
+    { name: "operating", text: persona ? operatingSection(c.home) : "" },
+    {
+      name: "state",
+      text: persona
+        ? isConfig(c.cfg)
+          ? situation({ db: c.db, home: c.home, cfg: c.cfg }, { since: lastTalked(c.db) })
+          : stateSection(c.db)
+        : "",
+    },
+    { name: "gaps", text: persona ? gapsSection(c.db, c.home) : "" },
+  ].map((s) => ({ ...s, tokens: tokens(s.text) }));
+
+  const taskText = t
+    ? [
+        `## Ticket ${t.id}: ${t.title}`,
+        t.brief ? `### Brief\n${t.brief}` : "",
+        t.acceptance.length ? `### Acceptance\n${t.acceptance.map((a) => `- [${a.done ? "x" : " "}] ${a.text}`).join("\n")}` : "",
+        t.handoff ? `### Handoff from the last attempt\n${t.handoff}` : "",
+        existsSync(contextPath(c.home, t.id))
+          ? `### Context\nLonger context: ${contextPath(c.home, t.id)} (read it when you need it).`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+    : (o.task ?? "");
+
+  const query = t ? `${t.title} ${t.brief}` : (o.task ?? "");
+  const hits = query
+    ? search(c.db, query, { kinds: ["note", "belief", "journal", "rule", "source"], limit: 8 }).filter(
+        (h) => !(h.kind === "rule" && rules.some((r) => `rule:${r.id}` === h.ref)),
+      )
+    : [];
+  const memText = hits.length
+    ? `## What Radar remembers that may be relevant\n${hits.map((h) => `- ${h.ref} ${h.title}${h.snippet && h.snippet !== h.title ? ` — ${h.snippet.replace(/\s+/g, " ").slice(0, 200)}` : ""}`).join("\n")}\nLook any of these up with \`radar get <kind> <id>\` or search with \`radar search "<words>"\`.`
+    : "";
+
+  const first: Section[] = [
+    { name: "task", text: taskText },
+    ...Object.entries(o.extra ?? {}).map(([name, text]) => ({ name, text })),
+    { name: "memory", text: memText },
+    { name: "how", text: o.howTo ?? "" },
+  ].map((s) => ({ ...s, tokens: tokens(s.text) }));
+
+  // Trim to budget: memory first, then the skills index.
+  const all = [...system, ...first];
+  const total = () => all.reduce((n, s) => n + s.tokens, 0);
+  for (const name of ["memory", "skills"]) {
+    if (total() <= role.budget) break;
+    const s = all.find((x) => x.name === name);
+    if (!s?.text) continue;
+    // Skills in full that don't fit go back to the index, which may then fit without cutting anything.
+    if (name === "skills") {
+      const index = skillsIndex(c.home, role);
+      if (index.length < s.text.length) {
+        s.text = index;
+        s.tokens = tokens(s.text);
+        s.trimmed = true;
+        if (total() <= role.budget) break;
+      }
+    }
+    const over = total() - role.budget;
+    const keep = Math.max(0, s.text.length - over * 4);
+    s.text = keep > 200 ? `${s.text.slice(0, keep)}\n…(trimmed to fit the context budget)` : "";
+    s.tokens = tokens(s.text);
+    s.trimmed = true;
+  }
+
+  if (!o.dryRun && rules.length)
+    markApplied(
+      c.db,
+      rules.map((r) => r.id),
+    );
+  const join = (ss: Section[]) =>
+    ss
+      .filter((s) => s.text.trim())
+      .map((s) => s.text.trim())
+      .join("\n\n");
+  return { role, system: join(system), prompt: join(first), sections: all, rules: rules.map((r) => r.id), tokens: total() };
+}

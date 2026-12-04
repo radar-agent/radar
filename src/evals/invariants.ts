@@ -1,0 +1,613 @@
+// Invariants: rules about Radar's own processes, checked against the event log. Each one is a mistake Radar has made
+// (the incident is named), written as something that must never be true of the log, so the same class of mistake is
+// caught wherever it comes from: by the incident replays in evals/scenarios, by the tests, and live against your own
+// database (`radar eval invariants`, and the conductor once an hour).
+//
+// An invariant reads only the event log and the tables' current state. It never trusts the code that wrote the
+// events: "a round counts when a worker runs it" is checked by finding the run, not by asking the follower.
+
+import { type Db, event } from "../data/db.ts";
+import * as q from "../data/queries/invariants.ts";
+import { openPanes } from "../data/queries/panes.ts";
+import * as cursors from "../data/tables/cursors.ts";
+import * as jobRuns from "../data/tables/job-runs.ts";
+import { ROUND_BUDGET } from "../github/stepback.ts";
+import { isAgentDown, isUsageLimit, resetTime } from "../harness/down.ts";
+import { QUICK_CRASH_MS } from "../harness/holds.ts";
+import { ADAPTERS } from "../harness/registry.ts";
+import { CLEAN_OUTCOMES, dueAt, type Graces, OVERDUE_SLACK_MS } from "../herdr/panes.ts";
+import { DEFAULT_CONFIG } from "../lib/config.ts";
+import { local, nowMs } from "../lib/time.ts";
+import { findRepo, landing } from "../pool/repos.ts";
+import { REPEAT_MS, STARVED_MS } from "../tasks/drive.ts";
+import { getStream, listStreams, streamOf } from "../tasks/streams.ts";
+import { canQueue, getTicket, isLead, readyTickets } from "../tasks/tickets.ts";
+
+/** The harnesses that keep a usage ledger: each adapter's harness says whether it can read one (`ledger`). */
+const ledgerHarnesses = () => ADAPTERS.filter((a) => typeof a.create(DEFAULT_CONFIG).ledger === "function").map((a) => a.name);
+
+export type Violation = { invariant: string; at: number; seq: number; what: string };
+/** The settings an invariant may need (a pane's grace): the running config's, else the defaults. */
+export type InvariantSettings = Graces;
+export type Invariant = { id: string; says: string; incident: string; check(db: Db, since: number, s?: InvariantSettings): Violation[] };
+const DEFAULT_SETTINGS: InvariantSettings = { tabGraceMs: DEFAULT_CONFIG.tabGraceMs, failedTabGraceMs: DEFAULT_CONFIG.failedTabGraceMs };
+
+type Ev = { seq: number; at: number; actor: string; kind: string; ticket: string | null; p: Record<string, unknown> };
+const events = (db: Db, kinds: string[], since = 0): Ev[] => q.eventsOfKinds(db, kinds, since);
+/** The account a hold, or the worker of a claim, counts against (src/harness/routes.ts); before routes, Claude's. */
+const normal = (a: unknown) =>
+  a == null || a === "claude" ? "claude/subscription" : a === "pi" ? "pi/default" : String(a).replace(":", "/");
+const holdAccount = (h: Ev) => normal(h.p.account);
+const v = (invariant: string, e: { at: number; seq: number }, what: string): Violation => ({ invariant, at: e.at, seq: e.seq, what });
+
+/** Where a PR's step-back count starts over: its last step-back, or the decision on it, or its cancelling. */
+function resets(db: Db, pr: string): number[] {
+  const backs = q.stepbackSeqs(db, pr);
+  const decided = q.stepbackDecidedSeqs(db, pr);
+  return [...backs, ...decided].sort((a, b) => a - b);
+}
+
+export const INVARIANTS: Invariant[] = [
+  {
+    id: "round-is-a-run",
+    says: "A PR round is recorded only when a worker's run of the PR's ticket ended (a hand-back or a failure), never when the follower queued or refreshed one.",
+    incident: "2026-11-27: refreshes of rounds no worker had run counted as rounds",
+    check(db, since) {
+      return events(db, ["pr_round"], since).flatMap((e) => {
+        const run = q.lastReleaseBetween(db, e.ticket, e.seq, e.seq - 5);
+        if (!run) return [v(this.id, e, `${e.p.pr} round ${e.p.round} was recorded with no run of ${e.ticket} ending just before it`)];
+        if ((run.payload as { agentDown?: boolean }).agentDown)
+          return [v(this.id, e, `${e.p.pr} round ${e.p.round} counted a run where the agent never started (agent down)`)];
+        return [];
+      });
+    },
+  },
+  {
+    id: "stepback-needs-runs",
+    says: "A PR steps back only after rounds the follower ran since its last step-back or the decision on it (or its cancelling): at least one, and the full budget when the reason is the budget. Rounds queued by hand are the lead's or the person's call and don't count.",
+    incident:
+      "2026-11-27: #103, #104, #105, #106 and #107 stepped back with no worker having run a round; duplicates filed minutes after decisions. 2026-12-01: #101 stepped back on three hand-queued rounds, and again 32s after the lead cancelled it",
+    check(db, since) {
+      return events(db, ["pr_stepback"], since).flatMap((e) => {
+        const pr = String(e.p.pr);
+        const from =
+          resets(db, pr)
+            .filter((s) => s < e.seq)
+            .at(-1) ?? 0;
+        // A hand round: marked `hand` since 2026-12-01; before that, the last queuing before it named who (`by`).
+        const ran = q.followerRoundsBetween(db, pr, from, e.seq);
+        const need = /rounds without converging/.test(String(e.p.why)) ? ROUND_BUDGET : 1;
+        return ran < need ? [v(this.id, e, `${pr} stepped back (${e.p.why}) after ${ran} round(s) that ran; needs ${need}`)] : [];
+      });
+    },
+  },
+  {
+    id: "one-stepback-at-a-time",
+    says: "A PR has at most one step-back open (waiting, running or in review).",
+    incident: "2026-11-27: duplicate step-backs on the same PR",
+    check(db) {
+      const rows = q.duplicateOpenStepbacks(db);
+      return rows.map((r) =>
+        v(this.id, { at: r.at, seq: 0 }, `${r.n} step-backs open for ${(/"pr:([^"]+)"/.exec(r.labels) ?? [])[1] ?? r.labels}: ${r.ids}`),
+      );
+    },
+  },
+  {
+    id: "agent-down-costs-nothing",
+    says: "A worker that died because the agent itself was down (a usage limit, a lost login), however long it had run, costs its ticket no attempt and never parks it.",
+    incident: "2026-11-27: a 5-hour limit spent three attempts on each of five tickets and parked them",
+    check(db, since) {
+      return events(db, ["released"], since).flatMap((e) => {
+        const err = String(e.p.error ?? "");
+        if (!err || e.p.agentDown || !isAgentDown(err)) return [];
+        return [
+          v(
+            this.id,
+            e,
+            `${e.ticket} was charged attempt ${e.p.attempts}${e.p.parked ? " and parked" : ""} for the agent being down: ${err.slice(0, 120)}`,
+          ),
+        ];
+      });
+    },
+  },
+  {
+    id: "hold-means-no-starts",
+    says: "While workers are held (the agent is failing), the conductor starts none, unless the hold was ended (radar resume, or a limit check that went through for that connection).",
+    incident: "2026-11-27: each hold's end started three workers into the same limit",
+    check(db, since) {
+      return events(db, ["workers_held"], since).flatMap((h) => {
+        const until = Number(h.p.until);
+        const resumed = q.firstHoldEnd(db, holdAccount(h), h.seq) ?? Number.MAX_SAFE_INTEGER;
+        // Only starts on the held account: other routes keep working through it.
+        const starts = q.claimsDuringHold(db, h.seq, resumed, until, holdAccount(h));
+        return starts.map((s) =>
+          v(this.id, s, `${s.ticket} started during a hold that ran until ${local(until)} (${String(h.p.why).slice(0, 80)})`),
+        );
+      });
+    },
+  },
+  {
+    id: "one-probe-after-hold",
+    says: "When a hold ends, one worker goes first; no more start until it has got going or died.",
+    incident: "2026-11-27: three workers started at every hold's end, and all three died the same way",
+    check(db, since) {
+      return events(db, ["workers_held"], since).flatMap((h) => {
+        const until = Number(h.p.until);
+        const acct = holdAccount(h);
+        const firstExit = q.firstExitSince(db, until, acct) ?? Number.MAX_SAFE_INTEGER;
+        const nextHold = q.firstHoldChange(db, acct, h.seq) ?? Number.MAX_SAFE_INTEGER;
+        const all = q.claimsAfterHold(db, until, firstExit, nextHold, acct);
+        // Once the probe has lasted past the quick-crash window, the agent is back and the rest may start.
+        const starts = all.filter((s) => s.at < (all[0]?.at ?? 0) + QUICK_CRASH_MS);
+        return starts.length > 1
+          ? [
+              v(
+                this.id,
+                starts[1] as { seq: number; at: number },
+                `${starts.length} workers started together when the hold ended at ${local(until)}: ${starts.map((s) => s.ticket).join(", ")}`,
+              ),
+            ]
+          : [];
+      });
+    },
+  },
+  {
+    id: "hold-lasts-until-reset",
+    says: "A usage-limit hold lasts until the limit actually resets: no worker started after it ends dies of the same limit.",
+    incident: "2026-11-27: a 5-hour limit read as a ten-minute crash; reset times read in the wrong zone offset",
+    check(db, since) {
+      return events(db, ["workers_held"], since).flatMap((h) => {
+        if (!isUsageLimit(String(h.p.why))) return [];
+        // An hourly probe before the stated reset is by design (one-probe-after-hold covers it), not a hold cut short.
+        if (Number(h.p.resets) > Number(h.p.until)) return [];
+        const until = Number(h.p.until);
+        const next = q.firstExitAfter(db, until, h.seq, holdAccount(h));
+        if (!next) return [];
+        const why = String((JSON.parse(next.payload) as { why?: string }).why ?? "");
+        if (!isUsageLimit(why)) return [];
+        const real = resetTime(why, next.at);
+        return [
+          v(
+            this.id,
+            next,
+            `the hold ended at ${local(until)} but ${next.ticket ?? "a one-shot run"} still hit the limit${real ? ` (it says it resets ${local(real)})` : ""}: ${why.slice(0, 100)}`,
+          ),
+        ];
+      });
+    },
+  },
+  {
+    id: "one-runner-per-branch",
+    says: "No two tickets work the same branch at the same time.",
+    incident: "2026-11-27: #102's shepherd round was runnable while another ticket worked its branch",
+    check(db, since) {
+      const evs = events(db, ["claimed", "released"], since);
+      const branch = new Map<string, string | null>();
+      const branchOf = (id: string) => {
+        if (!branch.has(id)) branch.set(id, q.ticketBranchKey(db, id) ?? null);
+        return branch.get(id) ?? null;
+      };
+      const running = new Map<string, string>(); // branch -> ticket
+      const out: Violation[] = [];
+      for (const e of evs) {
+        const b = e.ticket ? branchOf(e.ticket) : null;
+        if (!b || !e.ticket) continue;
+        if (e.kind === "claimed") {
+          const other = running.get(b);
+          if (other && other !== e.ticket)
+            out.push(v(this.id, e, `${e.ticket} started on ${b.split(":")[1]} while ${other} was working it`));
+          running.set(b, e.ticket);
+        } else if (running.get(b) === e.ticket) running.delete(b);
+      }
+      return out;
+    },
+  },
+  {
+    id: "no-checkout-freed-under-a-running-agent",
+    says: "A running ticket's checkout goes back to the pool only once its agent has stopped: someone else handing the ticket back asks its worker to stop, and the worker frees the checkout.",
+    incident:
+      "2026-11-30: the lead set a running ticket to todo mid-run; its checkout was freed while the agent wrote on, and the next ticket found it dirty and broke it",
+    check(db, since) {
+      // A release by anyone but the run itself (or the reaper, whose run is already dead), followed by that same
+      // run's agent exiting: the checkout was freed while the agent still ran in it.
+      return events(db, ["slot_released"], since).flatMap((e) => {
+        if (!e.ticket || e.p.borrowed || e.actor === `agent:worker-${e.ticket}` || e.actor === "conductor") return [];
+        const next = q.nextExitOrClaim(db, e.ticket, e.seq);
+        if (next?.kind !== "agent_exit" || next.at - e.at < 5_000) return [];
+        return [
+          v(
+            this.id,
+            e,
+            `${e.ticket}'s checkout (${e.p.slot}) was freed by ${e.actor} while its agent ran on for ${Math.round((next.at - e.at) / 1000)}s`,
+          ),
+        ];
+      });
+    },
+  },
+  {
+    id: "local-stays-local",
+    says: "Work that lands locally (land: local on the ticket, its epic, its stream or the repo) is never pushed and never gets a PR.",
+    incident: "2026-11-28: #110 opened for a design-system change the lead had said lands on the local trunk",
+    check(db, since) {
+      return events(db, ["pr_created", "pushed"], since).flatMap((e) => {
+        const t = e.ticket ? getTicket(db, e.ticket) : null;
+        const repo = t?.repo ? findRepo(db, t.repo) : null;
+        if (!t || !repo) return [];
+        const l = landing(db, repo, t);
+        if (l.land !== "local") return [];
+        return [
+          v(
+            this.id,
+            e,
+            `${t.id} ${e.kind === "pushed" ? `was pushed (${e.p.branch})` : `opened ${e.p.pr}`} though it lands locally (${l.from})`,
+          ),
+        ];
+      });
+    },
+  },
+  {
+    id: "stream-reserve-respected",
+    says: "A checkout a workstream reserves is leased only by that stream's tickets, or lent while the stream lends.",
+    incident: "2026-12-01: the plan's guard for workstreams (docs/plans/insights.md), after lanes let long tickets hold the my-app pool",
+    check(db, since) {
+      return events(db, ["slot_leased"], since).flatMap((e) => {
+        const group = (e.p.group ?? null) as string | null;
+        const stream = (e.p.stream ?? null) as string | null;
+        if (group === null || group === stream) return [];
+        const owner = getStream(db, group);
+        if (!owner || owner.lend) return []; // gone since, or it lends
+        return [
+          v(
+            this.id,
+            e,
+            `${e.ticket} (${stream ? `stream ${stream}` : "General"}) leased ${e.p.slot}, reserved for stream ${group}, which doesn't lend`,
+          ),
+        ];
+      });
+    },
+  },
+  {
+    id: "usage-complete",
+    says: "Every run with tokens, on a harness that keeps a usage ledger (Claude Code today), has its requests in the ledger, adding up to at least 99% of the run's total.",
+    incident:
+      "2026-12-01: the ledger's guard (docs/plans/insights.md); a recorded run with a subagent showed the stream undercounting, so the ledger reads the transcript",
+    check(db, since) {
+      const kept = ledgerHarnesses();
+      if (!kept.length) return [];
+      const rows = q.usageVsLedger(db, kept, since);
+      return rows.flatMap((u) =>
+        u.total > 0 && u.ledger < u.total * 0.99
+          ? [
+              v(
+                this.id,
+                u,
+                `${u.ticket ?? "a one-shot"} (${u.role}, session ${u.session.slice(0, 8)}): the ledger has ${u.ledger} of the run's ${u.total} tokens`,
+              ),
+            ]
+          : [],
+      );
+    },
+  },
+  {
+    id: "usage-attributed",
+    says: "Every run reaches the usage ledger, on every harness: per day and harness, the ledger holds at least 99% of the tokens the runs' `usage` rows report (by their own requests, or a summary row). Rows tagged as Radar's own session belong to a session `radar lead` noted, and every switch of the lead's configuration is followed by a note of the session it started.",
+    incident:
+      "2026-12-04: Grok, pi and Codex work never reached the ledger Insights reads (only Claude Code's did), and the lead's two switches to Grok left no note, so its sessions there were counted nowhere: Radar looked like most of the spend",
+    check(db, since) {
+      const out: Violation[] = [];
+      for (const d of q.usageVsLedgerByDay(db, since))
+        if (d.usage > 0 && d.ledger < d.usage * 0.99)
+          out.push(
+            v(
+              this.id,
+              { at: d.at, seq: 0 },
+              `${d.day} on ${d.harness}: the ledger has ${d.ledger} of ${d.usage} tokens its ${d.runs} run(s) reported`,
+            ),
+          );
+      for (const r of q.leadRowsWithoutNote(db, since))
+        out.push(
+          v(
+            this.id,
+            { at: r.at, seq: 0 },
+            `${r.tokens} tokens are tagged as Radar's own session (${String(r.session).slice(0, 8)}), which no lead-session note names`,
+          ),
+        );
+      for (const e of events(db, ["lead_switched"], since)) {
+        const to = String(e.p.to ?? "");
+        const noted = q.leadNotesBetween(db, e.at, e.at + 10 * 60_000).some((note) => {
+          try {
+            const n = JSON.parse(note) as { route?: string | null; harness?: string };
+            return n.route === to || (!n.route && n.harness === to.split("/")[0]);
+          } catch {
+            return false;
+          }
+        });
+        if (!noted) out.push(v(this.id, e, `the lead switched to ${to} and no lead-session note of the session it started followed`));
+      }
+      return out;
+    },
+  },
+  {
+    id: "handback-keeps-claim",
+    says: "A run whose agent handed back keeps its claim through the hand-back (the review gate, the push): it is never reaped for an expired lease.",
+    incident: "2026-12-01: a ticket was reaped mid-gate after a long coder run, twice; the local worker's gate never renewed its lease",
+    check(db, since) {
+      const handed = new Set(events(db, ["handback_pending"], 0).map((e) => `${e.ticket}#${e.p.epoch}`));
+      return events(db, ["released"], since).flatMap((e) =>
+        e.actor === "conductor" && /lease expired/.test(String(e.p.error ?? "")) && handed.has(`${e.ticket}#${e.p.epoch}`)
+          ? [v(this.id, e, `${e.ticket} (claim ${e.p.epoch}) was reaped for an expired lease after its agent had handed back`)]
+          : [],
+      );
+    },
+  },
+  {
+    id: "only-lead-queues",
+    says: "Only the lead, the person and Radar itself put work on the queue; what other agents file is a proposal in the backlog.",
+    incident: "2026-11-30: over a weekend, workers filed 327 follow-ups straight onto the queue, most of the spend",
+    check(db, since) {
+      return events(db, ["created", "status"], since).flatMap((e) => {
+        const queued = e.kind === "created" ? e.p.status === "todo" : e.p.to === "todo";
+        return queued && !canQueue(e.actor) ? [v(this.id, e, `${e.actor} put ${e.ticket} on the queue`)] : [];
+      });
+    },
+  },
+  {
+    id: "answered-ask-runs",
+    says: "A ticket whose worker stopped to ask goes back on the queue once its last ask is answered or withdrawn: it never waits in review on answers that are already in.",
+    incident: "2026-12-02: a ticket's two asks were answered and it sat in review for over three hours, until the lead noticed",
+    check(db, since) {
+      const WAIT = 15 * 60_000;
+      return events(db, ["answered", "ask_withdrawn"], since).flatMap((e) => {
+        if (!e.ticket) return [];
+        if (q.asksOpenAt(db, e.ticket, e.at)) return [];
+        // Where the ticket stood: handed back to review by its worker's ask (the ask, then the release, in one command).
+        const last = q.lastMoveBefore(db, e.ticket, e.seq);
+        if (!last || (JSON.parse(last.payload) as { to?: string }).to !== "review") return [];
+        if (!q.askedBetween(db, e.ticket, last.actor, last.seq - 5, last.seq - 1)) return [];
+        const next = q.nextMoveAfter(db, e.ticket, e.seq);
+        const waited = (next?.at ?? nowMs()) - e.at;
+        return waited > WAIT
+          ? [
+              v(
+                this.id,
+                e,
+                `${e.ticket} waited in review ${Math.round(waited / 60_000)} min after its last ask was ${e.kind === "answered" ? "answered" : "withdrawn"}${next ? "" : " (and still does)"}`,
+              ),
+            ]
+          : [];
+      });
+    },
+  },
+  {
+    id: "autonomy-respected",
+    says: "No stream starts work above its autonomy: below level 2 (queue), a ticket the lead queued starts only once the person said yes to its batch (level 1), and never at level 0 (off). The level is the stream's own, else the default, never above the ceiling, as autonomy_set events left it.",
+    incident: "2026-12-03: the driving plan's guard (docs/plans/driving.md): what each level allows is held by code, not the lead's prompt",
+    check(db, since) {
+      const sets = events(db, ["autonomy_set"]);
+      // The value of a field (level, max) for a stream at a seq: its own latest change, else the default's (stream null).
+      const at = (field: string, stream: string | null, seq: number, fallback: number) => {
+        const of = (s: string | null) => sets.filter((e) => e.seq < seq && e.p.field === field && (e.p.stream ?? null) === s).at(-1);
+        const e = (stream ? of(stream) : undefined) ?? of(null);
+        return e ? Number(e.p.to) : fallback;
+      };
+      if (!sets.length) return [];
+      return events(db, ["claimed"], since).flatMap((e) => {
+        if (e.actor !== "conductor" || !e.ticket) return [];
+        const t = getTicket(db, e.ticket);
+        if (!t) return [];
+        const stream = streamOf(db, t).stream;
+        const level = Math.min(at("level", stream, e.seq, 2), at("max", stream, e.seq, 3));
+        if (level >= 2) return [];
+        const queued = q.lastQueuedBefore(db, e.ticket, e.seq);
+        if (!queued || !isLead(queued.actor)) return [];
+        const yes = q.personApprovedBetween(db, e.ticket, queued.seq, e.seq);
+        if (level === 1 && yes) return [];
+        return [
+          v(
+            this.id,
+            e,
+            `${e.ticket} (${stream ? `stream ${stream}` : "General"}, autonomy ${level}) started though the lead queued it${level === 1 ? " and the person hadn't said yes" : ""}`,
+          ),
+        ];
+      });
+    },
+  },
+  {
+    id: "held-stream-starts-nothing",
+    says: "No ticket in a held stream starts: between a stream's stream_held and its stream_resumed, the conductor claims none of its tickets.",
+    incident:
+      "2026-12-03: a stream's work waited on a gate ticket parked in backlog for three days; holds became a state of the stream (docs/plans/driving.md)",
+    check(db, since) {
+      const holds = events(db, ["stream_held", "stream_resumed"]);
+      if (!holds.length) return [];
+      return events(db, ["claimed"], since).flatMap((e) => {
+        if (e.actor !== "conductor" || !e.ticket) return [];
+        const t = getTicket(db, e.ticket);
+        const stream = t ? streamOf(db, t).stream : null;
+        if (!stream) return [];
+        const last = holds.filter((h) => h.seq < e.seq && h.p.name === stream).at(-1);
+        return last?.kind === "stream_held"
+          ? [v(this.id, e, `${e.ticket} started in stream ${stream} while it was held (${String(last.p.why ?? "").slice(0, 80)})`)]
+          : [];
+      });
+    },
+  },
+  {
+    id: "starved-is-reported",
+    says: "A stream that isn't held, has a reason to be working (workers it reserves, or a milestone) and has had nothing of its own ready or running for its window is reported (a stream_starved event) within a tick of the window, or of the 30 minutes since its last report.",
+    incident:
+      "2026-12-03: three workers sat free all day while the catalog and ui streams had nothing going; nothing reported it, and the lead's news was all PR rounds",
+    check(db) {
+      const now = nowMs();
+      const streams = listStreams(db).filter((s) => s.held_since === null && (s.reserve > 0 || s.milestone));
+      if (!streams.length) return [];
+      const ready = new Set(readyTickets(db, now).map((t) => t.id));
+      const rows = q.openOrRecentTickets(db, now - 2 * 86_400_000).map((r) => ({ ...r, s: streamOf(db, r).stream }));
+      const born = q.firstEventAt(db) ?? now;
+      return streams.flatMap((s) => {
+        const mine = rows.filter((r) => r.s === s.name);
+        if (mine.some((r) => r.status === "in_progress" || ready.has(r.id))) return [];
+        const ids = mine.map((r) => r.id);
+        const last = ids.length ? (q.lastEventAtFor(db, ids) ?? 0) : 0;
+        const life = q.lastStreamChangeAt(db, s.name) ?? s.created_at;
+        const idle = Math.max(last, life, born);
+        const reports = q.lastStarvedReport(db, s.name);
+        if (reports && reports.at >= idle) return [];
+        const due = Math.max(idle + STARVED_MS, (reports?.at ?? 0) + REPEAT_MS) + 2 * 60_000;
+        return now > due
+          ? [v(this.id, { at: due, seq: 0 }, `stream ${s.name} has had nothing ready or running since ${local(idle)}, and no one was told`)]
+          : [];
+      });
+    },
+  },
+  {
+    id: "autonomy-ceiling-is-the-persons",
+    says: "No agent raises a ceiling or a pinned level: an autonomy ceiling or pin changes only by the person, and the lead may lower a pinned level, never raise it.",
+    incident:
+      "2026-12-03: the driving plan's guard (docs/plans/driving.md): the ceiling is the person's, so no agent, and no prompt-injected brief, can raise it",
+    check(db, since) {
+      // The lead is an agent here however its command is recorded (`human:<you> via lead` too).
+      const agent = (actor: string) => actor.startsWith("agent:") || isLead(actor);
+      const set = events(db, ["autonomy_set"], since).flatMap((e) => {
+        if (!agent(e.actor)) return [];
+        const where = e.p.stream ? `stream ${e.p.stream}` : "General (the default)";
+        if (e.p.field === "max" || e.p.field === "pinned")
+          return [v(this.id, e, `${e.actor} changed ${where}'s ${e.p.field === "max" ? "ceiling" : "pin"} from ${e.p.from} to ${e.p.to}`)];
+        if (e.p.field === "level" && e.p.pinned && Number(e.p.to) > Number(e.p.from))
+          return [v(this.id, e, `${e.actor} raised ${where}'s pinned level from ${e.p.from} to ${e.p.to}`)];
+        return [];
+      });
+      const config = events(db, ["config_updated"], since).flatMap((e) => {
+        if (!agent(e.actor)) return [];
+        const changes = (e.p.changes ?? {}) as Record<string, unknown>;
+        return ["autonomyMax", "autonomyPinned"]
+          .filter((k) => k in changes)
+          .map((k) => v(this.id, e, `${e.actor} changed ${k} in the config`));
+      });
+      return [...set, ...config];
+    },
+  },
+  {
+    id: "lead-returns-after-reset",
+    says: "A lead that moved to a fallback because its connection was down goes back once that connection is shown usable again (a limit check went through, `radar resume`, or a run on it got going): ten minutes later it isn't still on the fallback, unless it hit the limit again or the person ended the conversation.",
+    incident:
+      "2026-12-04: the lead fell back to another harness at a usage limit and stayed there for over half an hour after the limit reset, until the person restarted it by hand",
+    check(db, since) {
+      const now = nowMs();
+      const routeOf = (note: string | null) => {
+        try {
+          return (JSON.parse(note ?? "{}") as { route?: string | null }).route ?? null;
+        } catch {
+          return null;
+        }
+      };
+      // What the lead ran on, and when that changed: each session's start (older rows don't name their route) and
+      // each switch (which names where it went).
+      const sessions = [
+        ...jobRuns.list(db, { job: "lead-session" }).map((r) => ({ at: r.at, route: routeOf(r.note) })),
+        ...events(db, ["lead_switched"], 0).map((x) => ({ at: x.at, route: typeof x.p.to === "string" ? x.p.to : null })),
+      ].sort((a, b) => a.at - b.at || Number(a.route === null) - Number(b.route === null));
+      const ended = jobRuns.list(db, { job: "lead" }).map((r) => r.at);
+      const downs = events(db, ["agent_exit"], since).filter((e) => e.p.lead === true && isAgentDown(String(e.p.why ?? "")));
+      return downs.flatMap((e) => {
+        const acct = normal(e.p.account);
+        const proof = q
+          .usableAgainAfter(db, acct, e.seq)
+          .find((x) => x.kind !== "agent_exit" || (x.p.lead !== true && x.p.quick !== true && !isAgentDown(String(x.p.why ?? ""))));
+        if (!proof) return [];
+        const deadline = proof.at + 10 * 60_000;
+        if (now < deadline) return [];
+        // It went back and hit the limit again: that stop is checked on its own.
+        if (downs.some((d) => d.seq > e.seq && d.at <= deadline && normal(d.p.account) === acct)) return [];
+        const cur = sessions.filter((s) => s.at <= deadline).at(-1);
+        if (!cur?.route || cur.at < e.at) return []; // it didn't move to a fallback
+        if (ended.some((t) => t >= cur.at && t <= deadline)) return []; // the person ended the conversation
+        if (cur.route.split("/").slice(0, 2).join("/") === acct) return [];
+        return [
+          v(
+            this.id,
+            { at: deadline, seq: proof.seq },
+            `the lead was still on ${cur.route} at ${local(deadline)}, ten minutes after ${acct} was shown usable again (${proof.kind === "agent_exit" ? "a run on it got going" : proof.kind} at ${local(proof.at)})`,
+          ),
+        ];
+      });
+    },
+  },
+  {
+    id: "pane-has-live-owner",
+    says: "Every Herdr pane Radar opened closes soon after its owner ended (a run, a job, a worker machine's viewer): none stays open past its grace (tabGraceMs after a clean hand-back, failedTabGraceMs after a failure) by more than a few minutes of retries.",
+    incident:
+      "2026-12-04: panes piled up in the workspace: a close Herdr didn't answer was marked done anyway, a pane whose command never started had no row, a failed job's pane stayed until radar stop, and a test opened panes in the person's real Herdr",
+    check(db, since, s = DEFAULT_SETTINGS) {
+      const now = nowMs();
+      const recorded = openPanes(db).flatMap((p) => {
+        const due = dueAt(p, s, now);
+        if (due === null || now <= due + OVERDUE_SLACK_MS || due + OVERDUE_SLACK_MS < since) return [];
+        const owner = p.ticket ? `${p.ticket}#${p.epoch}` : (p.job ?? "?");
+        const late = Math.round((now - due) / 60_000);
+        return [
+          v(
+            this.id,
+            { at: due + OVERDUE_SLACK_MS, seq: 0 },
+            `${p.kind} pane ${p.pane_id} (${owner}) is still open ${late} min past its grace${p.close_error ? ` (last close: ${p.close_error.slice(0, 80)})` : ""}`,
+          ),
+        ];
+      });
+      // Runs from before panes were recorded: their row says whether their pane was closed.
+      const legacy = q.legacyOpenTabs(db).flatMap((w) => {
+        const clean = (CLEAN_OUTCOMES as readonly string[]).includes(w.outcome ?? "");
+        const due = w.ended_at + (clean ? s.tabGraceMs : s.failedTabGraceMs);
+        if (now <= due + OVERDUE_SLACK_MS || due + OVERDUE_SLACK_MS < since) return [];
+        return [
+          v(
+            this.id,
+            { at: due + OVERDUE_SLACK_MS, seq: 0 },
+            `${w.ticket}#${w.epoch}'s pane is still marked open ${Math.round((now - due) / 60_000)} min past its grace`,
+          ),
+        ];
+      });
+      return [...recorded, ...legacy];
+    },
+  },
+  {
+    id: "released-run-ends",
+    says: "A run ends with its claim: once a claim is released (by its worker, the reaper, radar stop, or anyone else), the run's row is ended, so its pane is closed and nothing counts it as running.",
+    incident:
+      "2026-12-04: radar stop released every running ticket without ending its run, leaving rows that read as running and panes no sweep would close",
+    check(db, since) {
+      return q
+        .releasedRunsOpen(db, since)
+        .map((e) => v(this.id, e, `${e.ticket} (claim ${e.epoch}) was released by ${e.actor} but its run was never ended`));
+    },
+  },
+];
+
+/** Every violation since `since` (epoch ms), oldest first. */
+export function checkInvariants(db: Db, since = 0, only?: string[], settings: InvariantSettings = DEFAULT_SETTINGS): Violation[] {
+  const s = { tabGraceMs: settings.tabGraceMs, failedTabGraceMs: settings.failedTabGraceMs };
+  return INVARIANTS.filter((i) => !only?.length || only.includes(i.id))
+    .flatMap((i) => i.check(db, since, s))
+    .sort((a, b) => a.seq - b.seq || a.at - b.at);
+}
+
+const WATCH = "invariants";
+/** The conductor, once an hour: new violations since the last look become `invariant_broken` events, which the lead
+ *  hears about (src/lead/wake.ts). The first look covers the last hour, not the whole history. */
+export function watchInvariants(
+  db: Db,
+  now: number,
+  log?: { warn(event: string, msg: string): void },
+  settings: InvariantSettings = DEFAULT_SETTINGS,
+): Violation[] {
+  const last = cursors.get(db, WATCH)?.seq ?? null;
+  if (last !== null && now - last < 3_600_000) return [];
+  cursors.set(db, WATCH, now);
+  const fresh = checkInvariants(db, last ?? now - 3_600_000, undefined, settings).filter(
+    (x) => !q.invariantReported(db, now - 86_400_000, x.invariant, x.what),
+  );
+  for (const x of fresh) {
+    event(db, "conductor", "invariant_broken", null, { invariant: x.invariant, what: x.what, seq: x.seq });
+    log?.warn("invariant.broken", `${x.invariant}: ${x.what}`);
+  }
+  return fresh;
+}

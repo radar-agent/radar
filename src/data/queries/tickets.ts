@@ -1,0 +1,96 @@
+// Queries for src/tasks/tickets.ts: the ticket list, the ready queue, blockers and children (joins over tickets and
+// relations), and a ticket's events as stored.
+
+import { type Static, Type } from "typebox";
+import { type Db, stmt } from "../db.ts";
+import { OPEN } from "../sql.ts";
+import type { Raw } from "../table.ts";
+import { type TicketRow, table as tickets } from "../tables/tickets.ts";
+
+/** Tickets with these statuses (all when none) in this repo (any when none): working ones first, then review, todo,
+ *  backlog, then closed; by priority, then age. */
+export function listTicketRows(db: Db, o: { status?: readonly string[]; repo?: string } = {}): TicketRow[] {
+  const where: string[] = [];
+  const args: string[] = [];
+  if (o.status?.length) {
+    where.push(`status IN (${o.status.map(() => "?").join(",")})`);
+    args.push(...o.status);
+  }
+  if (o.repo) {
+    where.push("repo = ?");
+    args.push(o.repo);
+  }
+  const sql = `SELECT * FROM tickets ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+    ORDER BY CASE status WHEN 'in_progress' THEN 0 WHEN 'review' THEN 1 WHEN 'todo' THEN 2 WHEN 'backlog' THEN 3 ELSE 4 END,
+    priority, created_at`;
+  return (stmt(db, sql).all(...args) as Raw[]).map(tickets.decode);
+}
+
+/** Open tickets with an edge of one of `kinds` into `id` (its unresolved blockers, for kinds ["blocks"]). */
+export function openSourcesOf(db: Db, id: string, kinds: readonly string[]): TicketRow[] {
+  const rows = stmt(
+    db,
+    `SELECT t.* FROM relations r JOIN tickets t ON t.id = r.src
+       WHERE r.dst = ? AND r.kind IN (${kinds.map(() => "?").join(",")}) AND t.${OPEN}`,
+  ).all(id, ...kinds) as Raw[];
+  return rows.map(tickets.decode);
+}
+
+/** A ready ticket's row, with how many open tickets it unblocks. */
+export type ReadyRow = TicketRow & { unblocks: number };
+
+/** Tickets ready to start, best first: priority, then how many open tickets each unblocks, then age. */
+export function readyTicketRows(db: Db, now: number, repo: string | null): ReadyRow[] {
+  const rows = stmt(
+    db,
+    `SELECT t.*,
+         (SELECT COUNT(*) FROM relations r JOIN tickets d ON d.id = r.dst
+            WHERE r.src = t.id AND r.kind = 'blocks' AND d.${OPEN}) AS unblocks
+       FROM tickets t
+       WHERE t.status = 'todo'
+         AND (t.defer_until IS NULL OR t.defer_until <= ?)
+         AND (t.claimed_by IS NULL OR t.lease_expires_at < ?)
+         AND (? IS NULL OR t.repo = ?)
+         AND NOT EXISTS (
+           SELECT 1 FROM relations r JOIN tickets b ON b.id = r.src
+           WHERE r.dst = t.id AND r.kind = 'blocks' AND b.${OPEN})
+       ORDER BY t.priority, unblocks DESC, t.created_at`,
+  ).all(now, now, repo, repo) as Raw[];
+  return rows.map(tickets.decode) as ReadyRow[];
+}
+
+/** The open children of `id` (parent_of edges out of it), as ids. */
+export function openChildIds(db: Db, id: string): string[] {
+  return (
+    stmt(db, `SELECT t.id FROM relations r JOIN tickets t ON t.id = r.dst WHERE r.src = ? AND r.kind = 'parent_of' AND t.${OPEN}`).all(
+      id,
+    ) as {
+      id: string;
+    }[]
+  ).map((r) => r.id);
+}
+
+/** What a claim needs of a repo to name a branch. */
+export function repoBranchInfo(db: Db, repo: string): { branch_prefix: string; path: string } | undefined {
+  return stmt(db, "SELECT branch_prefix, path FROM repos WHERE name = ?").get(repo) as { branch_prefix: string; path: string } | undefined;
+}
+
+/** An event as stored: its payload is the JSON text. */
+export const StoredEvent = Type.Object({
+  seq: Type.Integer(),
+  ticket: Type.Union([Type.String(), Type.Null()]),
+  actor: Type.String(),
+  kind: Type.String(),
+  payload: Type.String(),
+  at: Type.Integer(),
+});
+export type StoredEvent = Static<typeof StoredEvent>;
+
+/** A ticket's events (or everyone's, for null), newest first, at most `limit`. */
+export function eventsOf(db: Db, id: string | null, limit: number): StoredEvent[] {
+  return (
+    id
+      ? stmt(db, "SELECT * FROM events WHERE ticket = ? ORDER BY seq DESC LIMIT ?").all(id, limit)
+      : stmt(db, "SELECT * FROM events ORDER BY seq DESC LIMIT ?").all(limit)
+  ) as StoredEvent[];
+}

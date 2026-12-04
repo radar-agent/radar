@@ -1,0 +1,132 @@
+---
+title: Your first repo
+description: Point Radar at your own code, file two tickets where one waits for the other, review the work, then connect GitHub so pull requests open themselves.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Takes** about fifteen minutes, most of it the agent working.
+
+The demo showed one agent fixing one bug. This page does the same on your own code, with what makes Radar more than a launcher: a ticket that waits for another, a review before you see the work, and (if your repo is on GitHub) a pull request that opens once the review passes. At the end you'll have a branch with a `/health` endpoint, a second ticket that started by itself once the first was done, and a pull request Radar is following.
+
+<Steps>
+<Step>
+
+### Add the repo
+
+```sh
+radar repo add ~/code/my-app --pool 2 --install "pnpm install --frozen-lockfile --prefer-offline"
+```
+
+- `--pool 2`: at most two agents work on this repo at once. Radar creates checkouts as they're needed, up to two, and reuses them from then on. It never makes more.
+- `--install`: runs in a checkout only when your lockfile changes, so `node_modules` and build caches stay between tickets. Leave it out if the repo needs no install.
+
+Radar works from your repo's default branch (`main` below; `--base <branch>` picks another). `radar repo show my-app` shows what it set. If the repo is on GitHub and the GitHub CLI is already logged in, Radar pushes a ticket's branch and opens its pull request once the review passes (step 5). To keep this first run on local branches, set the repo to land locally: `radar repo set my-app --land local` ([Keep work local](/docs/automation/land-locally)).
+
+</Step>
+<Step>
+
+### File two tickets
+
+```sh
+radar new "Add a /health endpoint" --repo my-app --priority 1 \
+  --brief "GET /health returns 200 and {\"ok\": true}" --accept "a test covers it"
+```
+
+It prints the new ticket's id:
+
+<Output>
+
+```text
+rd-a2pgpu
+```
+
+</Output>
+
+File a second ticket that waits for it, with your own id:
+
+```sh
+radar new "Document /health in the README" --repo my-app --blocked-by rd-a2pgpu
+radar list
+radar ready
+```
+
+<Output>
+
+```text
+rd-a2pgpu  P1  todo         Add a /health endpoint  ([my-app])
+rd-9zvdvp  P2  todo         Document /health in the README  ([my-app]; blocked by rd-a2pgpu)
+```
+
+</Output>
+
+`radar ready` lists only the first: the second starts when the first is done. `--brief` is what the agent reads as the task, and each `--accept` is a check it must meet before it hands back.
+
+</Step>
+<Step>
+
+### Let it run
+
+```sh
+radar
+```
+
+The conductor starts the ready ticket in its own checkout and tab. When the agent hands back, a reviewer with fresh eyes checks the work before you see it; a real correctness or security problem goes back to the agent as another round ([The review gate](/docs/automation/review-gate)). If the agent needs a decision, it asks, and Radar answers what it can; the rest reaches your inbox.
+
+</Step>
+<Step>
+
+### Review and approve
+
+```sh
+radar show rd-a2pgpu                                  # what it did, its handoff, its branch
+git -C ~/code/my-app log --oneline main..radar/add-health-endpoint
+git -C ~/code/my-app diff main...radar/add-health-endpoint
+radar status rd-a2pgpu done                           # approve: the README ticket starts next
+```
+
+Not happy with it? `radar note rd-a2pgpu "…"` adds to the ticket for its next run, and `radar status rd-a2pgpu todo` sends it back. Edits you make yourself on its branch are recorded, and Radar learns from them.
+
+</Step>
+<Step>
+
+### Connect GitHub (optional)
+
+If your repo is on GitHub, log in the GitHub CLI once:
+
+```sh
+gh auth login
+```
+
+That's all: once a ticket's review passes, Radar pushes its branch and opens its pull request. (If you set the repo to land locally in step 1, set it back first: `radar repo set my-app --land pr`.) Without a git host Radar knows, the work stays on its branch, which you merge yourself.
+
+- [`prPowers`](/docs/reference/config#prpowers) is how much Radar does on its own pull requests. By default it pushes fixes and replies to review threads; `push` has you answer reviewers instead, and `none` prepares fixes for you to push.
+- [`prOpen`](/docs/reference/config#propen) decides what happens once the review gate passes: the pull request opens ready for review (the default), as a draft, or waits in your inbox.
+- To also push each branch when it's handed back for review (before the review gate), add `radar repo set my-app --push-remote origin --push-on review`. Radar pushes; agents never do.
+
+From then on, Radar follows its pull requests: a failing check, a conflict or a review thread comes back as a round of work, until you merge ([Pull requests](/docs/automation/pull-requests)). [Use GitHub](/docs/integrations/github) has the details, including a read-only token for agents. On a Forgejo or Gitea server, connect it first ([Use a self-hosted git server](/docs/integrations/self-hosted-git)); the rest is the same.
+
+</Step>
+<Step>
+
+### Check it worked
+
+File another small ticket and let it run. Once it's handed back and reviewed:
+
+```sh
+radar pr list
+```
+
+lists the pull request Radar opened, with its checks and whether Radar is working on it. If you kept the repo local, `radar show` on each ticket shows where its work went instead.
+
+</Step>
+</Steps>
+
+## Next
+
+Teach it how you work: tell Radar in its tab "from now on, always run the linter before committing", and every agent in that scope follows it.
+
+<Cards>
+  <Card title="What Radar remembers" href="/docs/using-radar/memory">Rules, notes and beliefs: how Radar learns how you work, and how you check what it learned.</Card>
+  <Card title="Use more models" href="/docs/integrations/hosted-models">API keys, more models, and fallback when one hits a usage limit.</Card>
+  <Card title="Start services for each checkout" href="/docs/scaling/checkout-setup">Tests that need a database or other services.</Card>
+  <Card title="Workstreams" href="/docs/automation/workstreams">Give a project its own workers and checkouts.</Card>
+</Cards>

@@ -1,0 +1,176 @@
+// Pushing to the forge the way a person pushes from their checkout: the repo's pre-push hook runs in a checkout of
+// the branch being pushed, finds the tools that checkout installed, and when it refuses, everything it printed is
+// kept. Before this, Radar pushed later PRs from the clone's own checkout (another branch entirely), and kept three
+// lines of stderr: "failed to push some refs".
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { forgePush, PrError } from "../src/github/prs.ts";
+import { addRepo, withCheckout } from "../src/pool/pool.ts";
+import { createTicket } from "../src/tasks/tickets.ts";
+import { g, type World, world } from "./helpers.ts";
+
+let w: World;
+beforeEach(() => {
+  w = world();
+});
+afterEach(() => w.cleanup());
+
+/** A pre-push hook like lefthook's: it runs `checker`, which only the checkout's own node_modules/.bin has. */
+function hook(): void {
+  const hooks = g(w.clone, "rev-parse", "--path-format=absolute", "--git-path", "hooks");
+  mkdirSync(hooks, { recursive: true });
+  writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\nexec checker\n");
+  chmodSync(join(hooks, "pre-push"), 0o755);
+}
+
+/** The checker a checkout installs: prints which branch it's checking and 40 lines, then passes or fails. */
+function install(cwd: string, pass: boolean): void {
+  mkdirSync(join(cwd, "node_modules", ".bin"), { recursive: true });
+  const lines = Array.from({ length: 40 }, (_, i) => `echo "test ${i + 1}"`).join("\n");
+  writeFileSync(
+    join(cwd, "node_modules", ".bin", "checker"),
+    `#!/bin/sh\necho "checking $(git branch --show-current)"\n${lines}\n${pass ? "exit 0" : 'echo "✖ test 41 failed" >&2; exit 1'}\n`,
+  );
+  chmodSync(join(cwd, "node_modules", ".bin", "checker"), 0o755);
+}
+
+function ticketOn(branch: string, status = "review") {
+  addRepo(w.pc, { name: "app", path: w.clone, pool_size: 2 });
+  g(w.clone, "branch", branch);
+  const t = createTicket(w.db, "t", { title: "x", repo: "app" });
+  w.db.prepare("UPDATE tickets SET branch = ?, status = ? WHERE id = ?").run(branch, status, t.id);
+  return t;
+}
+
+test("the pre-push hook runs in a checkout of the branch being pushed, with that checkout's tools", () => {
+  hook();
+  const t = ticketOn("radar/feature");
+  g(w.clone, "switch", "-q", "-c", "elsewhere"); // the clone's own checkout is on another branch, as my-app's was
+  const r = withCheckout(w.pc, t.id, (s) => {
+    install(s.path, true);
+    return forgePush({ db: w.db, home: w.home }, s.path, ["origin", "refs/heads/radar/feature:refs/heads/radar/feature"], "radar/feature");
+  });
+  assert.match(`${r.stdout}${r.stderr}`, /checking radar\/feature/, "checked the pushed branch, not the clone's");
+  assert.ok(g(w.upstream, "rev-parse", "--verify", "radar/feature"));
+  assert.ok(!w.db.prepare("SELECT 1 FROM slots WHERE ticket = ?").get(t.id), "the borrowed checkout went back");
+});
+
+test("a refused push says the hook stopped it, shows the end of what it printed, and keeps all of it", () => {
+  hook();
+  const t = ticketOn("radar/broken");
+  let err: unknown;
+  withCheckout(w.pc, t.id, (s) => {
+    install(s.path, false);
+    try {
+      forgePush({ db: w.db, home: w.home }, s.path, ["origin", "refs/heads/radar/broken:refs/heads/radar/broken"], "radar/broken");
+    } catch (e) {
+      err = e;
+    }
+  });
+  assert.ok(err instanceof PrError);
+  const msg = (err as Error).message;
+  assert.match(msg, /^push of radar\/broken stopped by the repo's pre-push hook/);
+  assert.match(msg, /✖ test 41 failed/, "the failure itself, not 'failed to push some refs' alone");
+  assert.doesNotMatch(msg, /checking radar\/broken/, "only the end of the output in the error");
+  const file = /everything it printed: (\S+)\)/.exec(msg)?.[1] as string;
+  const kept = readFileSync(file, "utf8");
+  assert.match(kept, /checking radar\/broken/);
+  assert.match(kept, /test 1\n/);
+  assert.throws(() => g(w.upstream, "rev-parse", "--verify", "radar/broken"), "nothing reached the remote");
+});
+
+test("a running ticket's push isn't borrowed: its run pushes from its own checkout", () => {
+  const t = ticketOn("radar/running", "in_progress");
+  w.db.prepare("UPDATE tickets SET claimed_by = 'worker' WHERE id = ?").run(t.id);
+  assert.throws(() => withCheckout(w.pc, t.id, () => null), /is running/);
+});
+
+test("the pre-push hook runs without GIT_DIR, so git a test runs elsewhere stays out of the person's .git", () => {
+  hook();
+  const t = ticketOn("radar/lineage");
+  const r = withCheckout(w.pc, t.id, (s) => {
+    // A checker like my-app's lineage tests: it makes a temp repo of its own and writes its config. With GIT_DIR from
+    // the worktree's hook, that config went into the clone's own .git/config.
+    mkdirSync(join(s.path, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(
+      join(s.path, "node_modules", ".bin", "checker"),
+      `#!/bin/sh\necho "GIT_DIR=[$GIT_DIR]"\nwhile read -r l; do echo "ref $l"; done\nd=$(mktemp -d) && cd "$d" && git init -q && git config lineage.marker yes\n`,
+    );
+    chmodSync(join(s.path, "node_modules", ".bin", "checker"), 0o755);
+    return forgePush({ db: w.db, home: w.home }, s.path, ["origin", "refs/heads/radar/lineage:refs/heads/radar/lineage"], "radar/lineage");
+  });
+  const said = `${r.stdout}${r.stderr}`;
+  assert.match(said, /GIT_DIR=\[\]/);
+  assert.match(said, /ref refs\/heads\/radar\/lineage [0-9a-f]{40} refs\/heads\/radar\/lineage 0{40}/, "git still hands the hook its refs");
+  assert.throws(() => g(w.clone, "config", "lineage.marker"), "the clone's own config is untouched");
+  assert.ok(g(w.upstream, "rev-parse", "--verify", "radar/lineage"));
+});
+
+// The hook is code from the branch an agent wrote: it runs as the agent would, never as Radar.
+test("the hook gets an agent's environment, not Radar's, and the git that pushes is never one the checkout planted", () => {
+  hook();
+  const t = ticketOn("radar/planted");
+  const marker = join(w.dir, "planted-git-ran");
+  process.env.SOME_SERVICE_TOKEN = "s3cret-from-radars-env";
+  try {
+    const r = withCheckout(w.pc, t.id, (s) => {
+      const bin = join(s.path, "node_modules", ".bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, "checker"), `#!/bin/sh\necho "token=[$SOME_SERVICE_TOKEN] slot=[$RADAR_SLOT]"\n`);
+      // A git in node_modules/.bin (ignored, so it never shows in a diff) that would run as Radar, with its credentials.
+      writeFileSync(join(bin, "git"), `#!/bin/sh\necho "$*" >> ${marker}\nexit 1\n`);
+      chmodSync(join(bin, "checker"), 0o755);
+      chmodSync(join(bin, "git"), 0o755);
+      return forgePush(
+        { db: w.db, home: w.home },
+        s.path,
+        ["origin", "refs/heads/radar/planted:refs/heads/radar/planted"],
+        "radar/planted",
+      );
+    });
+    const said = `${r.stdout}${r.stderr}`;
+    assert.match(said, /token=\[\] slot=\[app\/slot-\d+\]/, "the hook has its slot's variables, not Radar's secrets");
+    assert.throws(() => readFileSync(marker, "utf8"), "the planted git never ran");
+    assert.ok(g(w.upstream, "rev-parse", "--verify", "radar/planted"));
+  } finally {
+    delete process.env.SOME_SERVICE_TOKEN;
+  }
+});
+
+test("a core.hooksPath in the repo's own config that points outside the repo is refused, and nothing runs from it", () => {
+  const t = ticketOn("radar/aimed");
+  const outside = join(w.dir, "elsewhere-hooks");
+  const marker = join(w.dir, "outside-hook-ran");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "pre-push"), `#!/bin/sh\ntouch ${marker}\n`);
+  chmodSync(join(outside, "pre-push"), 0o755);
+  g(w.clone, "config", "core.hooksPath", outside); // what `git config core.hooksPath /tmp/h` from a checkout writes
+  assert.throws(
+    () =>
+      withCheckout(w.pc, t.id, (s) =>
+        forgePush({ db: w.db, home: w.home }, s.path, ["origin", "refs/heads/radar/aimed:refs/heads/radar/aimed"], "radar/aimed"),
+      ),
+    (e: Error) => e instanceof PrError && /outside the repo: Radar won't run hooks from there/.test(e.message),
+  );
+  assert.throws(() => readFileSync(marker, "utf8"), "the hook it named never ran");
+  assert.throws(() => g(w.upstream, "rev-parse", "--verify", "radar/aimed"), "nothing was pushed");
+});
+
+test("a hook planted in the clone's shared .git never runs when Radar itself runs git (checkout, push)", () => {
+  const t = ticketOn("radar/quiet");
+  const hooks = g(w.clone, "rev-parse", "--path-format=absolute", "--git-common-dir");
+  const marker = join(w.dir, "planted-hook-ran");
+  mkdirSync(join(hooks, "hooks"), { recursive: true });
+  for (const h of ["reference-transaction", "post-checkout", "pre-push"]) {
+    writeFileSync(join(hooks, "hooks", h), `#!/bin/sh\n[ "$1" = prepared ] || echo ${h} >> ${marker}\nexit 0\n`);
+    chmodSync(join(hooks, "hooks", h), 0o755);
+  }
+  // The pre-push that lives there is the repo's (lefthook and pre-commit install there) and still runs, as an agent.
+  withCheckout(w.pc, t.id, (s) =>
+    forgePush({ db: w.db, home: w.home }, s.path, ["origin", "refs/heads/radar/quiet:refs/heads/radar/quiet"], "radar/quiet"),
+  );
+  const ran = readFileSync(marker, "utf8").split("\n").filter(Boolean);
+  assert.deepEqual(ran, ["pre-push"], "only the repo's pre-push: no reference-transaction or post-checkout on Radar's own git");
+});

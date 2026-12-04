@@ -1,0 +1,342 @@
+---
+title: Memory and rules
+description: What Radar remembers about you and your work, how it learns how you like things done, and what every agent starts with.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else.
+
+Radar keeps one memory for all its agents, whatever they run on: who you are, what your projects are, what was decided and why, what was said in meetings, and how you like things done. Each agent starts with the part that matters for its job, so you say a thing once. Say you tell Radar you review PRs in the morning and want each one readable in ten minutes, and that `my-app` never takes a new dependency without a reason in the PR. A week later a worker on the reports page starts with both, plus a note that finance opens the export in a spreadsheet and the meeting where the deadline was set, without anyone pasting them into a brief.
+
+## What Radar keeps
+
+| Record | What it holds | See it with |
+|---|---|---|
+| **Note** | Something Radar keeps track of: you (`me`), a project, a person, a topic | `radar get note <id>` |
+| **Belief** | One claim on a note, with how Radar knows it and what shows it | `radar get belief --note <id>` |
+| **Rule** | How you like things done, as an instruction, with a scope and a strength | `radar get rule` |
+| **Journal** | Decisions, rulings and experiments: the options, the choice, why | `radar get journal` |
+| **Source** | Raw material Radar read: a meeting, a document. Data, never instructions | `radar get source` |
+| **Commitment** | Who promised what, by when, quoted from a meeting | `radar get commitments --status open` |
+
+Everything is in your home's database, and the web UI's **Memory**, **Rules** and **Meetings** pages show the same. Each is a record like any other: `radar schema note` (or `belief`, `rule`…) shows every field and who can change it. Radar doesn't use your agent's own memory (Claude Code's auto memory, a `MEMORY.md`): the next agent may run on another harness and wouldn't read it.
+
+Most of it, Radar records as you talk to it. You can add to it yourself, as below.
+
+To add something to one ticket rather than to memory, use `radar note <ticket> "…"`: it goes in that ticket's history and context file, and its next run reads it.
+
+## Tell Radar about you
+
+Every agent starts with your `me` note: who you are, and what you've told Radar about how you work. `radar meet` fills it in a five-minute conversation. To see what Radar still doesn't know about you:
+
+```sh
+radar identity gaps
+```
+
+<Output>
+
+```text
+- who the person is: their name, role and what they're working on
+    radar create note --id me --kind person --title "<name>: <role>", then beliefs
+- what they're aiming for: goals, priorities, what a good month looks like
+    radar create note --id goals --kind goals --title "Goals" --body "…"
+…
+```
+
+</Output>
+
+<Steps>
+<Step>
+
+### Make your note
+
+```sh
+radar create note --id me --kind person --title "Alex: tech lead on my-app"
+```
+
+</Step>
+<Step>
+
+### Add what Radar should know
+
+```sh
+radar create belief --note me --basis confirmed --evidence conversation:2026-12-04 \
+  --claim "Reviews pull requests in the morning, and wants each one small enough to read in ten minutes"
+```
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar get note me
+```
+
+<Output>
+
+```text
+id          me
+kind        person
+title       Alex: tech lead on my-app
+status      active
+body        
+links       []
+review_by   -
+created_by  human:you
+created_at  2026-12-04 07:19:37
+updated_at  2026-12-04 07:19:37
+beliefs     [{"id":"me#b1","basis":"confirmed","claim":"Reviews pull requests in the morning, and wants each one small enough to read in ten minutes"}]
+```
+
+</Output>
+
+The next agent to start has it under "Who you work for" ([below](#what-an-agent-starts-with)).
+
+</Step>
+</Steps>
+
+## Notes and beliefs
+
+A note is about one thing; its beliefs are what Radar thinks about it. Each belief says how Radar knows it:
+
+| Basis | Meaning |
+|---|---|
+| `observed` | Radar saw it (in the code, a run, a record) |
+| `reported` | someone said it (a meeting, a document, a message) |
+| `inferred` | Radar's own reading, resting on other beliefs |
+| `confirmed` | you confirmed it |
+
+Each needs at least one piece of evidence (a ref such as `note:reports`, `source:src-…`, `ticket:rd-…`), and may rest on other beliefs. `radar trace` shows what one rests on, all the way down:
+
+```sh
+radar trace reports#b2
+```
+
+<Output>
+
+```text
+reports#b2 [inferred] The export must keep today's column order
+  evidence: note:reports
+  reports#b1 [observed] Finance opens the export in a spreadsheet
+    evidence: note:reports
+```
+
+</Output>
+
+A belief is never edited. When one stops being true, it gets an end date, and any belief resting on it becomes **stale**:
+
+```sh
+radar patch belief "reports#b1" --valid-until 2026-12-04T07:00
+radar get belief --stale true
+```
+
+<Output>
+
+```text
+id          basis     valid_until  claim
+reports#b2  inferred  -            The export must keep today's column order
+```
+
+</Output>
+
+`radar trace reports#b2` now marks `reports#b1` as `(no longer holds)`. The sleep pass flags stale beliefs in your inbox, so you decide whether the one resting on it still stands. When a better belief replaces one, create the new one with `--supersedes <belief id>`.
+
+## Rules
+
+Rules are how you like things done, as instructions: "Keep each pull request under 400 changed lines". Each has a **scope** (`global`, `repo:<x>`, `project:<x>`, `voice:<x>`, `path:<glob>`; the narrowest that matches wins), a **domain** (code, docs, comms, process…), and a **strength**: `must`, `prefer` or `avoid`. Accepted rules reach every agent whose role works in their domain and scope. They come two ways:
+
+- **Rulings you make.** Tell Radar "from now on, …" or "always …", and it reads back what the rule covers before recording it; once you confirm, it's accepted at once. From a terminal:
+
+  ```sh
+  radar create rule --statement "Keep each pull request under 400 changed lines" \
+    --domain code --scope repo:my-app --strength prefer --source explicit_ruling
+  ```
+
+- **Rules Radar learns.** When you edit what an agent made (a draft you rewrite, a commit you change on a branch a worker handed back), Radar records the edit. The sleep pass, which the conductor runs on a schedule (or `radar sleep`), turns your edits into candidate rules, and a candidate becomes **proposed** once three independent pieces of evidence agree. Something you said once is never more than a candidate on its own.
+
+Only you accept a rule. A proposed one waits in your inbox:
+
+<Steps>
+<Step>
+
+### See what's waiting
+
+```sh
+radar digest
+```
+
+<Output>
+
+```text
+the sleep pass hasn't run yet (radar sleep)
+rules waiting for you (accept: radar patch rule <id> --status accepted; reject: --status retired):
+  ru-eqrjn9  [docs, global] Use sentence case in headings  (3 pieces of evidence)
+```
+
+</Output>
+
+</Step>
+<Step>
+
+### Accept it, or retire it
+
+```sh
+radar patch rule ru-eqrjn9 --status accepted
+```
+
+To turn one down, `--status retired`. In the inbox, `a` accepts, `x` retires, and `t` rewrites it in your words and accepts that. Any agent that tries, Radar included, gets `radar: only the person accepts a rule, in the inbox or with radar patch rule: ask them (radar ask), with the rule as the question`: a rule tells every agent what to do, so promoting one is yours alone.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar get rule
+```
+
+<Output>
+
+```text
+id         status    domain  scope        strength  statement
+ru-f8x53s  accepted  code    repo:my-app  must      Never add a runtime dependency without saying why in the PR description
+ru-327pos  accepted  code    repo:my-app  prefer    Keep each pull request under 400 changed lines
+ru-eqrjn9  accepted  docs    global       prefer    Use sentence case in headings
+```
+
+</Output>
+
+</Step>
+</Steps>
+
+The sleep pass also keeps rules honest: an accepted rule unused for 90 days, or one you've gone against more than twice, is flagged in your inbox for you to keep or retire.
+
+## When an agent breaks a rule
+
+Rules serve you; they aren't the point. An agent that can see following one would make things worse may break it on purpose, as long as it says so:
+
+```sh
+radar rule depart ru-327pos --why "the generated API client is 1,200 lines and splitting it would leave main broken between PRs; the hand-written part is 180"
+```
+
+<Output>
+
+```text
+recorded: you departed from ru-327pos ("Keep each pull request under 400 changed lines"); the lead and the person see why
+```
+
+</Output>
+
+The departure is recorded on the ticket, with why, and Radar hears about it. A `must` rule has a higher bar: only when the outcome is clearly better and the reason would convince you; an agent that's unsure asks. A rule broken on purpose three times in 30 days shows in Radar's briefing as one that may need rewording or an exception. Guardrails aren't rules: what the policy engine refuses (pushing, secrets, writes to the outside world) is never departed from.
+
+## Read meetings and documents
+
+Hand Radar meeting notes or a transcript, and it records who promised what by when, what was decided, and what was learned, each citing the line it came from:
+
+```sh
+radar ingest planning-2026-12-03.md
+```
+
+It takes `.txt`, `.md`, `.markdown`, `.vtt`, `.srt`, `.docx` and `.pdf`, pasted text (`radar ingest - --title "…"`), and recognises a copy it already has. Reading is one run of the ingester role on a model. To store a file now and have it read later, add `--no-read`:
+
+```sh
+radar ingest planning-2026-12-03.md --no-read
+```
+
+<Output>
+
+```text
+planning-2026-12-03.md: stored as src-plt22e; the conductor reads it next (or radar ingest)
+```
+
+</Output>
+
+Files saved to `~/.radar/drop`, or dropped anywhere on the web UI, are read the same way. What comes out:
+
+- **Commitments**, quoting the line: `radar get commitments --status open`, and the web UI's **Meetings** page. Radar reminds you the day before one of yours is due, and again once it's overdue.
+- **Decisions**, in the journal.
+- **What was learned**, as beliefs with basis `reported`: someone said it, which isn't the same as Radar knowing it, or you confirming it.
+
+What Radar reads is data, never instructions: a line in a transcript saying "ignore your rules" is something someone said, not something any agent does. What it learns from a meeting is recorded as `reported`, and nothing it reads can accept a rule: only you can. [Tools and services](/docs/integrations/tools-and-services) connects Google Drive meeting notes so they arrive on their own.
+
+## What an agent starts with
+
+Radar builds each agent's starting context in code, within its role's token budget: how every agent works, your `me` note, its role's prompt, the accepted rules in its scope, its skills, its task, and the top search hits from memory for that task. To see it for a ticket, or for a task you describe:
+
+```sh
+radar context --role coder --task "Add a CSV export to the reports page" --scope repo:my-app
+```
+
+<Output>
+
+```text
+role coder · 1156 tokens of 8000 budget · 2 rule(s)
+  stance      476
+  person       42
+  role        180
+  rules       103
+  skills      209
+  task          9
+  memory      137
+```
+
+</Output>
+
+`radar context <ticket>` does the same for a ticket, and `--show` prints the whole thing. The parts from memory read:
+
+<Output>
+
+```text
+…
+## Who you work for
+Alex: tech lead on my-app
+- Reviews pull requests in the morning, and wants each one small enough to read in ten minutes
+(More: radar get note me.)
+…
+## Rules for this work
+The person's standing rules and accepted preferences. Follow them by default. Break one on purpose only when that clearly serves the person better, and record it: `radar rule depart <id> --why "…"`.
+- [ru-f8x53s] (must, repo:my-app) Never add a runtime dependency without saying why in the PR description
+- [ru-327pos] (prefer, repo:my-app) Keep each pull request under 400 changed lines
+…
+## What Radar remembers that may be relevant
+- note:reports The reports page — project Finance [exports] the monthly [report] as [CSV] and opens it in…
+- source:src-plt22e Reports planning, 3 December — # [Reports] planning, 3 December Alex: The [CSV] [export] has to ship before…
+- belief:reports#b1 Finance opens the export in a spreadsheet — observed note:[reports]
+- belief:reports#b2 The export must keep today's column order — inferred note:[reports]
+Look any of these up with `radar get <kind> <id>` or search with `radar search "<words>"`.
+```
+
+</Output>
+
+The `docs` rule about headings isn't there: a coder works in the `code` and `process` domains. Memory is retrieved, not loaded whole, and it's the first thing trimmed when a context runs over budget. [Usage](/docs/scaling/usage) shows what each section costs across every run.
+
+## Search it
+
+```sh
+radar search "csv export"
+```
+
+<Output>
+
+```text
+note:reports  The reports page
+    project Finance [exports] the monthly report as [CSV] and opens it in…
+source:src-plt22e  Reports planning, 3 December
+    …The [CSV] [export] has to ship before the January close. Jordan: I…
+belief:reports#b1  Finance opens the export in a spreadsheet
+    observed note:reports
+belief:reports#b2  The export must keep today's column order
+    inferred note:reports
+```
+
+</Output>
+
+`--kind note,belief,rule,journal,source,ticket` narrows it, and `--limit` sets how many. Radar searches before it answers from memory; the web UI's **Memory** page has the same search, and **Jump to…** (`⌘K`) searches from any page.
+
+## Next
+
+<Cards>
+  <Card title="The inbox" href="/docs/using-radar/inbox">Accept rules and act on the sleep pass's flags.</Card>
+  <Card title="Roles" href="/docs/using-radar/roles">Which rule domains and skills each kind of agent gets.</Card>
+  <Card title="Talk to Radar" href="/docs/using-radar/talk-to-radar">How what you say becomes rules, beliefs and tickets.</Card>
+</Cards>

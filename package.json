@@ -1,0 +1,66 @@
+{
+  "name": "radar-agent",
+  "version": "0.1.0",
+  "description": "Radar: more than a team of AI agents. A work queue that runs Claude Code, pi, Codex or Grok Build agents for you, in parallel, on this machine or your others, with a review gate, memory, learned rules, evidence-backed pushback, and a bounded checkout pool that never fills your disk.",
+  "keywords": [
+    "ai",
+    "agents",
+    "coding-agent",
+    "orchestrator",
+    "claude-code",
+    "pi",
+    "llm",
+    "memory",
+    "cli",
+    "git-worktree"
+  ],
+  "homepage": "https://radar-agent.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/radar-agent/radar.git"
+  },
+  "bugs": {
+    "url": "https://github.com/radar-agent/radar/issues"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "radar": "bin/radar.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "defaults",
+    "evals",
+    "assets/*.svg",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "ui",
+    "herdr"
+  ],
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "radar": "node src/cli/main.ts",
+    "test": "node --import ./test/setup.ts --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit && pnpm --filter @radar/web typecheck",
+    "build": "tsc -p tsconfig.build.json",
+    "build:web": "pnpm --filter @radar/web build",
+    "dev:web": "pnpm --filter @radar/web dev",
+    "lint": "biome ci --error-on-warnings .",
+    "format": "biome check --write .",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && node scripts/docs/check-snippets.ts",
+    "prepack": "pnpm build && pnpm build:web"
+  },
+  "dependencies": {
+    "typebox": "1.4.8"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "pnpm@12.23.0"
+}

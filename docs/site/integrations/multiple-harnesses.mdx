@@ -1,0 +1,104 @@
+---
+title: Several harnesses
+description: Install a second agent, give each role a list of configurations across harnesses, and let work fall through when one hits a usage limit.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** a second agent installed and logged in.
+
+It's Thursday afternoon and your Claude subscription hits its weekly limit with four tickets queued. With Codex installed and logged in on your ChatGPT plan, nothing stops: the next ticket starts on Codex, the one after that too, and when the Claude limit resets, work goes back to Claude on its own. Each role has a list of configurations, best first, across as many harnesses (or connections on one) as you have, and Radar moves down the list when one is held. The same guardrails run on every harness.
+
+## Set it up
+
+<Steps>
+<Step>
+
+### Install a second agent
+
+Any of the four, logged in once: Claude Code (`claude`, then `/login`), pi (`pi auth login`), Codex (`codex login`), or Grok Build (`grok login --device-auth`). Then:
+
+```sh
+radar models
+```
+
+lists the new harness and its connections:
+
+<Output>
+
+```text
+Claude Code 2.1.336: logged in (your Claude subscription)
+  claude/subscription      4 of 4 model(s) on
+Codex 0.172.0: logged in with your ChatGPT plan
+  codex/subscription       8 of 8 model(s) on
+```
+
+</Output>
+
+</Step>
+<Step>
+
+### Give roles a list
+
+```sh
+radar models route '*' claude/subscription/opus codex/subscription/gpt-6.2-sol
+radar models route reviewer codex/subscription/gpt-6.2-sol claude/subscription/sonnet
+```
+
+Each entry is `harness/connection/model`, optionally `@effort`; `radar models list --connection codex/subscription` shows what a connection offers. A model on a hosted catalog (OpenRouter, say) runs only once you've switched it on with `radar models enable` ([Hosted models](/docs/integrations/hosted-models)). `claude` or `pi` alone means that harness's own default model. A reviewer on a different harness from the coder is a cheap second opinion.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar models
+```
+
+Each role lists its configurations in order. When a connection hits a usage limit, `radar now` shows it held, with its reset time, and the next ticket starts on the next configuration in its role's list.
+
+</Step>
+</Steps>
+
+## When a connection is held
+
+A connection is **held** when its agent is down: a usage limit, a lost login, or workers dying as they start. Nothing new starts on it, and each role's list skips it. The hold ends:
+
+- at the limit's reset, when the message gave one;
+- sooner, for Claude Code: while it's held for a usage limit, Radar sends it a one-word request on its cheapest model every five minutes, and lifts the hold as soon as one goes through (a limit you reset or bought more of doesn't wait);
+- for other connections, one worker tries each hour in case the limit lifted early, and more follow once it has lasted past the first minutes;
+- when you say so: `radar resume claude/subscription` for one connection, `radar resume` for all.
+
+A run cut short because its agent was down costs its ticket no attempt.
+
+Radar itself follows its own list: when its connection is held mid-conversation it moves to its next configuration, carrying what you'd said, and goes back once a check shows the limit gone and its tab is quiet ([talk to Radar](/docs/using-radar/talk-to-radar)).
+
+## What differs between harnesses
+
+| | Claude Code | pi | Codex | Grok Build |
+|---|---|---|---|---|
+| Radar stops a tool call before it runs | yes | yes | yes | yes |
+| Messages to a running worker (`radar tell`) | after its next tool call | between steps | after its next tool call | after its next tool call |
+| Reports cost | yes | yes | no | no |
+| Local models | no | yes | no | no |
+| Checks a usage limit every five minutes | yes | no | no | no |
+| MCP servers you connect | yes | no | yes, except those signing in with a token from the vault | no |
+
+The web UI's **Models** page lists each harness's caveats beside its switch.
+
+## Holds and caps belong to a connection
+
+A limit on `claude/subscription` doesn't stop `claude/api`, and a spending cap on `pi/openrouter` doesn't touch `pi/anthropic`. So two connections on one harness (your subscription, and an API key behind it) are a fallback too:
+
+```sh
+radar secret set ANTHROPIC_API_KEY
+radar models route '*' claude/subscription/opus claude/api/opus
+radar models budget claude/api --month 40 --hold
+```
+
+## Next
+
+<Cards>
+  <Card title="Hosted models" href="/docs/integrations/hosted-models">Keys, spending caps, and the privacy switch.</Card>
+  <Card title="Models" href="/docs/concepts/models">The four layers, who decides what may be used, and how Radar picks.</Card>
+  <Card title="Usage and insights" href="/docs/scaling/usage">Which configuration each role actually ran on, and what it spent.</Card>
+</Cards>

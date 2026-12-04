@@ -1,0 +1,200 @@
+---
+title: Hosted models
+description: Add an API key, switch on the models you want, give each role its own list, cap what a connection spends, and keep your code away from providers that train on it.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** an API key for the provider you want.
+
+Out of the box, Radar's agents run on your harness's default model. Say you'd like research done on a cheaper model, and coding to carry on when your subscription hits its usage limit, without spending more than $50 a month on top. That's four commands: a key, a model switched on, a list for each role, and a cap. The terms (harness, connection, model, effort) are explained in [Models](/docs/concepts/models); the short version is that every agent runs on a configuration written `harness/connection/model@effort`, such as `pi/openrouter/deepseek/deepseek-v4-pro`.
+
+## Add a hosted model
+
+<Steps>
+<Step>
+
+### Add a key
+
+<HarnessTabs>
+<Harness name="claude">
+
+Claude Code on an Anthropic API key, instead of or beside your subscription:
+
+```sh
+radar secret set ANTHROPIC_API_KEY
+```
+
+That makes the connection `claude/api` ready.
+
+</Harness>
+<Harness name="pi">
+
+pi reaches 15 hosted providers. Save a key for one (typed at a hidden prompt, never shown):
+
+```sh
+radar models key openrouter
+```
+
+Others: `anthropic`, `openai`, `google`, `deepseek`, `mistral`, `groq`, `xai`, `together`… The key is saved in pi's own file and checked.
+
+</Harness>
+<Harness name="codex">
+
+Codex on an OpenAI API key, or on OpenRouter:
+
+```sh
+radar secret set OPENAI_API_KEY       # codex/api
+radar secret set OPENROUTER_API_KEY   # codex/openrouter
+```
+
+</Harness>
+<Harness name="grok">
+
+Grok Build takes no key: it runs on the account you signed in with (`grok login --device-auth`). Signed in with Cursor, that's the connection `grok/cursor`, and its models are the ones your Cursor plan offers, Grok's and others':
+
+```sh
+radar models list --connection grok/cursor --all
+```
+
+</Harness>
+</HarnessTabs>
+
+Keys you save with `radar secret set` live in Radar's vault (your keychain on macOS) and are handed to an agent only for its run; pi's keys, from `radar models key`, live in pi's own file (`~/.pi/agent/auth.json`).
+
+</Step>
+<Step>
+
+### Switch on the models you want
+
+Hosted catalogs list hundreds of models, so they start switched off: you pick.
+
+```sh
+radar models list deepseek                              # what's on offer, with prices
+radar models enable pi/openrouter/deepseek/deepseek-v4-pro
+```
+
+<Output>
+
+```text
+pi/openrouter/deepseek/deepseek-v4-pro: on.
+```
+
+</Output>
+
+`radar models pick pi/openrouter all` switches on everything a connection offers instead, and `radar models add <connection> <model-id>` offers a model its catalog doesn't list yet (a new release).
+
+</Step>
+<Step>
+
+### Test it
+
+```sh
+radar models test pi/openrouter/deepseek/deepseek-v4-pro
+```
+
+It runs one small task that needs a tool call, which is what tends to break, and prints the time and cost. A test starts an agent like any other, so it won't run a configuration that's switched off or that your privacy switch rules out. It prints `not tested: <reason>` instead: switch the configuration on and test again.
+
+</Step>
+<Step>
+
+### Give it work
+
+```sh
+radar models route researcher pi/openrouter/deepseek/deepseek-v4-pro
+```
+
+<Output>
+
+```text
+researcher: pi/openrouter/deepseek/deepseek-v4-pro
+```
+
+</Output>
+
+[Choose who runs what](#choose-who-runs-what) has the rest.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar models
+```
+
+It lists each harness and connection with how many models are on, then each role with its configurations, best first. The next research ticket's tab starts with the configuration it ran on.
+
+</Step>
+</Steps>
+
+The web UI's **Models** page does all of this with search and switches, and shows each model's cost, speed and review record.
+
+## Choose who runs what
+
+Each role (coder, reviewer, researcher, Radar itself as `lead`…) has a list of configurations, best first. `*` is every role you don't name:
+
+```sh
+radar models route '*' claude/subscription/opus pi/openrouter/deepseek/deepseek-v4-pro
+```
+
+<Output>
+
+```text
+*: claude/subscription/opus → pi/openrouter/deepseek/deepseek-v4-pro
+```
+
+</Output>
+
+Radar runs the first one in a role's list that's switched on, installed, and not held. When one hits a usage limit, work moves to the next ([Several harnesses](/docs/integrations/multiple-harnesses) covers that). Add `@<effort>` to a configuration for an effort level (`claude/subscription/opus@high`). `radar models route researcher --clear` puts a role back on `*`.
+
+A single ticket can name its own: `radar new "…" --model pi/openrouter/deepseek/deepseek-v4-pro`. Radar chooses between the configurations you've switched on too: `radar models brief` is what it reads, and `radar models note <target> "<text>"` adds what you know about one ("slow on long files").
+
+## Cap what a connection spends
+
+```sh
+radar models budget pi/openrouter --month 50          # warns at $50 a month
+radar models budget pi/openrouter --day 10 --hold     # stops using it for the day at $10
+```
+
+<Output>
+
+```text
+pi/openrouter: $10 a day, holding the connection when reached. The provider's own limits still apply.
+```
+
+</Output>
+
+A cap counts what Radar's own runs cost on that connection since the day, week or month began. One that warns tells Radar; one that holds stops using the connection, and work falls to the next configuration in each role's list. `radar models` shows what's spent against each cap; `--clear` removes one. Your provider's own limits still apply.
+
+## Keep your code away from models that train on it
+
+Every model is marked by whether its provider may train on what it's sent: **not trained on**, **your setting** (a Claude, ChatGPT or Cursor plan, or OpenRouter, where your account's privacy setting decides), **may train**, or **terms unknown**.
+
+```sh
+radar models privacy                         # where each connection stands
+radar models privacy on                      # never use a model that may train on your code
+radar models checked claude/subscription     # you've turned training off in that account
+```
+
+<Output title="radar models privacy">
+
+```text
+Never use models that may train on your code: off (radar models privacy on|off)
+pi asks OpenRouter for providers that don't train: no
+
+  claude/subscription      setting   your Claude plan's setting decides (Free, Pro and Max train only if you allow it; Team and Enterprise don't) (https://claude.ai/settings/data-privacy-controls)
+  pi/openrouter            setting   OpenRouter routes to whichever provider serves it: your account's privacy setting decides whether that may be one that trains (https://openrouter.ai/settings/privacy)
+```
+
+</Output>
+
+With privacy on, only models that are not trained on run, Radar itself included. A connection whose terms are your setting counts once you've marked it checked. On OpenRouter, pi then asks for providers that don't train on every request.
+
+The switch covers the review gate's second reviewer too. When Codex is installed and signed in, the gate asks it to review each change, on your ChatGPT plan (`codex/subscription`) or an OpenAI key (`codex/api`). It runs under Radar's guardrails like any agent, read-only and without your `~/.codex` config. It's skipped when that configuration is switched off, may train on what it's sent, is held, or is over its spending cap. If it hits a usage limit or loses its login, that connection is held, as for a worker. `radar services set codex --auth off` turns it off altogether ([Tools and services](/docs/integrations/tools-and-services#codex-for-the-review-gate)).
+
+## Next
+
+<Cards>
+  <Card title="Several harnesses" href="/docs/integrations/multiple-harnesses">A second agent, and work that falls through when one hits a usage limit.</Card>
+  <Card title="Local models" href="/docs/integrations/local-models">A model you serve yourself, through pi.</Card>
+  <Card title="Usage and insights" href="/docs/scaling/usage">What each role and configuration actually spends.</Card>
+</Cards>

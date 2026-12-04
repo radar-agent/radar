@@ -1,0 +1,165 @@
+---
+title: Running Radar
+description: Installing and upgrading, starting and stopping, where Radar keeps things, what it listens on and reaches, and removing it.
+---
+
+Radar is a command and a folder: no daemon, no service, nothing in your system's startup. This page is what you need to keep it running day to day: upgrading it, stopping and starting it, finding its files and logs, knowing what it listens on, and taking it off your machine.
+
+## Install and upgrade
+
+Radar needs Node 26, git, Herdr and one agent (Claude Code, pi, Codex or Grok Build); the [quickstart](/docs/quickstart) has a command for each.
+
+```sh
+npm install -g radar-agent    # or: pnpm add -g radar-agent
+radar init
+```
+
+To upgrade, install the new version and restart Radar's tabs:
+
+```sh
+npm install -g radar-agent@latest
+radar stop
+radar
+```
+
+Radar upgrades its database itself the first time it opens it; there's nothing to run. What changed is in the [changelog](/docs/changelog). `radar version` says which version you have. With [worker machines](/docs/scaling/worker-machine), upgrade each of them to the same version and restart its `radar node run`: a worker machine on another version gets no work until it matches.
+
+**Staging builds.** Builds of Radar's `main` branch, ahead of the next release, are published from time to time as `radar-agent@next` (a version like `0.1.0-next.12`). Install it with `npm install -g radar-agent@next`; go back with `npm install -g radar-agent@latest`.
+
+**From source**, to run a checkout of the repo (your edits take effect immediately):
+
+```sh
+git clone https://github.com/radar-agent/radar && cd radar
+pnpm install          # TypeScript for development, and TypeBox: Radar's one runtime dependency (its database contracts)
+pnpm add -g link:$PWD # run `pnpm setup` once first if pnpm hasn't set up its global folder
+```
+
+**Platforms.** macOS is the main platform. Linux should work (the macOS-only touches are skipped) but nobody has run the quickstart there yet. Windows isn't supported.
+
+## Start and stop
+
+Radar has no daemon and no service to install. Everything runs in named tabs in Herdr's workspace:
+
+| Tab | What it is |
+|---|---|
+| **radar** | Radar itself: where you talk with it |
+| **inbox** | Everything waiting on you |
+| **conductor** | The queue loop: plain code that starts workers |
+| **workers** | A pane per running ticket, showing each step as it happens; it closes soon after the worker is done |
+| **logs** | Every process's log, live |
+| **ui** | The web UI's server (`radar ui`, on 127.0.0.1) |
+| **hub** | Where [worker machines](/docs/scaling/worker-machine) reach this one (`radar hub`), once you've added one |
+
+`radar` opens the workspace, starting Herdr if it isn't running, and attaches. Ctrl-C stops only the tab you're in.
+
+`radar stop`, from any terminal, stops everything Radar started, in order: the conductor first, so nothing new starts; then the workers, each ticket in progress going back to `todo` with its uncommitted work saved as a work-in-progress commit on its branch and its checkout returned to the pool; then Radar's own tabs. Tabs you opened yourself stay. `radar stop --server` also stops Herdr, which closes every workspace. `radar` brings it all back, and `radar now` says what's running.
+
+On a [worker machine](/docs/scaling/worker-machine), `radar node run` is the one long-running process: keep it in a terminal tab, tmux or Herdr.
+
+In Activity Monitor, `ps` and `top`, Radar's processes are named for what they do: `radar-conductor`, `radar-worker`, `radar-ui`, `radar-lead`, `radar-inbox`, `radar-hub`, `radar-node`, and plain `radar` for most one-off commands. The agents keep their own names (`claude`, `pi`, `codex`, `grok`).
+
+## Change how it works
+
+The web UI's **Settings** page has the settings most people change (how many agents run at once, whether work is reviewed before you see it, how pull requests open, disk limits), with the rest under **Advanced**. Hover a **?** for what a setting does and its default; the search box finds one by what you want ("drafts", "docker"). Each repo's own settings are on the **Repos** page, under **Settings**. In a terminal:
+
+```sh
+radar settings                      # the everyday settings, their values, and how to change each
+radar settings open prs as drafts   # the setting that does what you describe
+radar settings --repo my-app --all  # a repo's, the advanced ones too
+```
+
+Or tell Radar what you want ("open pull requests as drafts", "you don't need to ask me before rebasing a trunk"). It finds the setting, changes it and tells you what it changed. Other agents can't change settings, and some stay yours alone, even for Radar: anything that runs a command on your machine (a repo's install and checkout steps) or hands out credentials or network access (registries, MCP servers, git hosts, passed variables, ports; see [Tools and services](/docs/integrations/tools-and-services)). Radar tells you what to set there instead.
+
+## Files and logs
+
+Everything Radar keeps is in one folder, `~/.radar` (or `RADAR_HOME`; `radar -p <name>` uses a separate profile under it). Radar never writes into its own installation.
+
+| Path | What |
+|---|---|
+| `config.json` | Your settings ([reference](/docs/reference/config)); the web UI's **Settings** page edits every one |
+| `radar.db` | The database: tickets, memory, rules, events, usage (SQLite) |
+| `logs/` | One JSON-lines log per process, rotated at 10 MB with three kept. `radar logs --follow`, `--level warn`, `--task <id>` |
+| `pool.noindex/<repo>/slot-N` | The checkouts: git worktrees of your clones, reused from ticket to ticket |
+| `trash.noindex/` | Checkouts being removed, deleted slowly by `radar trash empty` |
+| `context/` | Each ticket's long-form context |
+| `documents/` | What Radar writes for you: drafts, documents, decks |
+| `sources/`, `drop/` | Meeting notes and transcripts Radar has read, and the folder `radar ingest` reads new ones from |
+| `bin/radar` | A small script that lets every agent Radar starts run `radar` |
+| `roles/`, `prompts/`, `skills/`, `styles/`, `voices/` | Your overrides of Radar's defaults, by name |
+| `ui-token` | The web UI's login token. Whoever holds it acts as you, so agents can't read it |
+| `hub/` | The hub's certificate, if you use worker machines, and the package tarballs it has fetched for them (`hub/registry-cache`) |
+| `repos/`, `node-runs/`, `node.json` | On a worker machine: its copies of the hub's repos, its runs, and its pairing with the hub |
+
+On macOS your secrets aren't in the folder: they're in your keychain, under the service `radar:<home path>`. Elsewhere they're in `~/.radar/vault.env`, readable only by you. `radar secret list` shows their names.
+
+Back up `~/.radar` like any folder (skip `pool.noindex/` and `trash.noindex/`, which are checkouts of your repos).
+
+## Network and ports
+
+| Listens on | When | What |
+|---|---|---|
+| `127.0.0.1:7420` ([`uiPort`](/docs/reference/config#uiport)) | `radar ui` is running | The web UI. Local only, behind a token traded for a cookie, with Host and Origin checks |
+| every interface, `:7421` ([`hubPort`](/docs/reference/config#hubport)) | `radar hub` is running (only with worker machines) | The hub: HTTPS with its own certificate, which worker machines pin |
+| every interface, `:7422` ([`hookPort`](/docs/reference/config#hookport)) | the conductor is running and a git host has a webhook (`radar forge hook`) | Webhooks from your git hosts, plain HTTP, each delivery checked against that host's secret |
+
+What reaches out: each agent talks to the model provider you chose, through its harness. If you set them up, Radar pushes branches to your git remote, reads and writes pull requests through the GitHub CLI or the API of a Forgejo or Gitea server you connected, and reaches your private package registries for worker machines' installs. Worker machines dial out to the hub; the hub never connects to them. Radar itself sends nothing anywhere: no telemetry, no update checks.
+
+## Security
+
+Agents run with your user's permissions, so every tool call, on every harness, goes through Radar's policy engine first, and it fails closed. In short, agents can't push, change anything on GitHub, write outside their checkout, change your setup or Radar's, read credentials, or switch on models and spend money: those are Radar's own job or yours. Every refusal is logged (`radar logs --level warn`).
+
+The policy reads commands, so it's a strong layer but not a sandbox: use your harness's sandbox too where it has one. [Security](/docs/concepts/security) has the full list, why each rule exists, and what it doesn't cover; how to report a vulnerability privately is in [SECURITY.md](https://github.com/radar-agent/radar/blob/main/SECURITY.md).
+
+## Uninstall
+
+<Steps>
+<Step>
+
+### Stop Radar
+
+```sh
+radar stop --server
+```
+
+</Step>
+<Step>
+
+### Remove its checkouts from your repos
+
+Radar's checkouts are worktrees of your clones. Remove the folder, then let git forget them:
+
+```sh
+rm -rf ~/.radar/pool.noindex ~/.radar/trash.noindex
+git -C ~/code/my-app worktree prune         # for each repo you added
+git -C ~/code/my-app branch --list 'radar/*'   # Radar's branches: delete the ones you don't want
+```
+
+</Step>
+<Step>
+
+### Remove the secrets
+
+`radar secret list` shows each one; `radar secret rm NAME` removes it. Keys you added for pi with `radar models key` live in pi's own `~/.pi/agent/auth.json`, and servers you added in its `models.json`: remove them with `radar models key <provider> --remove` and `radar models server remove <id>`, or keep them for pi.
+
+</Step>
+<Step>
+
+### Remove Radar
+
+```sh
+npm uninstall -g radar-agent
+rm -rf ~/.radar
+```
+
+Deleting `~/.radar` removes your tickets, memory, rules and settings for good.
+
+</Step>
+</Steps>
+
+## Next
+
+<Cards>
+  <Card title="Troubleshooting" href="/docs/operating/troubleshooting">What you're seeing, and the fix.</Card>
+  <Card title="Security" href="/docs/concepts/security">What agents can and can't do, rule by rule.</Card>
+  <Card title="Worker machines" href="/docs/scaling/worker-machine">More computers running workers for this one.</Card>
+</Cards>

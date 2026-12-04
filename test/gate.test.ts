@@ -1,0 +1,318 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { consoleLogger } from "../src/lib/log.ts";
+import { addRepo } from "../src/pool/pool.ts";
+import { excluded, gate, openFindings, type Raw, type Reviewers, roundBrief, setOutcome } from "../src/review/gate.ts";
+import { createTicket, getTicket } from "../src/tasks/tickets.ts";
+import { g, type World, world } from "./helpers.ts";
+
+let w: World;
+beforeEach(() => {
+  w = world();
+});
+afterEach(() => w.cleanup());
+
+const ctx = () => ({ db: w.db, home: w.home, cfg: w.cfg, log: consoleLogger("t", "off") });
+
+function change(file: string, body: string) {
+  writeFileSync(join(w.clone, file), body);
+  g(w.clone, "add", ".");
+  g(w.clone, "commit", "-qm", `change ${file}`);
+}
+
+function setup() {
+  const repo = addRepo(w.pc, { path: w.clone, pool_size: 1 });
+  const t = createTicket(w.db, "t", { title: "Refuse redirects", repo: repo.name, brief: "Deliveries must not follow redirects." });
+  g(w.clone, "checkout", "-q", "-b", "radar/x");
+  w.db.prepare("UPDATE tickets SET branch = 'radar/x' WHERE id = ?").run(t.id);
+  return { repo, ticket: () => getTicket(w.db, t.id) as NonNullable<ReturnType<typeof getTicket>> };
+}
+
+/** Reviewers that report what they're given, and a verifier that confirms or rejects by a rule. */
+function fake(findings: Raw[], verdict: (f: Raw) => string = () => "confirmed") {
+  const calls = { review: 0, verify: 0 };
+  const r: Reviewers = {
+    review: () => {
+      calls.review++;
+      return [
+        { source: "claude", findings },
+        { source: "codex", findings: findings.slice(0, 1) },
+      ];
+    },
+    verify: ({ finding }) => {
+      calls.verify++;
+      return { verdict: verdict(finding), reason: "traced it" };
+    },
+  };
+  return { r, calls };
+}
+
+const bug: Raw = {
+  file: "deliver.ts",
+  line: 3,
+  kind: "correctness",
+  severity: "important",
+  summary: "follows redirects",
+  failure_scenario: "a 302 sends the request inward",
+};
+const style: Raw = {
+  file: "deliver.ts",
+  line: 30,
+  kind: "simplicity",
+  severity: "important",
+  summary: "duplicates sleep()",
+  failure_scenario: "two copies drift",
+};
+const maybe: Raw = {
+  file: "deliver.ts",
+  line: 60,
+  kind: "security",
+  severity: "minor",
+  summary: "logs the URL",
+  failure_scenario: "userinfo in logs",
+};
+
+test("work on a trunk that was never pushed is reviewed against the trunk, not against what the remote has", () => {
+  const repo = addRepo(w.pc, { path: w.clone, pool_size: 1 });
+  // The trunk: work that landed locally and was never pushed.
+  g(w.clone, "checkout", "-q", "-b", "radar/catalog--trunk");
+  change("purchase-order.ts", "export const lock = () => true;\n");
+  g(w.clone, "checkout", "-q", "-b", "radar/x");
+  change("deliver.ts", "export const deliver = () => fetch(url);\n");
+  const t = createTicket(w.db, "t", {
+    title: "Refuse redirects",
+    repo: repo.name,
+    base: "radar/catalog--trunk",
+    brief: "Deliveries must not follow redirects.",
+  });
+  w.db.prepare("UPDATE tickets SET branch = 'radar/x' WHERE id = ?").run(t.id);
+  const seen: string[] = [];
+  const r: Reviewers = {
+    review: ({ diff }) => {
+      seen.push(diff);
+      return [{ source: "claude", findings: [] }];
+    },
+    verify: () => ({ verdict: "confirmed", reason: "" }),
+  };
+  gate(ctx(), getTicket(w.db, t.id) as NonNullable<ReturnType<typeof getTicket>>, repo, w.clone, r);
+  assert.equal(seen.length, 1);
+  assert.match(seen[0] as string, /deliver\.ts/);
+  assert.doesNotMatch(seen[0] as string, /purchase-order\.ts/, "the trunk's own work isn't the ticket's change");
+});
+
+test("verified correctness and security block; the rest is advisory; a head is reviewed once; both reviewers' twin is one finding", () => {
+  const { repo, ticket } = setup();
+  change("deliver.ts", "export const deliver = () => fetch(url);\n");
+  const { r, calls } = fake([bug, style, maybe], (f) => (f.summary === maybe.summary ? "plausible" : "confirmed"));
+  const res = gate(ctx(), ticket(), repo, w.clone, r);
+  assert.equal(res.status, "blocked");
+  if (res.status !== "blocked") return;
+  assert.deepEqual(
+    res.blocking.map((f) => [f.summary, f.source]),
+    [["follows redirects", "claude+codex"]],
+  );
+  assert.deepEqual(res.advisory.map((f) => f.summary).sort(), ["duplicates sleep()", "logs the URL"]);
+  assert.equal(calls.verify, 3, "every merged finding verified once");
+  assert.match(roundBrief(res, ticket().id), /Sort every finding before fixing any[\s\S]*radar finding <id> fixed\|refuted/);
+  assert.equal(gate(ctx(), ticket(), repo, w.clone, r).status, "skipped", "the same head isn't reviewed twice");
+  assert.equal(calls.review, 1);
+  assert.equal(openFindings(w.db, ticket().id).length, 1, "the worker must say what it did about it");
+  setOutcome(w.db, "agent:worker-x", res.blocking[0]?.id as string, "fixed", "redirect: manual, with a test");
+  assert.equal(openFindings(w.db, ticket().id).length, 0);
+});
+
+test("a secret in the change stops the review before anything is sent", () => {
+  const { repo, ticket } = setup();
+  change("config.ts", 'export const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD";\n');
+  const { r, calls } = fake([bug]);
+  const res = gate(ctx(), ticket(), repo, w.clone, r);
+  assert.equal(res.status, "secret");
+  assert.equal(calls.review, 0, "no model saw it");
+});
+
+test("lockfiles, vendored and generated files never go out; a change of only those isn't reviewed", () => {
+  assert.equal(excluded("pnpm-lock.yaml"), "lockfile");
+  assert.equal(excluded("web/node_modules/x/index.js"), "vendored");
+  assert.equal(excluded("dist/app.js"), "generated");
+  assert.equal(excluded("src/build/plan.ts"), null, "src/build is source");
+  assert.equal(excluded("deploy/.env.production"), "credentials");
+  const { repo, ticket } = setup();
+  change("pnpm-lock.yaml", "lockfileVersion: 9\n");
+  assert.equal(gate(ctx(), ticket(), repo, w.clone, fake([bug]).r).status, "skipped");
+});
+
+test("never a third round, and a finding back where a round fixed it: both step back instead", () => {
+  const { repo, ticket } = setup();
+  change("deliver.ts", "v1\n");
+  const first = gate(ctx(), ticket(), repo, w.clone, fake([bug]).r);
+  assert.equal(first.status === "blocked" && first.round, 1);
+  setOutcome(w.db, "agent:worker-x", (first as { blocking: { id: string }[] }).blocking[0]?.id as string, "fixed", "done");
+  change("deliver.ts", "v2\n");
+  // The same place, the same kind, after a round that "fixed" it: not another round.
+  const again = gate(ctx(), ticket(), repo, w.clone, fake([{ ...bug, line: 5, summary: "still follows a 307" }]).r);
+  assert.equal(again.status, "stepback");
+  const back = w.db.prepare("SELECT role, brief FROM tickets WHERE role = 'stepback'").get() as { role: string; brief: string };
+  assert.match(back.brief, /came back where a round fixed it[\s\S]*The ledger/);
+
+  const other = createTicket(w.db, "t", { title: "Another", repo: repo.name });
+  w.db.prepare("UPDATE tickets SET branch = 'radar/x' WHERE id = ?").run(other.id);
+  const t2 = () => getTicket(w.db, other.id) as NonNullable<ReturnType<typeof getTicket>>;
+  for (const [i, line] of [
+    [1, 100],
+    [2, 200],
+  ] as const) {
+    change("deliver.ts", `round ${i}\n`);
+    assert.equal(gate(ctx(), t2(), repo, w.clone, fake([{ ...bug, line, summary: `new bug ${i}` }]).r).status, "blocked");
+  }
+  change("deliver.ts", "round 3\n");
+  assert.equal(
+    gate(ctx(), t2(), repo, w.clone, fake([{ ...bug, line: 300, summary: "new bug 3" }]).r).status,
+    "stepback",
+    "a third blocked review steps back",
+  );
+});
+
+test("a clean change passes", () => {
+  const { repo, ticket } = setup();
+  change("deliver.ts", "fine\n");
+  assert.equal(gate(ctx(), ticket(), repo, w.clone, fake([style], () => "rejected").r).status, "pass");
+});
+
+test("a class of mistake caught on two changes becomes a candidate rule; the loop's numbers add up", async () => {
+  const { learnFromFindings, loopMetrics } = await import("../src/review/learn.ts");
+  const { repo, ticket } = setup();
+  change("a.ts", "a\n");
+  gate(ctx(), ticket(), repo, w.clone, fake([{ ...bug, class: "Missing null check" }]).r);
+  const other = createTicket(w.db, "t", { title: "Other", repo: repo.name });
+  w.db.prepare("UPDATE tickets SET branch = 'radar/x' WHERE id = ?").run(other.id);
+  change("b.ts", "b\n");
+  gate(ctx(), getTicket(w.db, other.id) as never, repo, w.clone, fake([{ ...bug, file: "b.ts", class: "missing null-check" }]).r);
+  const rule = w.db.prepare("SELECT statement, status, strength FROM rules WHERE statement LIKE 'Watch for%'").get() as {
+    statement: string;
+    status: string;
+    strength: string;
+  };
+  assert.match(rule.statement, /Watch for Missing null check: the review caught it on 2 changes/);
+  assert.equal(rule.status, "proposed", "the person accepts it");
+  assert.deepEqual(learnFromFindings(w.db), [], "once per class");
+  const coder = loopMetrics(w.db).find((m) => m.role === "coder");
+  assert.equal(coder?.reviews, 2);
+  assert.equal(coder?.blockedRounds, 2);
+  assert.equal(coder?.findings, 2);
+});
+
+test("the secret scan judges what the change adds; a matching line it didn't write is withheld, not blamed", async () => {
+  const { scanDiff } = await import("../src/review/secrets.ts");
+  const token = "Zx8Qp2Lm9Rt4Vb7Nc1Kd6Hs3Jf5Gw0Ya";
+  const diff = [
+    "diff --git a/.env.example b/.env.example",
+    "--- a/.env.example",
+    "+++ b/.env.example",
+    "@@ -1,3 +1,3 @@",
+    ` LEGACY_TOKEN=${token}`,
+    `-OLD_API_KEY=${token}`,
+    "+NEW_FLAG=true",
+    "",
+  ].join("\n");
+  const r = scanDiff(diff);
+  assert.deepEqual(r.added, [], "nothing new: the run goes on");
+  assert.equal(r.withheld, 2);
+  assert.doesNotMatch(r.outbound, new RegExp(token), "but those lines don't leave");
+  assert.match(r.outbound, /\+NEW_FLAG=true/);
+  assert.deepEqual(
+    scanDiff(`+++ b/x\n+API_TOKEN=${token}\n`).added,
+    ["generic-secret-assignment-unquoted"],
+    "an added unquoted secret is caught (it never was)",
+  );
+});
+
+// The brief's scope note sat past its first 1200 characters, and reviewers got only those; a finding the worker filed
+// elsewhere in round 1 blocked again in rounds 2 and 3, and the ticket stepped back. (Paths and words invented.)
+const skill: Raw = {
+  file: ".claude/skills/release-notes/SKILL.md",
+  line: 42,
+  kind: "correctness",
+  severity: "important",
+  summary: "SKILL.md still lists the step this ticket removes",
+  failure_scenario: "an agent following the skill runs a step that no longer exists",
+};
+
+test("reviewers get the whole brief, its scope included, and every earlier decision", () => {
+  const { repo, ticket } = setup();
+  const scope = "Review scope: the rebase and its clashes only; .claude/skills is out of scope.";
+  w.db
+    .prepare("UPDATE tickets SET brief = ? WHERE id = ?")
+    .run(`${"Rebase the trunk onto master and settle each clash. ".repeat(27)}\n\n${scope}`, ticket().id);
+  assert.ok(ticket().brief.indexOf(scope) > 1400);
+  const seen: { intent: string; decided: string[] }[] = [];
+  const r: Reviewers = {
+    review: ({ intent, decided }) => {
+      seen.push({ intent, decided: decided.map((d) => `${d.id} ${d.outcome}: ${d.why}`) });
+      return [{ source: "claude", findings: [skill] }];
+    },
+    verify: () => ({ verdict: "confirmed", reason: "line 42 still says so" }),
+  };
+  change("deliver.ts", "v1\n");
+  const first = gate(ctx(), ticket(), repo, w.clone, r);
+  assert.ok(seen[0]?.intent.includes(scope), "the scope reached the reviewer");
+  assert.deepEqual(seen[0]?.decided, []);
+  const id = (first as { blocking: { id: string }[] }).blocking[0]?.id as string;
+  setOutcome(w.db, "agent:worker-x", id, "filed", "rd-d0h6yv: out of this ticket's scope");
+  change("deliver.ts", "v2\n");
+  gate(ctx(), ticket(), repo, w.clone, r);
+  assert.deepEqual(seen[1]?.decided, [`${id} filed: rd-d0h6yv: out of this ticket's scope`]);
+});
+
+test("a finding back where one was filed stops blocking only when the verifier says it's the same claim", () => {
+  const { repo, ticket } = setup();
+  const earlier: (string | undefined)[] = [];
+  const verifier = (same: boolean): Reviewers => ({
+    review: () => [{ source: "claude", findings: [skill] }],
+    verify: ({ earlier: e }) => {
+      earlier.push(e?.id);
+      return { verdict: "confirmed", reason: "line 42 still says so", ...(e ? { same } : {}) };
+    },
+  });
+  change("deliver.ts", "v1\n");
+  const first = gate(ctx(), ticket(), repo, w.clone, verifier(true));
+  assert.equal(first.status, "blocked");
+  const id = (first as { blocking: { id: string }[] }).blocking[0]?.id as string;
+  setOutcome(w.db, "agent:worker-x", id, "filed", "rd-d0h6yv");
+
+  // The verifier says it's a different claim at the same spot: it still blocks.
+  change("deliver.ts", "v2\n");
+  const different = gate(ctx(), ticket(), repo, w.clone, verifier(false));
+  assert.equal(different.status, "blocked");
+  assert.deepEqual(earlier, [undefined, id], "the verifier saw the earlier decision");
+  const again = (different as { blocking: { id: string }[] }).blocking[0]?.id as string;
+  setOutcome(w.db, "agent:worker-x", again, "filed", "rd-d0h6yv, again");
+
+  // The same claim, already filed: advisory, with the decision as its reason; the change passes.
+  change("deliver.ts", "v3\n");
+  const same = gate(ctx(), ticket(), repo, w.clone, verifier(true));
+  assert.equal(same.status, "pass");
+  if (same.status !== "pass") return;
+  assert.equal(same.advisory.length, 1);
+  assert.match(same.advisory[0]?.reason ?? "", new RegExp(`the same claim as ${again}, filed`));
+});
+
+test("a refuted finding that comes back still blocks when the verifier confirms it: the step-back decides", () => {
+  const { repo, ticket } = setup();
+  const r: Reviewers = {
+    review: () => [{ source: "claude", findings: [bug] }],
+    verify: ({ earlier }) => ({ verdict: "confirmed", reason: "traced it", ...(earlier ? { same: true } : {}) }),
+  };
+  change("deliver.ts", "v1\n");
+  const first = gate(ctx(), ticket(), repo, w.clone, r);
+  setOutcome(
+    w.db,
+    "agent:worker-x",
+    (first as { blocking: { id: string }[] }).blocking[0]?.id as string,
+    "refuted",
+    "redirects are off in the client",
+  );
+  change("deliver.ts", "v2\n");
+  assert.equal(gate(ctx(), ticket(), repo, w.clone, r).status, "blocked");
+});

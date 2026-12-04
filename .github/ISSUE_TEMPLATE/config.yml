@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security issue
+    url: https://github.com/radar-agent/radar/security/advisories/new
+    about: Please report security problems privately, not in an issue (see SECURITY.md).
+  - name: Docs and troubleshooting
+    url: https://radar-agent.dev/docs
+    about: Setup for each harness, guides, the command and config reference, and fixes for common problems.

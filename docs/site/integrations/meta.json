@@ -1,0 +1,5 @@
+{
+  "title": "Integrations",
+  "icon": "Plug",
+  "pages": ["github", "self-hosted-git", "hosted-models", "local-models", "multiple-harnesses", "tools-and-services"]
+}

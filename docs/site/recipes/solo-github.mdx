@@ -1,0 +1,88 @@
+---
+title: One machine with GitHub
+description: The setup most people want. One machine, your subscription first with a hosted model behind it, pull requests on GitHub followed to merge.
+---
+
+**You get:** agents working your GitHub repos in parallel on your subscription, falling through to a hosted model when it hits a usage limit, each change reviewed before you see it, and its pull request opened and worked through checks and review threads until you merge.
+
+This recipe puts five pages in order. Each step links to its page for the details.
+
+## The steps
+
+<Steps>
+<Step>
+
+### Install and try it
+
+Follow the [quickstart](/docs/quickstart) with the agent you pay for. Five minutes, and you've watched one fix a bug.
+
+</Step>
+<Step>
+
+### Add your repo
+
+```sh
+radar repo add ~/code/my-app --pool 3 --install "pnpm install --frozen-lockfile --prefer-offline"
+```
+
+Three checkouts, so up to three agents work on it at once. [Your first repo](/docs/getting-started/first-repo) covers tickets, blockers and reviewing the work.
+
+</Step>
+<Step>
+
+### Connect GitHub
+
+```sh
+gh auth login
+radar secret set GH_READ_TOKEN
+radar doctor
+```
+
+Once the GitHub CLI is logged in, Radar opens each ticket's pull request when its review passes, and works it through checks and review threads. `GH_READ_TOKEN` is a fine-grained, read-only token, so what agents run reads GitHub without your login. [GitHub](/docs/integrations/github) covers the token's permissions, how much Radar may do on its pull requests (`prPowers`), and pushing branches earlier.
+
+</Step>
+<Step>
+
+### A fallback for usage limits
+
+Add a hosted model behind your subscription, and cap what it spends:
+
+```sh
+radar models key openrouter
+radar models enable pi/openrouter/deepseek/deepseek-v4-pro
+radar models route '*' claude/subscription/opus pi/openrouter/deepseek/deepseek-v4-pro
+radar models budget pi/openrouter --month 30 --hold
+```
+
+This needs pi installed for the OpenRouter connection. On another subscription, put its configuration first instead (`codex/subscription/<model>` for a ChatGPT plan; `radar models list` shows them): Radar skips a harness that isn't installed, so this list would go straight to OpenRouter. [Hosted models](/docs/integrations/hosted-models) and [Several harnesses](/docs/integrations/multiple-harnesses) cover the rest.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar models     # your subscription first, OpenRouter behind it, the cap
+radar pr list    # once a ticket has been reviewed: its pull request
+```
+
+`radar models` lists every role with your subscription first and OpenRouter second, and `pi/openrouter` with `$0.00/$30 this month`.
+
+</Step>
+</Steps>
+
+## What happens next
+
+File work the way you like: `radar new "…" --repo my-app`, or tell Radar what you want and let it plan the tickets. Each ticket runs in its own checkout, is reviewed by the [review gate](/docs/automation/review-gate), and becomes a pull request that Radar [follows to merge](/docs/automation/pull-requests). When your subscription hits its limit, work carries on on OpenRouter until it resets, and stops for the month at $30.
+
+## How this recipe is kept working
+
+Every command on this page is checked against Radar's code on every change, and Radar's tests run its pull request flow against a simulated GitHub. Running the whole recipe on a real repo before each release is planned.
+
+## Next
+
+<Cards>
+  <Card title="Workstreams" href="/docs/automation/workstreams">Give a project its own workers and checkouts.</Card>
+  <Card title="Checkout services" href="/docs/scaling/checkout-setup">Tests that need a database or other services.</Card>
+  <Card title="Usage and insights" href="/docs/scaling/usage">Where the tokens and money went.</Card>
+</Cards>

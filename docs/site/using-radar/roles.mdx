@@ -1,0 +1,178 @@
+---
+title: Roles
+description: Each kind of agent Radar runs is a role with its own prompt, skills, tools and models. Change one, or add your own for work the built-in roles don't fit.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else.
+
+Every agent Radar starts has a **role**: what it's told, which skills it can see, which tools it may use, and which models it runs on. Radar gives each ticket a role; with none named, a ticket with a repo gets `coder` and one without gets `researcher`. Say bug reports keep arriving that need a first read (reproduce it, label it, say who should take it) before anyone writes code. None of the built-in roles fits: a coder would start fixing, a researcher would write an essay. You make a `triage` role, read-only and on a cheaper model, and from then on Radar gives bug reports to it.
+
+## The roles there are
+
+```sh
+radar role list
+```
+
+<Output>
+
+```text
+analyst         Numbers: metrics, finance, plans, comparisons. Anything where the arithmetic matters and should be done by code.
+coder           Changing code in a repo: features, fixes, refactors, tests, config. Anything that ends in a commit.
+researcher      Questions that need an answer with sources, not a change: how something works, what the options are, what a codebase or the web says.
+reviewer        A fresh-eyes check of something already made (a doc, a plan, a draft) against its brief, before it goes out.
+writer          Prose for people in a voice: emails, replies to customers (Intercom, Zendesk, a support inbox), Slack or Teams messages, social posts, PR descriptions, docs, release notes. Name the channel and the audience in the brief. Not code.
+```
+
+</Output>
+
+Each line is the role's **what it's for**. That line is what Radar reads when it picks a ticket's role, so keep it about the kinds of task, not how the role works. `radar role list --all` adds Radar's own roles (Radar itself, the review gate's reviewers, the ingester and the rest), which Radar runs itself and tickets don't name.
+
+To read one in full:
+
+```sh
+radar role show researcher
+```
+
+You see its tools, whether it's read-only, its tier, skills, rule domains, the models it runs on, where its file is, and its prompt. The web UI's **Roles** page shows the same, and edits everything below in one form.
+
+## Change one
+
+```sh
+radar role set researcher --tier small --skills handoff,research
+radar role set writer --prompt "$(cat my-writer-prompt.md)"
+```
+
+A change to a built-in role writes your copy to `~/.radar/roles/<name>.md`, which is used from then on. Radar's updates to the built-in role don't reach your copy; `radar role remove <name>` drops your copy and puts Radar's back.
+
+A role's models are set like any role's, on the Models page or with:
+
+```sh
+radar models route researcher claude/subscription/sonnet@medium pi/openrouter/qwen/qwen3-coder
+```
+
+The first that can run takes the work; the rest are fallbacks ([models](/docs/concepts/models)).
+
+## Skills
+
+A skill is a folder of how-to instructions: a `SKILL.md`, plus any pages it points to. Radar ships `handoff` (leaving work the next agent can pick up), `research` (answering with sources) and `writing` (writing for a reader, with a guide for each channel and audience). Your own go in `~/.radar/skills/<name>/SKILL.md`; one with the same name as Radar's replaces it.
+
+Skills are defined once and given to roles by name, so one skill can serve several roles and a role can have none:
+
+```sh
+radar role set researcher --skills research,writing   # one skill, several roles
+radar role set analyst --skills ""                    # none: a smaller prompt
+```
+
+On the **Roles** page, each role has a checkbox per skill. An agent sees only the skills its role names: nothing else is added. When a role's skills are short enough together (about 1,500 tokens), each `SKILL.md` goes into the agent's prompt whole; past that, the agent gets a list with where to read each one, and reads it when the work calls for it. The other pages in a skill's folder are always read on demand.
+
+## Make your own
+
+<Steps>
+<Step>
+
+### Create it
+
+```sh
+radar role new triage --description "Sorts incoming bug reports" \
+  --use-for "Bug reports and support threads that need a first read: reproduce, label, say who should take it."
+```
+
+<Output>
+
+```text
+Created triage: read, grep, find, bash, web (read-only). The lead can give it tickets (--role triage); its models: radar models route triage …
+```
+
+</Output>
+
+A new role starts read-only, with the research tools (read, search, the web, commands that change nothing), a short prompt and the `handoff` skill. To start from a role that's close instead, copy it:
+
+```sh
+radar role new docs-writer --from writer --description "Writes our docs" --use-for "Pages for the docs site"
+```
+
+A copy takes the role's prompt and tools, but never what makes a role Radar itself (talking as Radar, changing settings).
+
+</Step>
+<Step>
+
+### Shape it
+
+Give it the prompt, skills and models it needs:
+
+```sh
+radar role set triage --prompt "$(cat triage-prompt.md)" --skills handoff,research
+radar models route triage pi/openrouter/qwen/qwen3-coder
+```
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar role show triage
+```
+
+<Output>
+
+```text
+triage (worker, yours)
+  Sorts incoming bug reports
+  For: Bug reports and support threads that need a first read: reproduce, label, say who should take it.
+  Tools: read, grep, find, bash, web (read-only) · tier frontier · budget 8000 tokens
+  Skills: handoff · rule domains: process
+  Models: the harness default (the * list)   radar models route triage …
+  File: /Users/you/.radar/roles/triage.md
+…
+```
+
+</Output>
+
+`radar role list` now includes it, and Radar's briefing lists it with what it's for, so Radar can give it tickets (`radar new "…" --role triage`).
+
+</Step>
+</Steps>
+
+## Through Radar
+
+Ask Radar: "make a role for triaging bug reports" or "have researchers use a small model". It creates and changes roles when you ask, and suggests a new one when work keeps not fitting the roles there are.
+
+**What a role may do is yours.** Its tools and whether it's read-only change only on the Roles page or from your terminal:
+
+```sh
+radar role set triage --tools read,grep,find,bash,web,edit,write --read-only false
+```
+
+Radar can't set them, and can't undo your change to them, even when you ask it to.
+
+## Take a change back
+
+Every change is kept, newest first:
+
+```sh
+radar role history triage
+```
+
+<Output>
+
+```text
+#12  2026-12-04 07:15:29  triage         changed skills  (human:you)
+#11  2026-12-04 07:15:25  triage         created  (human:you)
+```
+
+</Output>
+
+```sh
+radar role restore 12
+```
+
+`restore` puts back what that change replaced, and is itself a change you can undo. Undoing a role's creation removes it. A role of yours that open tickets name can't be removed. The Roles page has the same list, with an Undo button on each change.
+
+## Next
+
+<Cards>
+  <Card title="Models" href="/docs/concepts/models">What each role runs on, and the fallbacks.</Card>
+  <Card title="Memory and rules" href="/docs/using-radar/memory">The rules each role gets, by domain and scope.</Card>
+  <Card title="Talk to Radar" href="/docs/using-radar/talk-to-radar">Ask Radar for a role instead of making one.</Card>
+</Cards>

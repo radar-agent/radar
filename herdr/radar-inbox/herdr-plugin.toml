@@ -1,0 +1,21 @@
+# Radar's inbox as a Herdr plugin: everything waiting on you (work to review, parked tickets, rules to accept, flags),
+# acted on with one key. Install once: herdr plugin link <radar>/herdr/radar-inbox, then bind a key to the
+# `radar.inbox.open` action. `radar` also opens it as a tab, with or without the plugin.
+id = "radar.inbox"
+name = "Radar inbox"
+version = "0.1.0"
+min_herdr_version = "0.8.0"
+description = "Everything waiting on you in Radar: review handed-back work, retry parked tickets, accept learned rules."
+platforms = ["macos", "linux"]
+
+[[panes]]
+id = "inbox"
+title = "Inbox"
+placement = "tab"
+command = ["sh", "-c", "exec radar inbox --pane"]
+
+[[actions]]
+id = "open"
+title = "Radar: open inbox"
+contexts = ["global", "workspace", "pane"]
+command = ["sh", "-c", "exec herdr plugin pane open --plugin radar.inbox --entrypoint inbox --placement tab --focus"]

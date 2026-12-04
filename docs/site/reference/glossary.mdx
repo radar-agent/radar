@@ -1,0 +1,38 @@
+---
+title: Glossary
+description: The words Radar uses, each in one exact sense, in its commands, its logs and these docs.
+---
+
+| Word | Means |
+|---|---|
+| **Agent down** | The agent itself can't work: a usage limit, a lost login. It costs the ticket no attempt. |
+| **Checkout** (slot) | One of a repo's reusable git worktrees in the pool. A ticket works in one; it goes back to the pool when the ticket is handed back. |
+| **Checkout steps** | A repo's `setup`, `up`, `health` and `down`: what readies a checkout beyond the install (services, migrations) before the agent starts, and tears it down after. |
+| **Conductor** | The queue loop: plain code, no model, that starts ready tickets and watches them. |
+| **Configuration** | What an agent runs on: `harness/connection/model@effort`, such as `claude/subscription/opus@high`. See [Models](/docs/concepts/models). |
+| **Connection** | How a harness reaches models and who pays: `claude/subscription`, `pi/openrouter`, a server you run. Holds and spending caps belong to a connection. |
+| **Fast-forward** | A push or pull that only adds commits on top of what's there, never rewriting history. Radar's `push-fast-forward` commands refuse anything else. |
+| **Finding** | On a pull request: one check, one review thread, or one reviewer's requested changes. From the review gate: one problem it found and checked. |
+| **Git host** (forge) | Where a repo's pull requests live: GitHub, GitHub Enterprise, Forgejo or Gitea. github.com works through the GitHub CLI; others are connected with `radar forge add`. |
+| **Harness** | The agent program Radar drives: Claude Code, pi, Codex or Grok Build. |
+| **Hold** | Radar starting no workers on a connection because its agent is down or failing. It ends at the limit's reset, after a while, with `radar resume`, or for one connection with `radar resume <connection>` or a limit check that goes through. |
+| **Hub** | The machine with Radar's database, when other machines run workers for it. |
+| **Lands locally** | A ticket whose work is never pushed and opens no pull request: `radar land` puts its commits on its base, usually a local trunk. |
+| **Lead** | Radar itself, by its role: the agent you talk to in the radar tab. It plans, files tickets and decides proposals; it hands longer work to workers. A worker's lead is who it reports to, today always Radar. See [Talk to Radar](/docs/using-radar/talk-to-radar). |
+| **Machine** | Where a worker runs: this one (`local`) or a worker machine. Each has a switch, a worker cap and labels. |
+| **Node** | A worker machine: another computer running `radar node run`, taking work from the hub. |
+| **Probe** | After a hold, one worker going first; the rest start once it has lasted. |
+| **Proposal** | A ticket filed by an agent other than the lead. It waits in the backlog, labelled `proposed`, until the lead or you queue it. |
+| **Rewrite** | A push or rebase that changes commits already there (`push-rebased`, `rebase-onto-base`, `adopt`). On a trunk it needs your yes; a worker may rewrite its own pull request's branch, with a lease. |
+| **Round** | On a pull request: one run of its own ticket that ended. Queuing or refreshing a round isn't one. |
+| **Ruling** | A standing instruction from you ("always run the linter before committing") that every agent in its scope follows. |
+| **Run** | A worker's claim of a ticket, from the moment it's claimed to the moment it's released. |
+| **Salvage** | Work a worker machine hadn't committed when it lost the hub, pushed to the hub later at `refs/radar/salvage/<ticket>/<epoch>` (the run's number). |
+| **Shepherded** | A pull request Radar spends workers on. One that isn't is only read and shown. |
+| **Step-back** | A read-only pass that proposes what to do instead, filed in place of another round when rounds aren't converging: on a pull request, or in the review gate. |
+| **Switched on** | Allowed by you at every layer: harness, connection, model and effort. Nothing starts on a configuration that isn't. |
+| **Ticket** | A unit of work, with a status, a priority and blockers. |
+| **Trunk** | A local branch that collects tickets' landed work and goes to the remote as one pull request. Moved only by `radar trunk` commands (and `radar land`). |
+| **Webhook** | A git host telling Radar a pull request changed, so it reads at once instead of within the minute. |
+| **Worker** | An agent working one ticket, in its own checkout and tab. |
+| **Workstream** (stream) | A named group of tickets with workers and checkouts set aside for them. Everything no stream matches is **General**. See [Workstreams](/docs/automation/workstreams). |

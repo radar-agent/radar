@@ -1,0 +1,18 @@
+name: Idea or feature request
+description: Something Radar should do
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do, and what gets in the way?
+      description: The problem first; we'll work out the design together.
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like Radar to do
+  - type: textarea
+    id: else
+    attributes:
+      label: Anything you've tried or seen elsewhere

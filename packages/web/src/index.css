@@ -1,0 +1,267 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Dark variant: the page's own switch, else the system setting. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}
+
+/* Every colour, font and radius comes from /theme.css (your Radar style's tokens). These are only fallbacks. */
+@layer base {
+  :root {
+    --background: #fff;
+    --foreground: #222;
+    --heading: #000;
+    --card: #fafafa;
+    --card-foreground: #222;
+    --popover: #fff;
+    --popover-foreground: #222;
+    --primary: #0b5e35;
+    --primary-foreground: #fff;
+    --secondary: #f1f1f1;
+    --secondary-foreground: #000;
+    --muted: #f1f1f1;
+    --muted-foreground: #666;
+    --accent: #eef5f0;
+    --accent-foreground: #000;
+    --destructive: #e5484d;
+    --border: #ddd;
+    --input: #ddd;
+    --ring: #0b5e35;
+    --code-bg: #f1f1f1;
+    --radius: 0.5rem;
+    --r-font-body: system-ui, sans-serif;
+    --r-font-heading: system-ui, sans-serif;
+    --r-font-code: ui-monospace, monospace;
+    --r-weight-body: 400;
+    --r-weight-heading: 600;
+  }
+  /* Dark fallbacks, for when /theme.css can't be loaded (an older radar ui, say). */
+  :root[data-theme="dark"] {
+    --background: #0e0f0f;
+    --foreground: #bac4be;
+    --heading: #f8f9f9;
+    --card: #141616;
+    --card-foreground: #bac4be;
+    --popover: #141616;
+    --popover-foreground: #bac4be;
+    --primary: #21cc76;
+    --primary-foreground: #0e0f0f;
+    --secondary: #1d2020;
+    --secondary-foreground: #f8f9f9;
+    --muted: #1d2020;
+    --muted-foreground: #9aa69f;
+    --accent: #17261e;
+    --accent-foreground: #f8f9f9;
+    --border: #2e3131;
+    --input: #2e3131;
+    --ring: #21cc76;
+    --code-bg: #070808;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --background: #0e0f0f;
+      --foreground: #bac4be;
+      --heading: #f8f9f9;
+      --card: #141616;
+      --card-foreground: #bac4be;
+      --popover: #141616;
+      --popover-foreground: #bac4be;
+      --primary: #21cc76;
+      --primary-foreground: #0e0f0f;
+      --secondary: #1d2020;
+      --secondary-foreground: #f8f9f9;
+      --muted: #1d2020;
+      --muted-foreground: #9aa69f;
+      --accent: #17261e;
+      --accent-foreground: #f8f9f9;
+      --border: #2e3131;
+      --input: #2e3131;
+      --ring: #21cc76;
+      --code-bg: #070808;
+      color-scheme: dark;
+    }
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-heading: var(--heading);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-code: var(--code-bg);
+  --color-sidebar: var(--sidebar, var(--card));
+  /* Series colours for charts, from the style (color.chart.1…8); the accent when a style has none. */
+  --color-chart-1: var(--chart-1, var(--primary));
+  --color-chart-2: var(--chart-2, var(--primary));
+  --color-chart-3: var(--chart-3, var(--primary));
+  --color-chart-4: var(--chart-4, var(--primary));
+  --color-chart-5: var(--chart-5, var(--primary));
+  --color-chart-6: var(--chart-6, var(--primary));
+  --color-chart-7: var(--chart-7, var(--primary));
+  --color-chart-8: var(--chart-8, var(--primary));
+  --color-warning: #d9822b;
+  --color-info: #5b9bd5;
+  --font-sans: var(--r-font-body);
+  --font-heading: var(--r-font-heading);
+  --font-mono: var(--r-font-code);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-weight: var(--r-weight-body);
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-heading text-heading;
+    font-weight: var(--r-weight-heading);
+    letter-spacing: -0.01em;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 35%, transparent);
+  }
+}
+
+/* Markdown the server rendered. */
+@layer components {
+  .md {
+    @apply text-sm leading-relaxed;
+    overflow-wrap: anywhere;
+  }
+  .md > * + * {
+    margin-top: 0.75em;
+  }
+  .md h1,
+  .md h2,
+  .md h3,
+  .md h4 {
+    @apply text-base mt-5 mb-1;
+  }
+  .md h1 {
+    @apply text-lg;
+  }
+  .md a {
+    @apply text-primary underline underline-offset-2;
+  }
+  .md ul {
+    @apply list-disc pl-5;
+  }
+  .md ol {
+    @apply list-decimal pl-5;
+  }
+  .md li + li {
+    margin-top: 0.25em;
+  }
+  .md code {
+    @apply font-mono text-[0.85em] bg-code px-1 py-0.5 rounded-sm;
+  }
+  .md pre {
+    @apply bg-code p-3 rounded-md overflow-x-auto text-xs;
+  }
+  .md pre code {
+    @apply bg-transparent p-0;
+  }
+  .md blockquote {
+    @apply border-l-2 border-primary pl-3 text-muted-foreground;
+  }
+  .md table {
+    @apply w-full text-xs border-collapse;
+  }
+  .md th,
+  .md td {
+    @apply border-b border-border py-1.5 pr-3 text-left align-top;
+  }
+  .md hr {
+    @apply border-border;
+  }
+}
+
+/* The radar's own touches, as on the docs site: monospace "plot labels" for section headers and a faint plotting grid
+   for empty states. */
+@utility plot-label {
+  font-family: var(--r-font-code);
+  font-size: 0.7rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+@utility plot-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in oklab, var(--primary) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--primary) 7%, transparent) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+/* React Flow (the work graph) in the theme's colours. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-node-border-radius: 0.5rem;
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-color-hover: var(--heading);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: none;
+}
+.react-flow__controls {
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+.react-flow__node {
+  cursor: pointer;
+}
+.react-flow__node-epic {
+  cursor: default;
+}
+
+/* Where a ticket stands (color.status.* in the style), with fallbacks for a style that doesn't set them. Plain
+   variables, not @theme: components read them with var(), and Tailwind drops theme variables no utility uses. */
+:root {
+  --color-status-queued: var(--status-queued, var(--muted-foreground));
+  --color-status-working: var(--status-working, #d9822b);
+  --color-status-waiting: var(--status-waiting, #5b9bd5);
+  --color-status-done: var(--status-done, var(--primary));
+  --color-status-failed: var(--status-failed, var(--destructive));
+}

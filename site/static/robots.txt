@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# Every page is also Markdown at <page>.md; the index for agents is /llms.txt.
+Sitemap: https://radar-agent.dev/sitemap.xml

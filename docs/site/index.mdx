@@ -1,0 +1,74 @@
+---
+title: Introduction
+description: "Your agents, on any model and any machine, working on what matters most to you."
+---
+
+Radar is a configurable metaharness: it puts coding agents to work on the tasks that matter most to you, wherever they run and whatever models they use. You file the work and say what blocks what. Radar's queue, plain code with no model in it, starts each ticket when it's ready: on **Claude Code**, **pi**, **Codex** or **Grok Build**, on this machine or your others, each in its own checkout and a tab you can watch. A reviewer checks the work before you see it, and pull requests are followed until you merge them. Radar remembers what you decide, learns how you like things done, and tells you, with evidence, when it thinks you're wrong. Your attention goes to the decisions; the herding is Radar's.
+
+```text title="A real run of the demo"
+$ radar demo
+Set up a demo project with a bug in it:
+  ticket rd-r5hrhn   Fix the failing test
+  ticket rd-yjxo4p   Document the fix   (blocked until the fix is done)
+
+$ radar          # the ticket's tab:
+starting a coder on claude in pool.noindex/demo/slot-1 (804 tokens of starting context, headless)
+▸ Read sum.js
+▸ Edit sum.js
+▸ Bash radar done rd-r5hrhn --handoff "Bug was in sum.js:3: returned a - b instead of a + b. …"
+agent exited with 0  (15 s, $0.08)
+```
+
+<Screenshot src="home.webp" alt="Radar's web UI, Home page: seven things waiting on you, three workstreams with progress, six workers running on two machines, and a conversation with Radar" caption="The web UI (radar ui): everything waiting on you, every workstream and worker, and Radar to talk to." />
+
+## What Radar does for you
+
+A day with Radar on one repo, `my-app`, whose pull requests go to `acme/app` on GitHub:
+
+1. **Morning.** In Radar's tab you say: "Checkout needs coupon codes, and the flaky date test has to go." Radar says back what it understood, raises one concern (the coupon table has no index on `code`), and files three tickets: the index, the coupon field (blocked by the index), and the test fix.
+2. **The queue runs.** The conductor starts the index ticket and the test fix at once, each in its own checkout from the repo's pool. The coupon ticket waits for its blocker and starts the moment it's done.
+3. **A question comes up.** The coupon worker asks whether a code stacks with a sale price. Radar answers it from a decision you made last month, and the worker carries on. Nothing reaches you.
+4. **Review before you see it.** A reviewer reads each change with fresh eyes, and a verifier checks every finding against the code. A missing check on expired codes goes back to the worker as another round; style notes go in its handoff.
+5. **Pull requests.** Once a change passes review, Radar pushes its branch and opens the pull request. CI fails on lint; Radar runs a round on the PR's branch and pushes the fix.
+6. **A usage limit.** Your Claude plan runs out mid-afternoon. Radar holds that connection and starts the next ticket on the next configuration in the coder's list, an API key on pi, until the limit resets.
+7. **Evening.** Three pull requests wait for you on GitHub, each already reviewed, and your inbox holds the one question that really is yours. You merge; Radar never does.
+
+None of that needed you to watch a terminal. Every step is in the event log, and every agent's tool call went through the same guardrail first.
+
+## Tour
+
+<Cards>
+  <Card title="Getting started" href="/docs/quickstart">Install Radar and watch an agent fix a bug in five minutes, then point it at your own code.</Card>
+  <Card title="Core concepts" href="/docs/concepts/how-radar-works">Every piece and how they fit: the lead, the queue, the pool, the review gate, models and security.</Card>
+  <Card title="Using Radar" href="/docs/using-radar/talk-to-radar">Talk to Radar, work your inbox, find your way round the web UI, and shape its memory and roles.</Card>
+  <Card title="Automation" href="/docs/automation/workstreams">Workstreams, autonomy, the review gate, pull requests followed to merge, and work that stays local.</Card>
+  <Card title="Integrations" href="/docs/integrations/github">GitHub, self-hosted git, hosted and local models, several harnesses, and your tools and services.</Card>
+  <Card title="Scaling up" href="/docs/scaling/checkout-setup">Services for each checkout, more machines doing the work, and where the tokens go.</Card>
+  <Card title="Recipes" href="/docs/recipes/solo-github">Complete setups, start to finish: one machine with GitHub, or everything on this machine.</Card>
+  <Card title="Operating" href="/docs/operating/running-radar">Install, upgrade, start, stop, logs, ports, and what to do when something's wrong.</Card>
+  <Card title="Reference" href="/docs/reference/cli">Every command, setting and record, generated from Radar's code, and the glossary.</Card>
+</Cards>
+
+## How it differs
+
+| Most agent tools | Radar |
+|---|---|
+| Leave the juggling to you: which task is next, what's blocked, what failed | Keeps a **work graph**: tickets with priorities and blockers, and a queue in plain code that starts what's ready, retries what fails, and parks it for you after three tries instead of looping. |
+| Make a fresh copy of your repo, and reinstall its dependencies, for every task | Keeps a **fixed pool of checkouts** per repo and reuses them. Dependencies reinstall only when your lockfile changes. |
+| Agree with you | Restates what you asked, raises its **strongest concern once, with evidence**, then does it your way. It changes its mind on evidence, not pressure, and a test checks that. |
+| Forget everything when the chat ends | **Remembers**: notes and beliefs, each with its evidence. When a fact goes stale, everything that rested on it is flagged. |
+| Treat every passing remark as an order | Learns **rules from your edits**, proposes them only when the evidence agrees, and lets **only you** accept them. |
+| Tie you to one agent, model or machine | Runs **Claude Code, pi, Codex or Grok Build**, on a subscription, an API key or a model you run, on **this machine or your others**, with the **same guardrails** on each. When one hits a usage limit, the work moves to the next. |
+| Run background daemons you can't see | Runs everything in **named terminal tabs**. Close them and nothing of Radar is running. |
+| Spend model calls on bookkeeping | Does everything that doesn't need judgment (queueing, git, scheduling, retrieval, the guardrails) **in plain code**. |
+
+## What it doesn't do (yet)
+
+- **macOS first.** Linux should work, but nobody has run the quickstart there yet. Windows isn't supported.
+- **Pull requests on GitHub, Forgejo and Gitea, not GitLab.** On GitLab or a plain git server, Radar pushes branches or lands work on a local trunk, and you open the merge request.
+- **Worker machines are new.** Other computers can run workers for this one; it's tested between two homes on one machine and with a real agent, not yet across a real network of machines.
+- **It doesn't merge, deploy or message anyone for you.** It prepares the work; you approve it.
+
+## Privacy
+
+Radar has **no telemetry**: it sends nothing anywhere itself. Your data stays in `~/.radar`, and agents talk to the model provider you chose, under its terms. It's licensed under Apache 2.0 and has one runtime dependency: TypeBox, for its database contracts. What agents can and can't do is in [Security](/docs/concepts/security).

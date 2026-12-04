@@ -1,0 +1,12 @@
+.DS_Store
+/node_modules/
+
+# React Router
+/.react-router/
+/build/
+.source
+
+# Made by scripts/docs/generate.ts at build time
+/.generated/
+/public/
+/.wrangler/

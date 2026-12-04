@@ -1,0 +1,6 @@
+{
+  "title": "Getting started",
+  "icon": "Rocket",
+  "defaultOpen": true,
+  "pages": ["[Quickstart](/docs/quickstart)", "choose-your-setup", "first-repo", "agents"]
+}

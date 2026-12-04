@@ -1,0 +1,75 @@
+---
+title: Writing and voices
+description: Emails, customer replies, Slack messages, posts and docs, drafted for the channel and the reader, in a voice that learns from your edits.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else; a connected support or mail tool lets Radar send what you approve.
+
+Ask Radar for a reply to a customer in Intercom, a Slack update for the team or a launch post, and its writer drafts it. The writer knows what the channel needs (a subject line and one ask for email, a first line that works as a notification for chat, numbered steps and no internal ids for a support reply) and what the reader needs (a customer wants their outcome first; leadership wants the bottom line and the decision). It writes in the voice the text goes out under, yours or your company's or Radar's own, and it never sends anything: you say when it goes.
+
+## Ask for it
+
+In the chat, say what you want and who it's for: "reply to Sam on Intercom, the export bug is fixed and his failed exports are back in his inbox". Radar drafts it, shows you the text, and sends it once you say so.
+
+From the command line:
+
+```sh
+radar write "Reply to Sam: the export bug is fixed; his failed exports were re-sent" --kind intercom --voice me
+```
+
+The draft prints, and is saved under `~/.radar/documents/` so you can edit it. When the writer has something you should check before it goes (a promise, a guess it couldn't verify), it says so below the draft.
+
+## Channels and audiences
+
+`--kind` is the channel the piece goes out on. Each has its own guide in the writing skill:
+
+| Channel | Also accepts | What the guide covers |
+|---|---|---|
+| `email` | `mail`, `gmail`, `outlook` | The subject line, the point in the first line, one ask, replies in a thread |
+| `chat` | `slack`, `teams`, `discord`, `dm` | A first line that works as the notification, threads, platform formatting |
+| `support` | `intercom`, `zendesk`, `helpscout`, `front`, `freshdesk` | The fix first, numbered steps, owning a mistake once, never internal ids, internal notes |
+| `social` | `linkedin`, `x`, `bluesky`, `mastodon`, `post` | The hook, platform lengths, threads, credit |
+| `github` | `pr`, `issue`, `comment`, `review` | PR descriptions, issues, review replies |
+| `doc` | `memo`, `spec`, `report`, `plan`, `proposal` | A summary that stands alone, then the body each kind of doc needs |
+| `release-notes` | `changelog` | Changes as benefits, what users must act on first |
+| `readme` | | What it is, why, a quickstart that works |
+
+`--audience` is who reads it: `customer`, `teammate`, `leadership`, `buyer` or `public`. A support reply is for a customer unless you say otherwise. Any other `--kind` (`message`, `toast`, `haiku`) still works, without a channel guide.
+
+Every draft also goes through a pass for the habits that make text read as machine-written (praise before the answer, an offer of more help at the end, everything in threes, inflated words), unless the voice really talks that way.
+
+## Voices
+
+A voice is how someone writes: its card (tone, rhythm, words they use and avoid) and examples of their real text. Give the writer one with `--voice`.
+
+```sh
+radar voice learn me ~/writing/emails/*.txt        # from your own text
+radar voice describe company "Plain, confident, no hype; short sentences; 'we', never 'I'"
+radar voice show me --brief "Reply to a customer"  # what the writer will see
+```
+
+Choose by whose name it goes out under: yours for what you send, your company's for release notes and docs, Radar's for what Radar signs. The **Voices** page in the web UI shows each voice with its card and examples.
+
+## Teach it
+
+You'll edit drafts. Hand your final version back and Radar learns from the difference:
+
+```sh
+radar draft finish <draft-id>               # after editing the saved file
+radar draft finish <draft-id> --file sent.txt
+```
+
+Your final text becomes one of the voice's examples, and the change is recorded as an edit. Radar's sleep pass turns patterns in your edits ("always opens with the customer's outcome", "never says 'thrilled'") into rules it proposes in your inbox; once you accept one, every draft in that voice follows it. See [memory and rules](/docs/using-radar/memory).
+
+## How it goes out
+
+Drafts never send themselves. When you approve one, you send it, or Radar sends it with the service's own tools when you've connected one ([tools and services](/docs/integrations/tools-and-services)): a reply in the support tool, a draft in your mail for you to send. The writer itself has no tools that reach outside your machine.
+
+## Make it yours
+
+The guides are plain Markdown in the `writing` skill: `channels/<channel>.md`, `audiences/<audience>.md` and `ai-tells.md`. To change one, copy the skill to `~/.radar/skills/writing/` and edit it there; your copy replaces Radar's. A new channel is a new file in `channels/`, which the writer reads when a brief names it. Which roles get the skill at all is on the [roles](/docs/using-radar/roles) page.
+
+## Next
+
+- [Memory and rules](/docs/using-radar/memory): how your edits become rules.
+- [Roles](/docs/using-radar/roles): the writer's prompt, skills and models, and how to change them.

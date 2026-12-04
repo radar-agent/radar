@@ -1,0 +1,178 @@
+<p align="center">
+  <img src="assets/radar-logo.svg" alt="Radar logo: a pair of round glasses whose lenses are radar scopes" width="200">
+</p>
+
+<h1 align="center">Radar</h1>
+
+<p align="center"><b>Your agents, on any model and any machine, working on what matters most to you.</b></p>
+
+<p align="center"><a href="https://radar-agent.dev"><b>radar-agent.dev</b></a> · <a href="https://radar-agent.dev/docs/quickstart">Quickstart</a> · <a href="https://radar-agent.dev/docs">Docs</a> · <a href="https://radar-agent.dev/docs/changelog">Changelog</a></p>
+
+Radar is a configurable metaharness. It puts agents to work on the tasks that matter most to you, wherever they run and whatever models they use. It learns how you work, and you build roles for every kind of task you do and hone them until they work the way you want.
+
+File the work and say what blocks what. Radar's queue, plain code with no model in it, starts each ticket when it's ready: on **Claude Code**, **[pi](https://github.com/earendil-works/pi)**, **Codex** or **Grok Build**, on this machine or your others, each in its own checkout and a tab you can watch. A reviewer checks the work before you see it, and pull requests are followed to merge. Radar remembers what you decide, learns how you like things done, and tells you, with evidence, when it thinks you're wrong. Your attention goes to the decisions; the herding is Radar's.
+
+[![CI](https://github.com/radar-agent/radar/actions/workflows/ci.yml/badge.svg)](https://github.com/radar-agent/radar/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) ![Node 26 LTS](https://img.shields.io/badge/node-26%20LTS-brightgreen) ![TypeScript 7](https://img.shields.io/badge/TypeScript-7-blue) ![Runtime dependencies: 1](https://img.shields.io/badge/runtime%20deps-1%20(TypeBox)-brightgreen) ![No telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
+
+```text
+$ radar demo
+Set up a demo project with a bug in it:
+  ticket rd-r5hrhn   Fix the failing test
+  ticket rd-yjxo4p   Document the fix   (blocked until the fix is done)
+
+$ radar          # the ticket's tab, a real run:
+starting a coder on claude in pool.noindex/demo/slot-1 (804 tokens of starting context, headless)
+▸ Bash ls; cat package.json; git ls-files; npm test 2>&1 | tail -20
+▸ Read sum.js
+▸ Read sum.test.js
+▸ Edit sum.js
+▸ Bash npm test 2>&1 | grep -E "^ℹ (pass|fail)" && git add sum.js && git commit -q -m "Fix sum: add instead of subtract …"
+▸ Bash radar done rd-r5hrhn --handoff "Bug was in sum.js:3: returned a - b instead of a + b. …"
+The ticket is fixed, and `npm test` now passes (1 pass, 0 fail).
+- Bug: `sum.js:3` subtracted the numbers (`a - b`) when it should have added them, so `sum(2, 3)` returned -1.
+- Fix: changed it to `a + b` and committed it as `fe802a9` on `radar/fix-failing-test`.
+- Handed back: the ticket is now in review and the checkout is back in the pool.
+There's only one test, so a mistake on other inputs could still go unnoticed.
+agent exited with 0  (15 s, $0.08)
+
+$ radar status rd-r5hrhn done    # approve: "Document the fix" is unblocked and starts next, in the same checkout
+```
+
+## Quick start
+
+You need Node 26 (the current LTS), git, [Herdr](https://herdr.dev) (the terminal workspace Radar's tabs live in), and an agent CLI: [Claude Code](https://claude.com/claude-code), pi, Codex or Grok Build. The [quickstart](https://radar-agent.dev/docs/quickstart) has the steps for each.
+
+```sh
+npm install -g radar-agent   # or pnpm add -g radar-agent. The package is radar-agent; the command is radar
+radar init      # checks your setup, then offers a 5-minute get-to-know-you (or skip straight to the demo)
+radar demo      # a tiny project with a real bug
+radar           # opens the workspace: watch an agent find the bug, fix it and hand back
+```
+
+The workspace opens with a **radar** tab to talk to it (plan work, ask what it knows, tell it how you like things done), an **inbox** tab with everything waiting on you, the **conductor**, the **logs**, and the **web UI**: a board, a blocker graph, your memory and rules, voices, repos, and every record, editable, updating live.
+
+From source instead: `git clone https://github.com/radar-agent/radar && cd radar && pnpm install && pnpm add -g link:$PWD` (run `pnpm setup` once first if pnpm hasn't set up its global folder, then open a new terminal).
+
+Then point it at your own code: `radar repo add ~/code/my-app` and `radar new "Add rate limiting" --repo my-app`. The [getting-started guide](docs/GETTING-STARTED.md) walks through it, including troubleshooting, and [radar-agent.dev](https://radar-agent.dev/docs) has the guides, recipes and the full command and config reference.
+
+## Why Radar is different
+
+| Most agent tools | Radar |
+|---|---|
+| Leave the juggling to you: which task is next, what's blocked, what failed | Keep a **work graph**: tickets with priorities and blockers, and a queue in plain code that starts what's ready, retries what fails, and parks it for you after three tries instead of looping. |
+| Make a fresh copy of your repo, and reinstall its dependencies, for every task | Keep a **fixed pool of checkouts** per repo and reuse them. Dependencies reinstall only when your lockfile changes. |
+| Agree with you | Restate what you asked, raise its **strongest concern once, with evidence**, then do it your way. It changes its mind on evidence, not pressure, and a test checks that. |
+| Forget everything when the chat ends | **Remember**: notes and beliefs, each with its evidence. When a fact goes stale, everything that depended on it is flagged. |
+| Treat every passing remark as an order, or ignore what you said yesterday | Learn **rules from your edits**, propose them only when the evidence agrees, and let **only you** accept them. "Maybe we should…" stays a suggestion. |
+| Tie you to one agent, model or machine | Run on **Claude Code, pi, Codex or Grok Build**, on a subscription, an API key or a model you run, on **this machine or your others**, with the **same guardrails** on each. When one hits a usage limit, the work moves to the next. |
+| Run background daemons you can't see | Run everything in **named terminal tabs**. Close them and nothing of Radar is running. |
+| Spend model calls on bookkeeping | Do everything that doesn't need judgment (queueing, git, scheduling, retrieval, rendering, the guardrails) **in plain code**. Agents start with about 1k tokens of context, built for their job. |
+
+## What it does
+
+- **Tickets with blockers.** File work, say what blocks what, and Radar starts each ticket when it's ready, best first. → [Architecture](docs/ARCHITECTURE.md#tickets-srctasksticketsts)
+- **Parallel workers.** Each ticket gets an agent in its own tab, its own checkout and its own git branch. Work is handed back for your review, never pushed unless you set that up. → [The checkout pool](docs/ARCHITECTURE.md#the-checkout-pool-srcpoolpoolts)
+- **Roles.** Coders, researchers, writers, analysts and a reviewer that checks work with fresh eyes. Each gets only the tools and context its job needs. → [defaults/roles](defaults/roles)
+- **Any model, with fallback.** Each role runs on a list of configurations: harness (Claude Code, pi, Codex or Grok Build), connection (your subscription, an API key, a server you run), model and effort. Switch on what may be used at each level, cap spending per connection, and when one hits a usage limit the work moves to the next. → [Models](docs/MODELS.md)
+- **A review gate.** A worker's code is reviewed and every finding verified before you see it; only real correctness or security problems go back as a round. → [Architecture](docs/ARCHITECTURE.md#the-review-gate-srcreviewgatets)
+- **Pull requests followed to merge, on GitHub, Forgejo or Gitea.** Radar takes its own PRs through failing checks, conflicts and review threads, with a switch per PR for which ones to spend on. Or collect work on a local trunk (`radar trunk land`) and push it as one PR. Every push is a named command; agents never `git push`. → [Architecture](docs/ARCHITECTURE.md#pull-requests-srcgithub-srcforge)
+- **Steer it while it runs.** `radar tell` reaches a running worker between steps; `radar peek` shows what it's doing. → [Architecture](docs/ARCHITECTURE.md#talking-to-a-running-worker-srcconductortellts)
+- **Memory.** `radar search` finds what you know across notes, decisions, meetings and tickets, and agents get the few records relevant to their task. → [Vision: memory](docs/VISION.md#memory)
+- **Learning.** Edit what Radar wrote, and `radar sleep` turns your edits into proposed rules. `radar digest` shows what's waiting for you. → [Vision: rules](docs/VISION.md#rules)
+- **Voices.** Writing profiles for you, your company or a character. Describe one, learn it from your old messages, or tune it by pasting back your edits. `radar write "…" --voice me`. → [Voices](docs/GETTING-STARTED.md#write-in-your-voice)
+- **Styles.** One design-token file renders your documents and slide decks, so everything looks the same. `radar render plan.md --as slides`. → [Styles](docs/GETTING-STARTED.md#documents-and-decks-in-your-style)
+
+## How it works
+
+```mermaid
+flowchart LR
+  you([You]) -- tickets, rulings, edits --> db[(SQLite: tickets, memory, rules)]
+  db --> conductor[Conductor tab: code, no model]
+  conductor -- lease a checkout --> pool[Checkout pool: N reusable worktrees per repo]
+  conductor -- open a tab --> worker[Worker: its configuration: harness, connection, model, effort]
+  worker -- every tool call --> policy{Policy engine}
+  policy -- allowed --> pool
+  worker -- radar done --> db
+  db -- edits --> sleep[Sleep pass] -- proposed rules --> you
+```
+
+- **One database** (Node's built-in SQLite) holds everything; every change is an event in an append-only log.
+- **The conductor is plain code.** It claims ready tickets as leases with a fencing token, retries with backoff, and parks a ticket for you after three failures instead of looping.
+- **The context compiler** builds each agent's first prompt from its role, your accepted rules for this repo, and what memory finds relevant, within a token budget.
+- **The policy engine** decides every tool call, for every harness, before it runs: no pushing, no copying repos, no writing outside the agent's checkout, no touching Radar's config or your own setup.
+
+The details are in [Architecture](docs/ARCHITECTURE.md), and the reasoning and research behind them in [Vision](docs/VISION.md).
+
+## Safety and privacy
+
+Agents run with your user's permissions, so Radar puts a policy engine in front of every tool call, by every tool, the shell included:
+- no `git push`, PR creation or data sent to outside services (Radar pushes branches itself, and only if you configure a push remote);
+- writes only in the agent's own checkout, temp dirs and Radar's documents: not your home, your other repos, a repo's `.git`, Radar's app, config, rules or roles;
+- nothing that changes your setup (shell startup files, `~/.ssh`, git config, LaunchAgents, your agent tools' settings), and no reading `.env` files, credentials or private keys;
+- on a pull request, only comments from people with standing in the repo become work.
+
+It fails closed, and every denial is logged. It reads commands as the shell will, but it's a guardrail, not a sandbox: code an agent writes and then runs isn't checked. Use your harness's sandbox too when you can. [SECURITY.md](SECURITY.md) has the full model and its known gaps.
+
+**Radar has no telemetry.** Your data stays in `~/.radar`. Agents talk only to the model provider you chose.
+
+## What Radar doesn't do (yet)
+
+- **The web UI is new.** It covers the board, the work graph, workstreams, inbox, memory, rules, voices, repos and every record; richer views (diffs, drag-and-drop) are on the [roadmap](docs/ROADMAP.md).
+- **macOS first.** Linux should work (the macOS-only touches are skipped) but is less tested. Windows isn't supported.
+- **Worker machines are new.** Other computers can run workers (`radar machine add`, `radar node run`; [Getting started](docs/GETTING-STARTED.md), section 8, or the Machines page). Tested between two homes on one Mac and live with a real agent; not yet across a real network of machines.
+- **GitLab merge requests aren't followed yet.** Branches push to GitLab; GitHub, Forgejo and Gitea pull requests are followed.
+- **Four harnesses.** Claude Code, pi (any provider, or a local model server), Codex (a ChatGPT plan, an OpenAI key or OpenRouter) and Grok Build (a Cursor plan or a Grok subscription). Adding another is one adapter, mostly description ([docs/MODELS.md](docs/MODELS.md)); agents that only speak ACP are next.
+- **It doesn't merge, deploy or message anyone for you.** It prepares the work; you approve it.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `radar init` · `radar demo` · `radar doctor` | Set up and check, try a demo, diagnose problems |
+| `radar` | Open the workspace: talk with Radar, your inbox, the conductor, the logs and the web UI |
+| `radar ui` · `radar inbox` | The web UI (local only, token-protected); everything waiting on you |
+| `radar new` · `ready` · `list` · `show` · `status` | Tickets |
+| `radar block <id> --by <id>` · `radar relate` | Blockers and links |
+| `radar done <id> --handoff "…"` | Hand a ticket back (agents use this too) |
+| `radar repo add` · `repo set` · `pool` · `land <id>` | Repos and their checkout pools; landing local work on its trunk |
+| `radar models` | What models may be used, who runs what, keys and servers, spending caps, tests |
+| `radar tell <id> "…"` · `peek <id>` | Message a running worker between its steps; see what it's doing |
+| `radar pr list` · `pr shepherd on\|off` · `pr round` | Pull requests Radar follows, and which it works on |
+| `radar search` · `digest` · `sleep` | Memory and learning |
+| `radar write` · `voice …` · `render` | Writing, voices, documents and decks |
+| `radar review` · `eval sycophancy` | Fresh-eyes review; the pushback test |
+| `radar get` · `create` · `patch` · `delete <resource>` | Every record, the same way (`radar schema` lists them) |
+| `radar logs --follow` · `usage` | What every process is doing; tokens and cost |
+
+`radar help` has the full list, and the [command reference](https://radar-agent.dev/docs/reference/cli) every flag.
+
+## Documentation
+
+| Read | For |
+|---|---|
+| [radar-agent.dev](https://radar-agent.dev/docs) | The docs site: quickstart per harness, guides, recipes, and the command and config reference (every page also as Markdown for agents: add `.md`) |
+| [Getting started](docs/GETTING-STARTED.md) | Install, the demo, your first repo, voices and styles, troubleshooting |
+| [Architecture](docs/ARCHITECTURE.md) | How it's built and the invariants it keeps |
+| [Models](docs/MODELS.md) | Harnesses, connections, models and effort: what may be used, who runs what, how the lead chooses |
+| [Vision](docs/VISION.md) | What Radar is for, where it's going, and the research behind each decision |
+| [Roadmap](docs/ROADMAP.md) | What we're building next |
+| [Security](SECURITY.md) | Threat model, reporting a vulnerability |
+| [Contributing](CONTRIBUTING.md) | Dev setup, project map, how to add a role, skill or harness |
+
+## FAQ
+
+**Does it cost anything?** Radar is free. Agents use the subscriptions you already have (Claude through Claude Code, ChatGPT through Codex, Cursor through Grok Build) or a provider account (through pi). `radar usage` shows tokens and cost per role.
+
+**How is it different from running Claude Code in a few worktrees?** You get a queue with blockers, workers that start themselves, a pool that never multiplies checkouts, memory and learned rules that reach every agent, a reviewer, and one set of guardrails, plus logs of all of it.
+
+**Will it change my code without asking?** Workers commit only to their own `radar/<ticket>` branch, in their own checkout, and nothing is ever merged for you. On a repo whose remote is on GitHub (with `gh` logged in), a ticket that passes review is pushed and opened as a pull request for you to merge; `radar repo set <repo> --land local` keeps a repo's work on your machine instead.
+
+**Why Apache 2.0?** We want Radar adopted and forked freely, with no CLA, by companies and hobbyists alike. Apache 2.0 is as permissive as MIT and adds an explicit patent grant from every contributor, which matters for a project that takes contributions without a CLA. Its one runtime dependency, TypeBox (MIT), describes its database contracts; the web UI's bundled libraries and fonts are listed with their licenses in `ui/THIRD-PARTY-NOTICES.txt`.
+
+## Contributing
+
+Questions and where to get help: [SUPPORT.md](SUPPORT.md). Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). AI-assisted code is fine, as long as you understand and can explain every line you submit.
+
+## License
+
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE).

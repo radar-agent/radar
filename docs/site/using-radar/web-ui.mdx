@@ -1,0 +1,113 @@
+---
+title: The web UI
+description: A tour of every page in Radar's web UI, what each is for, and when you'd open it.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** a browser on the machine Radar runs on.
+
+Everything Radar does is in its tabs and its commands, and the web UI shows the same on pages you can scan: what waits on you, what's running and why, what Radar knows, and every setting with what it does. It's where you'd look first thing in the morning (Home, then the inbox), mid-project (a workstream's page, the work graph), and when something seems slow or costly (Insights, Activity). Every page reads and changes the same records as the CLI, through the same rules, so you can start a change in one and finish it in the other.
+
+## Open it
+
+`radar` opens it for you: the **ui** tab in Radar's workspace runs `radar ui --open`. To run it on its own:
+
+<Steps>
+<Step>
+
+### Start it
+
+```sh
+radar ui --open
+```
+
+It starts the server, prints a link with a one-time token, and opens your browser on it (without `--open`, open the link yourself). It keeps running until you stop it with Ctrl-C.
+
+</Step>
+<Step>
+
+### Open the link
+
+The link trades its token for a cookie in that browser and drops it from the address bar, so `http://127.0.0.1:7420` works from then on in that browser. The token stays in your home (`~/.radar/ui-token`), so a restarted server keeps an open page working.
+
+</Step>
+<Step>
+
+### Check it worked
+
+The page opens on **Home**, and the dot at the bottom of the sidebar says **Live**. The inbox count in the sidebar matches what `radar inbox` lists in a terminal.
+
+</Step>
+</Steps>
+
+- **Local only.** The server listens on `127.0.0.1`, refuses requests that name another host, and refuses changes from any other site. Reaching it from your phone isn't built yet.
+- **Yours alone.** The web UI acts with your authority (a message from its Radar panel is typed into Radar's tab as yours), so agents can't start it, Radar included, and can't read its token.
+- **Port and look.** It uses port 7420; `--port N` picks another for one run, and **Web UI port** ([`uiPort`](/docs/reference/config#uiport)) changes it for good. **Theme** ([`uiStyle`](/docs/reference/config#uistyle)) is its colours and type; light or dark is the switch at the bottom of the sidebar.
+
+## Get around
+
+- **The sidebar** lists every page; the inbox shows a count, and each workstream you've made appears under **Workstreams** with how many workers it has running. The dot at the bottom says **Live** while pages update as Radar works.
+- **Jump to…** (`⌘K` / `Ctrl+K`) goes to any page, searches memory, opens a ticket, lists what's waiting on you, and makes a new ticket, note, rule, voice or repo.
+- **The Radar panel** (`⌘J` / `Ctrl+J`, or the button in the corner) talks to Radar from any page ([talk to Radar](/docs/using-radar/talk-to-radar#talk-from-the-browser)).
+- **Drop a file anywhere** on the page (meeting notes, a transcript) and Radar reads it into memory ([memory](/docs/using-radar/memory#read-meetings-and-documents)).
+
+## Home and the inbox
+
+**Home** is the whole system at a glance: what waits on you, anything broken, what Radar is doing, each workstream's progress, who's working where, PRs that need you, machines and today's usage. Each line opens the page with the detail; a broken rule of Radar's has an **Acknowledge** button that takes it off Home until it breaks again. The Radar panel sits beside it. [The home page](/docs/using-radar/talk-to-radar#the-home-page) lists every part.
+
+<Screenshot src="home.webp" alt="Radar's Home page: seven things waiting on you, three workstreams with progress bars, six running workers, and a conversation with Radar in the panel" caption="Home: what waits on you, each workstream, every running worker, and Radar beside it." />
+
+**Inbox** is everything waiting on you, one item at a time: the list on the left, the item in front of you on the right with its options, Radar's pick, and a box to answer in your own words or to ask Radar about it first. The keys are the same as the terminal inbox's. See [the inbox](/docs/using-radar/inbox).
+
+<Screenshot src="inbox.webp" alt="The inbox: a decision with two options, their costs and Radar's pick, and reviews, a parked ticket and a proposed rule in the list" caption="The inbox: one decision at a time, with Radar's recommendation." />
+
+## The work: Board, Work graph, Workstreams, tickets
+
+- **Board**: every ticket in columns worked out from its state: **Running**, **Review** (handed back to you), **Ready** (starts when there's room), **Waiting** (blocked, or retrying), **Backlog** (not queued until someone says so; proposals wait here) and **Done** (recently finished). You never drag between them: change a ticket and it moves. Filter by workstream at the top, and **New ticket** files one.
+- **Work graph**: every ticket coloured by where it stands, with arrows to what it unblocks and epics as boxes; a ringed card is ready and starts next. Point at a ticket to light its chain, click for details, double-click to open it. Use it to see why something isn't starting. It narrows to one stream, epic or repo (`#/graph?scope=stream:catalog`).
+- **Workstreams**: each stream with its workers and checkouts set aside, then General. A stream's page has its goal, milestone and counts, its team (Radar leading, the workers by role, the dependency graph), the agent network, lanes of who did what with whom, and where its tokens went. See [workstreams](/docs/automation/workstreams).
+- **A ticket's page**: its status, repo, branch, role and labels, its brief and acceptance criteria, its last error, links, and its whole history. While it runs, its **worker panel** is inline: what the worker runs on (harness, connection, model, effort) and where, its context against its window, its last step, its live output, and a box to message it, read after its current step (the same as `radar tell`). Click a running ticket anywhere else (Home, a stream's page) and the panel opens at the side.
+
+<Screenshot src="stream.webp" alt="A workstream's page: its goal, milestone and autonomy, ticket counts, its team by role, and the work graph with a chain of tickets" caption="A workstream: its goal and milestone, its team, and the work graph." />
+
+<Screenshot src="fleet.webp" alt="A workstream's agents: five workers with their tickets, models, tokens and steps, and lanes showing Radar handing tickets to workers over a day" caption="Its agents, live, and who handed what to whom." />
+
+<Screenshot src="worker.webp" alt="A running ticket's worker panel: it runs on claude, subscription, opus, high; its context use; its last step and live output; a message Radar sent it; and a box to message it" caption="A ticket's worker panel while it runs." />
+
+## What Radar knows: Memory, Rules, Meetings, Voices
+
+- **Memory**: notes and the beliefs on them, decisions, meetings and sources, with one search box over all of it. A note's page shows its current beliefs and its links; **New note** makes one.
+- **Rules**: how you like things done, by status. It opens on the proposed ones, waiting for you to accept, reword or retire; the accepted ones reach every agent working in their scope. See [memory and rules](/docs/using-radar/memory#rules).
+- **Meetings**: what was promised in the meetings Radar has read, by whom and by when (yours first, then others'), and what it has read so far. Radar reminds you before a commitment comes due.
+- **Voices**: named writing profiles (a person, a company, a character) that Radar's writers use. Learn one from text with `radar voice learn`, describe one, and tune it by handing back drafts you've edited.
+
+## Pull requests
+
+**Pull requests** lists every open PR Radar follows, with what each waits on and a switch for each: shepherded ones get a worker whenever they need work (a failing check, a conflict, a review thread), or a drafted review when yours is requested; switch one off and Radar only watches it. See [pull requests](/docs/automation/pull-requests).
+
+## Setting up: Repos, Roles, Models, Machines, Git hosts, Services, Settings
+
+- **Repos**: each repo, its pool of checkouts and their state, and its settings (everyday ones first, the rest under Advanced): its base, how its work lands, who lands local work, when its trunks are pushed. **Add a repo** adds one.
+- **Roles**: the kinds of agent Radar runs, each with what it's for, its prompt, skills, tools and models. Change any of them, make your own, and undo any change. See [roles](/docs/using-radar/roles).
+- **Models**: the four layers that decide what an agent runs on (harness, connection, model, effort): what's switched on, what each role runs on with its fallbacks, API keys and model servers, and what's held or over its cap. See [models](/docs/concepts/models).
+- **Machines**: where workers run and how each machine is doing (CPU, memory, disk, Docker's disk), what it's running, and its settings. **Add a worker machine** prints a join code. See [add a worker machine](/docs/scaling/worker-machine).
+- **Git hosts**: where your repos' pull requests live: GitHub through the GitHub CLI's login, and the Forgejo and Gitea servers you connect here. See [self-hosted git](/docs/integrations/self-hosted-git).
+- **Services**: what Radar reads from (meeting notes, a calendar, an issue tracker) and when. Credentials stay in your vault. See [tools and services](/docs/integrations/tools-and-services).
+- **Settings**: how Radar works for you, grouped and explained (hover a **?**), the rest under **Advanced**, and a search that finds a setting by what you want it to do ("drafts", "docker"). Changes save as you make them. `radar settings <words>` finds the same from a terminal.
+
+<Screenshot src="machines.webp" alt="The Machines page: a Mac mini and this machine, both online, with CPU, memory, disk and Docker use" caption="Machines: where workers run and how each is doing." />
+
+## Looking back: Insights, Activity, All records
+
+- **Insights**: where the agents' tokens and time go, by workstream, repo, role, configuration and machine, down to each run and each section of its starting context. A row or a day you click narrows the page, and the address keeps the filters, so you can share a view. See [usage](/docs/scaling/usage).
+- **Activity**: the development loop's numbers for the last 30 days, per role (cost per ticket, reviews, findings fixed, step-backs, proposals, restarts), and the log every Radar process writes, with a filter.
+- **All records**: every kind of record Radar keeps (tickets, notes, beliefs, rules, asks, repos, the config…), with the same create, read, edit and delete as `radar get|create|patch|delete`. Use it when no other page shows the field you want.
+
+<Screenshot src="insights.webp" alt="The Insights page: runs, tokens, estimated cost, cache hits, tool calls and active time, an eight-week activity heatmap, and tokens by day" caption="Insights: where the tokens and time go." />
+
+## Next
+
+<Cards>
+  <Card title="Talk to Radar" href="/docs/using-radar/talk-to-radar">The Radar panel and the home page in detail.</Card>
+  <Card title="The inbox" href="/docs/using-radar/inbox">Answer questions, review work, accept rules.</Card>
+  <Card title="Usage" href="/docs/scaling/usage">Read the Insights page.</Card>
+</Cards>

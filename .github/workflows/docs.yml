@@ -1,0 +1,97 @@
+# The docs site (radar-agent.dev): built from docs/site/ and Radar's own code, checked, and deployed to Cloudflare.
+# A pull request gets a preview URL in a comment; main deploys the site. See docs/plans/docs.md.
+name: docs
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "scripts/docs/**"
+      - "src/**"
+      - "assets/**"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - ".github/workflows/docs.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "scripts/docs/**"
+      - "src/**"
+      - "assets/**"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes
+      # pnpm's version comes from package.json's packageManager
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            site/pnpm-lock.yaml
+
+      # Every radar command, setting and config example in the docs still exists in the code. It loads Radar's own
+      # modules, so Radar's dependencies (TypeBox) come first.
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: node ../scripts/docs/check-snippets.ts
+
+      # The site is its own pnpm root (site/pnpm-workspace.yaml), installed separately.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      # Generates the reference from Radar's code, builds every page statically, then checks links, anchors and the
+      # Markdown and llms.txt every page needs (scripts/postbuild.ts).
+      - run: pnpm build
+
+      - name: Preview
+        id: preview
+        # Fork pull requests get the build and checks, but no token, so no preview.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          pnpm exec wrangler versions upload --preview-alias "pr-${{ github.event.number }}" \
+            --message "PR #${{ github.event.number }} ${{ github.event.pull_request.head.sha }}" | tee upload.log
+          url=$(grep -oE 'https://pr-${{ github.event.number }}-[^ ]+\.workers\.dev' upload.log | head -1)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Comment the preview URL
+        if: steps.preview.outputs.url != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.preview.outputs.url }}
+        run: |
+          body="Docs preview for ${{ github.event.pull_request.head.sha }}: $URL (and $URL/llms.txt for agents)"
+          gh pr comment "${{ github.event.number }}" --repo "${{ github.repository }}" --edit-last --body "$body" \
+            || gh pr comment "${{ github.event.number }}" --repo "${{ github.repository }}" --body "$body"
+
+      - name: Deploy
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm exec wrangler deploy

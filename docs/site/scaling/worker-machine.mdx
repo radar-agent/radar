@@ -1,0 +1,162 @@
+---
+title: Worker machines
+description: Let another computer run workers for this one, with its own checkouts, agents and logins, while this machine keeps the queue, the review gate and your credentials.
+---
+
+**Assumes** the [quickstart](/docs/quickstart) on this machine (the **hub**). **Needs** a second computer that can reach this one on your network or over Tailscale, with Node 26, git and at least one agent installed and logged in.
+
+Your laptop runs three workers before it gets hot. A desktop in the corner has a big GPU and room for eight more. Join it to your laptop and it takes work from the same queue: tickets labelled `needs:gpu` go only there, the rest go wherever there's room, and every result comes back to your laptop to be reviewed and opened as a pull request. Your git host credentials and your vault never leave the laptop.
+
+Worker machines are new: tested between two Radar homes on one Mac and live with a real agent, not yet across many machines.
+
+## Add one
+
+<Steps>
+<Step>
+
+### On the hub: add the machine
+
+```sh
+radar machine add box
+```
+
+<Output>
+
+```text
+On box, with Radar installed (Node, git, and the agents you want it to run):
+
+  radar node join radar1.…
+  radar node run
+
+The code is good until 07:23:36 and works once. It points at https://192.168.1.86:7421 (set hubUrl in config if the machine reaches this one by another name).
+This machine must be running the hub (radar hub, or radar, which opens it) for the machine to reach it.
+```
+
+</Output>
+
+The join code is good once, for ten minutes. (The web UI's Machines page does the same: **Make a join code**, with a button to copy the command.) The code carries this machine's address and its certificate's fingerprint. It warns you when this machine has several addresses (Wi-Fi and Ethernet, a VPN): the code uses the first. If the other computer reaches this one by another address or name (a Tailscale name, say), set it first, then add the machine:
+
+```sh
+radar patch config config --hubUrl https://hub.tailnet.example:7421
+```
+
+The hub listens on port 7421 ([`hubPort`](/docs/reference/config#hubport)), HTTPS, on every interface: allow it through your firewall. `radar` opens the hub in a tab once a machine is added; `radar hub` runs it on its own.
+
+</Step>
+<Step>
+
+### On the worker machine: join and run
+
+Install the same version of Radar there as on the hub (`npm install -g radar-agent@<version>`; `radar version` on the hub says which) and log in the agents you want it to run. Then:
+
+```sh
+radar node join radar1.…     # the code from the hub
+radar node run               # keep this running: a terminal tab, tmux or Herdr
+```
+
+If Herdr is running on that machine, each run there gets a pane in its Radar workspace that follows the run's output, so someone at that machine can watch. Without Herdr, the output goes to its logs (`radar peek` shows it from the hub).
+
+</Step>
+<Step>
+
+### Check it worked
+
+On the hub:
+
+```sh
+radar machine list
+```
+
+shows the machine connected, with its Radar version, the agents it has, and the models on any server it runs itself (`its servers: pi/llamacpp/local`, after `radar models server add` there). Radar sees those models too, in `radar models brief`; to have work use one, switch it on and route a role to it on the hub (`radar models route coder … pi/llamacpp/local`). If it says the machine `gets no work`, it runs another version of Radar than the hub: install the hub's version there and restart `radar node run`.
+
+If `radar node join` says it couldn't reach the hub, nothing was saved: check that `radar hub` (or `radar`) is running on the hub, that port 7421 is open, and that the code's address is one this machine can reach.
+
+</Step>
+</Steps>
+
+## Where work goes
+
+The conductor places each ticket on the first machine that's online, switched on, has room under its own worker cap, has every label the ticket needs, and has the configuration the ticket would run on ready (its harness, its login or key, a server with the model). This machine comes first while it has room. To send everything to worker machines, switch this one off for work:
+
+```sh
+radar patch machine local --enabled false
+```
+
+**Labels** steer work to the machine that has what it needs. Label a machine, then a ticket that needs it:
+
+```sh
+radar patch machine box --labels gpu,docker
+radar new "Benchmark the image model" --repo my-app --label needs:gpu
+```
+
+That ticket runs only on a machine labelled `gpu`. The web UI's **Machines** page sets a machine's labels and worker cap too.
+
+**The machine that ran a ticket last** gets it again when it can (a review round, a retry): its checkout and install are warm.
+
+**Checkouts.** A worker machine keeps up to 8 checkouts of each repo. To change that for one machine:
+
+```sh
+radar machine set box --pool web=3
+```
+
+**Spending caps** hold across machines: the hub counts every run's cost. Each run on a worker machine also gets its share of what's left under its connection's cap, and stops at it, so a machine cut off from the hub can't overspend before it reports. Claude Code reports its cost only at the end of a run, so for it the share is checked then.
+
+## What runs where
+
+| On the worker machine | On the hub |
+|---|---|
+| The checkout (a clone of the hub's repo, fetched over the hub) | The queue, Radar itself, the web UI |
+| The agent, with that machine's logins and model servers | The review gate and the pull request |
+| Radar's guardrails, on every tool call | Your vault and git host credentials |
+| The repo's [checkout steps](/docs/scaling/checkout-setup): its services, its health check | Landing on a trunk, and every push to your git host |
+
+Each commit comes home to the hub within seconds of being made, and the rest when the worker hands back, so landing and pull requests work as for any ticket. `radar peek` and `radar tell` reach its workers as usual, and say which machine a run is on; a stream's page and a ticket's page show its worker panel (its output as it works, its context, its last step) and send it messages, through the hub.
+
+**Credentials.** A connection that needs a key from the hub's vault (an API key) gets it for one run; nothing else of the vault leaves the hub. **Private package registries** you set up on the hub (`radar registry add`, see [Tools and services](/docs/integrations/tools-and-services#private-package-registries)) work on worker machines with nothing set up there: their installs go through the hub, which adds its own credential. A run can only read, and only from the registries its repo's `.npmrc` names. The hub keeps the tarballs, so every machine after the first gets them from it.
+
+**Services.** A repo whose tests need services runs them on the worker machine too, from its [checkout steps](/docs/scaling/checkout-setup); a machine whose Docker differs can have its own (`radar machine set box --step my-app.up="…"`). If a step fails there, that machine gets none of the repo's work for a while, and the ticket runs elsewhere.
+
+## Watch the machines
+
+The web UI's **Machines** page shows every machine: this one (the hub) and each worker machine. The hub samples itself every 20 seconds, and each worker machine sends the same numbers with its poll: CPU, memory, disk (against the free space Radar wants), Docker's disk against its budget, load, uptime, how many workers run there against its cap, and when it was last heard from.
+
+- **Tiles** count the machines, those online, those that need a look (CPU or memory at 95% or more, too little disk free, Docker over its budget, a failed checkout step, or another Radar version) and those offline; click one to show only those.
+- **The list** can be searched, sorted by any column, or shown as cards. An offline machine shows its edge in red and no numbers, since its last ones would be stale.
+- **Click a machine** to expand it: what needs a look, its CPU, memory and disk over the last hour, Docker's disk and its recent prunes, what runs there now, and its settings (its switch, its worker cap, its labels).
+
+Only the latest sample and an hour of one-a-minute points are kept per machine. A worker machine on an older version of Radar sends none: it shows "no sample yet".
+
+## When a machine goes quiet
+
+- **It loses the network.** Its runs stop their agents once their leases would have lapsed (five minutes), so a ticket never runs in two places at once. The hub puts the tickets back on the queue, and their commits are already on the hub. Work they hadn't committed is kept, and pushed to the hub once the machine is back, at `refs/radar/salvage/<ticket>/<run>`. Radar tells you, and the ticket's next worker can look at it.
+- **`radar node run` is killed.** Its runs stop themselves within a minute. Starting it again cleans up what they left.
+- **Radar hears** when a worker machine goes offline (with the runs it had) and when it's back, and **your inbox shows it** while it's offline. Dismissing it hides that outage only: the next one shows again.
+
+A worker machine keeps its runs' logs for 14 days ([`nodeLogDays`](/docs/reference/config#nodelogdays)), so a leaked secret doesn't sit on another machine's disk for months.
+
+## Remove one
+
+```sh
+radar machine remove box
+```
+
+<Output>
+
+```text
+box is removed: its token no longer works and nothing new goes to it. Work it holds comes back when its lease runs out.
+```
+
+</Output>
+
+## Not yet
+
+- A service to keep `radar node run` running across reboots: run it in a terminal you keep open.
+- Python indexes and private git dependencies through the hub: set those up on the worker machine itself.
+
+## Next
+
+<Cards>
+  <Card title="Checkout services" href="/docs/scaling/checkout-setup">Databases and queues started for each checkout, on any machine.</Card>
+  <Card title="Local models" href="/docs/integrations/local-models">A model server on the machine with the GPU.</Card>
+  <Card title="Running Radar" href="/docs/operating/running-radar">Upgrading every machine together, ports and files.</Card>
+</Cards>

@@ -1,0 +1,17 @@
+// `radar unblock <id> --by <id>`: <id> no longer waits on each --by.
+import { blockersOf, unrelate } from "../../tasks/tickets.ts";
+import { flags, need, UsageError } from "../args.ts";
+import { defineCommand } from "../command.ts";
+import { out } from "../output.ts";
+
+export default defineCommand({
+  name: "unblock",
+  context: { proc: "cli" },
+  run: (c, a) => {
+    const id = need(a.pos[0], "ticket id");
+    for (const by of flags(a, "by")) unrelate(c.db, c.actor, by, id, "blocks");
+    if (!flags(a, "by").length) throw new UsageError("--by <id> is required");
+    const b = blockersOf(c.db, id);
+    return out(b.length ? `${id} waits on ${b.map((x) => x.id).join(", ")}` : `${id} isn't blocked`);
+  },
+});

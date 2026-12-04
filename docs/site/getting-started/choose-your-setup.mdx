@@ -1,0 +1,66 @@
+---
+title: Choose your setup
+description: From one machine and one agent to several of each. What each step adds, and where to read about it.
+---
+
+Radar's setups differ along four independent choices: **which agent** runs the work (the harness), **which models** it uses, **where your code goes** (the git host), and **how many machines** do the work. Start at the first rung and climb only as far as you need. Each rung works on its own, and you can take them in any order: a laptop with one Claude plan and GitHub is a complete setup, and so is a desk of machines running local models against your own Forgejo.
+
+## The rungs
+
+| Rung | What it adds | Read |
+|---|---|---|
+| 1. **Try it** | One machine, your agent's default model, a demo project. Nothing leaves your machine but the model calls. | [Quickstart](/docs/quickstart) |
+| 2. **Your code** | Your own repos, real tickets with blockers, work collected on a local trunk or pushed to GitHub with pull requests followed to merge, and the services a repo's tests need. | [Your first repo](/docs/getting-started/first-repo), [Use GitHub](/docs/integrations/github), [Keep work local](/docs/automation/land-locally), [Start services for each checkout](/docs/scaling/checkout-setup) |
+| 3. **Your models** | API keys, more models, a list per role with fallback when one hits a usage limit, spending caps, and keeping your code away from providers that train on it. | [Use more models](/docs/integrations/hosted-models), [Run several harnesses](/docs/integrations/multiple-harnesses) |
+| 4. **Off the cloud** | A model you run yourself (Ollama, LM Studio, llama.cpp, vLLM), and your own Forgejo or Gitea, with pull requests followed there as on GitHub. | [Use a local model](/docs/integrations/local-models), [Use a self-hosted git server](/docs/integrations/self-hosted-git) |
+| 5. **More machines** | Other computers run workers for this one, with their own agents and checkouts; tickets go where the labels they need are, and a machine that goes quiet never leaves a ticket running twice. | [Add a worker machine](/docs/scaling/worker-machine) |
+| **Complete setups** | Several rungs, in order. | [One machine, GitHub](/docs/recipes/solo-github), [Everything on this machine](/docs/recipes/private-local) |
+
+## What each choice supports today
+
+### Agent (harness)
+
+| | Connections | Local models |
+|---|---|---|
+| **Claude Code** | Your Claude subscription, or an Anthropic API key | No |
+| **pi** | 15 hosted providers (OpenRouter, Anthropic, OpenAI, Google, DeepSeek and more) | Yes: Ollama, LM Studio, llama.cpp, vLLM |
+| **Codex** | Your ChatGPT plan, an OpenAI API key, or OpenRouter | No |
+| **Grok Build** | Your Cursor plan (Grok, Claude, GPT and Gemini models), or a Grok subscription | No |
+
+You can install more than one. Each role (coder, reviewer, researcher…) gets a list of configurations, best first, and work moves to the next when one is held by a usage limit.
+
+### Git host
+
+| | What Radar does |
+|---|---|
+| **None** | Work stays on local branches; `radar trunk land` puts a ticket's commits on a local trunk, and the `radar trunk` commands push the trunk and open its one pull request when you're ready. [Keep work local](/docs/automation/land-locally) |
+| **GitHub** (github.com, or a GitHub Enterprise server) | Pushes, opens the pull request, and follows it to merge: failing checks, conflicts and review threads come back as rounds of work. Needs the GitHub CLI, logged in. [Use GitHub](/docs/integrations/github) |
+| **Forgejo or Gitea** | The same as GitHub, once you connect the server with an API token (`radar forge add`, or the Git hosts page). [Use a self-hosted git server](/docs/integrations/self-hosted-git) |
+| **GitLab, a bare repo, anything else** | Pushes each ticket's branch when it's handed back, once you say where (`radar repo set <repo> --push-remote origin --push-on review`). You open the merge request. |
+
+This is per repo: one Radar can have a GitHub repo and a self-hosted one side by side. A webhook from the host (`radar forge hook`) makes Radar react to a pull request at once instead of within the minute.
+
+### Checkouts
+
+Each repo gets a pool of reusable checkouts, and dependencies reinstall only when the lockfile changes. If its tests need services (a database, a queue), a repo can start them for each checkout and gate the agent on a health check: [Start services for each checkout](/docs/scaling/checkout-setup).
+
+### Machines
+
+One machine is the default. [Worker machines](/docs/scaling/worker-machine) join this one with a code (`radar machine add`, then `radar node join` on the other computer, or **Make a join code** on the Machines page) and run workers in their own checkouts, with their own agents and logins, while this machine keeps the queue, the review gate, your credentials and the git host. Their package installs reach your private registries through this machine, so they hold no tokens.
+
+## Not supported yet
+
+So you don't plan around something that isn't there:
+
+- **GitLab merge requests.** Radar pushes branches to GitLab but doesn't open or follow merge requests.
+- **A local model through Claude Code, Codex or Grok Build.** Local models go through pi.
+- **Windows.** macOS is the main platform; Linux should work.
+- **Python indexes and private git dependencies on a worker machine.** Private npm registries reach a worker machine through this one; the others don't yet: set them up on that machine.
+
+## Next
+
+<Cards>
+  <Card title="Your first repo" href="/docs/getting-started/first-repo">Rung 2, step by step: your own code, real tickets, and pull requests.</Card>
+  <Card title="Models" href="/docs/concepts/models">The four layers, who decides what may be used, and how fallback works.</Card>
+  <Card title="One machine, GitHub" href="/docs/recipes/solo-github">A complete setup, start to finish.</Card>
+</Cards>

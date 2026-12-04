@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Radar</title>
+  <defs>
+    <radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#141616"/><stop offset="1" stop-color="#070808"/></radialGradient>
+    <linearGradient id="sw" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#21cc76" stop-opacity="0"/><stop offset="1" stop-color="#21cc76" stop-opacity=".55"/></linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+    <clipPath id="scope"><circle cx="512" cy="512" r="372"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#g)"/>
+  <g fill="none" stroke="#21cc76">
+    <circle cx="512" cy="512" r="372" stroke-width="10" stroke-opacity=".9"/>
+    <circle cx="512" cy="512" r="262" stroke-width="5" stroke-opacity=".35"/>
+    <circle cx="512" cy="512" r="152" stroke-width="5" stroke-opacity=".35"/>
+    <path d="M512 140V884M140 512H884" stroke-width="3" stroke-opacity=".18"/>
+  </g>
+  <g clip-path="url(#scope)">
+    <path d="M512 512 L512 140 A372 372 0 0 1 834 326 Z" fill="url(#sw)" transform="rotate(0 512 512)"/>
+    <path d="M512 512 L834 326" stroke="#4be592" stroke-width="10" stroke-linecap="round"/>
+  </g>
+  <circle cx="512" cy="512" r="16" fill="#4be592"/>
+  <circle cx="676" cy="318" r="34" fill="#7debb0" filter="url(#glow)" opacity=".9"/>
+  <circle cx="676" cy="318" r="20" fill="#d4ffe8"/>
+  <g fill="none" stroke="#9aa69f" stroke-width="10" stroke-opacity=".7" stroke-linecap="square">
+    <path d="M92 182V92H182M842 92H932V182M932 842V932H842M182 932H92V842"/>
+  </g>
+</svg>

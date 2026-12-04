@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Radar</title>
+    <link rel="icon" href="/logo.svg" />
+    <link id="radar-style" rel="stylesheet" href="/theme.css" />
+    <script>
+      // Before paint, so there's no flash: the theme you picked last (system, light or dark).
+      try { const t = localStorage.getItem("radar-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

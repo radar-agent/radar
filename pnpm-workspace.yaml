@@ -1,0 +1,11 @@
+# Radar is a pnpm workspace. Today the app is the root package; plugins and shared libraries will live in packages/
+# and plugins/ as they arrive (each its own package, depending on the app with `workspace:*`).
+packages:
+  - "packages/*"
+  - "plugins/*"
+
+# Never run dependency install scripts unless named here (none are needed today).
+minimumReleaseAgeExclude:
+  - typebox@1.4.8
+
+onlyBuiltDependencies: []

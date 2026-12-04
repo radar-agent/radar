@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!**/dist",
+      "!ui",
+      "!site/.generated",
+      "!site/.react-router",
+      "!site/build",
+      "!site/public",
+      "!**/*.min.js",
+      // Markdown stays as written: Biome's formatter breaks frontmatter (roles, skills) and pads every table.
+      "!**/*.md"
+    ]
+  },
+  "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 140 },
+  "javascript": { "formatter": { "quoteStyle": "double", "semicolons": "always", "trailingCommas": "all" } },
+  "css": { "parser": { "tailwindDirectives": true } },
+  "assist": { "enabled": true, "actions": { "source": { "organizeImports": "on" } } },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      // `while ((m = re.exec(text)))` is how a global regex is walked; the rule flags every one.
+      "suspicious": {
+        "noAssignInExpressions": "off",
+        // Radar reads terminals: stripping ANSI escapes needs control characters in a regex.
+        "noControlCharactersInRegex": "off"
+      },
+      // With noUncheckedIndexedAccess on, `x!` after a lookup that was just checked is clearer than a branch that can't run.
+      "style": { "noNonNullAssertion": "off" }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+// `radar status <id> <status>`: move a ticket (the ticket resource's patch); a running one's worker is asked to stop.
+import { perform, type Record_ } from "../../resources/registry.ts";
+import { STATUSES } from "../../tasks/tickets.ts";
+import { flag, need, UsageError } from "../args.ts";
+import { defineCommand } from "../command.ts";
+import { out, stopMessage } from "../output.ts";
+
+export default defineCommand({
+  name: "status",
+  help: `radar status <id> <status> [--why "…"]   ${STATUSES.join(" | ")}; --why with backlog: what it waits on`,
+  context: { proc: "cli", console: "info" },
+  run: (c, a) => {
+    const id = need(a.pos[0], "ticket id");
+    const to = need(a.pos[1], "status");
+    if (flag(a, "why") !== undefined && to !== "backlog") throw new UsageError("--why goes with backlog: why it waits there");
+    const t = perform(c, "ticket", "patch", {
+      id,
+      input: { status: to, ...(flag(a, "why") !== undefined ? { backlog_why: flag(a, "why") } : {}) },
+    }) as Record_;
+    // A running ticket's worker was asked to stop: wait for it to save its work and hand the ticket on.
+    if (t.status === "in_progress" && to !== "in_progress") return out(stopMessage(c, id));
+    return out(`${t.id} is ${t.status}`);
+  },
+});

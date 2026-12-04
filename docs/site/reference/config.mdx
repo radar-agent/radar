@@ -1,0 +1,19 @@
+---
+title: Configuration
+description: Every setting in config.json, its type and default, generated from Radar's code at build time.
+---
+
+Radar's settings live in `~/.radar/config.json`. Change one with:
+
+```sh
+radar patch config config --<setting> <value>
+```
+
+`radar get config config` shows them all. Every setting is checked when it's loaded: a wrong type, a value out of
+range or an unknown setting fails loudly with what to do, and the conductor picks up a change without a restart.
+Model settings (what may be used, who runs what, spending caps) are easiest with `radar models` or the Models page in
+the web UI.
+
+The list below is generated from the `Config` type and its defaults in `src/lib/config.ts` each time the site is built.
+
+<include>../../../site/.generated/config.md</include>

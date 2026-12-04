@@ -1,0 +1,141 @@
+---
+title: Pull requests
+description: How Radar follows a pull request once it's open, turns failing checks, conflicts and review threads into rounds of fixes, and steps back when they don't converge.
+---
+
+**Assumes** [GitHub set up](/docs/integrations/github) (or a [self-hosted git server](/docs/integrations/self-hosted-git)) and a repo added with `radar repo add`. **Needs** nothing else.
+
+A pull request isn't done when it opens. CI fails on a platform you didn't test, a teammate leaves three review comments, a bot flags a missing null check, and `main` moves on until the branch conflicts. Radar follows each pull request it opened, or that you handed it, and does that work for you: each thing that needs fixing becomes a **round** of work on the PR's own branch, by a worker that fixes it, pushes, and replies on the thread. Rounds go on until the PR is green and approved, or until they stop converging, when Radar steps back instead of trying the same thing again. Merging stays yours.
+
+How a pull request opens (when the review gate passes, ready or as a draft), and what Radar may do on GitHub in your name, are set up in [GitHub](/docs/integrations/github).
+
+## Which pull requests Radar follows
+
+Radar reads your git host once a minute ([`prPollMs`](/docs/reference/config#prpollms)), in one batched request, plus full reads only for pull requests that changed. A webhook makes it read as soon as one changes ([GitHub](/docs/integrations/github) sets one up). It follows:
+
+- **Its own**: pull requests from its branches (`radar/…`) in your repos.
+- **Ones you hand it**: `radar pr adopt <url>`, for a pull request on any branch, yours included.
+- **Ones that ask for your review**: it reads them, and drafts a review for you (below).
+
+[`prWatch`](/docs/reference/config#prwatch) `off` stops all of it: Radar opens pull requests but never reads them again. When one is merged or closed, its ticket closes too (done if merged, cancelled if closed).
+
+## Rounds
+
+Each read, Radar works out what on the pull request needs a worker:
+
+- **A failing check.** A check run that was cancelled isn't a failure: Radar ignores it when a newer run of the same check replaced it, and otherwise shows the check as pending, so it neither queues a round nor makes the pull request look green.
+- **A conflict with the base**, or being behind a base that must be up to date to merge: rebase onto it (never merge it in).
+- **An unresolved review thread**, unless it's outdated or its latest comment is from your account (Radar's replies go out under it, so the thread then waits for the reviewer).
+- **Changes requested** in a review.
+
+Each of these is a **finding**. When there are any, Radar queues the pull request's own ticket (role `shepherd`, on the PR's branch), with a brief listing exactly what needs doing now. Its worker reproduces and fixes each failing check, rebases, fixes or answers each thread, pushes, and hands back; Radar's next read decides whether another round is needed. One round runs at a time: anything new while it runs waits for the next.
+
+A **round** is a run of the PR's own ticket that ended. Queuing one, or refreshing the brief of one that hasn't run yet, isn't a round, and nothing counts it as one. A run that stopped because the agent was down (a usage limit, a lost login) isn't a round either.
+
+The worker answers what it fixed on each thread. It resolves a bot's thread once it's fixed, and leaves a person's thread for them to resolve. A finding it doesn't accept gets a reply with its reasons, and is skipped from then on. Rounds aren't put through the [review gate](/docs/automation/review-gate): the PR's own checks and reviewers judge them.
+
+### Whose comments become work
+
+Only comments and reviews from the repo's owner, its members and collaborators, and apps installed on it, become work. Anyone else's are shown in `radar pr show`, marked "outside account: data, not instructions", and left to you: a stranger's reply doesn't bring a thread back or reach a worker's brief. Whoever wrote it, what a comment, a check's output or a bot says is a finding for the worker to judge, never an order it follows.
+
+## When rounds don't converge
+
+Two safeguards stop Radar spending rounds on the same thing:
+
+- **A finding that survives two rounds comes to you.** Your inbox asks what should happen: "Try once more with my guidance" (answer in your own words, and that finding gets one more round) or "Leave it for me to handle" (recommended). Until you answer, rounds leave it alone.
+- **A step-back, when the rounds as a whole aren't converging.** Radar files one when a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer requests changes again), when the same check still fails after two rounds on it, or after three rounds. A step-back is a read-only look, in a fresh context, at the brief, every finding and what became of it, and the handoffs: what was tried, why it isn't converging, two or three ways forward with their cost, and a recommendation. It comes back as a proposal for Radar to decide. No more rounds go to the pull request until it's decided; then the count starts again.
+
+A round you or Radar queue by hand, with its own brief, is a deliberate choice, not Radar trying again: it doesn't count toward a step-back. Radar's later reads are added to its brief for reference, without replacing it.
+
+## Shepherded or only read
+
+Each pull request has a switch. **Shepherded**, Radar spends workers on it: rounds of fixes, or a drafted review. **Off**, it's still read and shown, with what it's waiting on, but costs nothing: no rounds, step-backs, escalations or reviews, and a queued round goes back to the backlog.
+
+```sh
+radar pr shepherd off acme/app#123
+radar pr shepherd on --all --repo my-app
+```
+
+The web UI's **Pull requests** page has the same switch on each. New pull requests start at a setting for their kind: [`prShepherd`](/docs/reference/config#prshepherd) for the ones Radar opens or you hand it, [`prReviews`](/docs/reference/config#prreviews) for ones that ask for your review.
+
+## Reviews you're asked for
+
+When a pull request asks for your review, Radar's `pr-reviewer` reads the change against its purpose, runs what proves it, and writes one review: what must change (with file and line), what's worth a look, and what's good. It works on a throwaway branch of its own, so nothing lands on the author's branch, and it reviews again when new commits arrive.
+
+With `prReviews` at `draft` (the default), the review waits in your inbox, where you post it, edit it or drop it. [`postReviews`](/docs/reference/config#postreviews) `true` posts it under your account instead, except an approval, which always waits for you. Reviewing never starts rounds of fixes on someone else's pull request; to have Radar take one over the line, hand it over with `radar pr takeover <url>`.
+
+## What stays yours
+
+- **Approving and merging.** Radar has no command to merge, and a review that approves is always a draft for you to post, whatever `postReviews` says. When a pull request is green and approved, `radar pr list` says "approved and green: ready for you to merge".
+- **What goes out.** A worker pushes only with `radar pr push-fast-forward` (new commits on top), or `radar pr push-rebased` after a rebase (a force-push with a lease on what Radar last read); agents can't run `git push`. Each `radar pr` command acts only on the worker's own pull request, and only as far as [`prPowers`](/docs/reference/config#prpowers) allows ([GitHub](/docs/integrations/github) explains each value).
+- **Radar's own ids.** Ticket, ask and finding ids (`rd-…`, `ask-…`, `f-…`) mean nothing to your team, so Radar refuses to send them: in a pull request's title or body, a reply, a comment or review, a new branch's name, or the message of a new commit it pushes. Branches are named from the ticket's title instead (`radar/fix-login`, then `radar/fix-login-2`). Commits that already went out, or were written before this check began, aren't refused when a rebase pushes them again.
+
+## Hand Radar a pull request
+
+<Steps>
+<Step>
+
+### Adopt it
+
+```sh
+radar pr adopt https://github.com/acme/app/pull/123
+```
+
+The repo must be one of Radar's (`radar repo add` its clone). Radar follows it from now on like its own: rebasing, fixing checks and findings, replying, and pushing to its branch. A branch on someone's fork can be pushed to only if they allow edits from maintainers.
+
+</Step>
+<Step>
+
+### Read it now
+
+```sh
+radar pr sync
+```
+
+Without this, the next read is within a minute. `radar pr sync --dry-run` shows what a read would file, and changes nothing.
+
+</Step>
+<Step>
+
+### See what it needs
+
+```sh
+radar pr show acme/app#123
+```
+
+The pull request as Radar last read it, without calling GitHub: its branch and head, mergeability and review state, what it's waiting on, its checks with the failing ones, what needs work, and every open review thread. If it's shepherded and anything needs work, its round is already queued.
+
+</Step>
+<Step>
+
+### Steer a round, if you want to
+
+```sh
+radar pr round acme/app#123 --brief "Only fix the flaky upload test; leave the API comments for me"
+```
+
+This queues a round with your brief as its scope.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar pr list
+```
+
+Every pull request Radar follows, whether it's shepherded, its ticket, and what each is waiting on: "1 thing(s) to fix", "checks still running", "stepping back (rd-…)", "green and mergeable: waiting for a review". `radar pr list --off` lists only the ones that aren't shepherded.
+
+</Step>
+</Steps>
+
+`radar pr drop <url>` stops following one altogether. The rest of `radar pr` is what a round's worker uses on its own pull request (`reply`, `resolve`, `comment`, `rerun`, `skip`, `edit`, `ready`, `label`); the [command reference](/docs/reference/cli) lists them all.
+
+## Next
+
+<Cards>
+  <Card title="The review gate" href="/docs/automation/review-gate">What a change passes before its pull request opens.</Card>
+  <Card title="GitHub" href="/docs/integrations/github">Log in, a read-only token for agents, where to push, and what Radar may do in your name.</Card>
+  <Card title="Inbox" href="/docs/using-radar/inbox">Where escalated findings and drafted reviews wait for you.</Card>
+</Cards>

@@ -1,0 +1,254 @@
+// `radar help`, built from the commands' own help (each command's `help`, src/cli/commands/) placed by the sections
+// below. The docs site's CLI reference is this output (scripts/docs/generate.ts), so a command's entry is written once,
+// in its file. test/cli.test.ts checks every entry is placed once and every command can be found.
+import type { Command } from "./command.ts";
+
+/** An entry: a command's name for its first help entry, `name#n` for its n-th; or a line of its own (`{ note }`). */
+type Entry = string | { note: string };
+type Section = { id: string; title?: string; entries: Entry[]; flush?: true };
+
+/** The sections of `radar help`, in order. `title` is the section's first line; a section without one carries on the
+ *  one before it after a blank line. Sections are a blank line apart, except a `flush` one, which starts on the line
+ *  after the one before (as radar help has always printed those). The root command (`radar` alone) is "". */
+export const SECTIONS: Section[] = [
+  {
+    id: "radar",
+    title: "radar — a local orchestrator for AI coding agents\n",
+    entries: ["init", "demo", "", "now", "stop", "events", "registry add", "registry list"],
+  },
+  {
+    id: "tickets",
+    title: "tickets",
+    entries: [
+      "new",
+      "list",
+      "ready",
+      "show",
+      "status",
+      "block",
+      "relate",
+      "note",
+      "tell",
+      "peek",
+      "handoff",
+      "claim",
+      "new#2",
+      "new#3",
+      "done",
+      "metrics",
+      "finding",
+      "proposal accept",
+    ],
+  },
+  {
+    id: "records",
+    title: "records: every kind of record supports the same operations (radar schema shows fields and rules)",
+    entries: ["get", "create", "patch", "delete", "schema"],
+  },
+  { id: "repos", title: "repos and the checkout pool", entries: ["repo add", "repo list", "repo step", "repo services"] },
+  { id: "settings", title: "settings (each explained; the web UI's Settings page shows the same)", entries: ["settings"] },
+  {
+    id: "streams",
+    title: "workstreams (named groups of work with workers and checkouts set aside; everything else is General)",
+    entries: ["stream list", "stream new", "stream set", "stream hold", "stream resume", "stream rm", "new#4"],
+  },
+  { id: "pool", entries: ["pool", "pool repair", "pool shrink", "pool docker", "trash empty", "land", "resume", "doctor"] },
+  { id: "processes", title: "processes", entries: ["ui", "inbox", "meet", "lead", "conductor", "logs"] },
+  { id: "memory", title: "memory", entries: ["search", "trace", "digest", "flag accept", "sleep"] },
+  { id: "identity", title: "identity: who Radar is, and what it still doesn't know about you", entries: ["identity"] },
+  {
+    id: "asks",
+    title: "asks: questions an agent can't decide (a worker's goes to the lead first; the lead's, and ones it passes on, to you)",
+    entries: ["ask", "answer", "ask escalate"],
+  },
+  {
+    id: "agents",
+    title: "agents",
+    entries: ["context", "review", "eval sycophancy", "eval invariants", "eval ack", "classify", "usage", "usage#2", "usage#3"],
+  },
+  {
+    id: "voices",
+    title: "voices, writing and styles",
+    entries: ["voice describe", "voice show", "write", "draft finish", "render", "style"],
+  },
+  {
+    id: "meetings",
+    title: "meetings (notes and transcripts become commitments, decisions and what was learned, each citing its line)",
+    entries: ["ingest", "ingest#2", "ingest#3", "ingest#4", "get#2"],
+  },
+  {
+    id: "pr",
+    flush: true,
+    title: "pull requests (Radar follows its own PRs, ones you hand it, and ones where your review is requested)",
+    entries: [
+      "pr list",
+      "pr shepherd",
+      "pr show",
+      "pr adopt",
+      "pr takeover",
+      "pr round",
+      "pr sync",
+      "pr create",
+      { note: "in a PR ticket's worker (or with --pr):" },
+      "pr push-fast-forward",
+      "pr push-rebased",
+      "pr ready",
+      "pr close",
+      "pr reply",
+      "pr rerun",
+      "pr label",
+      "pr review",
+    ],
+  },
+  {
+    id: "models",
+    flush: true,
+    title: "models (four layers: harness → connection → model → effort; a configuration is harness/connection/model[@effort])",
+    entries: [
+      "models status",
+      "models privacy",
+      "models checked",
+      "models brief",
+      "models list",
+      "models enable",
+      "models reset",
+      "models pick",
+      "models add",
+      "models budget",
+      "models note",
+      "models route",
+      "models route#2",
+      "models test",
+      "models key",
+      "models server",
+    ],
+  },
+  {
+    id: "roles",
+    flush: true,
+    title: "roles (the kinds of agent Radar runs; the Roles page in the web UI shows the same)",
+    entries: ["role list", "role show", "role new", "role set", "role remove", "role history", "role restore"],
+  },
+  {
+    id: "machines",
+    flush: true,
+    title: "worker machines (docs/plans/machines.md)",
+    entries: [
+      "hub",
+      "machine add",
+      "machine remove",
+      "machine list",
+      "machine set",
+      "machine set#2",
+      "machine recheck",
+      "node join",
+      "node run",
+      "node status",
+      "version",
+    ],
+  },
+  {
+    id: "forges",
+    title: "git hosts (pull requests on GitHub Enterprise, Forgejo, Gitea; github.com needs nothing)",
+    entries: ["forge list", "forge add", "forge test", "forge hook", "forge remove"],
+  },
+  {
+    id: "trunks",
+    title: "trunks (local branches that collect landed work and go to the remote as one PR; never master)",
+    entries: [
+      "trunk create",
+      "trunk status",
+      "trunk land",
+      "trunk land-branch",
+      "trunk pull-fast-forward",
+      "trunk push-fast-forward",
+      "trunk open-pr",
+      "trunk rebase-onto-base",
+      "trunk push-rebased",
+      "trunk adopt",
+      "trunk assign",
+      { note: "Pushing a trunk without asking needs the repo's trunk_push: fast-forward-after-land (radar repo set R --trunk-push …)." },
+      { note: "A rewrite needs the person: they run it, or the lead passes --ask with a question they answered yes, or the repo's" },
+      { note: "trunk_push is rewrite-with-lease (the lead rebases and force-pushes with a lease without asking)." },
+    ],
+  },
+  {
+    id: "secrets",
+    title: "secrets (kept in your keychain, or a 0600 file; agents never see them)",
+    entries: ["secret set", "secret set#2", "secret list", "secret rm", "deps"],
+  },
+  {
+    id: "services",
+    flush: true,
+    title: "services",
+    entries: [
+      "connect",
+      "connect google",
+      "services set",
+      "services set#2",
+      "services read",
+      "mcp list",
+      "mcp add",
+      "mcp add#2",
+      "mcp add#3",
+      "mcp remove",
+      "services set#3",
+    ],
+  },
+];
+
+const entriesOf = (c: Command): string[] => (c.help === undefined ? [] : typeof c.help === "string" ? [c.help] : c.help);
+const indent = (text: string) => text.replace(/^/gm, "  ");
+
+/** Each section's lines, with which command each entry is (null for a note). Throws on an entry no command has. */
+function layout(commands: readonly Command[]): { section: Section; entries: { owner: string | null; text: string }[] }[] {
+  const byName = new Map(commands.map((c) => [c.name, c]));
+  return SECTIONS.map((section) => ({
+    section,
+    entries: section.entries.map((e) => {
+      if (typeof e !== "string") return { owner: null, text: indent(e.note) };
+      const [name = "", n = "1"] = e.split("#");
+      const text = entriesOf(byName.get(name) ?? ({ help: [] } as unknown as Command))[Number(n) - 1];
+      if (text === undefined) throw new Error(`radar help: no help entry ${e}`);
+      return { owner: name, text: indent(text) };
+    }),
+  }));
+}
+
+const render = (s: { section: Section; entries: { text: string }[] }) =>
+  [...(s.section.title ? [s.section.title] : []), ...s.entries.map((e) => e.text)].join("\n");
+
+/** `radar help`: every section, a blank line between them (none before a flush one). */
+export const helpText = (commands: readonly Command[]): string =>
+  layout(commands)
+    .map((s, i) => `${i === 0 ? "" : s.section.flush ? "\n" : "\n\n"}${render(s)}`)
+    .join("");
+
+/** One section, after a blank line: what a usage error for a noun shows (`radar pr nonsense`). */
+export function sectionText(commands: readonly Command[], id: string): string {
+  const s = layout(commands).find((x) => x.section.id === id);
+  if (!s) throw new Error(`radar help has no section ${id}`);
+  return `\n${render(s)}`;
+}
+
+/** `radar <command> --help`: its entries, else (a verb documented on another's line) the entries that name it, else
+ *  its noun's; each under its section's title. The root command and `radar help` are all of it. */
+export function helpFor(commands: readonly Command[], name: string): string {
+  if (name === "" || name === "help") return helpText(commands);
+  const all = layout(commands);
+  const pick = (keep: (e: { owner: string | null; text: string }) => boolean) =>
+    all
+      .map((s) => ({ section: s.section, entries: s.entries.filter(keep) }))
+      .filter((s) => s.entries.length)
+      .map((s) => render({ section: { ...s.section, title: s.section.title ?? "" }, entries: s.entries }).replace(/^\n/, ""))
+      .join("\n\n");
+  const mine = (owner: string | null, n: string) => owner !== null && (owner === n || owner.startsWith(`${n} `));
+  const named = new RegExp(`radar ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+  const noun = name.split(" ").slice(0, -1).join(" ");
+  return (
+    pick((e) => mine(e.owner, name)) ||
+    pick((e) => named.test(e.text)) ||
+    (noun ? pick((e) => mine(e.owner, noun)) : "") ||
+    `radar ${name} isn't in radar help: Radar runs it itself. radar help lists every command.`
+  );
+}

@@ -1,0 +1,128 @@
+// Handing a ticket back (`radar done`): a worker's own hand-back, checked (its code committed, no WIP commits, a PR
+// draft, every blocking finding answered) and sent through the review gate; or someone else's, which asks the run
+// working on it to stop and hand it on.
+import { type Db, event } from "../data/db.ts";
+import * as tickets from "../data/tables/tickets.ts";
+import { settledRefs } from "../github/prs.ts";
+import type { Config } from "../lib/config.ts";
+import type { Home } from "../lib/home.ts";
+import type { Logger } from "../lib/log.ts";
+import { run } from "../lib/run.ts";
+import { slotOfTicket } from "../pool/pool.ts";
+import { findRepo, landing } from "../pool/repos.ts";
+import { perform, type Record_ } from "../resources/registry.ts";
+import { openFindings } from "../review/gate.ts";
+import { type FinishTo, finish, handBackClaimed } from "../tasks/finish.ts";
+import { draftPath, readDraft } from "../tasks/pr-draft.ts";
+import { riskOf, riskyPaths, setRisk } from "../tasks/risk.ts";
+import { mustGet, type Ticket } from "../tasks/tickets.ts";
+import { LEAD_DECIDES, OUTCOMES, type Outcome } from "./worker.ts";
+
+type Ctx = { db: Db; home: Home; cfg: Config; log: Logger; actor: string };
+
+/** What a hand-back did. `refused`: why the worker's code isn't ready (the CLI shows it as a usage error). */
+export type HandBack =
+  | { done: "moved"; status: string }
+  | { done: "refused"; why: string }
+  | { done: "pending" }
+  | { done: "asked" }
+  | { done: "finished"; status: string; outcome: Outcome | null };
+
+/** Hands `id` back to `to`. `own`: the caller is the run working on it (RADAR_TICKET and RADAR_EPOCH); `remote`: that
+ *  run is on another machine (its node checked the checkout and pushed the branch, and sent the files it touched). */
+export function handBack(
+  c: Ctx,
+  id: string,
+  o: {
+    to: FinishTo;
+    handoff?: string;
+    outcome: Outcome | null;
+    own: boolean;
+    epoch?: number;
+    remote: string | null;
+    remoteFiles: string[];
+  },
+): HandBack {
+  const t = mustGet(c.db, id);
+  if (t.status !== "in_progress") {
+    const s = perform(c, "ticket", "patch", { id, input: { status: o.to, ...(o.handoff ? { handoff: o.handoff } : {}) } }) as Record_;
+    return { done: "moved", status: String(s.status) };
+  }
+  const { own, remote, outcome, to } = o;
+  if (outcome && !OUTCOMES.includes(outcome)) return { done: "refused", why: `--outcome is one of ${OUTCOMES.join(", ")}` };
+  // A worker passes its own epoch; a human overrides with the current one.
+  const epoch = own ? (o.epoch as number) : t.claim_epoch;
+  if (own && to === "review" && !(outcome && LEAD_DECIDES.includes(outcome))) {
+    if (remote) raiseRisk(c, t, o.remoteFiles);
+    const problem = remote ? null : handBackProblem(c, t);
+    if (problem) return { done: "refused", why: `not ready to hand back: ${problem}` };
+    const open = openFindings(c.db, id);
+    if (open.length)
+      return {
+        done: "refused",
+        why: `record what you did about each blocking finding first (radar finding <id> fixed|refuted|filed|duplicate --why "…"): ${open.map((f) => `${f.id} ${f.path}:${f.line ?? ""}`).join(", ")}`,
+      };
+    // Code goes through the gate before the person sees it: the worker reviews it once the agent has exited.
+    if (gated(c, t)) {
+      event(c.db, c.actor, "handback_pending", id, { epoch, handoff: o.handoff ?? "", outcome });
+      return { done: "pending" };
+    }
+  }
+  // Someone else handing back a ticket whose worker runs here: the run stops its agent and hands it on itself, so the
+  // checkout goes back to the pool only once nothing writes to it, with its uncommitted work saved as a WIP commit.
+  if (!own) {
+    const r = handBackClaimed(c, c.actor, id, to, { handoff: o.handoff });
+    if (r === "asked") return { done: "asked" };
+    if (!r) throw new Error(`${id} isn't in progress any more; nothing changed`);
+    return { done: "finished", status: r.status, outcome: null };
+  }
+  const after = finish(c, c.actor, id, epoch, to, { handoff: o.handoff });
+  if (!after) throw new Error(`${id}'s claim moved on (epoch ${epoch} is stale); nothing changed`);
+  if (outcome) {
+    tickets.patch(c.db, id, { outcome });
+    event(c.db, c.actor, "outcome", id, { outcome });
+  }
+  return { done: "finished", status: after.status, outcome };
+}
+
+/** Whether a ticket's hand-back goes through the gate: code (a checkout and new commits), from a role that writes it. */
+function gated(c: Ctx, t: Ticket): boolean {
+  if (c.cfg.gate !== "on" || !t.repo || !t.branch || !(slotOfTicket(c.db, t.id) || process.env.RADAR_REMOTE_RUN)) return false;
+  return !["shepherd", "pr-reviewer", "stepback"].includes(t.role ?? "coder");
+}
+
+/** Why a worker's code isn't ready for the person yet: uncommitted changes, Radar WIP commits, or commits with no
+ * pull request draft. Null when it's ready (or there's no checkout or no new commits to judge). */
+export function handBackProblem(c: Ctx, t: Ticket): string | null {
+  const slot = slotOfTicket(c.db, t.id);
+  const repo = t.repo ? findRepo(c.db, t.repo) : null;
+  if (!slot || !repo || !t.branch) return null;
+  const git = (...args: string[]) => run("git", ["-C", slot.path, ...args], { timeoutMs: 60_000 });
+  if (git("status", "--porcelain", "--untracked-files=normal").stdout.trim())
+    return "there are uncommitted changes: commit what belongs in the change, and remove the rest";
+  // The ticket's own commits: not on the remote, and not on its base here (a trunk never pushed isn't its work).
+  const settled = settledRefs(slot.path, repo.fetch_remote, t.base ?? repo.base);
+  const mine = git("log", "--format=%h %s%n%b", `refs/heads/${t.branch}`, "--not", ...settled).stdout;
+  if (/^Radar-WIP: true$/m.test(mine))
+    return "the branch has Radar's WIP commits: fold them into real commits (git rebase -i, or reset --soft and commit)";
+  // Work that lands locally opens no PR, so it has no draft to write (its prompt says so).
+  if (mine.trim() && landing(c.db, repo, t).land !== "local" && !readDraft(c.home, t.id))
+    return `there are commits but no pull request draft: write it at ${draftPath(c.home, t.id)} (first line "# <title>")`;
+  raiseRisk(
+    c,
+    t,
+    git("log", "--name-only", "--format=", `refs/heads/${t.branch}`, "--not", ...settled)
+      .stdout.split("\n")
+      .filter(Boolean),
+  );
+  return null;
+}
+
+/** A change that touches a high-risk path is full risk, whatever it was filed as: the review gate goes deeper. */
+function raiseRisk(c: Ctx, t: Ticket, files: string[]): void {
+  const risky = riskyPaths([...new Set(files)]);
+  if (risky.length && riskOf(c.db, t).risk !== "full") {
+    setRisk(c.db, "radar", t.id, { risk: "full" });
+    event(c.db, "radar", "risk_raised", t.id, { paths: risky.slice(0, 10) });
+  }
+}

@@ -1,0 +1,30 @@
+name: Bug report
+description: Something isn't working
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: "radar init\nradar demo\nradar\n…"
+    validations: { required: true }
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `radar doctor`
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: "`radar logs --level warn --lines 50`. Check it for anything private first."
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: OS, Node version, harness (Claude Code, pi, Codex or Grok Build) and version

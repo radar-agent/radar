@@ -1,0 +1,67 @@
+// A command: its name (the words that run it, `pr list`), its entries in `radar help`, the context it runs in, and
+// `run`. One per file under src/cli/commands/, at the path its name spells (`radar pr list` is commands/pr/list.ts; a
+// noun on its own, `radar pr`, is commands/pr.ts); commands/index.ts lists them all.
+import type { Level } from "../lib/log.ts";
+import type { Args } from "./args.ts";
+import { type Ctx, openCtx } from "./context.ts";
+
+export type Result = number | Promise<number>;
+
+/** The process a command runs as (its name in the logs and in ps) and how much of its log reaches the terminal
+ *  (default warn). The dispatcher opens this context before the command runs (src/cli/context.ts). */
+export type Context = { proc: string; console?: Level | "off" };
+
+type Common = {
+  /** The words that run it: `now`, `pr list`, `models server add`. */
+  name: string;
+  /** Other names that run it: a verb's other spelling (`stream ls`), or one word that's another spelling of a noun
+   *  (`machines`), which its verbs take too (`radar machines list`). */
+  aliases?: string[];
+  /** Its entries in `radar help`, each as shown there without the section's two-space indent (columns included). Where
+   *  each goes is src/cli/help.ts's sections. A command documented on another's line (`radar pr drop`) has none. */
+  help?: string | string[];
+  /** On purpose not in `radar help`: Radar runs it itself (a tab, a hook, a harness), or it's an old spelling. */
+  hidden?: true;
+  /** When it's this command only if the words after its name fit (`radar ask escalate <ask-…>`); otherwise the
+   *  shorter name runs them (`radar ask escalate this?` asks a question). */
+  accepts?: (pos: string[]) => boolean;
+};
+
+/** Opened before it runs. */
+type WithContext = Common & { context: Context; run: (c: Ctx, a: Args) => Result };
+/** It opens what it needs itself, if anything. */
+type OwnContext = Common & { context: null; run: (a: Args) => Result };
+
+/** `run` gets the words after the command's name (a.pos) and every flag. */
+export type Command = WithContext | OwnContext;
+
+// Overloads rather than one union parameter, so a `run` that takes only the context (`run: (c) => …`) is still typed.
+export function defineCommand(c: WithContext): Command;
+export function defineCommand(c: OwnContext): Command;
+export function defineCommand(c: Command): Command {
+  return c;
+}
+
+/** Runs a command the way the dispatcher does: its context opened first. Also for a command that goes on to another
+ *  (`radar init` offering `radar meet`). */
+export const invoke = (c: Command, a: Args): Result => (c.context ? c.run(openCtx(c.context.proc, c.context.console), a) : c.run(a));
+
+/** Runs a command in a context already open: for a noun on its own that does what one of its verbs does (`radar pr`
+ *  is `radar pr list`). */
+export const runIn = (c: Command, ctx: Ctx, a: Args): Result => (c.context ? c.run(ctx, a) : c.run(a));
+
+/** The command `pos` names, and the words after its name: the longest name that matches (a noun's other spelling
+ *  counts for its verbs), or null for none. */
+export function resolve(commands: readonly Command[], pos: string[]): { command: Command; pos: string[] } | null {
+  const byName = new Map<string, Command>();
+  // The root command (`radar` alone, named "") is what no words run; it's never matched.
+  for (const c of commands) if (c.name) for (const n of [c.name, ...(c.aliases ?? [])]) byName.set(n, c);
+  const words = [...pos];
+  const noun = byName.get(words[0] ?? "");
+  if (noun && !noun.name.includes(" ")) words[0] = noun.name;
+  for (let n = words.length; n > 0; n--) {
+    const command = byName.get(words.slice(0, n).join(" "));
+    if (command && (!command.accepts || command.accepts(pos.slice(n)))) return { command, pos: pos.slice(n) };
+  }
+  return null;
+}

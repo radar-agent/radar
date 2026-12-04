@@ -1,0 +1,229 @@
+---
+title: Talk to Radar
+description: Tell Radar what you want in plain words, from its tab or the web UI, and see what it turns that into.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else.
+
+Radar is the agent you talk to. You don't write tickets, pick roles or start workers: you say what you want, and Radar files the work, orders it, chooses who does it, and keeps it moving while you get on with something else. Say it's Tuesday and finance needs a CSV export of the monthly report before the January close. You type one paragraph into Radar's tab. Radar files two tickets in `my-app`, the second blocked on the first, records that you never want a pull request opened on a Friday, and asks you one question it can't settle itself. Then it goes quiet, and the work shows up on the board and in your [inbox](/docs/using-radar/inbox) as it moves.
+
+## Open Radar's tab
+
+```sh
+radar
+```
+
+This opens Radar's Herdr workspace and attaches to it. Each tab is a plain process you can watch, stop with Ctrl-C and restart:
+
+| Tab | Runs | What it is |
+|---|---|---|
+| **radar** | `radar lead` | Radar itself: where you talk to it |
+| **inbox** | `radar inbox --pane` | Everything waiting on you ([the inbox](/docs/using-radar/inbox)) |
+| **conductor** | `radar conductor` | The loop that starts workers, follows PRs and delivers news |
+| **ui** | `radar ui --open` | [The web UI](/docs/using-radar/web-ui) |
+| **logs** | `radar logs --follow` | What every Radar process writes |
+
+A **hub** tab joins them once you've added a [worker machine](/docs/scaling/worker-machine). Each worker runs in a pane of the **workers** tab, which closes a minute after it hands back (a quarter of an hour after a failure, so you can read what went wrong). `radar stop` saves work in progress and closes them all.
+
+`radar lead` is what the **radar** tab runs; you can run it in any terminal too. On Claude Code it picks up the last conversation where you left it: `radar lead --fresh` starts a new one, and `radar lead --resume <id>` returns to an older one. On pi, Codex and Grok Build each `radar lead` starts a new conversation. Either way, Radar starts with a briefing on where things stand (what's running, what's queued, what waits on you), so you don't have to catch it up, and each session opens with one short `[radar] New session: …` line in its tab, so Radar starts on what needs it without waiting for you to type.
+
+If Radar's connection hits a usage limit or loses its login mid-conversation, the session ends and a new one opens on Radar's next configuration ([models](/docs/concepts/models)), carrying a summary of what you'd said. Radar tells you in one line that it switched. It notices in three ways: its own session says so; workers on the same connection hit the limit; or it stops answering, with no reply for five minutes after a message, and a tiny check request on its connection fails. The last two don't depend on any harness's wording, and Radar waits for a quiet moment with nothing typed in its box, so it never switches mid-turn or under your draft.
+
+It goes back on its own. Every five minutes on a fallback, Radar checks whether its first configuration can run again, and makes sure the limit is really gone with one tiny request of its own. Then, once its tab has been quiet for half a minute with nothing typed in its input box, it returns to the conversation it had there, carrying what you typed meanwhile. It never switches while you have unsent text in the box. Outside Herdr (`radar lead` in a plain terminal) it can't see the tab, so it stays until you restart it.
+
+`radar meet` is a five-minute get-to-know-you conversation: Radar asks who you are, what you're working on and how you like things done, and records what it learns on your `me` note, which every agent starts with ([memory](/docs/using-radar/memory#tell-radar-about-you)). Run it once at the start, and again whenever things change; it doesn't ask again what it already knows.
+
+## Ask for something
+
+<Steps>
+<Step>
+
+### Say what you want
+
+In Radar's tab, type it as you'd say it to a colleague:
+
+> The reports page needs a CSV export before the January close. Put it behind a flag first so finance can try it. From now on, never open a PR on a Friday.
+
+You don't need ticket syntax, ids or flags. Say what matters (a deadline, who it's for, what must not change) and Radar puts it in the brief.
+
+</Step>
+<Step>
+
+### Let Radar file it
+
+Radar looks things up as it needs to (the code, its memory, what's already queued), then files the work with briefs, acceptance criteria and blockers, and confirms the standing rule in one line before recording it. It answers you with what it did, and may end with one line on what's waiting on you.
+
+</Step>
+<Step>
+
+### See what it made
+
+```sh
+radar list
+```
+
+<Output>
+
+```text
+rd-ax6lcf  P2  todo         Add a CSV export to the reports page, behind the reports-export flag  ([my-app])
+rd-p41rsx  P3  todo         Turn the reports export on for everyone  ([my-app]; blocked by rd-ax6lcf)
+```
+
+</Output>
+
+```sh
+radar show rd-ax6lcf
+```
+
+<Output>
+
+```text
+rd-ax6lcf  Add a CSV export to the reports page, behind the reports-export flag
+status todo · P2 · task · repo my-app
+
+brief:
+Finance downloads the monthly report as CSV. Keep today's column order.
+
+acceptance:
+  [ ] Export matches the on-screen report
+  [ ] Off unless the flag is on
+
+relations:
+  rd-ax6lcf blocks rd-p41rsx
+```
+
+</Output>
+
+The first is ready, so the conductor starts a worker on it as soon as there's room. The second waits for it.
+
+</Step>
+<Step>
+
+### Check it worked
+
+The web UI's **Board** shows both tickets (the first moves to **Running** once its worker starts), and **Rules** lists the Friday rule as accepted. If Radar needed something from you, it's in your inbox (`radar inbox`). To change anything, say so in the tab ("make the export P1", "drop the flag ticket"): Radar edits its own tickets.
+
+</Step>
+</Steps>
+
+## What Radar makes of what you say
+
+Nothing acts on chat alone. What you say becomes something Radar keeps, which you can see and change later:
+
+| You say | Radar makes | You see it with |
+|---|---|---|
+| "Fix the flaky login test" | a ticket, with a brief and acceptance criteria | `radar list`, the Board |
+| "The catalog work needs two workers of its own" | a [workstream](/docs/automation/workstreams) with workers set aside | `radar stream`, Workstreams |
+| "Show me each catalog batch before it runs" | the stream's [autonomy](/docs/automation/autonomy) set to ask | `radar stream` |
+| "Stop opening PRs as ready for review" | a changed setting, and a line saying how to undo it | `radar settings`, Settings |
+| "From now on, never open a PR on a Friday" | an accepted rule, once Radar has confirmed what it covers | `radar get rule`, Rules |
+| "I review PRs in the morning" | a belief on your `me` note | `radar get note me`, Memory |
+| "Make a role for triaging bug reports" | a [role](/docs/using-radar/roles) | `radar role list`, Roles |
+
+Radar reads each sentence for how much weight to give it. `radar classify` shows that reading, with no model involved:
+
+```sh
+radar classify "Add a CSV export to the reports page before the January close. Put it behind a flag first. From now on, never open a PR on a Friday. Maybe we should cache the report query too?"
+```
+
+<Output>
+
+```text
+ruling
+  instruction Add a CSV export to the reports page before the January close.  (imperative)
+  statement   Put it behind a flag first.
+  ruling      From now on, never open a PR on a Friday.  (always/never, permanence)
+  suggestion  Maybe we should cache the report query too?  (hedge)
+```
+
+</Output>
+
+An instruction is for this task only. A suggestion is weighed on its merits, and Radar says so when it would do otherwise. Only a ruling can become a standing rule, and only after Radar reads back what it covers and you confirm. Settings that hand out credentials or run commands on your machine (checkout steps, registries, git hosts, ports) stay yours: Radar tells you what to set and where.
+
+## What you hear back
+
+Radar hears everything as it happens: a worker handing back, failing or asking, a PR changing, a usage limit. When it's idle, the conductor wakes it with one short line in its tab, `[conductor] 3 updates waiting: radar events`, typed only when the input box is empty and has stayed that way, never over something you're writing. It acts on that news without you: it reads each hand-back, re-briefs and requeues a failure it can fix, files follow-ups, and answers workers' questions when the answer is its to know. When news woke it, it says nothing in the tab. Its work shows on the board and in the inbox instead.
+
+You hear from Radar in two ways:
+
+- **When you write to it**, it answers you, and may end with one line on what's waiting on you.
+- **When something is your call**, it goes to your [inbox](/docs/using-radar/inbox) as a question with options and Radar's recommendation, never as a chat message you might scroll past.
+
+To see the same briefing Radar works from:
+
+```sh
+radar now
+```
+
+<Output>
+
+```text
+## Right now (as of 2026-12-04 07:16:26; refresh with `radar now`)
+- The conductor isn't running, so nothing starts on its own: todo is a queue until it's back (its tab in the workspace, or `radar conductor`).
+- Nothing is being worked on.
+- Queued: 2 in todo; 1 ready now, 1 waiting on blockers or a retry. Next to start: rd-ax6lcf P2 "Add a CSV export to the reports page, behind the reports-export flag".
+- Also: 0 in review, 0 in backlog (parked; never start on their own), 0 done.
+- Waiting on the person (radar inbox): 0 decision(s), 0 review(s), 0 parked after failing, 0 rule(s) to accept, 0 flag(s) from the sleep pass.
+…
+```
+
+</Output>
+
+## The home page
+
+The web UI opens on **Home**: the whole system at a glance, one or two lines per thing. Each line opens the page with all of its detail, and hovering one shows its exact numbers. Anything healthy and unremarkable is left out, so a quiet day is a short page.
+
+| Part | What it shows |
+|---|---|
+| **Waiting on you** | How many things are in your inbox, and the one that matters most: a question only you can answer first, then work handed back for review, then what failed. Opens it in the inbox. |
+| **Broken** | Only when something is: Radar breaking one of its own rules (an invariant), a workstream still held past its date, a connection held at a usage limit or a spending cap, workers held because agents keep dying. A broken rule stays for a week unless you **acknowledge** it (the ✓ on its line, **Acknowledge all** when there are several, or `radar eval ack <invariant>` / `--all`): it goes from Home until that rule breaks again. Only you can acknowledge one, never Radar or a worker. The Activity page and `radar eval invariants` keep every break. Holds and caps clear themselves. |
+| **Radar** | Whether Radar is idle or working, what it's doing now, and the last thing it said. |
+| **Workstreams** | Each stream's milestone (or goal), a progress bar of its tickets, how many are running and ready, and its flags: **HELD** (with why and until when), **STARVED** (workers set aside and nothing to give them), and its autonomy when it's below *queue*. General shows only when it has open work. |
+| **Workers** | How many agents are running, on which machines, and the longest-running few. Click one to open its panel: what it runs on, where, its live output, and a box to message it. |
+| **Pull requests that need you** | Approved and green (yours to merge), your review requested, Radar stepping back from one, or one Radar only watches with something to fix. |
+| **Machines** | How many are online, and any that are offline, straining (CPU, memory, disk or Docker's disk), or have a repo's setup failing. |
+| Last line | Today's tokens and agent time against the last seven days. Opens [Insights](/docs/scaling/usage). |
+
+Everything updates live as Radar works.
+
+## Talk from the browser
+
+The **Radar panel** sits beside the home page (below it on a narrow screen). On every other page, the **Radar** button in the bottom corner opens it, or press `⌘J` (`Ctrl+J`). `Esc` closes it.
+
+Type a message and press `Enter` to send it (`Shift+Enter` for a new line). What you send goes into Radar's tab as if you'd typed it there, so Radar treats it as coming from you:
+
+- **Radar is idle** and its input box is empty: your message is typed in straight away.
+- **Radar is working**, or you've left a half-typed message in its tab: your message is **queued**. It goes in as soon as Radar is idle and the box is empty, oldest first. Until then you can take it back.
+- **Radar is waiting on you in its tab** (a question or a permission prompt): your message waits until you've answered there. The panel never answers a prompt for you.
+- **No Radar tab is open**: the panel says so, and your message waits until you start one (`radar`, or `radar lead`). The panel doesn't start one itself.
+
+Queued messages are delivered by the web UI's server, so they wait while `radar ui` isn't running. The line under the header shows where your message goes: you, Radar's tab, and the conversation the panel reads. Hover each step for the details.
+
+<Screenshot src="radar-panel.webp" alt="The Radar panel in the web UI: Radar summarising a workstream's pull requests and a parked load test, the person replying, and Radar filing a ticket and raising a decision" caption="The Radar panel: the same conversation as Radar's tab." />
+
+### What you see
+
+The panel shows Radar's conversation as it happens: your messages and Radar's replies in full, and each command or file Radar used as one line. Click a line to see what it ran and what came back. Lines from the conductor (`[conductor] …`) and Radar's own (`[radar] …`) show as notes. When Radar switches to another agent, or back, the panel follows at once, and the header names the configuration it's on.
+
+How much the panel can show depends on the agent Radar runs on:
+
+| Radar runs on | The panel shows |
+|---|---|
+| Claude Code, pi, Codex | The whole conversation, live |
+| Grok Build | Only what you sent from the panel, and whether it went in; its conversations can't be read yet |
+
+### What it can't do
+
+- No line of a message can start with `/` or `!`: in the tab those run a slash command or a shell line rather than talk to Radar. Type those in Radar's tab yourself.
+- Messages are limited to 8,000 characters. Put a longer text in a ticket or a note, and point Radar at it.
+- Sending from the panel gives Radar nothing it wouldn't have from your typing in its tab: every command it runs still goes through the same rules as always ([how Radar works](/docs/concepts/how-radar-works)).
+- Only you can send: the panel uses the web UI's login, and other pages or sites can't send for you.
+
+## Next
+
+<Cards>
+  <Card title="The inbox" href="/docs/using-radar/inbox">The questions, reviews and rules that wait on you, and how to answer them.</Card>
+  <Card title="The web UI" href="/docs/using-radar/web-ui">Every page, and what each is for.</Card>
+  <Card title="Memory and rules" href="/docs/using-radar/memory">What Radar remembers about you and your work, and what every agent starts with.</Card>
+  <Card title="Workstreams" href="/docs/automation/workstreams">Give a project workers of its own.</Card>
+</Cards>

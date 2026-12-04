@@ -1,0 +1,226 @@
+---
+title: Autonomy and holds
+description: Decide how far Radar takes each workstream's work forward without asking you, and stop a stream, or every worker, when work should wait.
+---
+
+**Assumes** the [quickstart](/docs/quickstart) and, for a stream of its own, a [workstream](/docs/automation/workstreams). **Needs** nothing else.
+
+By default Radar plans work and queues it, and the conductor starts it as soon as its blockers are done. That's what you want most of the time, but not always. Say the `catalog` stream touches billing, and this week you want to see each batch before any of it runs, while everything else carries on as usual. You set `catalog` to **ask**: Radar still plans and files the tickets, but they wait in your inbox until you say yes. Or the work should stop altogether until a decision is made: you **hold** the stream, and it starts nothing until you resume it.
+
+Each workstream, and General (everything no stream matches), has its own **autonomy level**. You set the most it may have; Radar sets it for the task, within that, and says why.
+
+## The levels
+
+| Level | Name | What happens |
+|---|---|---|
+| 0 | `off` | Only you queue the stream's work. What Radar files there becomes a proposal for you (in backlog, labelled `proposed`). |
+| 1 | `ask` | Radar plans and queues; each batch it queues waits in your inbox, and starts when you say yes. |
+| 2 | `queue` | Radar queues its planned work, and it starts on its own. The default. |
+
+Levels 3 (`plan`: a planning pass fills the stream's queue when it runs dry) and 4 (`drive`: milestone to milestone toward the stream's goal) aren't built yet, and setting one is refused:
+
+<Output>
+
+```text
+radar: autonomy 3 (plan) isn't built yet (plan passes, then drive, come next: docs/plans/driving.md); the highest today is 2 (queue)
+```
+
+</Output>
+
+The conductor enforces each level in code, not in Radar's instructions. A level only governs work Radar queues: tickets you queue yourself start as usual, and so do the rounds Radar queues on a pull request.
+
+## Who sets what
+
+- **You set the ceiling.** No level above it applies, whatever is set. A stream's own is `--autonomy-max`; for General, and every stream without its own, it's [`autonomyMax`](/docs/reference/config#autonomymax) (default 3). No agent can change a ceiling.
+- **Radar sets the level** for the task, at or below the ceiling, and has to say why (`--why`). Every change, by anyone, is an `autonomy_set` event in the event log, with the reason.
+- **A level you set is pinned.** Radar may then lower it, but not raise it, until you unpin it. Pins are yours too.
+
+```sh
+radar stream set catalog --autonomy ask          # pins it at 1
+radar stream set catalog --autonomy-max 2        # its ceiling
+radar stream set catalog --unpin                 # Radar may raise it again, up to the ceiling
+radar stream set general --autonomy 1            # General's, and every stream's without its own
+```
+
+`radar stream` shows each one's level, ceiling and pin:
+
+<Output>
+
+```text
+catalog  Catalog wave 2
+  autonomy: 1 (ask), ceiling 2, pinned by the person
+  workers: 0 running · reserve 1
+  checkouts: my-app 0/1 in use
+  tickets: 0 open, 0 ready · matches base radar/catalog--trunk, label stream:catalog
+```
+
+</Output>
+
+General's level, ceiling and pin are the config's [`autonomy`](/docs/reference/config#autonomy), [`autonomyMax`](/docs/reference/config#autonomymax) and [`autonomyPinned`](/docs/reference/config#autonomypinned), and the web UI's Settings page shows them.
+
+## Approve a batch before it starts
+
+<Steps>
+<Step>
+
+### Set the stream to ask
+
+```sh
+radar stream set catalog --autonomy ask
+```
+
+<Output>
+
+```text
+catalog  Catalog wave 2
+  autonomy: 1 (ask), ceiling 3, pinned by the person
+  workers: 0 running · reserve 1
+  checkouts: my-app 0/1 in use
+  tickets: 0 open, 0 ready · matches base radar/catalog--trunk, label stream:catalog
+```
+
+</Output>
+
+</Step>
+<Step>
+
+### Ask Radar for the work
+
+In Radar's tab, or the Radar panel in the web UI: "Plan the catalog search: the endpoint, the page, and its docs." Radar files the tickets into todo, chained where order matters, as it always does. The conductor doesn't start them: Radar queued them, and the stream asks first.
+
+</Step>
+<Step>
+
+### See the batch in your inbox
+
+On its next tick the conductor puts the whole batch in your inbox as one question:
+
+```sh
+radar inbox
+```
+
+<Output>
+
+```text
+Asks: Radar needs your call
+  ask-56hrk9     Radar queued 3 tickets in stream catalog: rd-rlufei "Add the catalog search endpoint"; rd-prfrdf "Catalog s
+
+1 item(s). Act on them with radar inbox --pane, or in the web UI.
+```
+
+</Output>
+
+The question lists every ticket in the batch, and has two answers: 1, "Yes: start them", and 2, "No: leave them for Radar to rework". The web UI's inbox shows the same.
+
+</Step>
+<Step>
+
+### Say yes
+
+```sh
+radar answer ask-56hrk9 1
+```
+
+<Output>
+
+```text
+ask-56hrk9 answered: Yes: start them
+```
+
+</Output>
+
+Only you can answer it: Radar approving a batch it queued itself is refused, even in your session. "No" leaves the tickets where they are, and Radar hears your answer and reworks them.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar show rd-rlufei
+```
+
+<Output>
+
+```text
+rd-rlufei  Add the catalog search endpoint
+status todo · P2 · task · repo my-app
+stream catalog (ticket rd-rlufei)
+
+history:
+  2026-12-04 07:10:45  human:you via lead  created  {"title":"Add the catalog search endpoint","status":"todo","priority":2}
+  2026-12-04 07:11:00  human:you  batch_approved  {"ask":"ask-56hrk9","stream":"catalog"}
+```
+
+</Output>
+
+The `batch_approved` line is your yes, and the tickets start as workers and checkouts come free. The next batch Radar queues asks again.
+
+</Step>
+</Steps>
+
+## What else a level changes
+
+A level also decides who hears when a stream's work stops moving. The conductor checks for this itself, with no agent woken to look: a stream with nothing ready, a chain of tickets blocked by one that isn't moving, planned work parked in backlog, a hold past its date ([Workstreams](/docs/automation/workstreams#news-about-what-isnt-happening) lists each). Where that news goes follows the level:
+
+- **0 (off)**: a line on the stream's page. Nothing wakes anyone; the stream waits for you.
+- **1 (ask)**: your inbox, as a question whose answer acts. "Should Radar plan its next batch?", "Queue rd-x1y2z3 now?" (the blocker), "Resume it?" (a hold past its date).
+- **2 (queue)**: Radar, which plans the next batch, queues or cancels the blocker, or holds the stream.
+
+At level 0, Radar can't move a ticket in the stream into todo at all, and what it files there goes to backlog as a proposal for you, saying why.
+
+## Hold a stream
+
+To stop a stream's work on purpose, hold it, rather than parking a gate ticket in backlog for everything to wait on:
+
+```sh
+radar stream hold catalog --why "waiting on the loans API decision" --until 2026-12-10
+```
+
+<Output>
+
+```text
+catalog  Catalog wave 2
+  HELD: held since 2026-12-04 07:11:04 (waiting on the loans API decision), until 2026-12-10 00:00:00 (radar stream resume catalog)
+  autonomy: 1 (ask), ceiling 2, pinned by the person
+  workers: 0 running · reserve 1
+  checkouts: my-app 0/1 in use
+  tickets: 3 open, 3 ready · matches base radar/catalog--trunk, label stream:catalog
+```
+
+</Output>
+
+- `--why` is required: it's shown wherever the hold is. `--until` is optional, and a date in the past is refused. Holding a held stream again changes why and until, not since when.
+- A held stream starts nothing. A run already going finishes. If the stream lends, its idle workers and checkouts go to other work meanwhile.
+- The hold shows in `radar stream`, Radar's briefing (`radar now`) and the stream's page. When it lasts past `--until`, or a week without one, the home page shows it as overdue and the news goes where the stream's level says, once.
+- Radar may hold and resume streams too. General can't be held: put its tickets in backlog with a reason instead.
+
+Resume it, and its ready tickets start again:
+
+```sh
+radar stream resume catalog
+```
+
+## When the agent itself is down
+
+A stream hold is a choice. The conductor also holds work on its own when the agent can't work, whatever the ticket: a usage limit, a lost login, or three runs in a row that died within seconds having spent nothing. Without it, each of those deaths would spend one of a ticket's tries, and a bad few minutes would park dozens of tickets.
+
+- **It's per connection.** A usage limit on `claude/subscription` holds only that connection: work moves to the next configuration each role has, and other connections carry on ([Models](/docs/concepts/models)).
+- **It ends on its own.** A usage limit holds until the reset it states (half an hour if it doesn't say). Meanwhile, where the harness supports it (Claude Code does), Radar sends the connection a one-word request on its cheapest model every five minutes, and lifts the hold as soon as one goes through, so a limit you reset or bought more of doesn't wait; otherwise one worker tries each hour. A lost login or a run of quick deaths holds for ten minutes.
+- **Then one worker goes first.** After a hold, one worker starts on that connection, and more start once it has lasted past the first 20 seconds. An agent being down never costs the ticket a try.
+- **You can end it now**, once you've logged in again or bought more usage:
+
+```sh
+radar resume claude/subscription    # that connection's hold only
+radar resume                        # every hold
+```
+
+`radar now` and `radar models` say what's held, why and until when. More in [Troubleshooting](/docs/operating/troubleshooting#workers-are-held).
+
+## Next
+
+<Cards>
+  <Card title="Workstreams" href="/docs/automation/workstreams">Set workers and checkouts aside for a project, and give it a goal.</Card>
+  <Card title="Inbox" href="/docs/using-radar/inbox">Questions, proposals and approvals: everything that waits on you.</Card>
+  <Card title="The review gate" href="/docs/automation/review-gate">What happens to a ticket's work before you see it.</Card>
+</Cards>

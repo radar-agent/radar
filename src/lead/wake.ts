@@ -1,0 +1,414 @@
+// Waking the lead. The lead is an agent that only acts when prompted, and the conductor is code that never judges,
+// so things that need judgement (a worker handed work back, failed, parked, asked a question, hit a guardrail, or an
+// install broke) used to wait until the person happened to type something. Nothing here relies on the lead
+// remembering to listen: code delivers the news at each point the lead could otherwise miss it.
+//   - leadEvents(): what's happened since the lead last heard, from the event log, as short lines.
+//   - Your message: the prompt hook hands the lead whatever's waiting with it (leadBriefing()).
+//   - The end of each turn: the stop hook (`radar hook stop`) hands it whatever came in meanwhile, so it never goes
+//     idle with news unread (leadNews()). Claude Code and Codex: their Stop hook, which keeps the turn going. pi:
+//     Radar's extension asks when a run settles, and every few seconds while idle, and sends the news in itself.
+//   - While idle: an agent whose extension asks for news (pi) beats a heartbeat each time (listenerAlive()), and gets
+//     it within seconds. For one that can't (Claude Code, Codex, Grok Build), LeadWaker, run by the conductor every
+//     tick, wakes it once news has waited half a minute: one short line, `[conductor] N updates waiting: radar events`,
+//     typed through deliverToLead (src/lead/deliver.ts: an idle tab, an empty input box held still, the turn seen to
+//     start). It moves its own cursor (lead-woken), never the lead's: the news itself still reaches the lead by
+//     `radar events` or as the woken turn ends. leadWake: quiet turns that off.
+//   - `radar events [--wait]`: reads the news by hand (and moves the cursor), or blocks until there is some; it also
+//     beats the heartbeat while it waits.
+
+import type { Db } from "../data/db.ts";
+import {
+  answersInSince,
+  askQuestion,
+  landedSince,
+  lastEventSeq,
+  lastLandFailedPayload,
+  leadNewsEvents,
+  ticketOutcome,
+  ticketState,
+  ticketTitle,
+} from "../data/queries/wake.ts";
+import * as asks from "../data/tables/asks.ts";
+import * as cursors from "../data/tables/cursors.ts";
+import { getAsk } from "../inbox/asks.ts";
+import { type Config, DEFAULT_CONFIG } from "../lib/config.ts";
+import type { Logger } from "../lib/log.ts";
+import { local, nowMs } from "../lib/time.ts";
+import { currentLeadHarness, DeliverState, deliverToLead, type LeadIO } from "./deliver.ts";
+
+export type LeadItem = { seq: number; at: number; text: string };
+
+const cursorOf = (db: Db, name = "lead"): number | null => cursors.get(db, name)?.seq ?? null;
+export const setCursor = (db: Db, seq: number, name = "lead") => cursors.advance(db, name, seq);
+const maxSeq = (db: Db) => lastEventSeq(db);
+
+const WATCH = "lead-watch";
+/** Beaten by whatever is listening for news on the lead's behalf and delivers it itself: pi's extension each time it
+ *  asks, `radar events --wait` while it waits (0 clears it). */
+export const beatListener = (db: Db, at: number) => cursors.set(db, WATCH, at);
+/** Something delivers the lead's news itself (its heartbeat is recent), so the conductor doesn't type it. */
+export const listenerAlive = (db: Db, now = nowMs()) => now - (cursorOf(db, WATCH) ?? 0) < 30_000;
+
+/** Where the lead's reading starts: its cursor, or (the first time) now, so it isn't handed the whole history. */
+export function leadCursor(db: Db): number {
+  const c = cursorOf(db);
+  if (c !== null) return c;
+  const now = maxSeq(db);
+  setCursor(db, now);
+  return now;
+}
+
+const quote = (s: string, n = 90) => `“${s.length > n ? `${s.slice(0, n - 1)}…` : s}”`;
+const first = (s: string | null | undefined, n = 160) => {
+  const l =
+    (s ?? "")
+      .trim()
+      .split("\n")
+      .find((x) => x.trim()) ?? "";
+  return l.length > n ? `${l.slice(0, n - 1)}…` : l;
+};
+
+/** What needs the lead since event `after`. Things the person or the lead did themselves aren't news to the lead. */
+export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.askLeadMs): { items: LeadItem[]; last: number } {
+  const rows = leadNewsEvents(db, after);
+  const title = (id: string | null) => (id ? (ticketTitle(db, id) ?? "") : "");
+  const ticketRow = (id: string | null) => (id ? ticketState(db, id) : undefined);
+  const items: LeadItem[] = [];
+  const lastLandFailure = (id: string | null) =>
+    id ? (JSON.parse(lastLandFailedPayload(db, id) ?? "{}") as { why?: string }).why : undefined;
+  const denied = new Map<string, { n: number; last: string; seq: number; at: number }>();
+  for (const r of rows) {
+    const byPersonOrLead = r.actor.startsWith("human:") || r.actor === "agent:lead";
+    const p = JSON.parse(r.payload) as Record<string, unknown>;
+    if (r.kind === "released" && !byPersonOrLead) {
+      const t = ticketRow(r.ticket);
+      const to = p.to as string;
+      const name = `${r.ticket} ${quote(title(r.ticket))}`;
+      const outcome = ticketOutcome(db, r.ticket as string);
+      if (to === "review" && (outcome === "propose" || outcome === "already-done"))
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `${name}'s worker says ${outcome === "propose" ? "the brief should change" : "it's already done"}: ${first(t?.handoff)}. Check it against the code, then radar proposal accept|reject ${r.ticket} --why "…"`,
+        });
+      else if (to === "review" && t?.status === "review" && t.assignee === "lead")
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `${name} passed review and lands locally, but Radar couldn't land it (${first(String(lastLandFailure(r.ticket) ?? "see its handoff"), 160)}): yours to land (radar trunk land ${r.ticket}; --push when the repo's trunk_push allows)`,
+        });
+      else if (to === "review" && t?.status !== "review" && landedSince(db, r.ticket as string, r.seq)) {
+        // It passed and Radar landed it, or sent it back to rebase: the landed or land_conflict line says which.
+      } else if (to === "review" && (t?.outcome === "asked" || /^Asked: /.test(t?.handoff ?? "")))
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `${name}'s worker stopped to ask the person something; it goes back on the queue by itself once every ask on it is answered`,
+        });
+      else if (to === "review")
+        items.push({ seq: r.seq, at: r.at, text: `${name} is back for review${t?.handoff ? `: ${first(t.handoff)}` : ""}` });
+      else if (to === "done") items.push({ seq: r.seq, at: r.at, text: `${name} finished` });
+      else if (to === "cancelled")
+        items.push({ seq: r.seq, at: r.at, text: `${name} was cancelled by its worker${t?.handoff ? `: ${first(t.handoff)}` : ""}` });
+      else if (p.parked)
+        items.push({ seq: r.seq, at: r.at, text: `${name} parked after ${p.attempts} failed attempts: ${first(t?.last_error)}` });
+      else if (p.retry_at)
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `${name} failed (attempt ${p.attempts}), retrying at ${local(p.retry_at as number, "time")}: ${first(t?.last_error)}`,
+        });
+    } else if (r.kind === "asked" && r.actor.startsWith("agent:")) {
+      // A worker's ask comes to the lead first (src/inbox/asks.ts): answer it from what you know, or pass it on.
+      const a = getAsk(db, String(p.ask));
+      const who = r.ticket ? `${r.ticket}'s worker` : r.actor.replace(/^agent:/, "");
+      if (a?.status === "open" && a.for_whom === "lead") {
+        const by = local(a.created_at + askLeadMs, "time");
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `${who} asks you (${a.id}): ${quote(a.question, 160)}${a.options.length ? ` Options: ${a.options.map((o, i) => `${i + 1}. ${o.choice}`).join("; ")}.` : ""} Answer it if the brief, the code, memory or the person's rules and decisions settle it: radar answer ${a.id} "<answer>" (or the option's number); its ticket goes back on the queue once its asks are answered. If it's truly the person's call, pass it on with what you know: radar ask escalate ${a.id} --why "…" [--recommend n]. Unhandled, it goes to them by itself at ${by}.`,
+        });
+      } else if (a?.status === "open")
+        items.push({ seq: r.seq, at: r.at, text: `${who} filed ${p.ask} in the person's inbox (${quote(String(p.question ?? ""), 100)})` });
+    } else if (r.kind === "ask_escalated" && r.actor === "conductor") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.ask} went to the person's inbox: ${String(p.why ?? "")} Answer the next ones sooner, or pass them on with what you know.`,
+      });
+    } else if (r.kind === "landed" && r.actor === "radar") {
+      const n = (p.commits as string[] | undefined)?.length ?? 0;
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${r.ticket} ${quote(title(r.ticket))} passed review and Radar landed it on ${p.onto} (${n} commit${n === 1 ? "" : "s"}); nothing to do`,
+      });
+    } else if (r.kind === "land_conflict") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${r.ticket} ${quote(title(r.ticket))} passed review but doesn't apply on ${p.onto}: back to its worker to rebase (round ${p.round}), then it's reviewed and lands by itself`,
+      });
+    } else if (r.kind === "trunk_push_failed") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `Radar landed ${r.ticket} on ${p.trunk} but couldn't push it: ${first(String(p.why ?? ""), 200)}`,
+      });
+    } else if (r.kind === "answers_in") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${r.ticket} ${quote(title(r.ticket))}: every ask on it is answered, so it's back on the queue with the answers in its handoff. Nothing to do unless it shouldn't run (radar status ${r.ticket} backlog)`,
+      });
+    } else if (r.kind === "answered" && r.actor.startsWith("human:")) {
+      // The person decided something. A ticket that waited on it requeues itself once every ask is in (answers_in,
+      // above); any other ticket's next step is the lead's call.
+      const t = ticketRow(r.ticket);
+      const q = askQuestion(db, String(p.ask)) ?? "";
+      const said = `the person answered ${p.ask}${r.ticket ? ` on ${r.ticket} ${quote(title(r.ticket))}` : ""} (${quote(q, 80)}): ${quote(String(p.answer ?? ""), 160)}`;
+      const requeued = r.ticket && answersInSince(db, r.ticket, r.seq);
+      const open = r.ticket ? asks.count(db, { ticket: r.ticket, status: "open" }) : 0;
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text:
+          !r.ticket || !t
+            ? said
+            : requeued
+              ? `${said}. It's in its handoff`
+              : t.outcome === "asked"
+                ? `${said}. It still waits on ${open} more ask(s), and goes back on the queue by itself once they're answered`
+                : `${said}. It's in its handoff; the ticket is still ${t.status}. If it should run on that answer: radar status ${r.ticket} todo`,
+      });
+    } else if (r.kind === "pr_settled") {
+      items.push({ seq: r.seq, at: r.at, text: `${p.pr} is ${p.waiting} (${p.url})` });
+    } else if (r.kind === "pr_closed") {
+      items.push({ seq: r.seq, at: r.at, text: `${p.pr} was ${String(p.state).toLowerCase()}` });
+    } else if (r.kind === "pr_escalated") {
+      items.push({ seq: r.seq, at: r.at, text: `${p.pr} still has ${p.item} after two rounds; it's in the person's inbox` });
+    } else if (r.kind === "pr_review_drafted") {
+      items.push({ seq: r.seq, at: r.at, text: `a review of ${p.pr} is drafted and waiting for the person to post (${p.ask})` });
+    } else if (r.kind === "pr_reviewed") {
+      items.push({ seq: r.seq, at: r.at, text: `Radar's review of ${p.pr} is posted: ${p.url}` });
+    } else if (r.kind === "rule_departed" && !byPersonOrLead) {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${r.ticket ? `${r.ticket}'s worker` : "an agent"} broke rule ${p.rule} on purpose: ${first(String(p.why ?? ""), 200)}`,
+      });
+    } else if (r.kind === "review_stepback") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${r.ticket} isn't converging in review (${p.why}): parked; ${p.ticket} steps back and proposes what to do instead`,
+      });
+    } else if (r.kind === "pr_stepback") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.pr} isn't converging (${p.why}): no more rounds; ${p.ticket} steps back and proposes what to do instead`,
+      });
+    } else if (r.kind === "workers_held" && p.kind === "limit") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.account ?? "claude/subscription"} hit a usage limit (${first(String(p.why ?? ""), 120)}): held until ${local(Number(p.until))}. Roles with another configuration fall through to it; one with nothing else waits (radar models)`,
+      });
+    } else if (r.kind === "workers_held" && p.kind === "login") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `workers can't start: the agent isn't logged in (${first(String(p.why ?? ""), 120)}). The person logs in (claude, then /login), then radar resume`,
+      });
+    } else if (r.kind === "budget_reached") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.account} reached its $${p.usd} ${p.window} cap ($${Number(p.spent).toFixed(2)} spent)${p.action === "hold" ? "; held until it resets, so roles fall through to their next configuration" : "; it's a warning, nothing stopped"}. If it matters, suggest cheaper configurations for low-stakes work (radar models brief)`,
+      });
+    } else if (r.kind === "machine_offline") {
+      const runs = (p.runs as string[] | undefined) ?? [];
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `the worker machine ${p.machine} went offline (not heard from for two minutes)${runs.length ? `; its runs (${runs.join(", ")}) stop themselves and come back to the queue when their leases lapse, their commits already on the hub` : ""}. Nothing new goes to it until it's back`,
+      });
+    } else if (r.kind === "setup_failed") {
+      const out = String(p.output ?? "")
+        .trim()
+        .split("\n")
+        .slice(-2)
+        .join(" | ");
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.repo}'s ${p.step} step failed on ${p.machine}${out ? ` (${first(out, 200)})` : ""}, so ${r.ticket}'s agent didn't start: it goes to another machine (no attempt spent), and ${p.machine} gets no ${p.repo} work until ${local(Number(p.retry_at), "time")}. If it's the repo's step, not the machine, tell the person (radar repo step ${p.repo})`,
+      });
+    } else if (r.kind === "docker_over") {
+      const g = (n: unknown) => `${(Number(n) / 1e9).toFixed(1)} GB`;
+      const short = p.free !== null && p.free !== undefined && Number(p.free) < Number(p.floor);
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `Docker is still over its disk budget after pruning (which freed ${g(p.freed ?? 0)}): ${g(p.total)} used of ${g(p.max)}${p.free === null || p.free === undefined ? "" : `, ${g(p.free)} free of the ${g(p.floor)} it needs`} (images ${g(p.images)}, build cache ${g(p.cache)}, volumes ${g(p.volumes)}).${short ? " Until there's room, no work starts in a checkout on this machine." : ""} What's left is tagged images, volumes and the cache they share, which Radar doesn't delete. Find who builds them (docker images) and file the cleanup in that repo, or tell the person: a bigger Docker disk (Docker Desktop: Settings, Resources) or the budget (radar pool docker)`,
+      });
+    } else if (r.kind === "machine_online") {
+      items.push({ seq: r.seq, at: r.at, text: `the worker machine ${p.machine} is back online` });
+    } else if (r.kind === "machine_refused") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `the worker machine ${p.machine} gets no work: ${p.why}. Tell the person; it's theirs to update`,
+      });
+    } else if (r.kind === "run_salvaged") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${r.ticket} ${quote(title(r.ticket))}: its run on ${p.machine} was cut off from the hub (${p.why}); its uncommitted work is at ${p.ref} (its commits were already on the branch). Its next worker can take what's useful: git log -p ${p.ref}`,
+      });
+    } else if (["stream_starved", "chain_dead", "parked_planned", "stream_hold_overdue"].includes(r.kind)) {
+      // What isn't happening (src/tasks/drive.ts), when the stream's autonomy sends it to the lead.
+      if (p.to === "lead") items.push({ seq: r.seq, at: r.at, text: String(p.text ?? "") });
+    } else if (r.kind === "invariant_broken") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `Radar broke one of its own rules (${p.invariant}): ${first(String(p.what ?? ""), 200)}. Tell the person; it's a Radar bug (radar eval invariants)`,
+      });
+    } else if (r.kind === "pr_create_failed") {
+      items.push({ seq: r.seq, at: r.at, text: `opening ${r.ticket}'s PR failed: ${first(String(p.why ?? ""), 200)}` });
+    } else if (r.kind === "meeting_read") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `read the meeting ${quote(String(p.title ?? ""))}${p.date ? ` (${p.date})` : ""} (${p.source}): ${p.commitments} commitment(s), ${p.mine} the person's; ${p.decisions} decision(s); ${p.questions} open question(s)`,
+      });
+    } else if (r.kind === "time_due") {
+      const what = p.phase === "overdue" ? "is overdue" : p.phase === "due_soon" ? "is due within a day" : "is due for review";
+      items.push({ seq: r.seq, at: r.at, text: `${p.ref} ${what}: ${quote(String(p.text ?? ""), 120)}` });
+    } else if (r.kind === "ingest_failed") {
+      items.push({ seq: r.seq, at: r.at, text: `couldn't read ${p.source ?? p.file}: ${first(String(p.why ?? ""), 160)}` });
+    } else if (r.kind === "secret_exposed") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.name} showed up in ${r.ticket ?? "an agent"}'s output, so it's in that agent's transcript: the person should rotate it (radar secret set ${p.name})`,
+      });
+    } else if (r.kind === "deps_failed") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `the dependency install for ${r.ticket ?? "a ticket"} failed in ${p.slot}: ${first(String(p.why ?? ""), 200)}`,
+      });
+    } else if (r.kind === "tool_denied" && r.actor.startsWith("agent:worker-")) {
+      const k = r.ticket ?? r.actor;
+      const d = denied.get(k) ?? { n: 0, last: "", seq: r.seq, at: r.at };
+      denied.set(k, { n: d.n + 1, last: first(String(p.what ?? ""), 100), seq: r.seq, at: r.at });
+    }
+  }
+  for (const [k, d] of denied)
+    if (d.n >= 2)
+      items.push({
+        seq: d.seq,
+        at: d.at,
+        text: `the guardrails refused ${d.n} commands from ${k}'s worker (latest: ${d.last}); it may be stuck`,
+      });
+  items.sort((a, b) => a.seq - b.seq);
+  return { items, last: rows.at(-1)?.seq ?? after };
+}
+
+/** The one short line typed into the lead's tab to wake it: how many updates wait, and where they are. Never the
+ *  updates themselves: a long line was taken as a paste and its Enter lost (2026-12-04). */
+export function nudgeText(items: LeadItem[]): string {
+  return `[conductor] ${items.length === 1 ? "1 update" : `${items.length} updates`} waiting: radar events`;
+}
+
+/** What's waiting for the lead, as one `[news]` block (empty when nothing is), and the cursor moves past it: it's
+ *  delivered. `when` says where it lands: with the person's message, or at the end of the lead's turn. */
+export function leadNews(db: Db, when: "message" | "turn-end", askLeadMs = DEFAULT_CONFIG.askLeadMs): string {
+  const { items, last } = leadEvents(db, leadCursor(db), askLeadMs);
+  if (last) setCursor(db, last);
+  if (!items.length) return "";
+  const lead =
+    when === "message"
+      ? "Since you last looked (from the event log, not the person; act on what needs you after answering them)"
+      : "Came in while you worked (from the event log, not the person; handle what needs you, then stop)";
+  return `[news] ${lead}:\n${items.map((i) => `- ${local(i.at, "time")} ${i.text}`).join("\n")}`;
+}
+
+/** For the lead's prompt hook: what's waiting, delivered with the person's message. */
+export const leadBriefing = (db: Db) => leadNews(db, "message");
+
+// ------------------------------------------------------------------------------------------------- the waker
+/** How far the waker has woken the lead: news up to here it was told about (the lead's own cursor moves when it reads
+ *  the news, with `radar events` or as its turn ends). */
+const WOKEN = "lead-woken";
+
+export class LeadWaker {
+  private lastNudge = 0;
+  private readonly state = new DeliverState();
+  private readonly c: { db: Db; cfg: Pick<Config, "leadWake" | "leadWakeEveryMs"> & Partial<Pick<Config, "askLeadMs">>; log: Logger };
+  private readonly io: LeadIO;
+  private readonly pause: ((ms: number) => Promise<void>) | undefined;
+  /** How long news waits (for the lead's turn to end, which delivers it, or for your message) before the waker types. */
+  static readonly WAIT_MS = 30_000;
+  constructor(
+    c: { db: Db; cfg: Pick<Config, "leadWake" | "leadWakeEveryMs"> & Partial<Pick<Config, "askLeadMs">>; log: Logger },
+    io: LeadIO,
+    o: { pause?: (ms: number) => Promise<void> } = {},
+  ) {
+    this.c = c;
+    this.io = io;
+    this.pause = o.pause;
+  }
+
+  /** Called every conductor tick. Returns the line it sent, once the lead's turn started on it. */
+  async tick(now = nowMs()): Promise<string | null> {
+    if (this.c.cfg.leadWake !== "watch") return null;
+    const { items, last } = leadEvents(this.c.db, leadCursor(this.c.db), this.c.cfg.askLeadMs);
+    if (!items.length) {
+      if (last) setCursor(this.c.db, last); // nothing for the lead in what happened: move past it
+      return null;
+    }
+    const woken = cursors.get(this.c.db, WOKEN)?.seq ?? 0;
+    const fresh = items.filter((i) => i.seq > woken);
+    // Already woken about these: the lead reads them with `radar events`, or its turn's end hands them over.
+    if (!fresh.length) return null;
+    if (listenerAlive(this.c.db, now)) return null; // the lead's own listener delivers it (pi's extension)
+    if (now - (fresh[0] as LeadItem).at < LeadWaker.WAIT_MS) return null; // the lead's turn end or your message may yet
+    if (now - this.lastNudge < this.c.cfg.leadWakeEveryMs) return null;
+    const text = nudgeText(items);
+    const d = await deliverToLead(this.io, text, {
+      db: this.c.db,
+      actor: "conductor",
+      via: "wake",
+      harness: currentLeadHarness(this.c.db),
+      state: this.state,
+      ...(this.pause ? { pause: this.pause } : {}),
+    });
+    if (d.outcome === "failed") this.c.log.warn("lead.wake_failed", `couldn't wake the lead: ${d.why}`);
+    if (d.outcome !== "delivered") return null;
+    cursors.advance(this.c.db, WOKEN, last);
+    this.lastNudge = now;
+    this.c.log.info("lead.woken", `woke the lead: ${items.length} update(s) waiting${d.retried ? " (Enter twice)" : ""}`);
+    return text;
+  }
+}
+
+/** `radar events`: what's new for the lead since it last looked, marked read unless `peek`. With `wait`, it waits
+ *  (beating the listener's heartbeat, so the waker stays out of the lead's tab meanwhile) until something comes or
+ *  `until` passes. */
+export async function takeNews(db: Db, askLeadMs: number, o: { wait: boolean; peek: boolean; until: number | null }): Promise<LeadItem[]> {
+  for (;;) {
+    const { items, last } = leadEvents(db, leadCursor(db), askLeadMs);
+    if (items.length || !o.wait || (o.until && nowMs() > o.until)) {
+      if (!o.peek && last) setCursor(db, last);
+      if (o.wait) beatListener(db, 0);
+      return items;
+    }
+    beatListener(db, nowMs()); // the conductor's waker stays out of the lead's tab while this is waiting
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
+}

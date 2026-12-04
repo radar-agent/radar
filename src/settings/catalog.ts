@@ -1,0 +1,1036 @@
+// Every setting a person can change, described once for people: what it's called, what it does in plain words, when
+// you'd change it, and the things a person might ask for that it answers. The web UI's Settings and Repos pages draw
+// from this (everyday settings up front, the rest under Advanced, the explanation behind a "?"), `radar settings`
+// prints it, and the lead reads it to turn "stop opening PRs as ready" into the setting that does that.
+//
+// A test checks that every config key and every repo field has an entry here, so a new setting can't ship without
+// being explained.
+
+import { ADAPTERS } from "../harness/registry.ts";
+import { DEFAULT_CONFIG } from "../lib/config.ts";
+
+export type Scope = "config" | "repo";
+/** How a value is shown and edited. A number's `unit` says how it's stored and shown (ms are shown as seconds,
+ *  minutes or hours). `managed`: set on another page or command, linked rather than edited here. */
+export type Kind = "number" | "toggle" | "choice" | "text" | "list" | "command" | "json" | "managed";
+export type Unit = "count" | "seconds" | "minutes" | "hours" | "days" | "gb" | "percent" | "port";
+
+export type Setting = {
+  /** The config key or repo field; `budget.minFreeGiB` is a key inside an object setting. */
+  key: string;
+  scope: Scope;
+  group: string;
+  label: string;
+  /** One line: what it does. */
+  summary: string;
+  /** When you'd change it, and what to watch for. Shown behind the "?". */
+  detail: string;
+  kind: Kind;
+  /** For number: what the stored value is in (ms or the unit itself), and what it's shown in. */
+  unit?: Unit;
+  stored?: "ms";
+  min?: number;
+  max?: number;
+  choices?: { value: string; label: string; detail: string }[];
+  /** Everyday settings show up front; the rest sit under Advanced. */
+  advanced?: boolean;
+  /** Only the person changes it, never the lead: it runs commands on a machine, points Radar at other code, hands
+   *  agents credentials or the network, or bounds how far agents act on their own (autonomy's ceiling and pins)
+   *  (src/policy/policy.ts PERSON_ONLY_CMD). */
+  personOnly?: boolean;
+  /** Where a `managed` setting is set. */
+  managedAt?: { label: string; href?: string; cli?: string };
+  /** Things a person might say that this setting answers. */
+  asks: string[];
+};
+
+export type Group = { id: string; scope: Scope; title: string; blurb: string };
+
+export const GROUPS: Group[] = [
+  {
+    id: "work",
+    scope: "config",
+    title: "How work runs",
+    blurb: "How many agents work at once, and what happens before you see their work.",
+  },
+  {
+    id: "prs",
+    scope: "config",
+    title: "Pull requests",
+    blurb: "What Radar does on your git host: opening, following and answering pull requests.",
+  },
+  { id: "you", scope: "config", title: "You and the lead", blurb: "How the lead keeps you posted, and the clock it reads." },
+  {
+    id: "disk",
+    scope: "config",
+    title: "Disk and Docker",
+    blurb: "Room Radar keeps free, so checkouts and stacks never fill the machine.",
+  },
+  { id: "agents", scope: "config", title: "What agents can reach", blurb: "What agents get from your machine beyond their checkout." },
+  {
+    id: "elsewhere",
+    scope: "config",
+    title: "Set on their own pages",
+    blurb: "Settings with a page of their own, where they're easier to change.",
+  },
+  {
+    id: "timing",
+    scope: "config",
+    title: "Timing",
+    blurb: "How often Radar looks, and how long it waits. The defaults suit almost everyone.",
+  },
+  {
+    id: "system",
+    scope: "config",
+    title: "Ports, machines and the terminal",
+    blurb: "Where Radar listens, and how it lays out its terminal workspace.",
+  },
+  { id: "repo-work", scope: "repo", title: "Work in this repo", blurb: "How many agents work here at once, and where their work goes." },
+  { id: "repo-git", scope: "repo", title: "Branches and pushing", blurb: "Where branches come from and go to." },
+  { id: "repo-setup", scope: "repo", title: "Getting a checkout ready", blurb: "What runs in a checkout before an agent starts." },
+];
+
+export const SETTINGS: Setting[] = [
+  // ------------------------------------------------------------------------------------------------- how work runs
+  {
+    key: "maxWorkers",
+    scope: "config",
+    group: "work",
+    label: "Agents at once",
+    kind: "number",
+    unit: "count",
+    min: 1,
+    max: 32,
+    summary: "The most agents working at the same time, across every repo.",
+    detail:
+      "Each running agent uses one model session and, for repo work, one checkout. More gets more done in parallel but spends faster and needs more memory. Each repo's checkouts still cap the work in that repo, and workstreams reserve part of this number for themselves.",
+    asks: ["run more agents", "run fewer agents", "go faster", "use less of my plan", "only one at a time", "more parallel work"],
+  },
+  {
+    key: "gate",
+    scope: "config",
+    group: "work",
+    label: "Review before you see it",
+    kind: "choice",
+    summary: "Whether two reviewer agents check a worker's code (and every finding is verified) before it reaches you.",
+    detail:
+      "On, a worker's change is reviewed and sent back for fixes until it's clean, so what reaches you is ready. Off saves the reviewers' time and tokens, and you review everything yourself.",
+    choices: [
+      { value: "on", label: "On: reviewed first", detail: "Two reviewers check every change; findings go back to the worker." },
+      { value: "off", label: "Off: straight to you", detail: "Work comes to you as the worker left it." },
+    ],
+    asks: ["stop reviewing", "skip the review", "review everything first", "make sure code is checked", "save tokens on reviews"],
+  },
+  {
+    key: "maxAttempts",
+    scope: "config",
+    group: "work",
+    label: "Tries before giving up",
+    kind: "number",
+    unit: "count",
+    min: 1,
+    max: 10,
+    advanced: true,
+    summary: "How many times a ticket's agent may fail to start before the ticket is parked for you.",
+    detail: "A failed start is retried after a pause that doubles each time. A usage limit or a lost login never counts as a try.",
+    asks: ["retry more", "give up sooner", "stop retrying failed tickets"],
+  },
+  {
+    key: "workerMode",
+    scope: "config",
+    group: "work",
+    label: "How a worker's tab looks",
+    kind: "choice",
+    advanced: true,
+    summary: "Whether a worker's tab shows its steps as it runs, or the agent's own interactive screen.",
+    detail:
+      "Headless runs to the end on its own and records its usage. Interactive shows the harness's own interface, which you can type into, but records less.",
+    choices: [
+      { value: "headless", label: "Headless (steps shown)", detail: "Runs to completion; usage is recorded." },
+      { value: "interactive", label: "Interactive", detail: "The agent's own interface, which you can type into." },
+    ],
+    asks: ["let me type into a worker", "show the agent's own screen"],
+  },
+  {
+    key: "harness",
+    scope: "config",
+    group: "work",
+    label: "Harness, before model lists",
+    kind: "choice",
+    advanced: true,
+    summary: "The one agent program every role runs on, used only when no role has a list of models on the Models page.",
+    detail:
+      "Older setups chose one harness for everything. The Models page's lists per role replace this; it stays for setups that haven't set any.",
+    choices: [
+      { value: "auto", label: "Auto", detail: "pi when it's installed, then Claude Code." },
+      // Every harness Radar knows, from its adapter: a new one appears here with nothing to edit.
+      ...ADAPTERS.map((a) => ({ value: a.name, label: a.label, detail: "" })),
+    ],
+    asks: ["use claude code for everything", "use pi"],
+  },
+  {
+    key: "models",
+    scope: "config",
+    group: "work",
+    label: "Models per harness, before model lists",
+    kind: "json",
+    advanced: true,
+    summary: "Which model each harness uses for big and small jobs, when no role has a list of models.",
+    detail: "Like the harness above, this predates the Models page's lists per role, which take precedence.",
+    asks: [],
+  },
+
+  // ------------------------------------------------------------------------------------------------- pull requests
+  {
+    key: "prOpen",
+    scope: "config",
+    group: "prs",
+    label: "Open pull requests as",
+    kind: "choice",
+    summary: "What happens once a change passes review: a pull request ready for review, a draft, or none until you say.",
+    detail:
+      "Ready asks your reviewers straight away. Draft puts it up without asking anyone. Off keeps it in your inbox, and you open it when you choose.",
+    choices: [
+      { value: "ready", label: "Ready for review", detail: "Opened and ready for reviewers." },
+      { value: "draft", label: "Draft", detail: "Opened as a draft; you mark it ready." },
+      { value: "off", label: "Don't open", detail: "It waits in your inbox until you open it." },
+    ],
+    asks: ["open prs as drafts", "don't open prs", "stop opening prs as ready", "let me open prs myself"],
+  },
+  {
+    key: "prWatch",
+    scope: "config",
+    group: "prs",
+    label: "Follow pull requests",
+    kind: "choice",
+    summary: "Whether Radar reads its pull requests, ones you hand it, and reviews you're asked for.",
+    detail:
+      "Following needs the GitHub CLI logged in (or a git host connected). Off, Radar opens pull requests but never looks at them again.",
+    choices: [
+      { value: "watch", label: "Follow them", detail: "Checks, reviews and conflicts are read every minute." },
+      { value: "off", label: "Don't follow", detail: "Nothing is read from your git host." },
+    ],
+    asks: ["stop watching prs", "follow my pull requests", "don't touch github"],
+  },
+  {
+    key: "prShepherd",
+    scope: "config",
+    group: "prs",
+    label: "Work on pull requests",
+    kind: "choice",
+    summary: "Whether a pull request Radar opens gets worked on (failing checks fixed, review threads answered) or only watched.",
+    detail:
+      "Shepherding spends workers on rounds of fixes. Each pull request also has its own switch on the Pull requests page; this is what new ones start with. Pull requests that ask for your review have their own setting.",
+    choices: [
+      { value: "on", label: "Shepherd them", detail: "Rounds of work when checks fail or reviewers ask." },
+      { value: "off", label: "Only watch", detail: "Shown and summarised; no workers spent." },
+    ],
+    asks: ["fix failing checks automatically", "stop working on prs", "just watch prs", "answer review comments"],
+  },
+  {
+    key: "prReviews",
+    scope: "config",
+    group: "prs",
+    label: "Review requests",
+    kind: "choice",
+    summary: "Whether a pull request that asks for your review gets a review drafted for you, or is only watched.",
+    detail:
+      "A reviewer run for each new head commit of the pull request. The draft waits in your inbox unless reviews are set to post. Each pull request also has its own switch; this is what new ones start with.",
+    choices: [
+      { value: "draft", label: "Draft a review", detail: "A reviewer reads it and drafts a review for you." },
+      { value: "off", label: "Only watch", detail: "Shown on the Pull requests page; nothing drafted." },
+    ],
+    asks: ["review prs assigned to me", "review my review requests automatically", "stop drafting reviews"],
+  },
+  {
+    key: "prPowers",
+    scope: "config",
+    group: "prs",
+    label: "What workers may do on a PR",
+    kind: "choice",
+    summary: "On a pull request's own branch: push and reply to reviewers, push only, or nothing outward.",
+    detail:
+      "Replies and resolved threads go out under your git host account. With push only, fixes are pushed and you answer reviewers. With nothing, every change waits for you.",
+    choices: [
+      { value: "push-reply", label: "Push and reply", detail: "Pushes fixes, replies to and resolves review threads." },
+      { value: "push", label: "Push only", detail: "Pushes fixes; you answer reviewers." },
+      { value: "none", label: "Nothing outward", detail: "Prepares the fix; you push it." },
+    ],
+    asks: ["don't reply to reviewers", "let radar answer review comments", "don't push anything"],
+  },
+  {
+    key: "postReviews",
+    scope: "config",
+    group: "prs",
+    label: "Post reviews of others' PRs",
+    kind: "toggle",
+    summary: "When you're asked to review a pull request, post Radar's review under your name, or keep it as a draft for you.",
+    detail: "Off (the default), each review waits in your inbox, and you post it, edit it or drop it.",
+    asks: ["post my reviews automatically", "keep reviews as drafts", "review prs for me"],
+  },
+  {
+    key: "attribution",
+    scope: "config",
+    group: "prs",
+    label: "AI attribution in commits",
+    kind: "toggle",
+    summary: 'Let agents add Co-Authored-By or "Generated with" lines to commits and pull requests.',
+    detail: "Off (the default), any such line is refused, and commits read as yours.",
+    asks: ["add co-authored-by", "no ai attribution", "mark commits as ai generated"],
+  },
+  {
+    key: "prPollMs",
+    scope: "config",
+    group: "prs",
+    label: "Read pull requests every",
+    kind: "number",
+    unit: "seconds",
+    stored: "ms",
+    min: 15,
+    advanced: true,
+    summary: "How often the pull requests Radar follows are read.",
+    detail: "A webhook from your git host (Git hosts page) makes Radar read at once anyway, so this is the fallback.",
+    asks: ["check prs more often", "poll github less"],
+  },
+  {
+    key: "hookPort",
+    scope: "config",
+    group: "prs",
+    label: "Webhook port",
+    kind: "number",
+    unit: "port",
+    advanced: true,
+    summary: "Where git hosts send webhooks, so Radar reacts to a pull request at once. 0 turns it off.",
+    detail: "Plain HTTP, each host's deliveries signed. The conductor starts listening once a webhook is set up on the Git hosts page.",
+    asks: ["react to prs immediately", "turn off webhooks"],
+  },
+
+  // ------------------------------------------------------------------------------------------------- you and the lead
+  {
+    key: "timeZone",
+    scope: "config",
+    group: "you",
+    label: "Your time zone",
+    kind: "text",
+    summary: "The time zone Radar shows times in and plans your day by. Empty: the system's.",
+    detail: "Set it when your machine's clock is in another zone than you: a name like America/Vancouver, or an offset like -07:00.",
+    asks: ["wrong time", "i'm in a different timezone", "times are off"],
+  },
+  {
+    key: "leadWake",
+    scope: "config",
+    group: "you",
+    label: "How the lead hears news",
+    kind: "choice",
+    advanced: true,
+    summary: "Whether the conductor may type a line into the lead's tab when news arrives while it's idle.",
+    detail:
+      "The lead hears worker news with your next message and as each of its turns ends. A pi lead also wakes itself when idle. A Claude Code or Codex lead can't, so watch types one line into its tab (only when it's idle and the input box is empty); quiet never types, and news waits for your next message.",
+    choices: [
+      { value: "watch", label: "Watch", detail: "Types one line into an idle lead's tab when news arrives." },
+      { value: "quiet", label: "Quiet", detail: "Never types into the lead's tab." },
+    ],
+    asks: ["stop typing into the lead", "the lead misses news"],
+  },
+  {
+    key: "leadWakeEveryMs",
+    scope: "config",
+    group: "you",
+    label: "At most one nudge every",
+    kind: "number",
+    unit: "minutes",
+    stored: "ms",
+    min: 1,
+    advanced: true,
+    summary: "The shortest gap between two lines typed into the lead's tab.",
+    detail: "Only matters when How the lead hears news is Watch.",
+    asks: [],
+  },
+  {
+    key: "askLeadMs",
+    scope: "config",
+    group: "you",
+    label: "The lead answers workers' questions for",
+    kind: "number",
+    unit: "minutes",
+    stored: "ms",
+    min: 0,
+    summary: "How long a worker's question waits for the lead before it reaches your inbox. 0 sends every question straight to you.",
+    detail:
+      "A worker's question goes to the lead first: it knows the brief, the code, your rules and your decisions, so most never need you. The lead passes on the ones that are your call; any it hasn't handled by then come to you by themselves, so nothing waits on a busy lead.",
+    asks: ["stop asking me so much", "the lead should answer workers", "send me every question", "questions take too long to reach me"],
+  },
+  {
+    key: "autonomy",
+    scope: "config",
+    group: "work",
+    label: "How far Radar drives work",
+    kind: "number",
+    unit: "count",
+    min: 0,
+    max: 2,
+    summary: "How much Radar does without asking, for General and every workstream without a level of its own: 0 off, 1 ask, 2 queue.",
+    detail:
+      "0 (off): only you queue work; the lead may propose. 1 (ask): the lead plans, and each batch it queues waits in your inbox for a yes. 2 (queue, the default): the lead queues its own planned work. Each workstream can have its own (radar stream set <name> --autonomy …). A level you set is pinned: the lead may lower it, not raise it. 3 (plan) and 4 (drive) come later.",
+    asks: [
+      "only start work i queue",
+      "ask me before starting work",
+      "let the lead queue work",
+      "stop the lead starting work",
+      "more autonomy",
+      "less autonomy",
+    ],
+  },
+  {
+    key: "autonomyMax",
+    scope: "config",
+    group: "work",
+    label: "The most autonomy any stream may have",
+    kind: "number",
+    unit: "count",
+    min: 0,
+    max: 4,
+    summary: "The ceiling on every stream's autonomy, unless the stream has its own. Only you change it.",
+    detail:
+      "No level above it starts work, whatever the lead sets. Default 3; set a stream's own with radar stream set <name> --autonomy-max N.",
+    asks: ["limit the lead", "cap autonomy", "never let radar plan by itself"],
+  },
+  {
+    key: "autonomyPinned",
+    scope: "config",
+    group: "work",
+    label: "Pin General's autonomy",
+    kind: "toggle",
+    advanced: true,
+    summary: "On, the lead may lower General's autonomy but not raise it. Setting the level yourself pins it.",
+    detail: "Turn it off (radar stream set general --unpin) to let the lead raise it again, up to the ceiling.",
+    asks: ["stop the lead raising autonomy", "unpin autonomy"],
+  },
+  {
+    key: "schedule",
+    scope: "config",
+    group: "you",
+    label: "Nightly tidy-up",
+    kind: "json",
+    advanced: true,
+    summary: "How often the sleep pass runs: it files away notes, distils what was learned and tidies memory.",
+    detail: 'A list of jobs, today only sleep: [{"job": "sleep", "everyHours": 24}]. An empty list turns it off.',
+    asks: ["stop the nightly job", "tidy memory more often"],
+  },
+  {
+    key: "selfVoice",
+    scope: "config",
+    group: "you",
+    label: "Radar's own voice",
+    kind: "text",
+    advanced: true,
+    summary: "The writing profile Radar writes in when it speaks for itself (Voices page).",
+    detail: "Drafts written for you use your own voices; this is only for Radar's own messages.",
+    asks: ["change how radar writes"],
+  },
+
+  // ------------------------------------------------------------------------------------------------- disk and docker
+  {
+    key: "budget.minFreeGiB",
+    scope: "config",
+    group: "disk",
+    label: "Free disk a checkout needs",
+    kind: "number",
+    unit: "gb",
+    min: 0,
+    summary: "No new checkout or install starts when the disk has less than this free.",
+    detail:
+      "Checkouts and their dependencies add up fast. Below this, work waits rather than fill the disk; radar doctor says what's using it.",
+    asks: ["stop filling my disk", "disk is full", "allow work on a nearly full disk"],
+  },
+  {
+    key: "budget.dockerMaxGB",
+    scope: "config",
+    group: "disk",
+    label: "Docker may use up to",
+    kind: "number",
+    unit: "gb",
+    min: 0,
+    summary: "Past this, Radar prunes Docker's build cache and untagged images. 0 turns Docker's budget off.",
+    detail:
+      "Size it to Docker's disk (Docker Desktop: Settings, Resources), leaving room for a build or two. Tagged images, volumes and containers are never deleted.",
+    asks: ["docker is out of space", "docker disk full", "stop pruning docker", "clean up docker"],
+  },
+  {
+    key: "budget.dockerMinFreeGB",
+    scope: "config",
+    group: "disk",
+    label: "Docker keeps free at least",
+    kind: "number",
+    unit: "gb",
+    min: 0,
+    advanced: true,
+    summary: "Under this free on Docker's disk, Radar prunes, and no new work starts in a checkout until there's room.",
+    detail: "Read with df inside a throwaway container, the only place Docker's real free space shows.",
+    asks: ["postgres can't start", "no space left on device"],
+  },
+  {
+    key: "budget.dockerTargetGB",
+    scope: "config",
+    group: "disk",
+    label: "Prune Docker down to",
+    kind: "number",
+    unit: "gb",
+    min: 0,
+    advanced: true,
+    summary: "Once it prunes, Radar stops when Docker is under this.",
+    detail: "At most the limit above. A target well under the limit means fewer prunes, each freeing more.",
+    asks: [],
+  },
+  {
+    key: "budget.minFreeInodePct",
+    scope: "config",
+    group: "disk",
+    label: "Free file slots a checkout needs",
+    kind: "number",
+    unit: "percent",
+    min: 0,
+    max: 100,
+    advanced: true,
+    summary: "No new checkout starts when fewer than this share of the disk's file slots (inodes) are free.",
+    detail: "Dependency trees are millions of small files; a disk can run out of file slots before it runs out of space.",
+    asks: [],
+  },
+
+  // ------------------------------------------------------------------------------------------------- agents
+  {
+    key: "agentEnvPass",
+    scope: "config",
+    group: "agents",
+    label: "Environment variables agents get",
+    kind: "list",
+    advanced: true,
+    summary: "Variables from your shell passed to agents by name, besides the safe ones they always get.",
+    detail:
+      "Agents never get a copy of your shell's environment, so a tool that needs MY_TOOL_HOME won't find it until it's named here. Keep secrets in Radar's vault (radar secret set) instead.",
+    asks: ["the agent can't find my tool", "pass an env var to agents", "agents are missing a token"],
+  },
+  {
+    key: "smallRunMinutes",
+    scope: "config",
+    group: "agents",
+    label: "Time limit on small models",
+    kind: "number",
+    unit: "minutes",
+    min: 0,
+    max: 240,
+    advanced: true,
+    summary: "Minutes a run on a small model may last before Radar stops it and moves the ticket to a frontier model. 0: no limit.",
+    detail:
+      "A small model that hasn't finished a planned change in this long is usually going in circles. Its commits stay on the branch for the frontier model to start from. Small means tagged small on the Models page, or a model on a server you run.",
+    asks: ["small model runs too long", "local model never finishes", "box takes forever"],
+  },
+  {
+    key: "workerIdleMinutes",
+    scope: "config",
+    group: "agents",
+    label: "Stop a silent worker after",
+    kind: "number",
+    unit: "minutes",
+    min: 0,
+    max: 240,
+    advanced: true,
+    summary: "Minutes a worker's agent may print nothing and call no tool before Radar stops it. 0: never.",
+    detail:
+      "A hung command, an agent retrying a failing request, or one waiting at a prompt no one will answer holds its checkout and its pane forever otherwise. A stopped run's ticket goes back to the queue as a failed attempt, its commits kept on the branch. An agent that already handed back gets as long to exit before its hand-back goes on without it. A tool call still running (a build, a test suite) doesn't count as silence: it gets the next setting instead.",
+    asks: ["worker is stuck", "worker hangs", "agent sits there doing nothing", "worker stopped for being silent"],
+  },
+  {
+    key: "workerToolMinutes",
+    scope: "config",
+    group: "agents",
+    label: "Stop a tool call after",
+    kind: "number",
+    unit: "minutes",
+    min: 0,
+    max: 600,
+    advanced: true,
+    summary: "Minutes one tool call (a build, a test suite) may run before Radar stops the worker. 0: never.",
+    detail:
+      "While a tool call runs, the agent may print nothing for a long time and still be working, so the silent-worker limit waits. A call that never returns would hold its checkout and pane forever, so it gets this long, from when it started. A stopped run's ticket goes back to the queue as a failed attempt, its commits kept. Raise it if your builds or test suites take longer. A harness that can't report when a call finishes gets the silent-worker limit only.",
+    asks: ["long test suite killed", "build takes over an hour", "worker stopped while running tests"],
+  },
+  {
+    key: "agentGithubToken",
+    scope: "config",
+    group: "agents",
+    label: "Agents' read-only GitHub token",
+    kind: "text",
+    advanced: true,
+    summary: "The vault secret holding a read-only GitHub token that agents' gh and git use instead of your login.",
+    detail:
+      "Make a fine-grained token with read-only permissions on the repos Radar works on, and store it with radar secret set GH_READ_TOKEN. Without one, gh in an agent's shell runs as you and could write; the policy engine refuses gh writes, but a script an agent runs isn't a shell command. Fine-grained tokens can't read check runs: agents read a PR's checks with radar pr show.",
+    asks: ["agents can write to github", "read-only github token", "worker changed something on github", "gh token for agents"],
+  },
+  {
+    key: "registries",
+    scope: "config",
+    group: "agents",
+    label: "Private package registries",
+    kind: "managed",
+    advanced: true,
+    managedAt: { label: "radar registry add", cli: "radar registry add <host> --secret NAME" },
+    summary: "Package registries that need a token, and where Radar gets it, so installs in checkouts work.",
+    detail: "The token reaches only the install command, never the agent.",
+    asks: ["install fails with 401", "private npm packages"],
+  },
+  {
+    key: "mcpServers",
+    scope: "config",
+    group: "agents",
+    label: "Connected tools (MCP)",
+    kind: "managed",
+    advanced: true,
+    managedAt: { label: "radar mcp add", cli: "radar mcp add <name> --url <url>" },
+    summary: "MCP servers you connected (Notion, Linear…), which the lead can use.",
+    detail: "Each is granted per role; today only the lead uses them.",
+    asks: ["connect notion", "connect linear", "add an mcp server"],
+  },
+
+  // ------------------------------------------------------------------------------------------------- elsewhere
+  {
+    key: "routes",
+    scope: "config",
+    group: "elsewhere",
+    label: "Which model does each job",
+    kind: "managed",
+    managedAt: { label: "Models page", href: "#/models", cli: "radar models route <role> <configuration>…" },
+    summary: "Each role's models, best first, and what it falls back to when one is held.",
+    detail: "Set per role on the Models page, which also shows cost, speed and each model's review record.",
+    asks: ["use a cheaper model", "use opus for coding", "fall back to another model", "use deepseek"],
+  },
+  {
+    key: "catalog",
+    scope: "config",
+    group: "elsewhere",
+    label: "Models switched on, and spending caps",
+    kind: "managed",
+    managedAt: { label: "Models page", href: "#/models" },
+    summary: "Which harnesses, connections, models and effort levels may be used at all, and what each may spend.",
+    detail: "Nothing starts on a model that's switched off, whatever a list says. Caps hold a connection once it has spent its limit.",
+    asks: ["cap my spending", "turn off a model", "stop using a provider"],
+  },
+  {
+    key: "forges",
+    scope: "config",
+    group: "elsewhere",
+    label: "Git hosts",
+    kind: "managed",
+    managedAt: { label: "Git hosts page", href: "#/git-hosts", cli: "radar forge add <host>" },
+    summary: "Git servers besides github.com (Forgejo, Gitea) whose pull requests Radar follows.",
+    detail: "Each with an API token in Radar's vault.",
+    asks: ["connect forgejo", "self-hosted git", "connect gitea"],
+  },
+  {
+    key: "serviceHours",
+    scope: "config",
+    group: "elsewhere",
+    label: "When services are read",
+    kind: "managed",
+    managedAt: { label: "Services page", href: "#/services" },
+    summary: "The days and hours Radar reads its services (mail, calendar…) by default; each can have its own.",
+    detail: "",
+    asks: ["stop reading mail at night", "read my calendar on weekends"],
+  },
+
+  // ------------------------------------------------------------------------------------------------- timing
+  {
+    key: "tickMs",
+    scope: "config",
+    group: "timing",
+    label: "Check the queue every",
+    kind: "number",
+    unit: "seconds",
+    stored: "ms",
+    min: 1,
+    advanced: true,
+    summary: "How often the conductor looks for work to start and runs to clean up.",
+    detail: "Shorter starts work a little sooner; there's little reason to change it.",
+    asks: [],
+  },
+  {
+    key: "leaseMs",
+    scope: "config",
+    group: "timing",
+    label: "A silent worker is stopped after",
+    kind: "number",
+    unit: "minutes",
+    stored: "ms",
+    min: 1,
+    advanced: true,
+    summary: "How long a worker may go without a heartbeat before its ticket goes back to the queue.",
+    detail: "Workers heartbeat every minute while they run; this only catches ones that hung or died.",
+    asks: ["workers hang", "a stuck worker"],
+  },
+  {
+    key: "heartbeatMs",
+    scope: "config",
+    group: "timing",
+    label: "Workers heartbeat every",
+    kind: "number",
+    unit: "seconds",
+    stored: "ms",
+    min: 5,
+    advanced: true,
+    summary: "How often a running worker says it's alive.",
+    detail: "Keep it well under the time above.",
+    asks: [],
+  },
+  {
+    key: "retryBaseMs",
+    scope: "config",
+    group: "timing",
+    label: "First retry after",
+    kind: "number",
+    unit: "seconds",
+    stored: "ms",
+    min: 1,
+    advanced: true,
+    summary: "The pause before a failed ticket is tried again; it doubles each time.",
+    detail: "",
+    asks: ["retry sooner"],
+  },
+  {
+    key: "tabGraceMs",
+    scope: "config",
+    group: "timing",
+    label: "Keep a finished worker's tab for",
+    kind: "number",
+    unit: "minutes",
+    stored: "ms",
+    min: 0,
+    advanced: true,
+    summary: "How long a worker's tab stays open after it finished well, so you can read what it did.",
+    detail: "",
+    asks: ["tabs close too fast", "too many tabs open"],
+  },
+  {
+    key: "failedTabGraceMs",
+    scope: "config",
+    group: "timing",
+    label: "Keep a failed worker's tab for",
+    kind: "number",
+    unit: "minutes",
+    stored: "ms",
+    min: 0,
+    advanced: true,
+    summary: "How long a worker's tab stays open after it failed, so you can see what went wrong.",
+    detail: "",
+    asks: [],
+  },
+
+  // ------------------------------------------------------------------------------------------------- system
+  {
+    key: "uiPort",
+    scope: "config",
+    group: "system",
+    label: "Web UI port",
+    kind: "number",
+    unit: "port",
+    advanced: true,
+    summary: "The port this web UI listens on, on this machine only (127.0.0.1).",
+    detail: "Change it when another program uses the port; open the UI at the new port after a restart.",
+    asks: ["port already in use"],
+  },
+  {
+    key: "hubPort",
+    scope: "config",
+    group: "system",
+    label: "Worker machines connect on port",
+    kind: "number",
+    unit: "port",
+    advanced: true,
+    summary: "The port other machines reach this one on, once you add a worker machine (HTTPS, every interface).",
+    detail: "",
+    asks: [],
+  },
+  {
+    key: "hubUrl",
+    scope: "config",
+    group: "system",
+    label: "Address worker machines use",
+    kind: "text",
+    advanced: true,
+    summary: "The address join codes carry, https://<host>:<port>. Empty: this machine's first network address.",
+    detail:
+      "Set it when this machine has several addresses (Wi-Fi and Ethernet, a VPN) and the default isn't the one the other machine can reach.",
+    asks: ["worker machine can't reach the hub"],
+  },
+  {
+    key: "nodeLogDays",
+    scope: "config",
+    group: "system",
+    label: "Worker machines keep logs for",
+    kind: "number",
+    unit: "days",
+    min: 1,
+    advanced: true,
+    summary: "On a worker machine: how many days of its runs' logs it keeps.",
+    detail: "",
+    asks: [],
+  },
+  {
+    key: "workspace",
+    scope: "config",
+    group: "system",
+    label: "Terminal workspace name",
+    kind: "text",
+    advanced: true,
+    summary: "The Herdr workspace Radar's tabs open in.",
+    detail: "",
+    asks: [],
+  },
+  {
+    key: "uiStyle",
+    scope: "config",
+    group: "system",
+    label: "Theme",
+    kind: "choice",
+    summary: "The colours and type this web UI wears. Light or dark is the switch in the header; this is the look.",
+    detail:
+      "Shows on the next refresh. Your own styles go in ~/.radar/styles as <name>.tokens.json (radar style list shows them all); `radar ui --style S` pins one for that run.",
+    // The installed styles are listed when the UI asks (src/ui/server.ts styleChoices); radar's own is always there.
+    choices: [{ value: "radar", label: "radar", detail: "built in" }],
+    asks: ["change the look", "change the theme", "use my style", "colours"],
+  },
+
+  // ------------------------------------------------------------------------------------------------- per repo
+  {
+    key: "pool_size",
+    scope: "repo",
+    group: "repo-work",
+    label: "Checkouts",
+    kind: "number",
+    unit: "count",
+    min: 1,
+    max: 32,
+    summary: "The most agents working in this repo at once: each needs a checkout of its own.",
+    detail:
+      "Each checkout is a full copy with its own dependencies, so more costs disk. Lowering it removes free checkouts above the new size. Workstreams may reserve some of these.",
+    asks: ["more agents in this repo", "this repo is blocked", "use less disk"],
+  },
+  {
+    key: "land",
+    scope: "repo",
+    group: "repo-work",
+    label: "Where finished work goes",
+    kind: "choice",
+    summary: "As a pull request per ticket, or onto a local branch (a trunk) that goes up as one pull request later.",
+    detail: "A ticket, its epic or its workstream can say otherwise. Local work is never pushed on its own.",
+    choices: [
+      { value: "pr", label: "A pull request each", detail: "Pushed and opened once the review passes." },
+      { value: "local", label: "Onto a local trunk", detail: "Landed on its base locally; the trunk goes up as one PR." },
+    ],
+    asks: ["stack work on a branch", "one pr for everything", "don't open a pr per ticket", "keep work local"],
+  },
+  {
+    key: "land_by",
+    scope: "repo",
+    group: "repo-work",
+    label: "Who lands local work",
+    kind: "choice",
+    summary: "Once local work passes its review, Radar lands it on its trunk at once, or it waits in your inbox for you to land.",
+    detail:
+      'Only for work that lands locally; a pull request always comes to you. A workstream can say otherwise (radar stream set <name> --land-by …). Pushing the trunk still follows "Pushing its trunks".',
+    choices: [
+      {
+        value: "lead",
+        label: "Radar lands it",
+        detail:
+          "Kept off your inbox; each lands on its trunk as it passes. Work that conflicts goes back to rebase; anything else goes to the lead.",
+      },
+      { value: "person", label: "You land it", detail: "Each one waits in your inbox for radar land." },
+    ],
+    asks: [
+      "land passed work yourself",
+      "why is this waiting on me",
+      "don't send me local reviews",
+      "i want to review each ticket before it lands",
+    ],
+  },
+  {
+    key: "trunk_push",
+    scope: "repo",
+    group: "repo-work",
+    label: "Pushing its trunks",
+    kind: "choice",
+    summary:
+      "Whether the lead pushes this repo's trunks (the local branches collecting work) without asking, and whether it may rebase them.",
+    detail:
+      "A fast-forward only adds commits. Rebasing rewrites history and force-pushes, always with a lease, so a push someone else made is never overwritten. Workers never rewrite a trunk.",
+    choices: [
+      { value: "ask", label: "Only you push them", detail: "The lead asks you for every push." },
+      { value: "fast-forward-after-land", label: "Fast-forward after each landing", detail: "Pushes new work; a rebase still asks you." },
+      {
+        value: "rewrite-with-lease",
+        label: "Also rebase and force-push",
+        detail: "The lead rebases trunks and force-pushes with a lease without asking.",
+      },
+    ],
+    asks: ["you don't need to ask me to rebase", "push the trunk yourself", "ask before pushing", "rebase and push without asking"],
+  },
+  {
+    key: "risk",
+    scope: "repo",
+    group: "repo-work",
+    label: "Risk",
+    kind: "choice",
+    summary: "Standard, or full for a regulated or validated system: every ticket here then runs at high effort at least.",
+    detail: "Full risk means more careful (and slower, costlier) work on every ticket in the repo.",
+    choices: [
+      { value: "standard", label: "Standard", detail: "Each ticket's own risk decides." },
+      { value: "full", label: "Full (GMP, validated)", detail: "Every ticket runs at full risk, high effort at least." },
+    ],
+    asks: ["this is a regulated system", "be more careful in this repo", "gmp"],
+  },
+  {
+    key: "base",
+    scope: "repo",
+    group: "repo-git",
+    label: "Work starts from",
+    kind: "text",
+    summary: "The branch new tickets branch from, unless a ticket names its own base.",
+    detail: "Usually main or master.",
+    asks: ["branch from develop", "change the base branch"],
+  },
+  {
+    key: "push_remote",
+    scope: "repo",
+    group: "repo-git",
+    label: "Push branches to",
+    kind: "text",
+    summary: "The remote ticket branches are pushed to. Empty: Radar never pushes them on its own.",
+    detail: "A branch still goes up when its pull request opens. Set this to have branches pushed earlier, as below.",
+    asks: ["push to my fork", "never push"],
+  },
+  {
+    key: "push_on",
+    scope: "repo",
+    group: "repo-git",
+    label: "Push a ticket's branch when",
+    kind: "choice",
+    summary: "When a ticket's branch is pushed to the remote above, if one is set.",
+    detail: "Never forced: a rejected push is logged and nothing is overwritten.",
+    choices: [
+      { value: "never", label: "Never", detail: "Only when its pull request opens." },
+      { value: "review", label: "Handed back", detail: "As soon as the worker hands it back." },
+      { value: "done", label: "Done", detail: "Once the ticket is closed." },
+    ],
+    asks: ["push branches as soon as they're done"],
+  },
+  {
+    key: "fetch",
+    scope: "repo",
+    group: "repo-git",
+    label: "Fetch before each ticket",
+    kind: "toggle",
+    advanced: true,
+    summary: "Fetch the base branch from the remote before each ticket starts, so work begins from the latest.",
+    detail: "",
+    asks: ["start from the latest main"],
+  },
+  {
+    key: "fetch_remote",
+    scope: "repo",
+    group: "repo-git",
+    label: "Fetch from",
+    kind: "text",
+    advanced: true,
+    summary: "The remote the base is fetched from, such as upstream when you push to a fork.",
+    detail: "",
+    asks: ["fetch from upstream"],
+  },
+  {
+    key: "branch_prefix",
+    scope: "repo",
+    group: "repo-git",
+    label: "Branch names start with",
+    kind: "text",
+    advanced: true,
+    summary: "The prefix of new tickets' branch names (radar/ by default). Existing branches keep theirs.",
+    detail: "",
+    asks: ["name branches differently"],
+  },
+  {
+    key: "install",
+    scope: "repo",
+    group: "repo-setup",
+    label: "Install command",
+    kind: "command",
+    advanced: true,
+    summary: "The command that installs dependencies in a checkout, run only when a lockfile changes.",
+    detail: "As you'd type it, e.g. pnpm install --frozen-lockfile. Empty: no install.",
+    asks: ["dependencies aren't installed", "use npm ci"],
+  },
+  {
+    key: "lockfiles",
+    scope: "repo",
+    group: "repo-setup",
+    label: "Lockfiles",
+    kind: "list",
+    advanced: true,
+    summary: "The files whose contents decide when the install runs again.",
+    detail: "",
+    asks: [],
+  },
+  {
+    key: "steps",
+    scope: "repo",
+    group: "repo-setup",
+    label: "Checkout steps",
+    kind: "managed",
+    managedAt: { label: "radar repo step", cli: 'radar repo step <repo> setup "<command>"' },
+    summary: "Commands that get a checkout ready (setup, start services, a health check) and tear it down after.",
+    detail:
+      "A health check gates the agent: it doesn't start until the checkout is ready. A compose file can be wired in one go: radar repo services <repo> compose.",
+    asks: ["start the database before the agent", "run migrations first", "docker compose up"],
+  },
+  {
+    key: "path",
+    scope: "repo",
+    group: "repo-setup",
+    label: "Your clone",
+    kind: "text",
+    advanced: true,
+    summary: "Your own clone, which checkouts are made from. Changeable only while the repo has no checkouts.",
+    detail: "",
+    asks: [],
+  },
+];
+
+/** The settings only the person changes (the policy refuses them to every agent, the lead included). */
+export const PERSON_ONLY = [
+  "registries",
+  "mcpServers",
+  "forges",
+  "agentEnvPass",
+  "agentGithubToken",
+  "hubUrl",
+  "hubPort",
+  "uiPort",
+  "hookPort",
+  "steps",
+  "install",
+  "path",
+  "lockfiles",
+  "autonomyMax",
+  "autonomyPinned",
+];
+for (const s of SETTINGS) if (PERSON_ONLY.includes(s.key)) s.personOnly = true;
+
+/** Every config key a person can set (the defaults' keys). */
+export const CONFIG_KEYS = Object.keys(DEFAULT_CONFIG);
+
+/** Settings whose label, summary, key or asks match every word of `q` (case-insensitive). */
+export function findSettings(q: string, scope?: Scope): Setting[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  return SETTINGS.filter(
+    (s) =>
+      (!scope || s.scope === scope) && words.every((w) => `${s.key} ${s.label} ${s.summary} ${s.asks.join(" ")}`.toLowerCase().includes(w)),
+  );
+}

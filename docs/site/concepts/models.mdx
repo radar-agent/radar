@@ -1,0 +1,62 @@
+---
+title: Models
+description: What an agent runs on, in four layers (harness, connection, model, effort); who decides which may be used; and how Radar picks one when the work starts.
+---
+
+Radar doesn't tie its agents to one program or one bill. Say your coders run on your Claude plan first and an OpenRouter key on pi second, and your reviewers on a different model from your coders so they don't share blind spots. When the Claude plan hits its weekly limit on a Thursday, the next coder starts on OpenRouter, and the first one after the reset goes back to Claude. You decide what may be used and what it may spend; Radar picks what runs, ticket by ticket, from what you allowed.
+
+## Four layers
+
+Every agent run (a worker on a ticket, a reviewer, the lead) runs on a **configuration**, written `harness/connection/model@effort`:
+
+| Layer | What it is | Examples |
+|---|---|---|
+| **Harness** | The agent program Radar starts | `claude` (Claude Code), `pi`, `codex` (Codex), `grok` (Grok Build) |
+| **Connection** | How the harness reaches models, and who pays. Usage limits and spending caps apply here | `claude/subscription`, `claude/api`, `pi/openrouter`, `pi/ollama` (a server you run), `codex/subscription` (a ChatGPT plan) |
+| **Model** | The model | `opus`; `deepseek/deepseek-v4-pro` on OpenRouter; `qwen3-coder:30b` on your server |
+| **Effort** | How hard it thinks, where the model has levels | `low` to `max` (pi also has `off` and `minimal`) |
+
+So `claude/subscription/opus@high`, `pi/openrouter/deepseek/deepseek-v4-pro`, `pi/ollama/qwen3-coder:30b`. Without an effort, a run uses its ticket's, moved to the nearest level the model has. `claude` or `pi` alone means that harness's default model.
+
+## Who decides what
+
+| Who | Decides |
+|---|---|
+| **You** | What **may** be used: every harness, connection, model and effort level can be switched off; hosted catalogs start off until you pick models. What each connection may spend. Keys and servers. Whether models that may train on your code run at all |
+| **You or the lead** | What each role runs on, as a list, best first; a ticket's own configuration |
+| **Radar** | What runs now: the first in the list that's switched on, installed, not held and not over a cap |
+
+The lead chooses only among what you've switched on, with each configuration's cost, speed and review record in front of it. It can never switch anything on: the policy engine refuses those commands to every agent.
+
+## When a configuration can't run
+
+In order, Radar skips a configuration when:
+
+1. its harness isn't installed;
+2. any of its layers is switched off (or, with privacy on, its provider may train on your code);
+3. its connection is **held**: a usage limit (until the reset it names, with one worker trying each hour; on Claude Code, Radar also sends one tiny request every 5 minutes and lifts the hold once one goes through), a lost login, or agents dying as they start;
+4. its connection is over a spending cap set to hold.
+
+Then it takes the next in the list. Holds belong to a connection, never a harness: a limit on `claude/subscription` leaves `claude/api` running. `radar resume` lifts every hold; `radar resume <connection>` lifts only that one.
+
+## Small models
+
+A model you tag `small` on the Models page, or any model on a server you run (tag it `frontier` if it isn't small), gets guard rails on code work, because a small model's misses cost frontier review rounds:
+
+- a frontier model plans the change first, read-only, and the small model gets the plan;
+- Radar checks the change before any review: commits on the ticket's own branch, and only the files the plan names, at about the size it planned. A miss goes straight back;
+- after [`smallRunMinutes`](/docs/reference/config#smallrunminutes) (25 by default), a second failed check or one blocked review, the ticket moves to a frontier model.
+
+## Where to set it
+
+<Screenshot src="models.webp" alt="The Models page, Who runs what: each role's configurations in order, Claude Opus first and a Codex model as the fallback, with runs and cost for each" caption="The Models page: what each role runs on, best first." />
+
+`radar models` in the terminal shows what's switched on, who runs what and what's held; the **Models** page in the web UI shows the same and changes it. The settings behind it are [`routes`](/docs/reference/config#routes) (what each role runs on) and [`catalog`](/docs/reference/config#catalog) (what may be used). Every detail, for contributors, is in [Models: the internals](/docs/internals/models).
+
+## Next
+
+<Cards>
+  <Card title="Use more models" href="/docs/integrations/hosted-models">API keys, hosted catalogs, a list per role, and spending caps.</Card>
+  <Card title="Use a local model" href="/docs/integrations/local-models">A model you run yourself, through pi.</Card>
+  <Card title="Run several harnesses" href="/docs/integrations/multiple-harnesses">Claude Code, pi, Codex and Grok Build side by side, with fallback between them.</Card>
+</Cards>

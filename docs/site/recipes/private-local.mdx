@@ -1,0 +1,135 @@
+---
+title: Everything on this machine
+description: A local model, models that may train on your code ruled out, and work that's never pushed. Nothing leaves your machine.
+---
+
+**You get:** agents running on a model you serve yourself, Radar refusing every model whose provider may train on your code, and work that lands on a local trunk instead of a remote. With no hosted model in the list and the review gate's Codex reviewer off, nothing leaves your machine at all.
+
+This recipe puts four pages in order. Each step links to its page for the details.
+
+## The steps
+
+<Steps>
+<Step>
+
+### Install and try it, with pi
+
+Follow the [quickstart with pi](/docs/quickstart/pi). Local models run through pi.
+
+</Step>
+<Step>
+
+### Serve a model and route work to it
+
+With your model server running (Ollama here):
+
+```sh
+radar models server add ollama --url http://127.0.0.1:11434/v1 --model qwen3-coder:30b:65536
+radar models test pi/ollama/qwen3-coder:30b
+radar models route '*' pi/ollama/qwen3-coder:30b
+```
+
+<Output>
+
+```text
+Saved ollama. Its models are pi/ollama/<model>, switched on; check one: radar models test pi/ollama/qwen3-coder:30b
+…
+*: pi/ollama/qwen3-coder:30b
+```
+
+</Output>
+
+The test runs one small task that needs a tool call; if it prints `not tested: <reason>`, the configuration is switched off. [Local models](/docs/integrations/local-models) covers Ollama, LM Studio, llama.cpp and vLLM, and what to do when the test fails.
+
+</Step>
+<Step>
+
+### Rule out models that may train on your code
+
+```sh
+radar models privacy on
+```
+
+<Output>
+
+```text
+Radar won't run a model that may train on what it's sent: only your servers, API terms that don't train, connections you've checked, and OpenRouter providers that don't train (pi asks OpenRouter for those on every request). radar models privacy lists where each stands.
+```
+
+</Output>
+
+A server you run counts as not trained on, so your local model still runs. Anything else that may train is skipped everywhere, Radar itself included.
+
+If Codex is installed and signed in on this machine, the review gate also asks it to review each change. This switch stops it on a ChatGPT plan, which may train, but an OpenAI API key's terms don't train, so on a key it would still run and send the diff to OpenAI. To keep everything on this machine, turn it off:
+
+```sh
+radar services set codex --auth off
+```
+
+</Step>
+<Step>
+
+### Keep the work local
+
+```sh
+radar repo add ~/code/my-app --pool 2
+radar patch repo my-app --land local
+radar repo set my-app --trunk-push ask
+radar trunk create trunk --repo my-app
+```
+
+<Output title="radar trunk create">
+
+```text
+my-app: made trunk at f2abc410e. Work that lands on it: radar new … --base trunk --land local
+```
+
+</Output>
+
+File tickets with `--base trunk` (`radar new "…" --repo my-app --base trunk`). Once a ticket's review passes, Radar lands its commits on the trunk. Nothing is pushed: with `--trunk-push ask`, the trunk stays on this machine until you push it yourself (without it, Radar fast-forwards the remote's trunk after each landing). A repo with no remote at all works too. [Keep work local](/docs/automation/land-locally) has the details.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar models            # only your server's model on, privacy ON
+radar models privacy    # pi/ollama: no (runs on a server you run)
+radar repo show my-app  # land local, trunk_push ask
+```
+
+<Output title="radar models privacy">
+
+```text
+Never use models that may train on your code: ON (radar models privacy on|off)
+pi asks OpenRouter for providers that don't train: yes
+
+  claude/subscription      setting   your Claude plan's setting decides (Free, Pro and Max train only if you allow it; Team and Enterprise don't) (https://claude.ai/settings/data-privacy-controls)
+  pi/ollama                no        runs on a server you run: nothing leaves it
+```
+
+</Output>
+
+</Step>
+</Steps>
+
+## What still reaches the network
+
+- **Your model server**, if it isn't on this machine (a GPU box on your network).
+- **Installs.** A repo's install command (`pnpm install`, say) fetches packages as it would for you.
+- **Anything you connect.** An MCP server, Google, Linear or a git host from [Tools and services](/docs/integrations/tools-and-services) or [GitHub](/docs/integrations/github) talks to its service. This recipe connects none.
+
+Radar itself sends nothing anywhere: no telemetry, no update checks.
+
+## How this recipe is kept working
+
+Every command on this page is checked against Radar's code on every change. Running the whole recipe against a real model server before each release is planned.
+
+## Next
+
+<Cards>
+  <Card title="Local models" href="/docs/integrations/local-models">Other servers, a model on another machine, and when a local model isn't enough.</Card>
+  <Card title="Keep work local" href="/docs/automation/land-locally">Trunks, landing by hand, and opening one pull request when it's all in.</Card>
+  <Card title="Security" href="/docs/concepts/security">What agents can and can't do on your machine.</Card>
+</Cards>

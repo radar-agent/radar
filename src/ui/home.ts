@@ -1,0 +1,297 @@
+// The home page's summary (/api/home): the whole system at a glance, each part a line or two that links to its page.
+// What waits on the person comes first; anything healthy and unremarkable is left out or reduced to a count, so a
+// quiet day is a short page (docs/VISION.md: the person's attention is the scarcest budget). Read-only, from the same
+// tables and functions the other pages use: a count here is the length of the list it links to.
+
+import type { Db } from "../data/db.ts";
+import {
+  exitAccountsSince,
+  invariantsBrokenSince,
+  machinesLastSeen,
+  runningWorkers,
+  usageSince as usageRows,
+} from "../data/queries/home.ts";
+import { acksThrough } from "../evals/acks.ts";
+import { listPrs, prStatus } from "../github/prs.ts";
+import { budgetHold } from "../harness/catalog.ts";
+import { agentsFailing } from "../harness/holds.ts";
+import { inboxItems, type Kind, LABEL } from "../inbox/inbox.ts";
+import type { Config } from "../lib/config.ts";
+import { local, nowMs, systemZone } from "../lib/time.ts";
+import { healthRows } from "../machines/health.ts";
+import { LOCAL, listMachines } from "../machines/machines.ts";
+import { allVitals, vitalAlerts } from "../machines/vitals.ts";
+import type { Ctx } from "../resources/registry.ts";
+import { holdOverdue } from "../tasks/autonomy.ts";
+import { GENERAL, listStreams, streamOf } from "../tasks/streams.ts";
+import { type StreamDrive, streamDrive, workGraph } from "./work.ts";
+
+export type HomeStream = {
+  name: string;
+  title: string;
+  goal: string;
+  milestone: string;
+  done_when: string;
+  /** Its tickets (epics aside) by where each stands: the progress bar. */
+  total: number;
+  done: number;
+  running: number;
+  ready: number;
+  waiting: number;
+  failed: number;
+  queued: number;
+  cancelled: number;
+  held: StreamDrive["held"];
+  /** Held past its date, or for over a week with none. */
+  overdue: boolean;
+  starved: boolean;
+  autonomy: StreamDrive["autonomy"];
+  news: StreamDrive["news"];
+};
+
+export type HomeWorker = {
+  ticket: string;
+  title: string;
+  role: string;
+  machine: string;
+  route: string | null;
+  started: number;
+  stream: string | null;
+};
+export type HomePr = { key: string; title: string; url: string; ticket: string | null; kind: "ours" | "review"; why: string };
+/** Something broken: Radar breaking its own rule, a hold past its date, a connection held at a limit or a cap. */
+export type Broken = {
+  kind: "invariant" | "hold-overdue" | "held" | "capped" | "failing";
+  /** An invariant's name, on its item: what acknowledging it names (`at` is its latest break, what it covers). */
+  invariant?: string;
+  text: string;
+  href: string;
+  at: number;
+  until: number | null;
+};
+
+export type HomeSummary = {
+  at: number;
+  inbox: {
+    count: number;
+    byKind: Partial<Record<Kind, number>>;
+    top: { kind: Kind; label: string; id: string; title: string; since: number; ticket: string | null } | null;
+  };
+  broken: Broken[];
+  streams: HomeStream[];
+  workers: { running: number; max: number; byMachine: { machine: string; running: number }[]; list: HomeWorker[] };
+  prs: { open: number; yours: HomePr[]; fixing: number; waiting: number };
+  machines: {
+    total: number;
+    online: number;
+    offline: { name: string; lastSeen: number | null }[];
+    /** Switched off by the person. */
+    off: string[];
+    /** A repo's setup step failing on a machine, until it's tried again. */
+    unhealthy: { machine: string; repo: string; step: string; until: number }[];
+    /** An online machine whose vitals need a look (CPU, memory, disk, Docker's disk: src/machines/vitals.ts). */
+    strained: { machine: string; alerts: string[] }[];
+  };
+  usage: { today: { tokens: number; activeMs: number; requests: number }; week: { tokens: number; activeMs: number; requests: number } };
+};
+
+/** Which inbox item matters most: a call only the person can make, then work handed back, then what failed, then the
+ *  rest; within a kind, the one waiting longest. */
+const KIND_RANK: Record<Kind, number> = { ask: 0, review: 1, parked: 2, machine: 3, rule: 4, flag: 5 };
+
+/** Local midnight `days` days from the day `ms` is in. */
+function midnight(ms: number, days = 0): number {
+  const z = Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(systemZone(ms));
+  return z.toPlainDate().add({ days }).toZonedDateTime({ timeZone: z.timeZoneId }).epochMilliseconds;
+}
+
+function usageSince(db: Db, since: number) {
+  // Active time as Insights counts it: each session's span, from its first request to the end of its last.
+  const r = usageRows(db, since);
+  return { tokens: r.tokens, activeMs: Math.round(r.ms), requests: r.requests };
+}
+
+/** Why an open PR needs the person, or null when it doesn't (Radar is on it, or it waits on someone else). */
+function prNeed(kind: string, shepherd: boolean, s: NonNullable<ReturnType<typeof prStatus>>): string | null {
+  if (/^approved and green/.test(s.waiting)) return "approved and green: ready for you to merge";
+  if (/^stepping back/.test(s.waiting)) return `${s.waiting}: Radar stopped sending rounds`;
+  if (kind === "review")
+    return s.waiting.startsWith("green") || s.settled ? "your review is requested" : `your review is requested (${s.waiting})`;
+  if (!shepherd && s.items.length) return `${s.items.length} thing${s.items.length === 1 ? "" : "s"} to fix, and Radar only watches it`;
+  return null;
+}
+
+export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
+  const db = c.db;
+  const cfg = c.cfg;
+
+  // What waits on the person.
+  const items = inboxItems(c);
+  const byKind: Partial<Record<Kind, number>> = {};
+  for (const i of items) byKind[i.kind] = (byKind[i.kind] ?? 0) + 1;
+  const top = [...items].sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.since - b.since)[0];
+
+  // Each workstream, General when it has open work.
+  const streams: HomeStream[] = [];
+  for (const s of [...listStreams(db), null]) {
+    const name = s?.name ?? GENERAL;
+    const g = workGraph(db, { kind: "stream", name }, { now, doneDays: 0 });
+    const t = g.nodes.filter((n) => n.type !== "epic");
+    const n = (f: (x: (typeof t)[number]) => boolean) => t.filter(f).length;
+    const open = n((x) => x.tone !== "done" && x.tone !== "cancelled");
+    if (!s && !open) continue;
+    const d = streamDrive(db, cfg, s, now);
+    streams.push({
+      name,
+      title: s?.title ?? "Everything no stream matches",
+      goal: d.goal,
+      milestone: d.milestone,
+      done_when: d.done_when,
+      total: t.length,
+      done: n((x) => x.tone === "done"),
+      running: n((x) => x.tone === "working"),
+      ready: n((x) => x.ready),
+      waiting: n((x) => x.tone === "waiting"),
+      failed: n((x) => x.tone === "failed"),
+      queued: n((x) => x.tone === "queued"),
+      cancelled: n((x) => x.tone === "cancelled"),
+      held: d.held,
+      overdue: Boolean(s && holdOverdue(s, now)),
+      starved: d.starved,
+      autonomy: d.autonomy,
+      news: d.news,
+    });
+  }
+
+  // Who's working, and where.
+  const all = listStreams(db);
+  const rows = runningWorkers(db, LOCAL);
+  const list: HomeWorker[] = rows.map((r) => ({
+    ticket: r.ticket,
+    title: r.title,
+    role: r.role ?? (r.repo ? "coder" : "researcher"),
+    machine: r.machine,
+    route: r.route,
+    started: r.started_at,
+    stream: streamOf(db, { ...r, id: r.ticket }, all).stream,
+  }));
+  const perMachine = new Map<string, number>();
+  for (const w of list) perMachine.set(w.machine, (perMachine.get(w.machine) ?? 0) + 1);
+
+  // Pull requests: the ones that need the person; the rest as counts.
+  const yours: HomePr[] = [];
+  let fixing = 0;
+  let waiting = 0;
+  const prs = listPrs(db, { open: true });
+  for (const r of prs) {
+    const s = prStatus(r);
+    if (!s) continue;
+    const why = prNeed(r.kind, Boolean(r.shepherd), s);
+    if (why) yours.push({ key: r.key, title: s.snap.title || r.title, url: r.url, ticket: r.ticket, kind: r.kind, why });
+    else if (r.shepherd && s.items.length) fixing++;
+    else waiting++;
+  }
+
+  // Machines: online, offline, switched off, a repo's setup failing on one.
+  const machines = listMachines(db);
+  const vitals = allVitals(db);
+  const seen = new Map(machinesLastSeen(db).map((r) => [r.name, r.last_seen]));
+  // Online is the machine record's own rule (joined, and heard from lately), so this page and the Machines page agree.
+  const unhealthy = healthRows(db)
+    .filter((h) => h.retry_at > now)
+    .map((h) => ({ machine: h.machine, repo: h.repo, step: h.step, until: h.retry_at }));
+
+  // What's broken.
+  const broken: Broken[] = [];
+  const inv = invariantsBrokenSince(db, now - 7 * 86_400_000);
+  // Breaks the person acknowledged are off this page (src/evals/acks.ts); one after that shows again.
+  const acked = acksThrough(db);
+  const named = new Set<string>();
+  for (const e of inv) {
+    const p = JSON.parse(e.payload) as { invariant?: string; what?: string };
+    const k = p.invariant ?? "?";
+    if (named.has(k) || e.at <= (acked.get(k) ?? -1)) continue;
+    named.add(k);
+    broken.push({
+      kind: "invariant",
+      invariant: k,
+      text: `Radar broke one of its own rules (${k}): ${String(p.what ?? "").split("\n")[0]}`,
+      href: "#/activity",
+      at: e.at,
+      until: null,
+    });
+  }
+  for (const s of streams.filter((x) => x.overdue && x.held))
+    broken.push({
+      kind: "hold-overdue",
+      text: `${s.name} is still held${s.held?.until ? `, past ${local(s.held.until, "date")}` : " after a week"}${s.held?.why ? `: ${s.held.why}` : ""}`,
+      href: `#/streams/${encodeURIComponent(s.name)}`,
+      at: s.held?.since ?? now,
+      until: s.held?.until ?? null,
+    });
+  const accounts = new Set(exitAccountsSince(db, now - 7 * 86_400_000));
+  for (const a of Object.keys(cfg.catalog?.connections ?? {})) accounts.add(a);
+  for (const a of [...accounts].sort()) {
+    const h = agentsFailing(db, now, a);
+    if (h && h.kind !== "crash")
+      broken.push({
+        kind: "held",
+        text: `${a} is held: ${h.kind === "limit" ? "a usage limit" : "not logged in"}, until ${local(h.until, "time")}`,
+        href: "#/models",
+        at: h.since,
+        until: h.until,
+      });
+    const cap = budgetHold(db, cfg as Config, a, now);
+    if (cap)
+      broken.push({
+        kind: "capped",
+        text: `${a} is held at its cap (${cap.why}) until ${local(cap.until)}`,
+        href: "#/models",
+        at: now,
+        until: cap.until,
+      });
+  }
+  const crash = agentsFailing(db, now);
+  if (crash?.kind === "crash")
+    broken.push({
+      kind: "failing",
+      text: `Workers are held: agents keep dying as they start (${crash.why.split("\n")[0]})`,
+      href: "#/models",
+      at: crash.since,
+      until: crash.until,
+    });
+
+  return {
+    at: now,
+    inbox: {
+      count: items.length,
+      byKind,
+      top: top
+        ? { kind: top.kind, label: LABEL[top.kind], id: top.id, title: top.title, since: top.since, ticket: top.ticket ?? null }
+        : null,
+    },
+    broken,
+    streams,
+    workers: {
+      running: list.length,
+      max: cfg.maxWorkers,
+      byMachine: [...perMachine].map(([machine, running]) => ({ machine, running })),
+      list,
+    },
+    prs: { open: prs.length, yours, fixing, waiting },
+    machines: {
+      total: machines.length,
+      online: machines.filter((m) => m.enabled && m.online).length,
+      offline: machines.filter((m) => m.enabled && !m.online).map((m) => ({ name: m.name, lastSeen: seen.get(m.name) ?? null })),
+      off: machines.filter((m) => !m.enabled).map((m) => m.name),
+      unhealthy,
+      strained: machines
+        .filter((m) => m.enabled && m.online)
+        .flatMap((m) => {
+          const alerts = vitalAlerts(vitals.get(m.kind === "local" ? "local" : m.name)?.sample ?? null);
+          return alerts.length ? [{ machine: m.name, alerts }] : [];
+        }),
+    },
+    usage: { today: usageSince(db, midnight(now)), week: usageSince(db, midnight(now, -6)) },
+  };
+}

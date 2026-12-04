@@ -1,0 +1,128 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/archivo";
+@import "@fontsource-variable/jetbrains-mono";
+
+@source "../node_modules/fumadocs-ui/dist/**/*.js";
+
+/* Radar's look: the logo's phosphor green on a plotting table at night (assets/README.md). Dark is the default; light
+   keeps the same green, darkened enough to read on white. */
+@theme {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-heading: "Archivo Variable", "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --color-radar-ink: #070808;
+  --color-radar-deep: #0e0f0f;
+  --color-radar-panel: #141616;
+  --color-radar-line: #2e3131;
+  --color-radar-green: #21cc76;
+  --color-radar-glow: #4be592;
+  --color-radar-contact: #d4ffe8;
+  --color-radar-mist: #bac4be;
+
+  --color-fd-background: #f6f8f7;
+  --color-fd-foreground: #1b211e;
+  --color-fd-muted: #eceff0;
+  --color-fd-muted-foreground: #56605b;
+  --color-fd-popover: #ffffff;
+  --color-fd-popover-foreground: #1b211e;
+  --color-fd-card: #ffffff;
+  --color-fd-card-foreground: #1b211e;
+  --color-fd-border: #dde3e0;
+  --color-fd-primary: #0a7a45;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-secondary: #edf2ef;
+  --color-fd-secondary-foreground: #1b211e;
+  --color-fd-accent: #e3f3ea;
+  --color-fd-accent-foreground: #0a5c35;
+  --color-fd-ring: #0a7a45;
+}
+
+.dark {
+  --color-fd-background: #0e0f0f;
+  --color-fd-foreground: #bac4be;
+  --color-fd-muted: #1d2020;
+  --color-fd-muted-foreground: #8e9a94;
+  --color-fd-popover: #141616;
+  --color-fd-popover-foreground: #d7ded9;
+  --color-fd-card: #141616;
+  --color-fd-card-foreground: #d7ded9;
+  --color-fd-border: #262a2a;
+  --color-fd-primary: #4be592;
+  --color-fd-primary-foreground: #070808;
+  --color-fd-secondary: #1a1d1d;
+  --color-fd-secondary-foreground: #e6ebe8;
+  --color-fd-accent: #17261e;
+  --color-fd-accent-foreground: #d4ffe8;
+  --color-fd-ring: #21cc76;
+}
+
+.dark #nd-sidebar {
+  --color-fd-muted: #1a1d1d;
+  --color-fd-secondary: #1d2020;
+  --color-fd-muted-foreground: #9aa69f;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+html > body[data-scroll-locked] {
+  /* biome-ignore lint/complexity/noImportantStyles: overrides the inline style the dialog's scroll lock sets */
+  margin-right: 0px !important;
+  /* biome-ignore lint/complexity/noImportantStyles: the same, for its variable */
+  --removed-body-scroll-bar-size: 0px !important;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-fd-primary) 30%, transparent);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-heading);
+  letter-spacing: -0.015em;
+}
+
+.dark h1,
+.dark h2,
+.dark h3,
+.dark h4 {
+  color: #f3f6f4;
+}
+
+/* The radar's own touches: monospace "plot labels", a faint grid, and a scope ring. */
+@utility plot-label {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+@utility plot-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in oklab, var(--color-radar-green) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--color-radar-green) 7%, transparent) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+/* Code blocks and inline code sit on the ink of the logo's ground in dark mode. */
+.dark figure.shiki,
+.dark pre.shiki {
+  --shiki-dark-bg: var(--color-radar-ink);
+}
+
+/* The copy button sits over the top-right of a code block: leave room so a line can scroll out from under it. */
+figure.shiki pre {
+  padding-right: 2.75rem;
+}
+
+/* An expected-output block (<Output>): what the terminal prints, set apart from what you type. */
+.radar-output {
+  border-left: 2px solid var(--color-fd-primary);
+}

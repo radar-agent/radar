@@ -1,0 +1,212 @@
+---
+title: The inbox
+description: Everything that waits on you in one list (questions, work to review, rules to accept), and how to answer each from a terminal or the web UI.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else.
+
+Radar decides most things itself, and asks you only what's truly yours: taste, money, risk you haven't ruled on, something only you know. Those questions, the work handed back for you to look at, and the rules Radar has learned and wants you to confirm all wait in one place, your inbox. Say a worker on the reports export can't tell whether archived accounts belong in it. It asks; Radar can't settle it from the brief or your past decisions, so it passes the question on with what it knows and a recommendation. You answer `2` in the inbox, and the ticket goes back on the queue with your answer in its handoff. Nobody had to remember to requeue it.
+
+<Screenshot src="inbox.webp" alt="The inbox in the web UI: a decision with two options, their costs and Radar's pick, with reviews, a parked ticket and a proposed rule in the list" caption="A decision in the web UI's inbox, with Radar's pick." />
+
+## What reaches you
+
+```sh
+radar inbox
+```
+
+<Output>
+
+```text
+Asks: Radar needs your call
+  ask-08rijl     Give the catalog workstream a second worker until the January close?
+
+Handed back for review
+  rd-t3fo03      Draft the release notes for 2.4
+
+Rules waiting for you
+  ru-er55ax      Use sentence case in headings
+
+3 item(s). Act on them with radar inbox --pane, or in the web UI.
+```
+
+</Output>
+
+| Kind | What it is | How it ends |
+|---|---|---|
+| **Asks** | A question with options (each with its cost and risk) and Radar's recommendation. Radar's own; a worker's that Radar passed on; at [autonomy 1](/docs/automation/autonomy), a batch waiting for your yes, or a stream with nothing to do or held past its date; a review Radar drafted for a PR you were asked to review, waiting to be posted under your name; a PR finding that came back after two rounds of fixes. | You answer: an option, the recommendation, or your own words. Some answers act at once: "Post it as written" posts the review, "Yes: start them" starts the batch. |
+| **Handed back for review** | Work a worker finished; a code change once the [review gate](/docs/automation/review-gate) has passed it, shown as the pull request it would be. | You approve it, open its PR, send it back with a note, or cancel it. |
+| **Parked after failing** | A ticket that failed its attempts, with its last error. | You retry it (with guidance if you like) or cancel it. |
+| **Rules waiting for you** | A rule Radar learned from your edits, with its evidence ([memory and rules](/docs/using-radar/memory#rules)). | You accept it, reword it, or retire it. |
+| **Flags from the sleep pass** | Memory that needs a look: an accepted rule unused for 90 days or often overridden, a belief resting on one that no longer holds, a note past its review date. | You mark it done, dismiss it, or add a note. |
+| **Worker machines offline** | A [worker machine](/docs/scaling/worker-machine) Radar hasn't heard from, with the runs it had. | It goes away when the machine is back; you can dismiss one outage. |
+
+An empty inbox prints `Nothing waiting on you.`
+
+## Questions go to Radar first
+
+Agents ask with `radar ask` when something isn't theirs to decide. Each question goes up a chain, so as few as possible reach you:
+
+1. **A worker's question goes to Radar.** It knows the brief, the code, your rules and your decisions, and answers what it can with `radar answer`, citing what settles it.
+2. **Radar passes on what's yours** with `radar ask escalate`, saying why it's your call and recommending an option.
+3. **One Radar hasn't handled in 20 minutes comes to you by itself**, so a busy Radar never holds work up. **The lead answers workers' questions for** sets how long ([`askLeadMs`](/docs/reference/config#askleadms)); 0 sends every question straight to you.
+
+Radar's own questions, a batch at autonomy 1 and a PR review to post are yours from the start. Radar can't answer your questions for you, and workers answer none.
+
+## Answer a question
+
+<Steps>
+<Step>
+
+### See what's waiting
+
+```sh
+radar inbox
+```
+
+<Output>
+
+```text
+Asks: Radar needs your call
+  ask-dvqpm2     Ship the CSV export behind a flag, or to everyone at once?
+  ask-gt1ir0     Should the export include archived accounts?
+
+2 item(s). Act on them with radar inbox --pane, or in the web UI.
+```
+
+</Output>
+
+</Step>
+<Step>
+
+### Read one in full
+
+```sh
+radar get ask ask-gt1ir0
+```
+
+<Output>
+
+```text
+id             ask-gt1ir0
+ticket         rd-n8x49a
+question       Should the export include archived accounts?
+why            The brief doesn't say; finance's old spreadsheet had them.
+options        [{"choice":"Include them","cost":"a larger file","risk":"none"},{"choice":"Leave them out","cost":"nothing","risk":"the totals won't match last year's"}]
+recommend      1
+context        []
+status         open
+answer         -
+choice         -
+asked_by       agent:researcher
+created_at     2026-12-04 07:14:21
+answered_by    -
+answered_at    -
+for_whom       person
+escalated_at   2026-12-04 07:14:25
+escalated_why  Only you know whether finance reconciles against last year's totals.
+```
+
+</Output>
+
+A worker asked it, and Radar passed it on (`escalated_why`). `recommend` counts from 0 here: Radar recommends option 2, "Leave them out". The inbox pane and the web UI show the same as a page, with the options numbered from 1.
+
+</Step>
+<Step>
+
+### Answer
+
+With an option's number, `r` for Radar's recommendation, or your own words:
+
+```sh
+radar answer ask-dvqpm2 1
+radar answer ask-gt1ir0 "Leave them out; finance only reconciles active accounts."
+```
+
+<Output>
+
+```text
+ask-dvqpm2 answered: Behind a flag
+ask-gt1ir0 answered: Leave them out; finance only reconciles active accounts.
+```
+
+</Output>
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar inbox
+radar show rd-n8x49a
+```
+
+The inbox says `Nothing waiting on you.`, and the ticket's handoff carries both answers, so its next worker starts with them:
+
+<Output>
+
+```text
+handoff:
+you answered "Ship the CSV export behind a flag, or to everyone at once?": Behind a flag
+
+you answered "Should the export include archived accounts?": Leave them out; finance only reconciles active accounts.
+```
+
+</Output>
+
+A ticket whose worker stopped to ask goes back on the queue by itself once its last question is answered. Radar hears every answer.
+
+</Step>
+</Steps>
+
+## Review work that's handed back
+
+A code change reaches you only once the review gate has passed it, and work Radar is still moving on itself stays off your list. What you can do depends on what it produced:
+
+| It produced | You can |
+|---|---|
+| Commits, with the PR draft the worker wrote | **open for review** or **open as draft** (Radar pushes the branch and opens the PR exactly as shown), **done without a PR** (nothing is pushed; the branch stays local), or cancel |
+| Commits, with no PR draft yet | **prepare the PR** (it goes back to have its draft written, and comes back here), **done without a PR**, or cancel |
+| An open PR | **done** (Radar keeps following the PR), or cancel |
+| No code (research, writing) | **done**, or cancel |
+
+Any of them you can send back with a note (`t` in the pane, or the reply box in the web UI): the note goes in its handoff and the ticket goes back on the queue. Whether Radar opens PRs itself once review passes, without waiting for you, is the **Open pull requests as** setting ([`prOpen`](/docs/reference/config#propen)). PRs that need you once they're open (approved and green, your review requested, Radar stepping back) are on the home page and the **Pull requests** page ([pull requests](/docs/automation/pull-requests)).
+
+From a terminal, `radar status <id> done` approves one, and `radar status <id> todo` sends it back.
+
+## Proposals
+
+Workers can't put work on the queue. Two things they hand Radar instead:
+
+- **A follow-up they found** (`radar new … --discovered-from <ticket>`) lands in the backlog labelled `proposed`, and is Radar's to triage: it queues what moves the work forward, folds small fixes into other tickets, and cancels nits with a reason. You see proposals on the Board's **Backlog** column; to queue one yourself, `radar status <id> todo`.
+- **A ticket handed back as already done, or with a different plan** (`--outcome already-done` or `propose`) is Radar's to decide after checking it against the code: `radar proposal accept <id> --why "…"` (with `--brief "…"` to run it again on a revised brief) or `radar proposal reject <id> --why "…"` (back to the queue with the reason). Each decision goes in the journal. If one changes what you asked for, Radar asks you. One Radar hasn't decided within a day comes to your inbox as a review.
+
+## In a terminal, and in the web UI
+
+`radar inbox` lists what's waiting. To act on it, use the **inbox** tab in Radar's workspace (`radar inbox --pane`), or the web UI's **Inbox** page: a list on the left, the item in front of you on the right, with the same keys.
+
+| Key | Does |
+|---|---|
+| `↑` `↓` or `j` `k` | move |
+| `Enter` | open the item (`Esc` goes back) |
+| `1`–`9` | an ask: choose that option (you confirm with `y`) |
+| `r` | an ask: take Radar's recommendation (you confirm with `y`) |
+| `a` / `x` | approve, accept, retry or mark done / cancel, retire or dismiss (depends on the item) |
+| `t` | reply in your own words: answer an ask, send work back with a note, reword a rule, add a note |
+| `c` | ask Radar about this item: it answers from the item's full context, and does nothing |
+| `o` | open the item's full context in your pager: brief, handoff, branch, evidence, linked files |
+| `s` | snooze it: an hour, tomorrow morning, next week, or a duration you type |
+| `space` | mark items; `a` or `x` then acts on every marked item at once |
+| `f` | show one kind at a time |
+| `q` | quit |
+
+The home page's first line counts what's waiting and names the one that matters most: a question first, then work to review, then what failed.
+
+## Next
+
+<Cards>
+  <Card title="Autonomy and holds" href="/docs/automation/autonomy">Have each batch Radar queues wait for your yes, or stop a stream's work.</Card>
+  <Card title="Memory and rules" href="/docs/using-radar/memory">Where the rules in your inbox come from, and what accepting one does.</Card>
+  <Card title="The review gate" href="/docs/automation/review-gate">What happens to a worker's code before it reaches you.</Card>
+</Cards>

@@ -1,0 +1,42 @@
+{
+  "name": "radar-docs",
+  "private": true,
+  "type": "module",
+  "description": "The Radar documentation site (radar-agent.dev). Not part of the pnpm workspace: it has its own lockfile.",
+  "scripts": {
+    "generate": "node ../scripts/docs/generate.ts",
+    "dev": "pnpm generate && react-router dev",
+    "build": "pnpm generate && react-router build && node scripts/postbuild.ts",
+    "preview": "wrangler dev",
+    "typecheck": "pnpm generate && react-router typegen && tsc --noEmit"
+  },
+  "packageManager": "pnpm@12.23.0",
+  "dependencies": {
+    "@fontsource-variable/archivo": "5.3.0",
+    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@react-router/node": "8.5.3",
+    "cn": "0.5.2",
+    "fumadocs-core": "16.19.8",
+    "fumadocs-mdx": "15.6.4",
+    "fumadocs-ui": "npm:@fumadocs/base-ui@16.19.8",
+    "isbot": "5.2.4",
+    "lucide-react": "1.84.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.3",
+    "takumi-js": "2.22.1"
+  },
+  "devDependencies": {
+    "@react-router/dev": "8.5.3",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/mdx": "2.0.14",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "wrangler": "4.169.1"
+  }
+}

@@ -1,0 +1,1176 @@
+// Pull requests Radar looks after. Code, not an agent, watches them: each conductor tick runs syncPrs at most every
+// prPollMs, which reads GitHub (one light request; full reads only for PRs that changed, batched) and turns what it
+// finds into tickets:
+//   - Radar's own PRs (its branches in your repos) and ones you hand it (`radar pr adopt`): one ticket per PR, role
+//     "shepherd". When the PR needs work (failing checks, a conflict, unresolved review threads, changes
+//     requested), the ticket is (re)queued with a brief listing exactly what; the worker fixes, pushes, replies and
+//     hands back; the next read decides whether another round is needed. A finding that survives two rounds goes to
+//     the person as an ask instead of looping. Merged or closed: the ticket closes.
+//   - PRs where the person's review is requested: a "pr-reviewer" ticket per new head commit. The review is posted,
+//     or kept as a draft for the person to post from their inbox (config postReviews).
+// Workers act on GitHub only through `radar pr …`, which checks in code that the PR is their ticket's own.
+
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { type Actor, type Db, event, openDb } from "../data/db.ts";
+import {
+  copyDatabase,
+  openTicketsInRepo,
+  openTicketsWithBranch,
+  parkedStepBacks,
+  queuedForPr,
+  ticketSummary,
+} from "../data/queries/prs.ts";
+import * as jobRuns from "../data/tables/job-runs.ts";
+import * as prItems from "../data/tables/pr-items.ts";
+import * as prs from "../data/tables/prs.ts";
+import * as tickets from "../data/tables/tickets.ts";
+import { forgeRepo } from "../forge/hosts.ts";
+import { checkedSince, pushLeaks } from "../forge/outbound.ts";
+import { createAsk } from "../inbox/asks.ts";
+import { agentEnv } from "../lib/agent-env.ts";
+import type { Config } from "../lib/config.ts";
+import type { Home } from "../lib/home.ts";
+import type { Logger } from "../lib/log.ts";
+import { redact } from "../lib/redact.ts";
+import type { RunResult } from "../lib/run.ts";
+import { run } from "../lib/run.ts";
+import { local, nowMs } from "../lib/time.ts";
+import { AI_ATTRIBUTION } from "../policy/policy.ts";
+import { slotAt, slotEnv } from "../pool/pool.ts";
+import { landing, listRepos, type Repo } from "../pool/repos.ts";
+import { draftPath, readDraft } from "../tasks/pr-draft.ts";
+import type { Ticket } from "../tasks/tickets.ts";
+import { createTicket, getTicket, patchTicket, setStatus } from "../tasks/tickets.ts";
+import { fingerprint, type GitHub, GitHubError, type PrRef, type PrSnap, prKey, type Thread } from "./github.ts";
+import { type GitHubRepo, githubRepoOf, remoteUrl } from "./remote.ts";
+import { PrError, type ReviewDraft } from "./review-draft.ts";
+import { roundsRun } from "./rounds.ts";
+import { stepBack } from "./stepback.ts";
+
+export { PrError, postDraft, type ReviewDraft } from "./review-draft.ts";
+
+export type PrRow = prs.PrRow;
+export type Item = { key: string; kind: "conflict" | "behind" | "check" | "thread" | "review"; text: string; fp?: string };
+export type PrStatus = { snap: PrSnap; items: Item[]; settled: boolean; waiting: string; readAt: number };
+
+export const getPr = (db: Db, key: string): PrRow | null => prs.get(db, key) ?? null;
+export const listPrs = (db: Db, o: { open?: boolean } = {}): PrRow[] =>
+  prs.list(db, o.open ? { state: "OPEN" } : {}, {
+    order: [
+      ["kind", "asc"],
+      ["number", "desc"],
+    ],
+  });
+export const prStatus = (r: PrRow): PrStatus | null => {
+  const s = JSON.parse(r.status) as Partial<PrStatus>;
+  return s.snap ? (s as PrStatus) : null;
+};
+const ref = (r: { owner: string; name: string; number: number }): PrRef => ({ owner: r.owner, name: r.name, number: r.number });
+
+const BOTS = /\[bot\]$|^(coderabbitai|cursor|github-actions|codecov|sonarcloud|copilot-pull-request-reviewer)$/i;
+export const isBot = (login: string) => BOTS.test(login);
+
+/** The GitHub repo a Radar repo's fetch remote points at, resolved as git and ssh resolve it (src/github/remote.ts):
+ *  an ssh profile alias (`git@github.com-personal:org/repo.git`), an insteadOf rewrite, or a GitHub Enterprise host. */
+export function githubRepo(repo: Pick<Repo, "path" | "fetch_remote">): GitHubRepo | null {
+  const url = remoteUrl(repo.path, repo.fetch_remote);
+  return url ? githubRepoOf(url) : null;
+}
+
+/** The `owner/name` Radar follows PRs for: a repo on github.com, where the GitHub CLI's default host points. (One on a
+ *  GitHub Enterprise host is recognised, and `radar doctor` says it isn't followed yet.) */
+export function githubSlug(repo: Pick<Repo, "path" | "fetch_remote">): string | null {
+  const g = githubRepo(repo);
+  return g && g.host === "github.com" ? g.slug : null;
+}
+
+// ------------------------------------------------------------------------------------------------- what needs work
+/** A comment's text without the hidden HTML review bots wrap around it (CodeRabbit's markers, folded details). */
+const plain = (s: string) =>
+  s
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<details>[\s\S]*?<\/details>/gi, "")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+const clip = (s: string, n: number) => {
+  const t = plain(s);
+  return (t.length > n ? `${t.slice(0, n - 1)}…` : t).replace(/\s+\n/g, "\n").trim();
+};
+
+/** Whether a comment or review may become work: not one the forge says came from an outside account. */
+const counts = (c: { trusted?: boolean }) => c.trusted !== false;
+/** A thread's latest comment that counts: what its key follows, so a stranger's reply doesn't bring it back. */
+export const lastCounted = (t: Thread) => t.comments.filter(counts).at(-1);
+
+/** Everything on a PR that needs a worker, each with a stable key (a new commit or a new comment makes a new key). */
+export function workItems(p: PrSnap & { rollup?: string | null; moreChecks?: boolean }, viewer: string): Item[] {
+  const items: Item[] = [];
+  if (p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY")
+    items.push({
+      key: `conflict:${p.headSha}`,
+      fp: "conflict",
+      kind: "conflict",
+      text: `Merge conflict with ${p.baseRef}: rebase onto ${p.baseRef} (never merge it in) and resolve.`,
+    });
+  else if (p.mergeState === "BEHIND")
+    items.push({
+      key: `behind:${p.headSha}`,
+      fp: "behind",
+      kind: "behind",
+      text: `Behind ${p.baseRef}, which must be up to date to merge: rebase onto it.`,
+    });
+  const failing = p.checks.filter((c) => c.state === "fail");
+  for (const c of failing)
+    items.push({
+      key: `check:${c.name}:${p.headSha}`,
+      fp: `check:${c.name}`,
+      kind: "check",
+      text: `Check failing: ${c.name}${c.url ? ` (${c.url})` : ""}`,
+    });
+  // GitHub's overall state counts a cancelled run as a failure, so it's only read for the checks not listed.
+  if (!failing.length && p.moreChecks && ["FAILURE", "ERROR"].includes(p.rollup ?? ""))
+    items.push({
+      key: `check:*:${p.headSha}`,
+      fp: "check:*",
+      kind: "check",
+      text: `A check is failing (one beyond the first 50 listed): ${p.url}/checks`,
+    });
+  for (const t of p.threads) {
+    // Only what people with standing in the repo wrote becomes work (ThreadComment.trusted): a thread an outside
+    // account opened is left alone, and an outside reply doesn't bring a thread back or reach the brief.
+    const opener = t.comments[0];
+    const last = lastCounted(t);
+    if (t.isResolved || t.isOutdated || !opener || !counts(opener) || !last || last.author === viewer) continue;
+    const where = t.path ? `${t.path}${t.line ? `:${t.line}` : ""}` : "the PR";
+    const convo = last !== opener ? ` (latest from ${last.author}: ${clip(last.body, 400)})` : "";
+    // The thread is the finding: a new comment on it after a round is that finding coming back. (A 20-line band of the
+    // file merged distinct threads near each other, so each counted as the other coming back.)
+    items.push({
+      key: `thread:${t.id}:${last.id}`,
+      fp: `thread:${t.id}`,
+      kind: "thread",
+      text: `Review thread ${t.id} at ${where}, from ${opener.author}${isBot(opener.author) ? " (a bot)" : ""}: ${clip(opener.body, 700)}${convo}`,
+    });
+  }
+  const latest = new Map<string, (typeof p.reviews)[number]>();
+  for (const r of p.reviews) if (r.author !== viewer && counts(r)) latest.set(r.author, r);
+  for (const r of latest.values())
+    if (r.state === "CHANGES_REQUESTED" && r.body.trim())
+      items.push({
+        key: `review:${r.id}`,
+        fp: `review:${r.author}`,
+        kind: "review",
+        text: `${r.author} requested changes: ${clip(r.body, 900)}`,
+      });
+  return items;
+}
+
+/** What a PR with nothing to fix is waiting on, in a few words. */
+function waitingOn(p: PrSnap): { settled: boolean; waiting: string } {
+  const pending = p.checks.some((c) => c.state === "pending");
+  if (p.isDraft) return { settled: false, waiting: "a draft" };
+  if (pending) return { settled: false, waiting: "checks still running" };
+  if (p.mergeable !== "MERGEABLE") return { settled: false, waiting: "GitHub working out mergeability" };
+  if (p.reviewDecision === "APPROVED") return { settled: true, waiting: "approved and green: ready for you to merge" };
+  if (p.reviewDecision === "CHANGES_REQUESTED") return { settled: false, waiting: "changes requested" };
+  return { settled: true, waiting: "green and mergeable: waiting for a review" };
+}
+
+function brief(p: PrSnap, items: Item[], round: number): string {
+  return [
+    `Round ${round} on ${p.url} ("${p.title}"): branch \`${p.headRef}\` into \`${p.baseRef}\`, head ${p.headSha.slice(0, 10)}.`,
+    "",
+    "What needs doing now:",
+    ...items.map((i) => `- [${i.key}] ${i.text}`),
+    "",
+    "`radar pr show` has the full PR as Radar last read it (it doesn't call GitHub). Push with `radar pr push`, answer",
+    "threads with `radar pr reply`, and use `radar pr skip <key> --why` for anything you've decided not to change.",
+  ].join("\n");
+}
+
+// ------------------------------------------------------------------------------------------------- the poll
+export type PrCtx = { db: Db; home: Home; cfg: Config; log: Logger; gh: GitHub; actor?: Actor; slugOf?: (r: Repo) => string | null };
+export type SyncReport = {
+  read: number;
+  detailed: number;
+  queued: string[];
+  closed: string[];
+  settled: string[];
+  escalated: string[];
+  reviews: string[];
+  rate: { remaining: number; limit: number; resetAt: string } | null;
+  error?: string;
+};
+
+const upsert = (
+  db: Db,
+  p: PrSnap,
+  kind: "ours" | "review",
+  repo: string,
+  fp: string,
+  shepherd: boolean,
+  adoptedBy: string | null = null,
+) => {
+  const now = nowMs();
+  prs.upsertRead(db, {
+    key: prKey(p),
+    owner: p.owner,
+    name: p.name,
+    number: p.number,
+    kind,
+    repo,
+    node_id: p.id,
+    title: p.title,
+    url: p.url,
+    head_ref: p.headRef,
+    head_sha: p.headSha,
+    base_ref: p.baseRef,
+    state: p.state,
+    adopted_by: adoptedBy,
+    created_at: now,
+    updated_at: now,
+    shepherd: shepherd ? 1 : 0,
+  });
+  return { changed: getPr(db, prKey(p))?.fingerprint !== fp };
+};
+
+const handled = (db: Db, pr: string) =>
+  new Map((prItems.list(db, { pr }) as Pick<prItems.PrItemRow, "item" | "rounds" | "disposition">[]).map((r) => [r.item, r]));
+
+/** Reads GitHub once (plus one batched full read for PRs that changed) and brings tickets in line with it. */
+export function syncPrs(c: PrCtx): SyncReport {
+  const actor = c.actor ?? "conductor";
+  const report: SyncReport = { read: 0, detailed: 0, queued: [], closed: [], settled: [], escalated: [], reviews: [], rate: null };
+  const repos = listRepos(c.db)
+    .map((r) => ({ r, slug: (c.slugOf ?? ((x: Repo) => forgeRepo(x, c.cfg)?.slug ?? null))(r) }))
+    .filter((x): x is { r: Repo; slug: string } => !!x.slug);
+  const bySlug = new Map(repos.map((x) => [x.slug.toLowerCase(), x.r]));
+  const open = listPrs(c.db, { open: true });
+  if (!repos.length && !open.length) return report;
+  const poll = c.gh.poll({ repos: repos.map((x) => x.slug), tracked: open.map(ref) });
+  report.rate = { remaining: poll.rate.remaining, limit: poll.rate.limit, resetAt: poll.rate.resetAt };
+
+  // Which PRs are Radar's to look after, and what kind.
+  const seen = new Map<string, { snap: PrSnap & { rollup?: string | null; moreChecks?: boolean }; kind: "ours" | "review"; repo: Repo }>();
+  for (const p of poll.ours) {
+    const repo = bySlug.get(`${p.owner}/${p.name}`.toLowerCase());
+    if (repo && p.headRef.startsWith(repo.branch_prefix) && (!p.headOwner || p.headOwner === p.owner))
+      seen.set(prKey(p), { snap: p, kind: "ours", repo });
+  }
+  for (const p of poll.reviewRequests) {
+    const repo = bySlug.get(`${p.owner}/${p.name}`.toLowerCase());
+    if (repo && p.author !== poll.viewer && !seen.has(prKey(p))) seen.set(prKey(p), { snap: p, kind: "review", repo });
+  }
+  for (const [key, p] of poll.tracked) {
+    const row = getPr(c.db, key);
+    const repo = row?.repo ? listRepos(c.db).find((r) => r.name === row.repo) : undefined;
+    if (row && repo && !seen.has(key)) seen.set(key, { snap: p, kind: row.kind, repo });
+  }
+  report.read = seen.size;
+  // Mergeability for the open ones only (the poll leaves it out: it's what made the poll time out).
+  const merge = c.gh.mergeability([...seen.values()].filter((s) => s.snap.state === "OPEN").map((s) => ref(s.snap)));
+  for (const [key, s] of seen) Object.assign(s.snap, merge.get(key) ?? {});
+
+  // What each PR was before this read (to notice it closing), then full reads only for what moved.
+  const wasOpen = new Map([...seen.keys()].map((k) => [k, (getPr(c.db, k)?.state ?? "OPEN") === "OPEN"]));
+  const changed: PrRef[] = [];
+  for (const [, s] of seen) {
+    const fp = fingerprint(s.snap);
+    // A new PR's switch: ours (opened or adopted) by prShepherd; one asking for your review by prReviews.
+    const shepherd = s.kind === "review" ? c.cfg.prReviews !== "off" : c.cfg.prShepherd !== "off";
+    if (upsert(c.db, s.snap, s.kind, s.repo.name, fp, shepherd).changed && s.snap.state === "OPEN") changed.push(ref(s.snap));
+    else if (s.snap.state !== "OPEN") prs.patch(c.db, prKey(s.snap), { fingerprint: fp });
+  }
+  const full = changed.length ? c.gh.details(changed) : [];
+  report.detailed = full.length;
+
+  for (const [key, s] of seen) {
+    const row = getPr(c.db, key) as PrRow;
+    if (s.snap.state !== "OPEN") {
+      closePr(c, actor, row, s.snap.state, wasOpen.get(key) ?? false, report);
+      continue;
+    }
+    const snap = full.find((f) => prKey(f) === key);
+    if (!snap) {
+      // Unchanged since the last read: nothing new to decide, but it was read now. Without this, `radar pr show`'s
+      // "read at" was the last change, and an hour with no news looked like Radar's reads had frozen.
+      prs.touchReadAt(c.db, key, nowMs());
+      continue;
+    }
+    prs.patch(c.db, key, { fingerprint: fingerprint(s.snap) });
+    if (s.kind === "review") reviewRound(c, actor, row, snap, s.repo, report);
+    else shepherdRound(c, actor, row, snap, poll.viewer, s.repo, report);
+  }
+  return report;
+}
+
+function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer: string, repo: Repo, report: SyncReport) {
+  const done = handled(c.db, row.key);
+  const all = workItems(snap, viewer);
+  const items: Item[] = [];
+  if (!row.shepherd) {
+    // Not shepherded: read and shown, nothing spent. No round, no step-back, no escalation to the person.
+    const open = all.filter((i) => !["skipped", "escalated"].includes(done.get(i.key)?.disposition ?? ""));
+    const { settled, waiting } = waitingOn(snap);
+    const before = prStatus(row);
+    const status: PrStatus = {
+      snap,
+      items: open,
+      settled: settled && !open.length,
+      waiting: open.length ? `not shepherded: ${open.length} thing(s) to fix` : waiting,
+      readAt: nowMs(),
+    };
+    prs.patch(c.db, row.key, { status: JSON.stringify(status) });
+    if (status.settled && !before?.settled) {
+      event(c.db, actor, "pr_settled", row.ticket, { pr: row.key, url: snap.url, waiting });
+      report.settled.push(row.key);
+    }
+    return;
+  }
+  for (const i of all) {
+    const h = done.get(i.key);
+    if (h?.disposition === "skipped" || h?.disposition === "escalated") continue;
+    if ((h?.rounds ?? 0) >= 2) {
+      // Two rounds didn't clear it: the person decides, instead of a third identical attempt.
+      prItems.patch(c.db, { pr: row.key, item: i.key }, { disposition: "escalated", at: nowMs() });
+      createAsk(c.db, actor, {
+        question: `${row.key} still has this after two rounds of fixes: ${clip(i.text, 300)} What should happen?`,
+        why: "Radar stops after two attempts at the same finding rather than looping",
+        options: [
+          { choice: "Try once more with my guidance (answer in your own words)", cost: "one more round" },
+          { choice: "Leave it for me to handle", cost: "none", risk: "it stays open on the PR" },
+        ],
+        recommend: 1,
+        context: [snap.url, `pr-escalation:${row.key}|${i.key}`],
+        ticket: row.ticket ?? undefined,
+      });
+      event(c.db, actor, "pr_escalated", row.ticket, { pr: row.key, item: i.key });
+      report.escalated.push(`${row.key} ${i.key}`);
+      continue;
+    }
+    items.push(i);
+  }
+  const { settled, waiting } = waitingOn(snap);
+  // Not converging: no more rounds of the same; a read-only step back decides what to do instead.
+  const back = items.length ? stepBack(c.db, actor, row, snap, items, repo) : null;
+  const status: PrStatus = {
+    snap,
+    items,
+    settled: settled && !items.length,
+    waiting: back ? `stepping back (${back})` : items.length ? `${items.length} thing(s) to fix` : waiting,
+    readAt: nowMs(),
+  };
+  const before = prStatus(row);
+  prs.patch(c.db, row.key, { status: JSON.stringify(status) });
+  if (back) return;
+  if (!items.length) {
+    if (status.settled && !before?.settled) {
+      event(c.db, actor, "pr_settled", row.ticket, { pr: row.key, url: snap.url, waiting });
+      report.settled.push(row.key);
+    }
+    return;
+  }
+  // Queue a round, unless one is already queued or running (it'll pick up the rest next time), on this ticket or on
+  // any other working the PR's branch.
+  let t = row.ticket ? getTicket(c.db, row.ticket) : adoptExisting(c.db, row, repo);
+  if (t && t.status === "in_progress") return;
+  if (tickets.exists(c.db, { status: "in_progress", branch: snap.headRef, repo: repo.name })) return;
+  const alreadyQueued = t?.status === "todo";
+  const round = roundsRun(c.db, row.key) + 1;
+  const text = brief(snap, items, round);
+  if (!t) {
+    // An older shepherd ticket for this PR that worked on a branch of its own: park it, and point the new one at it.
+    const older = supersede(c.db, actor, row, repo);
+    t = createTicket(c.db, actor, {
+      title: `PR #${snap.number}: ${clip(snap.title, 90)}`,
+      repo: repo.name,
+      role: "shepherd",
+      base: snap.headRef,
+      priority: 1,
+      brief: older.length
+        ? `${marked(text)}\n\nEarlier work on this PR is on ${older.map((o) => `\`${o.branch}\` (${o.id})`).join(", ")}: check it (\`git log ${snap.headRef}..${older[0]?.branch}\`) for commits worth carrying over before redoing anything.`
+        : marked(text),
+      labels: ["pr"],
+      status: "todo",
+    });
+    tickets.patch(c.db, t.id, { branch: snap.headRef });
+    prs.patch(c.db, row.key, { ticket: t.id });
+  } else {
+    const next = alreadyQueued ? refreshedBrief(t.brief, text) : marked(text);
+    if (next !== t.brief) patchTicket(c.db, actor, t.id, { brief: next });
+    if (t.status !== "todo") setStatus(c.db, actor, t.id, "todo", { reason: `${row.key} needs another round` });
+  }
+  // Handed to the round, pending until a worker runs it: only then does it count (src/github/rounds.ts).
+  // Anything handed over earlier that's gone from the latest read (fixed, resolved) isn't part of this round.
+  prItems.unpendExcept(
+    c.db,
+    row.key,
+    items.map((i) => i.key),
+  );
+  for (const i of items) prItems.markPending(c.db, row.key, i.key, nowMs(), i.fp ?? null);
+  if (!alreadyQueued) {
+    event(c.db, actor, "pr_round_queued", t.id, { pr: row.key, round, items: items.map((i) => i.key) });
+    report.queued.push(row.key);
+  }
+}
+
+const ROUND_OPEN = "<!-- radar:round -->";
+const ROUND_CLOSE = "<!-- /radar:round -->";
+/** A round's brief as the follower writes it: marked, so a refresh replaces only its own words. */
+const marked = (text: string) => `${ROUND_OPEN}\n${text}\n${ROUND_CLOSE}`;
+/** Refreshing a round that hasn't run yet: the follower's own (marked) text is replaced and anything around it kept.
+ * A brief with no marks was rewritten by someone (the lead, re-scoping a round after a step-back): it stays as
+ * written, with the latest read appended for reference. */
+export function refreshedBrief(current: string, text: string): string {
+  const a = current.indexOf(ROUND_OPEN);
+  const b = current.indexOf(ROUND_CLOSE);
+  if (a >= 0 && b > a) {
+    const prior = current.slice(a + ROUND_OPEN.length, b);
+    const ref = prior.includes("for reference only")
+      ? `Radar's latest read of the PR, for reference only: the brief above sets this round's scope.\n\n${text}`
+      : text;
+    return current.slice(0, a) + marked(ref) + current.slice(b + ROUND_CLOSE.length);
+  }
+  return `${current.trimEnd()}\n\n${marked(`Radar's latest read of the PR, for reference only: the brief above sets this round's scope.\n\n${text}`)}`;
+}
+
+/** Open shepherd tickets for this PR that are tied to another branch: back to backlog, with a note, so the PR's own
+ * ticket is the only one working it. Returns them (their branches may hold work to carry over). */
+function supersede(db: Db, actor: Actor, row: PrRow, repo: Repo): { id: string; branch: string }[] {
+  const open = openTicketsWithBranch(db, repo.name);
+  const hits = open.filter(
+    (t) =>
+      /shepherd|\bPR\b/i.test(t.title) &&
+      t.branch !== row.head_ref &&
+      [...t.title.matchAll(/#(\d+)\b/g)].some((m) => Number(m[1]) === row.number),
+  );
+  for (const h of hits) {
+    const t = getTicket(db, h.id);
+    patchTicket(db, actor, h.id, {
+      handoff: [
+        t?.handoff,
+        `Superseded: Radar now follows ${row.key} on its own ticket, working on the PR's branch. Anything on ${h.branch} worth keeping gets carried over from there.`,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    });
+    if (h.status === "todo") setStatus(db, actor, h.id, "backlog", { reason: `superseded by ${row.key}'s own ticket` }); // one in review stays in the inbox, with the note
+  }
+  return hits.map((h) => ({ id: h.id, branch: h.branch }));
+}
+
+/** An open ticket already about this PR (filed by hand, or imported), so Radar doesn't file a second one. */
+function adoptExisting(db: Db, row: PrRow, repo: Repo) {
+  const open = openTicketsInRepo(db, repo.name);
+  // Only a ticket that is about shepherding this PR (not one that merely mentions its number), and not one already
+  // tied to some other branch.
+  const hit = open.find(
+    (t) => /shepherd|\bPR\b|pull request/i.test(t.title) && [...t.title.matchAll(/#(\d+)\b/g)].some((m) => Number(m[1]) === row.number),
+  );
+  if (!hit) return null;
+  const t = getTicket(db, hit.id);
+  if (!t || (t.branch && t.branch !== row.head_ref)) return null;
+  tickets.patch(db, t.id, { role: "shepherd", branch: row.head_ref, base: row.head_ref });
+  prs.patch(db, row.key, { ticket: t.id });
+  return getTicket(db, t.id);
+}
+
+function reviewRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, repo: Repo, report: SyncReport) {
+  prs.patch(c.db, row.key, {
+    status: JSON.stringify({
+      snap,
+      items: [],
+      settled: false,
+      waiting: row.shepherd ? "your review" : "your review (Radar isn't drafting it: shepherd off)",
+      readAt: nowMs(),
+    } satisfies PrStatus),
+  });
+  if (!row.shepherd) return;
+  const key = `reviewed:${snap.headSha}`;
+  if (handled(c.db, row.key).has(key)) return;
+  let t = row.ticket ? getTicket(c.db, row.ticket) : null;
+  if (t?.status === "in_progress" || t?.status === "todo") return;
+  const text = [
+    `Review ${snap.url} ("${snap.title}") by ${snap.author}, at head ${snap.headSha.slice(0, 10)}: branch \`${snap.headRef}\` into \`${snap.baseRef}\`.`,
+    "Your review was requested. Read the change against its purpose, run what proves it, and write one review with",
+    "`radar pr review`: what must change (with file and line), what's worth a look, and what's good. Don't commit.",
+  ].join("\n");
+  if (!t) {
+    t = createTicket(c.db, actor, {
+      title: `Review PR #${snap.number}: ${clip(snap.title, 80)}`,
+      repo: repo.name,
+      role: "pr-reviewer",
+      base: snap.headRef,
+      priority: 1,
+      brief: text,
+      labels: ["pr", "review"],
+      status: "todo",
+    });
+    prs.patch(c.db, row.key, { ticket: t.id });
+  } else {
+    patchTicket(c.db, actor, t.id, { brief: text });
+    setStatus(c.db, actor, t.id, "todo", { reason: `${row.key} has new commits to review` });
+  }
+  // A review works on a throwaway branch of Radar's own, made from the PR's head, never a local branch with the
+  // author's name: nothing it does can land on their branch, and it's deleted when the review is done.
+  tickets.patch(c.db, t.id, { branch: `${repo.branch_prefix}review-${snap.number}`, base: snap.headRef });
+  prItems.insertOnce(c.db, row.key, key, nowMs());
+  report.reviews.push(row.key);
+}
+
+function closePr(c: PrCtx, actor: Actor, row: PrRow, state: string, wasOpen: boolean, report: SyncReport) {
+  if (!wasOpen) return;
+  prs.patch(c.db, row.key, { state });
+  const t = row.ticket ? getTicket(c.db, row.ticket) : null;
+  if (t && ["backlog", "todo", "review"].includes(t.status))
+    setStatus(c.db, actor, t.id, state === "MERGED" ? "done" : "cancelled", { reason: `${row.key} was ${state.toLowerCase()}` });
+  event(c.db, actor, "pr_closed", row.ticket, { pr: row.key, state, url: row.url });
+  report.closed.push(row.key);
+}
+
+/** Runs syncPrs on its own schedule from the conductor's loop, backing off when GitHub's budget runs low. */
+export class PrWatcher {
+  private next = 0;
+  private readonly c: PrCtx;
+  constructor(c: PrCtx) {
+    this.c = c;
+  }
+  /** A webhook said a PR changed: read within a couple of seconds (several in a burst make one read), unless the
+   *  budget is low (then the next read stays where the backoff put it). */
+  soon(now = nowMs()): void {
+    if (this.next - now > this.c.cfg.prPollMs) return;
+    this.next = Math.min(this.next, now + 2000);
+  }
+  async tick(now = nowMs()): Promise<SyncReport | null> {
+    if (this.c.cfg.prWatch === "off" || now < this.next) return null;
+    this.next = now + this.c.cfg.prPollMs;
+    try {
+      const r = syncPrs(this.c);
+      if (r.rate && r.rate.remaining < r.rate.limit * 0.1) {
+        this.next = Math.max(this.next, Temporal.Instant.from(r.rate.resetAt).epochMilliseconds);
+        this.c.log.warn("pr.rate_low", `GitHub budget low (${r.rate.remaining}/${r.rate.limit}); next read at ${local(this.next, "time")}`);
+      }
+      jobRuns.insert(this.c.db, {
+        job: "pr-poll",
+        at: now,
+        status: "ok",
+        note: JSON.stringify({ read: r.read, detailed: r.detailed, rate: r.rate }),
+      });
+      if (r.queued.length || r.closed.length || r.settled.length || r.escalated.length || r.reviews.length)
+        this.c.log.info(
+          "pr.sync",
+          `${r.read} PR(s): ${r.queued.length} queued for work, ${r.reviews.length} to review, ${r.settled.length} ready for you, ${r.closed.length} closed, ${r.escalated.length} escalated`,
+        );
+      return r;
+    } catch (e) {
+      const why = (e as Error).message;
+      if (e instanceof GitHubError && /rate limit/i.test(why)) this.next = now + 15 * 60_000;
+      jobRuns.insert(this.c.db, { job: "pr-poll", at: now, status: "error", note: why.slice(0, 500) });
+      this.c.log.warn("pr.sync_failed", why);
+      return null;
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------------------------- acting on a PR
+/** The PR a command may act on: a worker's own ticket's PR, or (for the person and the lead) one named with --pr. */
+export function scopedPr(db: Db, o: { ticket?: string | null; pr?: string | null; actor: string }): PrRow {
+  if (o.pr) {
+    if (o.actor.startsWith("agent:worker-")) throw new PrError("a worker acts only on its own ticket's PR (drop --pr)");
+    const row = getPr(db, o.pr);
+    if (!row) throw new PrError(`Radar doesn't follow ${o.pr} (radar pr adopt ${o.pr})`);
+    return row;
+  }
+  if (!o.ticket) throw new PrError("no ticket here: run this from a PR ticket's worker, or name the PR with --pr owner/repo#n");
+  const branch = tickets.get(db, o.ticket)?.branch ?? null;
+  const row =
+    prs.find(db, { ticket: o.ticket }) ??
+    (branch ? prs.find(db, { head_ref: branch, state: "OPEN" }, { order: [["updated_at", "desc"]] }) : undefined);
+  if (!row) throw new PrError(`${o.ticket} has no PR (radar pr create opens one for its branch)`);
+  const t = getTicket(db, o.ticket);
+  if (t?.status !== "in_progress")
+    throw new PrError(`${o.ticket} isn't being worked on (it's ${t?.status}); nothing may act on its PR now`);
+  if (row.state !== "OPEN") throw new PrError(`${row.key} is ${row.state.toLowerCase()}; nothing more goes to it`);
+  return row;
+}
+
+export function needPowers(cfg: Config, want: "push" | "reply"): void {
+  if (cfg.prPowers === "none" || (want === "reply" && cfg.prPowers === "push"))
+    throw new PrError(
+      `Radar isn't allowed to ${want === "push" ? "push to" : "reply on"} PRs (prPowers is ${cfg.prPowers}): describe it in your handoff and the person will do it`,
+    );
+}
+
+/** What a ticket's own work is counted past, as `git rev-list --not` arguments: everything on the remote, and its base
+ *  branch as it stands here when there is one. A trunk that lands locally and was never pushed isn't the ticket's
+ *  work, and counting it made the review gate read a whole trunk as one ticket's change. */
+export function settledRefs(cwd: string, remote: string, base: string): string[] {
+  const local = run("git", ["-C", cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${base}^{commit}`], { timeoutMs: 60_000 }).ok;
+  return [`--remotes=${remote}`, ...(local ? [`refs/heads/${base}`] : [])];
+}
+
+/** The branch a ticket's work actually sits on: where its first unpushed commit's parent is. Usually the ticket's base
+ * (master), but a branch stacked on a trunk or on another open PR sits on that, and its PR must target it, or it
+ * would carry the whole of the branch underneath. Null when everything is already pushed. */
+export function stackBase(cwd: string, remote: string, branch: string, preferred: string): { base: string; unpushed: number } | null {
+  const g = (...a: string[]) => run("git", ["-C", cwd, ...a], { timeoutMs: 60_000 });
+  const settled = settledRefs(cwd, remote, preferred);
+  const mine = g("rev-list", `refs/heads/${branch}`, "--not", ...settled)
+    .stdout.trim()
+    .split("\n")
+    .filter(Boolean);
+  if (!mine.length) return null;
+  const parent = g("rev-parse", "--verify", "--quiet", `${mine.at(-1)}^`).stdout.trim();
+  if (!parent || [`${remote}/${preferred}`, ...settled.slice(1)].some((ref) => g("merge-base", "--is-ancestor", parent, ref).ok))
+    return { base: preferred, unpushed: mine.length };
+  // The remote branch that holds the parent with the fewest commits past it: the one this work was cut from.
+  const holders = g("branch", "-r", "--format=%(refname:short)", "--contains", parent)
+    .stdout.trim()
+    .split("\n")
+    .filter((b) => b.startsWith(`${remote}/`) && !b.endsWith("/HEAD"));
+  let best: { base: string; past: number } | null = null;
+  for (const h of holders) {
+    const past = Number(g("rev-list", "--count", `${parent}..${h}`).stdout.trim() || 0);
+    if (!best || past < best.past) best = { base: h.slice(remote.length + 1), past };
+  }
+  return { base: best?.base ?? preferred, unpushed: mine.length };
+}
+
+/** Radar's own WIP commits (saved from a checkout on release) never reach GitHub: squash them into real commits first. */
+function noWip(cwd: string, notOn: string, ref: string): void {
+  const wip = run("git", ["-C", cwd, "log", "--format=%h %s", "--grep=^Radar-WIP: true", ref, "--not", notOn], {
+    timeoutMs: 60_000,
+  }).stdout.trim();
+  if (wip)
+    throw new PrError(
+      `the branch has Radar's WIP commits, which never go to GitHub: fold them into real commits first (git rebase -i, or reset --soft and commit with a proper message)\n${wip}`,
+    );
+}
+
+/** Opens a pull request for a ticket's branch: checks there's committed work, pushes the branch, and opens the PR
+ * (or finds the one already open for it). Radar then follows it like its other PRs: a shepherd round whenever it
+ * needs work, the person told when it's ready. Never approves or merges. */
+/** Work that lands locally (land: local on the ticket, its epic, its stream or the repo) is never pushed and opens no PR. */
+function noPrLane(db: Db, repo: Repo, t: Ticket): void {
+  const l = landing(db, repo, t);
+  if (l.land === "local")
+    throw new PrError(
+      `${t.id} lands locally (${l.from}): it's never pushed and opens no PR. Hand back for review; \`radar land ${t.id}\` puts it on ${t.base ?? repo.base}. To open a PR after all: radar patch ticket ${t.id} --land pr`,
+    );
+}
+
+/** Time for a repo's pre-push hook to type-check and test before Radar gives up on a push. */
+export const PUSH_TIMEOUT_MS = 30 * 60_000;
+
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
+
+/** A hooks folder holding only a pre-push that runs the repo's own without GIT_DIR. Checkouts are worktrees, and git
+ *  hands a worktree's hooks GIT_DIR (the person's main checkout's .git/worktrees/<slot>), so anything a pre-push test
+ *  runs git in, even a temp repo of its own, wrote into the person's .git. A push from the person's own
+ *  clone gets no GIT_DIR; this makes Radar's the same. Git still gives the hook its arguments and refs on stdin.
+ *  The caller removes the folder (a fresh temp dir, never anything else). */
+function hookWithoutGitDir(hook: string, env: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "radar-hooks-"));
+  const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const vars = Object.entries(env)
+    .map(([k, v]) => `${k}=${q(v)}`)
+    .join(" ");
+  writeFileSync(join(dir, "pre-push"), `#!/bin/sh\nexec /usr/bin/env -i ${vars} ${q(hook)} "$@"\n`, { mode: 0o700 });
+  return dir;
+}
+
+/** The pre-push hook a push from `cwd` would run, or null. core.hooksPath counts as the repo and the person set it
+ *  (never Radar's own, src/lib/run.ts): set in the repo's own config, it must point inside the checkout (a tracked
+ *  hooks folder, like .husky) or the repo's .git, since an agent could otherwise aim it at a script anywhere. */
+function prePushHook(cwd: string): string | null {
+  const common = run("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim();
+  const set = run("git", ["-C", cwd, "config", "--show-scope", "--get-all", "core.hooksPath"])
+    .stdout.split("\n")
+    .map((l) => l.split("\t"))
+    .filter(([scope, v]) => v && scope !== "command")
+    .at(-1);
+  if (!set) return common ? join(common, "hooks", "pre-push") : null;
+  const [scope, value] = set as [string, string];
+  const dir = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+  const within = (d: string) => {
+    const r = relative(d, dir);
+    return r === "" || (!r.startsWith("..") && !isAbsolute(r));
+  };
+  if ((scope === "local" || scope === "worktree") && !within(cwd) && !(common && within(common)))
+    throw new PrError(
+      `the repo's git config sets core.hooksPath to ${dir}, outside the repo: Radar won't run hooks from there. If you set it, move the hooks into the repo (or set it in your global git config); if you didn't, an agent may have: \`git config --unset core.hooksPath\` in ${cwd}, and look at what's in ${dir}`,
+    );
+  return join(dir, "pre-push");
+}
+
+export function forgePush(
+  c: { db: Db; home?: Home; cfg?: { agentEnvPass?: string[] } },
+  cwd: string,
+  args: string[],
+  what: string,
+): RunResult {
+  const slot = slotAt(c.db, cwd);
+  const bin = join(cwd, "node_modules", ".bin");
+  const fromSlot = slot ? slotEnv(slot, slot.ticket ?? "") : {};
+  // git itself runs with Radar's environment and PATH (it may need credentials to push; a git or ssh the checkout
+  // planted in node_modules/.bin must never be the one that runs). The repo's hook is code from the branch, so it gets
+  // what an agent gets (src/lib/agent-env.ts), its slot's variables, and the checkout's tools first on PATH.
+  const env = { ...process.env, ...fromSlot, GIT_TERMINAL_PROMPT: "0" };
+  const hookEnv = agentEnv("custom", { ...fromSlot, GIT_TERMINAL_PROMPT: "0" }, { pass: c.cfg?.agentEnvPass });
+  if (existsSync(bin)) hookEnv.PATH = `${bin}${delimiter}${hookEnv.PATH ?? ""}`;
+  const hookPath = prePushHook(cwd) ?? "";
+  // Nothing internal goes out: a new branch named with one of Radar's ids, or new commits that mention one
+  // (src/forge/outbound.ts). Checked before the repo's hook runs, so a refusal costs nothing.
+  const [remote, ...specs] = args.filter((a) => !a.startsWith("-"));
+  const leaks = remote
+    ? pushLeaks(
+        cwd,
+        remote,
+        specs.map((s) => ({ src: s.split(":")[0] || "HEAD", dst: s.split(":")[1] ?? s })),
+        checkedSince(c.db),
+      )
+    : [];
+  if (leaks.length)
+    throw new PrError(
+      `push of ${what} refused: Radar's internal ids in ${leaks.join("; ")}. Radar's ids stay inside Radar: rewrite those commit messages to refer to the issue or say what the change is (git commit --amend for the last one; for several, git reset --soft <the last commit without one> and commit again), then push again`,
+    );
+  const hooked = hookPath && existsSync(hookPath) ? hookWithoutGitDir(hookPath, hookEnv) : null;
+  let r: RunResult;
+  try {
+    r = run("git", ["-C", cwd, "-c", `core.hooksPath=${hooked ?? "/dev/null"}`, "push", ...args], { env, timeoutMs: PUSH_TIMEOUT_MS });
+  } finally {
+    if (hooked) rmSync(hooked, { recursive: true, force: true });
+  }
+  if (r.ok) return r;
+  const all = redact(`${r.stdout}\n${r.stderr}`.replace(ANSI, "")).trim();
+  const byRemote = /\[(remote )?rejected\]|remote: /.test(all);
+  const timedOut = r.status === null;
+  const by = timedOut
+    ? `timed out after ${PUSH_TIMEOUT_MS / 60_000} minutes`
+    : byRemote
+      ? "refused by the remote"
+      : hookPath && existsSync(hookPath)
+        ? "stopped by the repo's pre-push hook"
+        : "failed";
+  let file = "";
+  if (c.home) {
+    const dir = join(c.home.logs, "push");
+    mkdirSync(dir, { recursive: true });
+    file = join(dir, `${what.replace(/[^\w.-]+/g, "-")}-${nowMs()}.log`);
+    writeFileSync(file, `git push ${args.join(" ")}\n(in ${cwd})\n\n${all}\n`);
+  }
+  const tail = all
+    .split("\n")
+    .filter((l) => l.trim())
+    .slice(-30)
+    .join("\n");
+  const stale = /stale info/.test(all) ? "\n(someone pushed to the PR since Radar read it: fetch, rebase onto it, and push again)" : "";
+  throw new PrError(`push of ${what} ${by}${file ? ` (everything it printed: ${file})` : ""}:\n${tail}${stale}`);
+}
+
+/** A PR opened onto another open PR's branch says so, with that PR's number, so the team reviews them in order
+ *  (never by Radar's ticket ids, which stay inside Radar). */
+export function stackedBody(db: Db, repo: string | null, base: string, body: string): string {
+  const parent = prs.find(db, { repo, head_ref: base, state: "OPEN" }, { order: [["updated_at", "desc"]] });
+  if (!parent || body.includes(`#${parent.number}`) || (parent.url && body.includes(parent.url))) return body;
+  return `Stacked on #${parent.number}: review and merge that first.\n\n${body}`;
+}
+
+export function createPr(
+  c: { db: Db; cfg: Config; gh: GitHub; home?: Home; slugOf?: (r: Repo) => string | null },
+  actor: Actor,
+  o: { ticket: Ticket; repo: Repo; cwd: string; title: string; body: string; draft: boolean; base?: string },
+): { key: string; url: string; created: boolean } {
+  needPowers(c.cfg, "push");
+  noPrLane(c.db, o.repo, o.ticket);
+  const branch = o.ticket.branch;
+  if (!branch) throw new PrError(`${o.ticket.id} has no branch of its own: a PR needs one`);
+  const slug = (c.slugOf ?? ((x: Repo) => forgeRepo(x, c.cfg)?.slug ?? null))(o.repo);
+  if (!slug)
+    throw new PrError(
+      `${o.repo.name}'s ${o.repo.fetch_remote} remote isn't on a git host Radar opens pull requests on (GitHub, or a Forgejo or Gitea host you connected: radar forge add)`,
+    );
+  const [owner, name] = slug.split("/") as [string, string];
+  const title = o.title.trim();
+  if (!title) throw new PrError('a PR needs a title: --title "…"');
+  if (!c.cfg.attribution && AI_ATTRIBUTION.test(`${title}\n${o.body}`))
+    throw new PrError("no AI attribution in PRs (Radar's attribution setting is off): drop the Co-Authored-By / Generated-with line");
+  const git = (...args: string[]) => run("git", ["-C", o.cwd, ...args], { timeoutMs: 300_000 });
+  if (!existsSync(o.cwd)) throw new PrError(`no checkout at ${o.cwd}`);
+  const head = git("rev-parse", `refs/heads/${branch}`);
+  if (!head.ok) throw new PrError(`no branch ${branch} in ${o.cwd}`);
+  if (git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim() === branch && git("status", "--porcelain").stdout.trim())
+    throw new PrError("there are uncommitted changes: commit what belongs in the PR first");
+  const gh = c.gh.repoForPr(owner, name, branch);
+  git("fetch", "--quiet", o.repo.fetch_remote);
+  const preferred = o.ticket.base ?? (o.repo.base || gh.defaultBranch);
+  const base = o.base ?? stackBase(o.cwd, o.repo.fetch_remote, branch, preferred)?.base ?? preferred;
+  const remote = o.repo.push_remote ?? o.repo.fetch_remote;
+  const ahead = git("rev-list", "--count", `${o.repo.fetch_remote}/${base}..refs/heads/${branch}`);
+  if (ahead.ok && ahead.stdout.trim() === "0") throw new PrError(`${branch} has no commits that ${base} doesn't: nothing to open a PR for`);
+  noWip(o.cwd, `--remotes=${o.repo.fetch_remote}`, `refs/heads/${branch}`);
+  forgePush(c, o.cwd, [remote, `refs/heads/${branch}:refs/heads/${branch}`], branch);
+  const pr =
+    gh.open ??
+    c.gh.openPr({ repositoryId: gh.id, base, head: branch, title, body: stackedBody(c.db, o.repo.name, base, o.body), draft: o.draft });
+  const nodeId = "id" in pr ? (pr.id as string) : null;
+  const ref = { owner, name, number: pr.number };
+  adoptPr(c.db, actor, ref, o.repo.name);
+  prs.recordOpened(c.db, prKey(ref), { head_ref: branch, head_sha: head.stdout.trim(), url: pr.url, title, node_id: nodeId });
+  event(c.db, actor, "pr_created", o.ticket.id, { pr: prKey(ref), url: pr.url, branch, base, draft: o.draft, existing: Boolean(gh.open) });
+  return { key: prKey(ref), url: pr.url, created: !gh.open };
+}
+
+const nodeOf = (row: PrRow) => {
+  if (!row.node_id) throw new PrError(`${row.key}: Radar hasn't read it yet (radar pr sync)`);
+  return row.node_id;
+};
+
+/** Opens a ticket's PR from its draft, onto the branch it's stacked on. When that branch is another ticket's work not
+ *  yet on GitHub, that ticket's PR opens first (and so on down the stack), so each PR shows only its own commits. */
+export function openTicketPr(
+  c: {
+    db: Db;
+    cfg: Config;
+    gh: GitHub;
+    home: Home;
+    slugOf?: (r: Repo) => string | null;
+    checkout: <T>(ticketId: string, fn: (cwd: string) => T) => T;
+  },
+  actor: Actor,
+  o: { ticket: Ticket; repo: Repo; cwd: string; draft: boolean },
+  depth = 0,
+): { key: string; url: string; created: boolean; below: string[] } {
+  noPrLane(c.db, o.repo, o.ticket);
+  const d = readDraft(c.home, o.ticket.id);
+  if (!d) throw new PrError(`${o.ticket.id} has no PR draft (${draftPath(c.home, o.ticket.id)})`);
+  const below: string[] = [];
+  const base = o.ticket.base;
+  const g = (...a: string[]) => run("git", ["-C", o.repo.path, ...a], { timeoutMs: 60_000 });
+  const onRemote = (b: string) => g("rev-parse", "--verify", "--quiet", `refs/remotes/${o.repo.fetch_remote}/${b}`).ok;
+  if (base && g("rev-parse", "--verify", "--quiet", `refs/heads/${base}`).ok && !onRemote(base)) {
+    const under = tickets.find(c.db, { branch: base, repo: o.repo.name }, { order: [["created_at", "desc"]] });
+    const ut = under ? getTicket(c.db, under.id) : null;
+    if (!ut)
+      throw new PrError(
+        `${o.ticket.id} is stacked on ${base}, which isn't on GitHub and isn't a Radar ticket's branch: push it or rebase onto ${o.repo.base || "the default branch"}`,
+      );
+    if (depth > 8) throw new PrError(`the stack under ${o.ticket.id} is more than eight deep`);
+    // Pushed from a checkout of its own branch, so the repo's hooks check that ticket's code.
+    const r = c.checkout(ut.id, (cwd) => openTicketPr(c, actor, { ticket: ut, repo: o.repo, cwd, draft: o.draft }, depth + 1));
+    below.push(...r.below, r.url);
+  }
+  const r = createPr(c, actor, {
+    ticket: o.ticket,
+    repo: o.repo,
+    cwd: o.cwd,
+    title: d.title,
+    body: d.body,
+    draft: o.draft,
+    ...(base && onRemote(base) ? { base } : {}),
+  });
+  return { ...r, below };
+}
+
+/** Closes a PR without merging, saying why on it first. Only the person's setting allows it (prPowers push-reply). */
+/** Changing a PR (pushing, editing, replying, resolving, rerunning, closing) is only for PRs Radar works on: its own and
+ * ones handed to it. A PR it was asked to review isn't one: the reviewer says everything in its review. */
+export function ownPr(row: PrRow): void {
+  if (row.kind !== "ours")
+    throw new PrError(
+      `${row.key} is someone else's PR under review: put it in your review (radar pr review), or the person can hand it to Radar with radar pr takeover`,
+    );
+}
+
+export function closePrNow(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, why: string): void {
+  ownPr(row);
+  needPowers(c.cfg, "reply");
+  if (!why.trim()) throw new PrError('say why on the PR: --why "…" (superseded by #n, no longer needed…)');
+  c.gh.comment(nodeOf(row), why.trim());
+  c.gh.closePr(nodeOf(row));
+  prs.patch(c.db, row.key, { state: "CLOSED", updated_at: nowMs() });
+  event(c.db, actor, "pr_closed_by_radar", row.ticket, { pr: row.key, why: why.trim().slice(0, 300) });
+}
+
+export function readyPrNow(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow): void {
+  ownPr(row);
+  needPowers(c.cfg, "push");
+  c.gh.readyPr(nodeOf(row));
+  event(c.db, actor, "pr_ready", row.ticket, { pr: row.key });
+}
+
+export function editPrNow(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, o: { title?: string; body?: string }): void {
+  ownPr(row);
+  needPowers(c.cfg, "reply");
+  if (!c.cfg.attribution && AI_ATTRIBUTION.test(`${o.title ?? ""}\n${o.body ?? ""}`))
+    throw new PrError("no AI attribution in PRs (Radar's attribution setting is off)");
+  c.gh.editPr(nodeOf(row), o);
+  if (o.title) prs.patch(c.db, row.key, { title: o.title });
+  event(c.db, actor, "pr_edited", row.ticket, { pr: row.key, fields: Object.keys(o) });
+}
+
+/** The PR's head branch, pushed from the worker's checkout with a lease on the commit Radar last saw. */
+export function pushPr(c: { db: Db; cfg: Config; home?: Home }, row: PrRow, cwd: string, repo: Repo): string {
+  ownPr(row);
+  needPowers(c.cfg, "push");
+  if (!row.head_ref || !row.head_sha) throw new PrError(`${row.key}: Radar hasn't read its branch yet`);
+  if (!existsSync(cwd)) throw new PrError(`no checkout at ${cwd}`);
+  const remote = repo.push_remote ?? repo.fetch_remote;
+  noWip(cwd, `--remotes=${repo.fetch_remote}`, "HEAD");
+  forgePush(
+    c,
+    cwd,
+    [`--force-with-lease=refs/heads/${row.head_ref}:${row.head_sha}`, remote, `HEAD:refs/heads/${row.head_ref}`],
+    row.head_ref,
+  );
+  const sha = run("git", ["-C", cwd, "rev-parse", "HEAD"]).stdout.trim();
+  prs.patch(c.db, row.key, { head_sha: sha });
+  event(c.db, "radar", "pr_pushed", row.ticket, { pr: row.key, from: row.head_sha, to: sha, how: "rebased" });
+  return sha;
+}
+
+/** New commits on top of the PR's branch, without rewriting it: refused unless the PR's head is already in what's
+ *  pushed (anything else needs push-rebased). */
+export function pushPrFastForward(c: { db: Db; cfg: Config; home?: Home }, actor: Actor, row: PrRow, cwd: string, repo: Repo): string {
+  ownPr(row);
+  needPowers(c.cfg, "push");
+  if (!row.head_ref || !row.head_sha) throw new PrError(`${row.key}: Radar hasn't read its branch yet`);
+  if (!existsSync(cwd)) throw new PrError(`no checkout at ${cwd}`);
+  const remote = repo.push_remote ?? repo.fetch_remote;
+  run("git", ["-C", cwd, "fetch", "--quiet", remote, `+refs/heads/${row.head_ref}:refs/remotes/${remote}/${row.head_ref}`], {
+    timeoutMs: 300_000,
+  });
+  const theirs =
+    run("git", ["-C", cwd, "rev-parse", "--verify", "-q", `refs/remotes/${remote}/${row.head_ref}`]).stdout.trim() || row.head_sha;
+  if (!run("git", ["-C", cwd, "merge-base", "--is-ancestor", theirs, "HEAD"]).ok)
+    throw new PrError(
+      `${row.head_ref} on ${remote} has commits this checkout doesn't (or it was rebased here): a fast-forward can't push it. Rebase onto it, or radar pr push-rebased if the rewrite is meant`,
+    );
+  noWip(cwd, `--remotes=${repo.fetch_remote}`, "HEAD");
+  const sha = run("git", ["-C", cwd, "rev-parse", "HEAD"]).stdout.trim();
+  if (sha === theirs) return sha;
+  forgePush(c, cwd, [remote, `HEAD:refs/heads/${row.head_ref}`], row.head_ref);
+  prs.patch(c.db, row.key, { head_sha: sha });
+  event(c.db, actor, "pr_pushed", row.ticket, { pr: row.key, from: theirs, to: sha, how: "fast-forward" });
+  return sha;
+}
+
+const threadOf = (row: PrRow, id: string) => {
+  const t = prStatus(row)?.snap.threads.find((x) => x.id === id);
+  if (!t) throw new PrError(`${row.key} has no review thread ${id} (radar pr show lists them)`);
+  return t;
+};
+export const dispose = (db: Db, pr: string, item: string, disposition: string, note?: string) =>
+  prItems.dispose(db, pr, item, disposition, note ?? null, nowMs());
+
+export function replyThread(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, threadId: string, body: string): void {
+  ownPr(row);
+  needPowers(c.cfg, "reply");
+  const t = threadOf(row, threadId);
+  c.gh.reply(t.id, body);
+  dispose(c.db, row.key, `thread:${t.id}:${lastCounted(t)?.id}`, "replied");
+  event(c.db, actor, "pr_replied", row.ticket, { pr: row.key, thread: t.id });
+}
+
+export function resolveThread(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, threadId: string): void {
+  ownPr(row);
+  needPowers(c.cfg, "reply");
+  const t = threadOf(row, threadId);
+  const opener = t.comments[0]?.author ?? "";
+  if (!isBot(opener) && actor.startsWith("agent:")) throw new PrError(`${opener}'s thread is a person's: reply, and let them resolve it`);
+  c.gh.resolve(t.id);
+  dispose(c.db, row.key, `thread:${t.id}:${lastCounted(t)?.id}`, "fixed");
+  event(c.db, actor, "pr_resolved", row.ticket, { pr: row.key, thread: t.id });
+}
+
+/** Re-runs the failed CI on the PR's current head, once per head commit. */
+export function rerunFailed(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow): string[] {
+  ownPr(row);
+  needPowers(c.cfg, "push");
+  const snap = prStatus(row)?.snap;
+  const key = `rerun:${snap?.headSha}`;
+  if (handled(c.db, row.key).has(key)) throw new PrError("already re-ran this commit's failures once: if it fails again, it's real");
+  const failed = (snap?.checks ?? []).filter((x) => x.state === "fail");
+  if (!failed.length) throw new PrError("no failed checks on this commit");
+  const forge = c.gh.forRepo?.(row.owner, row.name) ?? c.gh;
+  if (!forge.caps.rerunFailed) throw new PrError(`${forge.host} can't re-run CI from Radar: re-run it there, or push a fix`);
+  const runs = forge.rerunFailed(ref(row), failed);
+  if (!runs.length) throw new PrError("no failed CI runs Radar can re-run on this commit (only GitHub Actions runs, on GitHub)");
+  dispose(c.db, row.key, key, "fixed");
+  event(c.db, actor, "pr_rerun", row.ticket, { pr: row.key, runs });
+  return runs;
+}
+
+/** Adds or removes labels on one of Radar's own PRs: a label that starts CI (run-cypress) or marks it for a bot.
+ *  Within the person's prPowers (push-reply), like a comment; someone else's PR is never labelled. */
+export function labelPr(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, o: { add: string[]; remove: string[] }): void {
+  ownPr(row);
+  needPowers(c.cfg, "reply");
+  if (!o.add.length && !o.remove.length) throw new PrError("say which: --add <label> and/or --remove <label>");
+  (c.gh.forRepo?.(row.owner, row.name) ?? c.gh).label(ref(row), o);
+  event(c.db, actor, "pr_labelled", row.ticket, { pr: row.key, ...o });
+}
+
+/** A review of a PR the person was asked to review: posted (postReviews), or kept as a draft with an ask in the
+ * person's inbox whose first option posts it. */
+export function submitReview(c: { db: Db; cfg: Config; gh: GitHub }, actor: Actor, row: PrRow, r: ReviewDraft): string {
+  if (row.kind !== "review") throw new PrError(`${row.key} isn't a PR you were asked to review`);
+  const sha = row.head_sha ?? "";
+  // An approval is always the person's to give: Radar can recommend one, as a draft they post themselves.
+  if (c.cfg.postReviews && r.event !== "APPROVE") {
+    const url = c.gh.review(row.node_id as string, r);
+    dispose(c.db, row.key, `reviewed:${sha}`, "fixed", url);
+    event(c.db, actor, "pr_reviewed", row.ticket, { pr: row.key, url });
+    return `posted: ${url}`;
+  }
+  dispose(c.db, row.key, `draft:${sha}`, "draft", JSON.stringify(r));
+  const ask = createAsk(c.db, actor, {
+    question: `Post Radar's review of ${row.key} (${row.title})? It ${r.event === "REQUEST_CHANGES" ? "requests changes" : r.event === "APPROVE" ? "approves the PR" : "comments"}, with ${r.comments.length} inline comment(s).`,
+    why: r.event === "APPROVE" ? "an approval is yours to give: Radar recommends it, you post it" : "reviews go out under your GitHub name",
+    options: [
+      { choice: r.event === "APPROVE" ? "Approve it as written" : "Post it as written", cost: "posted under your name" },
+      { choice: "Don't post it", cost: "none", risk: "the author keeps waiting on your review" },
+    ],
+    recommend: 0,
+    context: [row.url, `review-draft:${row.key}`],
+    ticket: row.ticket ?? undefined,
+  });
+  event(c.db, actor, "pr_review_drafted", row.ticket, { pr: row.key, ask: ask.id });
+  return `drafted: it's in the person's inbox as ${ask.id}; choosing "Post it as written" posts it`;
+}
+
+/** Hands Radar a PR that isn't on its own branch: from now on it's followed like Radar's own, and shepherded (rebased,
+ * fixed, pushed) when it needs work. Taking over a PR Radar was reviewing moves it from review to shepherding: the
+ * reviewer's ticket lets go (a queued review is cancelled), and the next read gives the PR a shepherd ticket that
+ * works on the PR's own branch. */
+export function adoptPr(db: Db, actor: Actor, p: { owner: string; name: string; number: number }, repoName: string): PrRow {
+  const now = nowMs();
+  const before = getPr(db, prKey(p));
+  prs.upsertAdopted(db, {
+    key: prKey(p),
+    owner: p.owner,
+    name: p.name,
+    number: p.number,
+    repo: repoName,
+    adopted_by: actor,
+    created_at: now,
+    updated_at: now,
+  });
+  if (before?.kind === "review") {
+    prs.patch(db, prKey(p), { ticket: null });
+    const t = before.ticket ? getTicket(db, before.ticket) : null;
+    if (t && (t.status === "todo" || t.status === "backlog"))
+      setStatus(db, actor, t.id, "cancelled", { reason: `taken over: Radar shepherds ${prKey(p)} now` });
+  }
+  event(db, actor, "pr_adopted", null, { pr: prKey(p), from: before?.kind ?? null });
+  return getPr(db, prKey(p)) as PrRow;
+}
+
+/** `radar pr drop`: Radar stops following the PR. */
+export function dropPr(db: Db, key: string): void {
+  prs.patch(db, key, { state: "DROPPED" });
+}
+
+/** `radar pr sync --dry-run`: every decision made for real against a throwaway copy of the database, so nothing is filed
+ *  or changed, and the real one is never locked while GitHub answers (a rolled-back transaction held the write lock
+ *  for seconds, and the conductor's tick failed with "database is locked"). Returns what the sync did there, and each
+ *  open PR as it left it, with its ticket. */
+export function dryRunSync(c: PrCtx): {
+  report: SyncReport;
+  prs: { row: PrRow; ticket: { id: string; title: string; status: string } | undefined }[];
+} {
+  const scratch = join(mkdtempSync(join(tmpdir(), "radar-dry-")), "radar.db");
+  copyDatabase(c.db, scratch);
+  const db = openDb(scratch);
+  try {
+    const report = syncPrs({ ...c, db });
+    const prs = listPrs(db, { open: true }).map((row) => ({
+      row,
+      ticket: row.ticket ? ticketSummary(db, row.ticket) : undefined,
+    }));
+    return { report, prs };
+  } finally {
+    db.close();
+    rmSync(dirname(scratch), { recursive: true, force: true });
+  }
+}
+
+/** `radar pr round`: the lead (or the person) queues a round with a brief of its own: a fixed scope after a step-back,
+ * a rebase of a PR with no ticket yet. It files or reuses the PR's own ticket, on the PR's branch, and its brief is
+ * the one given (unmarked, so the follower's refreshes add their read for reference and never replace it). */
+export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Ticket {
+  if (row.kind === "review") throw new PrError(`Radar reviews ${row.key}; it doesn't work on it (radar pr takeover ${row.key} first)`);
+  if (row.state !== "OPEN") throw new PrError(`${row.key} is ${row.state.toLowerCase()}`);
+  const snap = prStatus(row)?.snap;
+  const head = snap?.headRef ?? row.head_ref;
+  if (!head || !row.repo) throw new PrError(`Radar hasn't read ${row.key} yet (radar pr sync), so it doesn't know its branch`);
+  const busy = tickets.find(db, { status: "in_progress", branch: head, repo: row.repo });
+  if (busy) throw new PrError(`${busy.id} is working ${row.key}'s branch right now; queue the round when it hands back`);
+  let t = row.ticket ? getTicket(db, row.ticket) : null;
+  if (!t || t.status === "cancelled") {
+    t = createTicket(db, actor, {
+      title: `PR #${row.number}: ${clip(snap?.title ?? row.title, 90)}`,
+      repo: row.repo,
+      role: "shepherd",
+      base: head,
+      priority: 1,
+      brief: text,
+      labels: ["pr"],
+      status: "todo",
+    });
+    tickets.patch(db, t.id, { branch: head });
+    prs.patch(db, row.key, { ticket: t.id });
+  } else {
+    patchTicket(db, actor, t.id, { brief: text });
+    if (t.status !== "todo") setStatus(db, actor, t.id, "todo", { reason: `${actor} queued a round on ${row.key}` });
+  }
+  const items = prStatus(row)?.items ?? [];
+  for (const i of items) prItems.markPendingKeepFingerprint(db, row.key, i.key, nowMs(), i.fp ?? null);
+  event(db, actor, "pr_round_queued", t.id, { pr: row.key, round: roundsRun(db, row.key) + 1, items: items.map((i) => i.key), by: actor });
+  return getTicket(db, t.id) as Ticket;
+}
+
+/** Switches shepherding on or off for the given PRs (keys), or every open PR Radar follows (`all`). Off: a round or a
+ *  review queued but not started goes back to the backlog (one already running finishes); nothing new is queued, and no
+ *  step-back or escalation is filed. On: the next read decides afresh, as if the PR had just changed. A round the lead
+ *  queues by hand (`radar pr round`) still runs either way. Returns the PRs that changed. */
+export function setShepherd(
+  db: Db,
+  actor: Actor,
+  on: boolean,
+  which: { keys?: string[]; all?: boolean; repo?: string },
+): { changed: string[]; parked: string[] } {
+  const rows = which.all
+    ? listPrs(db, { open: true }).filter((r) => !which.repo || r.repo === which.repo)
+    : (which.keys ?? []).map((k) => {
+        const r = getPr(db, k);
+        if (!r) throw new PrError(`Radar doesn't follow ${k} (radar pr list)`);
+        return r;
+      });
+  const changed: string[] = [];
+  const parked: string[] = [];
+  for (const r of rows) {
+    if (Boolean(r.shepherd) === on) continue;
+    prs.patch(db, r.key, { shepherd: on ? 1 : 0, ...(on ? { fingerprint: null } : {}), updated_at: nowMs() });
+    if (!on) {
+      // Its queued round or review, and any step-back waiting to run on it.
+      const waiting = queuedForPr(db, r.ticket ?? "", r.key);
+      for (const { id } of waiting) {
+        setStatus(db, actor, id, "backlog", { reason: `shepherding ${r.key} is off` });
+        parked.push(id);
+      }
+      // A parked review is drafted again when it's switched back on.
+      if (r.kind === "review" && r.head_sha) prItems.remove(db, { pr: r.key, item: `reviewed:${r.head_sha}` });
+    } else {
+      // A step-back parked when it was switched off runs again; its round or review is queued by the next read.
+      const back = parkedStepBacks(db, r.key);
+      for (const { id } of back) setStatus(db, actor, id, "todo", { reason: `shepherding ${r.key} is on again` });
+    }
+    event(db, actor, "pr_shepherd", r.ticket, { pr: r.key, on });
+    changed.push(r.key);
+  }
+  return { changed, parked };
+}

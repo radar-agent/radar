@@ -1,0 +1,105 @@
+# Stages a release of Radar on npm as radar-agent. Run it by hand: Actions → release → Run workflow.
+#
+# It checks the code (pnpm check), moves CHANGELOG.md's [Unreleased] section under the new version
+# (scripts/release.ts), and shows what the package would contain. With "stage" ticked it then commits that to main,
+# tags vX.Y.Z, stages the package on npm with provenance, and drafts a GitHub release from the changelog section.
+# Unticked (the default), it's a dry run: nothing is pushed, tagged or staged.
+#
+# Staged, not published: you release it yourself, with 2FA, which the CI token can't do:
+#   npm stage list radar-agent
+#   npm stage approve <stage-id>       # now it's on npm
+# then publish the drafted GitHub release. (npm stage reject <stage-id> drops it; the tag stays, so the next run
+# releases the next version.)
+#
+# The very first version can't be staged: npm only stages a package that already exists. Publish it by hand once,
+# from a clean checkout of main:  npm login && npm publish --access public  (prepack builds dist/ and the web UI).
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version: x.y.z, or patch, minor or major. The first release can be the version already in package.json (0.1.0)."
+        required: true
+      dist_tag:
+        description: "npm dist-tag: latest for everyone, next for a pre-release people opt into (publish-next.yml also stages next on every change to main)"
+        type: choice
+        options: [latest, next]
+        default: latest
+      stage:
+        description: "Stage on npm (unticked: a dry run that stages nothing)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write # the release commit, the tag and the GitHub release
+  id-token: write # npm provenance
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # persist-credentials stays on: the last step pushes the release commit and tag
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+
+      - name: Stamp the version and the changelog
+        id: version
+        run: |
+          node scripts/release.ts "${{ inputs.version }}" --notes "$RUNNER_TEMP/notes.md"
+          v=$(node -p "require('./package.json').version")
+          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then echo "tag v$v already exists" >&2; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      # What would go to npm (prepack builds dist/ and the web UI).
+      - run: npm publish --dry-run --access public --tag "${{ inputs.dist_tag }}"
+
+      - name: Commit and tag
+        if: inputs.stage
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(release): v${{ steps.version.outputs.version }}"
+          git tag "v${{ steps.version.outputs.version }}"
+
+      - name: Stage on npm
+        if: inputs.stage
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_API_TOKEN }}
+        run: |
+          if ! npm view radar-agent name >/dev/null 2>&1; then
+            echo "::error::radar-agent isn't on npm yet, and npm can only stage a package that exists. Publish the first version by hand (see the top of release.yml)."
+            exit 1
+          fi
+          npm stage publish --provenance --access public --tag "${{ inputs.dist_tag }}"
+
+      # Pushed only after npm accepted the package, so a failed stage leaves main and the tags as they were.
+      - name: Push and draft the GitHub release
+        if: inputs.stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git push origin HEAD:main "v${{ steps.version.outputs.version }}"
+          gh release create "v${{ steps.version.outputs.version }}" --title "v${{ steps.version.outputs.version }}" \
+            --notes-file "$RUNNER_TEMP/notes.md" --draft ${{ inputs.dist_tag == 'next' && '--prerelease' || '' }}
+          {
+            echo "Staged radar-agent@${{ steps.version.outputs.version }} (${{ inputs.dist_tag }}). To release it:"
+            echo '```sh'
+            echo 'npm stage list radar-agent'
+            echo 'npm stage approve <stage-id>   # asks for 2FA'
+            echo '```'
+            echo "Then publish the draft GitHub release v${{ steps.version.outputs.version }}."
+          } >> "$GITHUB_STEP_SUMMARY"

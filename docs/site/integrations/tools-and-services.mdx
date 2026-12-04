@@ -1,0 +1,237 @@
+---
+title: Tools and services
+description: Give Radar tools from MCP servers and Linear, read your meeting notes from Google, and let installs reach private package registries, with every credential kept out of the agents' reach.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** whatever each service asks for: an MCP server's address or command, an API key, or a token for your package registry.
+
+Say your team keeps product specs behind an internal MCP server, tracks issues in Linear, and publishes its own packages to a private registry. Three commands later, Radar can look up a spec or file a Linear issue while you talk with it, and every install in a checkout can fetch the private packages. None of the agents ever holds a token: Radar fetches each credential when it's needed and hands it only to the program that needs it.
+
+<Callout title="Connecting these is yours">
+Each one takes a credential or runs a command on your machine, so the policy engine refuses `radar mcp add|remove`, `radar registry add|remove` and `radar connect` to every agent, Radar included. Tell Radar what you want and it tells you the command to run. Once a service is connected, Radar may change its schedule or what agents may do with it (`radar services set`) when you ask; other agents can't.
+</Callout>
+
+## What you can connect
+
+| What | Command | What it gives |
+|---|---|---|
+| An MCP server, hosted or local | `radar mcp add` | its tools, to Radar |
+| Linear | `radar secret set LINEAR_API_KEY` | Linear's own MCP server, to Radar |
+| Google Drive and Calendar | `radar connect google` | your meeting notes, read into Radar's memory |
+| Codex | `radar services set codex --auth …` | the [review gate](/docs/automation/review-gate)'s second reviewer |
+| A private package registry | `radar registry add` | its token, to the installs in your checkouts |
+
+The web UI's **Services** page shows the same list, with each service's switches and schedule.
+
+## See what's connected
+
+```sh
+radar connect
+```
+
+(`radar services` is the same.) Each service, whether it works, and how to finish connecting it:
+
+<Output>
+
+```text
+google   not connected: radar connect google
+         read every 60 min, mon,tue,wed,thu,fri 8:00–18:00
+         drive-meetings: Gemini meeting notes in Google Drive, into the meeting pipeline (commitments, decisions, what was learned)
+codex    connected as ChatGPT plan
+         sign in with: ChatGPT plan, else API key (radar services set codex --auth auto|chatgpt|key|off)
+linear   not connected: create a personal API key at linear.app/settings/account/security (with write access for changes), then radar secret set LINEAR_API_KEY
+         the lead may: Read and change anything (radar services set linear --access full|read|off)
+```
+
+</Output>
+
+`radar mcp` lists only the MCP servers you added, and checks each one.
+
+## Add an MCP server
+
+<Steps>
+<Step>
+
+### Choose how it runs
+
+A **hosted** server is an address (`--url`, `https://`; plain `http://` only on this machine). It signs in with nothing, with a token from Radar's vault sent as a header (`--secret`), or with OAuth that the agent runs itself (`--oauth`). A **local** server is a command (`--command`) that runs on this machine; with `--secret NAME` it starts with that secret in its environment, under the same name.
+
+</Step>
+<Step>
+
+### Put its token in the vault
+
+Skip this for a server that needs no token or signs in with OAuth.
+
+```sh
+radar secret set CATALOG_TOKEN
+```
+
+The value is typed at a hidden prompt. The config stores only the vault name, never the token.
+
+</Step>
+<Step>
+
+### Add it
+
+A local server:
+
+```sh
+radar mcp add catalog --command "npx -y @acme/catalog-mcp" --secret CATALOG_TOKEN --doc "Product records in the catalog service"
+```
+
+<Output>
+
+```text
+catalog: npx -y @acme/catalog-mcp, for lead. To finish: radar secret set CATALOG_TOKEN
+The secret is read from the vault (CATALOG_TOKEN) each time it connects, never written into a config.
+Agents started from now on get its tools (restart the lead to give it them now). What it changes is recorded (radar events); radar services set catalog --access read limits it to reading.
+```
+
+</Output>
+
+(That's the output before the secret was set; once it is, the first line says the server works.) A hosted one:
+
+```sh
+radar mcp add specs --url https://mcp.acme.example/mcp --secret SPECS_TOKEN
+```
+
+The token goes in `Authorization: Bearer …` unless you say otherwise: `--header X-Api-Key` puts it in another header (with no prefix), and `--prefix` sets what goes before it. Radar checks the entry's shape before saving it, then tries the server and says what it answered. Notion's hosted server is built in: `radar mcp add notion`, then run `/mcp` in Radar's tab once and pick `notion` to sign in.
+
+</Step>
+<Step>
+
+### Restart Radar
+
+Agents get a server's tools when they start, so the Radar you're talking to doesn't have them until it starts again: `radar stop`, then `radar`. Your conversation carries on where it was.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar mcp
+```
+
+<Output>
+
+```text
+catalog    npx -y @acme/catalog-mcp
+           signs in: CATALOG_TOKEN from the vault; for lead; agents may: full; works (runs `npx -y @acme/catalog-mcp` on this machine)
+```
+
+</Output>
+
+Then ask Radar to use it ("look up the spec for the checkout page").
+
+</Step>
+</Steps>
+
+`radar mcp remove catalog` takes it away from agents started after that; its token stays in the vault until you `radar secret rm CATALOG_TOKEN`.
+
+## Who gets its tools
+
+**Today a server's tools are Radar's alone.** Workers don't get the servers, and the policy engine refuses an MCP tool to any other role, so a worker that needs something from one asks Radar.
+
+Radar gets a server's tools when its harness can take them:
+
+| Harness | MCP servers |
+|---|---|
+| Claude Code | every one |
+| Codex | every one except those that sign in with a token from the vault (Codex can't fetch the header); an OAuth server signs in once with `codex mcp login <name>` |
+| pi, Grok Build | none yet |
+
+Only the servers you added with `radar mcp` reach Radar's agents. The MCP servers in your own Claude Code or Codex settings stay out.
+
+<Callout title="Known issue: OAuth sign-ins don't survive a switch of harness">
+A server that signs in with OAuth (`--oauth`, and the built-in `notion`) keeps its sign-in in the harness, not in Radar: Claude Code holds it for Claude Code, Codex for Codex. So when Radar switches harness (a usage limit moves it from Claude Code to another agent, and back), the server can ask you to sign in again, and on pi or Grok Build it isn't there at all. Servers that sign in with a token from the vault (`--secret`) aren't affected. The fix, Radar holding the sign-in itself and giving it to every harness, is on the [roadmap](https://github.com/radar-agent/radar/blob/main/docs/ROADMAP.md).
+</Callout>
+
+## Keep it in check
+
+**Credentials.** A hosted server's token is fetched when the agent connects: Claude Code runs `radar mcp-auth <name>` for the header, so the token is never in a config file, an argument or the agent's environment. A local server starts through `radar mcp-run <name>`, which adds its secret to that process alone. The policy engine refuses an agent that runs either command itself.
+
+**What agents may do with it.** Each server has a switch:
+
+```sh
+radar services set catalog --access read    # only its tools that read
+radar services set catalog --access off     # not at all
+radar services set catalog --access full    # every tool (the default)
+```
+
+A tool counts as one that reads when its name, after the server's own prefix, starts with `get`, `list`, `search`, `find`, `read`, `fetch`, `extract`, `query`, `view`, `show` or `describe`. If the server names them otherwise, give it a pattern: `radar mcp add catalog … --reads '^(lookup|browse)'`. With `read`, a call to any other tool is refused, and the agent is told to describe the change instead.
+
+**What it did.** Every call to a tool that changes something is recorded in Radar's event log, with what it was sent, so you can see what Radar changed and when.
+
+## Linear, Google and Codex
+
+These three are built in, so there's nothing to add: connect each with its own credential.
+
+### Linear
+
+```sh
+radar secret set LINEAR_API_KEY
+```
+
+Make a personal API key in Linear, at linear.app/settings/account/security (with write access if Radar may change things). Radar then gets the tools of Linear's own MCP server, on the same terms as the servers above: only Radar uses them, every change is recorded, and `radar services set linear --access read` gives it Linear's read-only server instead.
+
+### Meeting notes from Google
+
+```sh
+radar connect google
+```
+
+The first time, it walks you through making your own OAuth client in your Google Cloud project (about three minutes: enable the Drive and Calendar APIs, set up the consent screen, make a "Desktop app" client), then asks for the client ID and secret, and opens Google's sign-in in your browser. Run it in a terminal. Access is read-only. The sign-in goes in your vault, and Radar renews it as it needs to.
+
+While the conductor runs, Radar reads new meeting notes from Drive every hour in your working hours (weekdays 8:00 to 18:00 by default), reaching back a week the first time. Each becomes commitments, decisions and what was learned, in [memory](/docs/using-radar/memory). Change when, or read now:
+
+```sh
+radar services set google --days mon-fri --from 9 --to 17 --every 120
+radar services read google
+```
+
+`--every` is in minutes, 15 to 1440. Every service without a schedule of its own follows [`serviceHours`](/docs/reference/config#servicehours).
+
+### Codex, for the review gate
+
+When Codex is installed and signed in, the review gate asks it to review each change too. Choose how it signs in, or turn it off:
+
+```sh
+radar services set codex --auth chatgpt   # your ChatGPT plan only (auto: the plan, else an API key)
+radar services set codex --auth key       # OPENAI_API_KEY from the vault
+radar services set codex --auth off       # Claude reviews alone
+```
+
+[The review gate](/docs/automation/review-gate) covers what it does, and [Hosted models](/docs/integrations/hosted-models#keep-your-code-away-from-models-that-train-on-it) when the privacy switch rules it out.
+
+## Private package registries
+
+A repo whose `.npmrc` installs from a private registry (`@acme:registry=https://npm.pkg.github.com`) needs a token there, and Radar's installs don't read your shell's environment. Tell Radar where to get it:
+
+```sh
+radar registry add npm.pkg.github.com --token-command "gh auth token"
+```
+
+<Output>
+
+```text
+npm.pkg.github.com/: installs get its token from `gh auth token` (checked: it returned a token).
+The token is never written down; Radar fetches it each time.
+```
+
+</Output>
+
+Or `--secret NAME` for a token in Radar's vault, or `--token-env VAR` for an environment variable Radar is started with. Radar fetches the token each time a checkout installs its dependencies, or a worker runs `radar deps` to add a package, and passes it to that install alone: never to the agent, and never to disk. If you'd rather Radar's installs read another npmrc than your `~/.npmrc`, put one at `~/.radar/npmrc`.
+
+`radar now` checks every repo's `.npmrc` against these, and says which registry has no credentials before an install fails on it. `radar registry list` shows them; `radar registry remove <host>` forgets one. [Worker machines](/docs/scaling/worker-machine) need nothing set up: their installs go through the hub, which adds its own token.
+
+`radar registry` covers npm-style registries (npm, pnpm, yarn, bun) only.
+
+## Next
+
+<Cards>
+  <Card title="Talk to Radar" href="/docs/using-radar/talk-to-radar">Use what you connected: ask Radar to look something up or file it.</Card>
+  <Card title="Security" href="/docs/concepts/security">What agents can and can't reach, and why credentials stay with Radar.</Card>
+  <Card title="Checkout services" href="/docs/scaling/checkout-setup">A database or queue started for each checkout before its agent.</Card>
+</Cards>

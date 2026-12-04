@@ -1,0 +1,256 @@
+# Plan: services and secrets
+
+Status: built: the vault, clean agent environments, the redactor and exposure detector, the clock and commitments, meetings from files (`radar ingest`, the drop folder, the web UI drop), the service framework and `radar connect`, Google (Drive meeting notes and the calendar), Linear through its hosted MCP server, and any MCP server you connect (`radar mcp add`). Next: Radar holding MCP sign-ins (a known issue today, see "MCP sign-ins belong to Radar"), then Slack with the first writes, subscriptions, a GitHub module and Gmail.
+
+## The problem
+
+An assistant that runs your week needs your services: Slack, Linear, GitHub, Datadog, Sentry, Intercom, HubSpot, meeting notes and transcripts (often in Google Drive or Notion), and the calendar. The easy way to wire them up (one `.env` file holding every key, a script per integration, connectors that only work in an interactive session) doesn't work for an open-source package:
+
+- Onboarding means reading comments in `.env` to learn which scopes each key needs, and a dead key fails silently.
+- When each integration is a script with its own way of loading keys, adding one means writing code in the app.
+- Connectors that exist only in an interactive session stop delivering the moment nobody is at the keyboard, so the inputs Radar depends on to run the week quietly stop.
+- Keys reach agents. An agent started with your whole environment has every token your shell exports, one `printenv` from a transcript.
+
+## What we want
+
+1. **Connecting a service is one guided step**, in the terminal or the web UI, with no code and no hand-edited files.
+2. **Agents never hold a credential.** They get *capabilities* (search Linear, DM the person on Slack), and Radar makes the call. Tokens stay out of transcripts, shell history, logs and the agent's environment.
+3. **Services are modules.** Each one describes itself (what it needs, what it can do, what it emits), so adding one is a new module, not changes across the app, and the web UI renders its setup and settings from that description.
+4. **You can see and steer every service** in one place: connected or not, healthy or not, last used, what it's allowed to do, and what should happen when it reports something.
+
+## What other harnesses do (researched 2026-11-27)
+
+| Tool | Where secrets live | Do agents' shells inherit them? | Redaction |
+|---|---|---|---|
+| Claude Code | OS keychain for its own login and MCP OAuth | Yes by default; `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` strips them from Bash, hooks and stdio MCP (by name and value) | Sandbox can **mask** a variable: commands see a placeholder, and the sandbox proxy swaps the real value in only for listed hosts (needs experimental TLS termination) |
+| Codex CLI | `auth.json` or keyring; MCP via `bearer_token_env_var`, `http_headers_helper`, OAuth | Yes; `shell_environment_policy` can limit it, but the KEY/SECRET/TOKEN filter is off by default | None documented |
+| Copilot coding agent | A `copilot` environment in GitHub; only `COPILOT_MCP_*` names reach MCP config | Yes | None documented |
+| Cursor cloud agents | Three tiers: plain variable, **runtime secret** (replaced with `[REDACTED]` in tool results, transcript and commits), build-only secret | Yes | Yes, for runtime secrets |
+| OpenHands | Settings > Secrets; the SDK injects a secret only into the command that references it | Per command | Masks values in command output |
+| Devin | Bound to a command only when needed; optional approval before each use | Per command | Not documented |
+| Docker MCP Gateway | `docker mcp secret set` (stdin, never history) into the OS keychain | Only that MCP server's container gets it | n/a |
+| 1Password `op run` | `op://` references resolved at launch | The child process only, for its lifetime | Masks output by default |
+| Infisical Agent Vault | A proxy holds the real credentials; the agent gets a placeholder and goes through `HTTPS_PROXY` | No | The proxy swaps placeholders per host |
+
+Two facts from the research shape the design:
+
+- **Most of these services now have hosted MCP servers with OAuth** (Notion too; Google is still to check): Linear, Sentry, Datadog, HubSpot, Intercom and Slack (Slack's needs your own Slack app's client ID). The current MCP spec (2026-07-28) requires OAuth 2.1 with PKCE and resource indicators, and deprecates dynamic client registration in favour of client metadata documents. For those services, no API key has to exist at all.
+- **Same-user agents have no hard boundary.** 1Password's and Infisical's own docs warn that a process running as you can read your other processes' environments and your local credential stores. Everything short of a separate OS user or a sandbox is a guardrail, not a wall. The design should make leaking hard and visible, and say plainly where the wall is.
+
+## The design: Radar is the broker
+
+Agents don't get keys. They get tools, and Radar is what holds the keys and makes the calls. That one choice gives us redaction, usage tracking, approvals and health checks in one place, the same for Claude Code and pi.
+
+```
+ you ── radar connect / web UI ──▶  vault (keychain, or 0600 file, or op://, or a command)
+                                         │  read at call time, never exported
+ worker (claude / pi)                    ▼
+   └─ tool call ──▶ radar gateway ──▶ service module ──▶ Slack / Linear / Datadog …
+                     │ policy: may this role, on this ticket, do this?
+                     │ approval: auto, or ask the person first
+                     │ redact output, record the call (last used, counts, errors)
+ conductor poll ──▶ service sources ──▶ events ──▶ subscriptions ──▶ actions (notify, file a ticket, wake the lead)
+```
+
+### 1. The vault
+
+- **Where values live, in order of preference:** the OS keychain (macOS Keychain, libsecret on Linux, Windows Credential Manager); a reference to a secret manager (`op://vault/item/field`, or `cmd:<any command that prints it>`, which is how registry tokens already work); or, when there's no keychain, `~/.radar/vault.env` created 0600.
+- **Values are written, never read back by anything an agent can reach.**
+  - `radar secret set NAME` reads a hidden prompt or stdin.
+  - The web UI has write-only fields.
+  - `radar secret list` shows names, where each comes from, a masked tail (`…a1f3`), the last successful use and any expiry.
+  - `radar secret import <path/.env>` moves an existing `.env` file's keys in and prints names only.
+- **The policy engine refuses** reading the vault file, `radar secret get`, `security find-generic-password`, `op read`, `printenv` and `env` from agents.
+- **Nothing secret goes in the database or the config.** Those hold names (`token: SLACK_BOT_TOKEN`), so both stay safe to share, back up or show in the UI.
+
+### 2. Clean agent environments (first, whatever else ships)
+
+Every agent launch goes through one function, `agentEnv()`, at all four places agents start today (the Claude and pi headless runs, the worker spawn, and the interactive lead).
+
+- **Start from an allowlist**, not from `process.env`: PATH, HOME, USER, SHELL, TERM, LANG/LC_*, TMPDIR, SSH_AUTH_SOCK, HERDR_*, RADAR_*, plus anything the person adds in config (`agentEnv.pass`).
+- **Set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`**, so even the harness's own credentials (an `ANTHROPIC_API_KEY`, if that's how Claude is logged in) don't reach Bash or hooks.
+- **Registry tokens stop riding in the worker's environment.** Radar's own install step keeps them. An agent that needs to install runs `radar deps -- <install command>`, which installs in its checkout with the tokens.
+- **Same hygiene for config:** `.mcp.json` and `headersHelper` entries from the checkout aren't trusted. Radar passes its own settings with `--settings`, which Claude Code honours ahead of repo settings.
+
+### 3. Redaction everywhere Radar writes
+
+Radar knows every secret value, so one redactor (exact values, plus common token shapes: `xox[bp]-…`, `lin_api_…`, `ghp_…`, `sk-…`) runs on:
+- logs;
+- events;
+- the worker tab's transcript;
+- inbox text;
+- everything the gateway returns.
+
+The redactor replaces each match with `«SLACK_BOT_TOKEN»`.
+
+Claude Code doesn't let a hook rewrite a Bash result. So for agents' own commands, a post-tool hook *detects* a secret value in the output, records a `secret_exposed` event, and puts "rotate SLACK_BOT_TOKEN" in your inbox. That is a backstop, and it says so.
+
+### 4. Service modules
+
+A service is one module with a declarative manifest and a little code:
+
+```ts
+export default defineService({
+  id: "linear",
+  name: "Linear",
+  doc: "Issues and projects. Radar can read your issues, file tickets from them and comment.",
+  auth: [
+    { kind: "oauth-mcp", url: "https://mcp.linear.app/mcp" },               // preferred: no key at all
+    { kind: "token", secret: "LINEAR_API_KEY", help: "linear.app/settings/api", scopes: "read" },
+  ],
+  check: async (ctx) => ctx.graphql("{ viewer { name } }"),                   // "connected as <account>"
+  settings: { team: { type: "string", doc: "Default team for new issues" } },
+  actions: {                                                                   // what agents and subscriptions can do
+    search:  { access: "read",  input: {...}, run: async (ctx, i) => ... },
+    comment: { access: "write", input: {...}, run: async (ctx, i) => ... },
+  },
+  sources: {                                                                   // what the conductor polls, batched
+    assigned: { every: "2m", poll: async (ctx, cursor) => ({ events: [...], cursor }) },
+  },
+  events: { "issue.assigned": "An issue was assigned to you", "issue.commented": "..." },
+});
+```
+
+- **Where modules come from:**
+  - built-ins in `src/services/<id>/`;
+  - local ones in `~/.radar/services/<id>/`;
+  - npm packages named `radar-service-*`, added with `radar services add <pkg>`.
+
+  A module runs code, so it's enabled only by the person, never by a repo or an agent.
+- **One module registry feeds everything:** the CLI (`radar services`, `radar connect`), the web UI, the gateway's tool list, the conductor's polling, and the lead's briefing.
+- **GitHub becomes a service too**, by moving today's PR follower behind the same interface. `prPowers` turns into that service's grants.
+
+### 5. Connecting: `radar connect` and the web UI's Services page
+
+- **`radar connect`** lists services:
+  - connected ones, with health and last use;
+  - ones that need attention;
+  - ones available but not connected.
+- **`radar connect linear`** walks you through it:
+  1. It explains what Radar will do with Linear and the scopes it needs.
+  2. It picks the best auth the module offers.
+     - **OAuth:** it opens the browser. The redirect lands on Radar's local UI server (it already runs on 127.0.0.1), and the token goes to the vault.
+     - **API key:** it opens the page where you make one and takes the key from a hidden prompt.
+  3. It runs `check`, then shows "Connected as <your account> (read)".
+- **Slack** (people can't share one workspace's app):
+  - Radar ships a manifest template.
+  - `radar connect slack` opens Slack's "create an app from a manifest" page with it filled in.
+  - You install the app and paste the bot token.
+  - The same app's client ID is what Slack's hosted MCP OAuth needs, so one app covers both.
+- **The web UI's Services page** shows the same three groups as cards. Each service's page has five tabs:
+  - **Connection:** auth, scopes, account, last check, re-test, disconnect.
+  - **Permissions:** which roles may use which actions; for each write action, auto, ask first or never.
+  - **Events:** what the service emits, and what to do about each.
+  - **Settings:** the module's own settings.
+  - **Activity:** recent calls with who, what, how long and the outcome, plus counts and rate-limit budget.
+- **Health flows into the rest of Radar:** a failing check or an expiring token appears in "Needs fixing", in `radar doctor`, in the inbox, and in the lead's briefing, the way registry 401s do now.
+
+### 6. The gateway: how agents use services
+
+- **One stdio MCP server per worker: `radar gateway --ticket rd-x`.**
+  - It exposes the enabled services' actions as tools (`linear_search`, `slack_dm_person`), filtered by the worker's role and that service's grants.
+  - Claude Code and pi both get it.
+  - Harnesses without MCP get the same actions as `radar svc linear search …`, through the same code path.
+- **Every call:**
+  1. The policy check: role, ticket, service grant.
+  2. If needed, approval. A write marked "ask first" becomes an inbox item with the exact payload ("Post this to #development?"), the same pattern as review drafts today.
+  3. The vault read, at call time only.
+  4. The call.
+  5. Redaction.
+  6. An event (`service_call`) that feeds "last used", the Activity tab and usage counts.
+- **For services with a hosted MCP server**, the module can proxy it: Radar holds the OAuth token and forwards the tools it allows. The agent sees Radar's gateway, never Linear's endpoint or token. This is the "agent gets a capability, not a credential" pattern from the proxies above, without TLS interception or a CA to trust, because Radar is the client, not a man in the middle.
+- **Rate limits are handled once**, in the module (batched polls, budgets, backoff), the way the GitHub follower already does it, instead of eight agents each spending the budget.
+
+### 7. Events and subscriptions: "when X, do Y"
+
+- Sources turn polls into Radar events (`svc.linear.issue.assigned`, `svc.slack.mention`).
+- A **subscription** says what happens next. Subscriptions are rows the person edits in the UI or with `radar create subscription`:
+
+```
+on:   svc.linear.issue.assigned          (or any Radar event: ask.created, pr.settled, ticket.review …)
+if:   priority <= 1                      (a small filter over the event's fields)
+do:   ticket.file  { repo: my-app, title: "{{issue.title}}", brief: "{{issue.url}}\n{{issue.description}}" }
+   |  slack.dm_person { text: "{{summary}}" }
+   |  lead.wake
+   |  ignore
+```
+
+- Radar's own events can drive other services' actions, so "DM me on Slack when a worker asks me something or a PR is ready" is a subscription, not code.
+- Defaults come with each module (Slack: DM the person on asks and escalations; Linear: file tickets for issues assigned to you, in backlog), so connecting a service already does something useful, and every default is visible and editable.
+
+### 8. Data model
+
+- `services`: id, enabled, auth kind, account, settings (JSON, names of secrets only), status (connected, needs_auth, error, disabled), last_ok_at, last_error, last_used_at.
+- `service_grants`: service, action, role, mode (auto / ask / never).
+- `subscriptions`: id, on, filter, action, args template, enabled, created_by.
+- Calls and polls are events, so usage and activity are queries, not new tables. Source cursors use the existing `cursors` table.
+- All of it is exposed through the resource registry, so the CLI and the web UI share one set of rules.
+
+### 9. MCP sign-ins belong to Radar (next; a known issue today)
+
+**The issue.** A hosted MCP server that signs in with OAuth (`radar mcp add <name> --oauth`, and the built-in `notion`) is signed in by the harness: `/mcp` in Claude Code, `codex mcp login` in Codex, each keeping the token in its own store. Radar holds nothing. That broke the moment the lead started moving between harnesses on its own: a usage limit moves it from Claude Code to Grok Build, and back when the limit resets, and each move can ask the person to sign in to every OAuth server again. On pi and Grok Build the servers aren't there at all (their adapters declare `mcp: false`; Grok's MCP dispatch is one generic `use_tool` call the hook can't see into, so it's blocked). Servers that sign in with a token from the vault are fine: Radar already hands Claude Code the header through `radar mcp-auth <name>` (its `headersHelper`), so the token never sits in a file, an argument or the conversation.
+
+**The design.** The same broker model as every other credential (decision 1 below): Radar runs the OAuth flow once, and every harness gets the result.
+
+1. **`radar mcp login <name>`** runs the MCP authorization flow from Radar: discovery of the server's authorization metadata, dynamic client registration where the server offers it (or a client id the person gives), PKCE, the browser sign-in with a loopback redirect to Radar's local server (as Google's sign-in already does), and the token pair stored in the vault. The web UI's Services page gets a Sign in button that does the same. `radar mcp` shows each server's sign-in state and when it expires.
+2. **Refresh in Radar.** The access token is refreshed before it expires, under a lock, so two agents connecting at once don't both spend the refresh token. A refresh that fails marks the service as needing a sign-in: "Needs fixing", `radar doctor`, the inbox and the lead's briefing, the way an expired Google sign-in does.
+3. **Every harness gets the header, never the token.** Claude Code: `headersHelper: radar mcp-auth <name>`, as for vault tokens today, with `auth` becoming `oauth-radar` (or `oauth` meaning this, once migrated). Codex: a bearer token from the environment variable it reads for a server (`bearer_token_env_var`), set only in that run's environment, or through a local proxy if that leaks too far. Local stdio servers keep starting through `radar mcp-run`.
+4. **Harnesses without MCP**: a small local proxy (`radar mcp-proxy <name>`, stdio, started per run) that forwards to the hosted server with the header added, so a harness that only speaks stdio MCP gets the server, and every call passes through Radar, which can record it and enforce read-only for harnesses whose hook can't see the tool name. This is step 8's "hosted-MCP proxying". Grok Build and pi get servers only once their adapter can pass a server and the hook (or the proxy) sees each tool by name.
+5. **Migration.** Existing `--oauth` servers keep working through the harness's own sign-in until the person runs `radar mcp login <name>`; `radar mcp` suggests it for each.
+
+**Still to check.** Which hosted servers allow dynamic client registration (Notion and Datadog first, since they're the ones in use), and the client metadata question under "Still to check" below. Whether Codex's bearer-token variable is read per server at start, and whether Grok Build can take an MCP server on its command line at all.
+
+## Where the wall is
+
+Two things agents keep on purpose, said plainly:
+
+- **`SSH_AUTH_SOCK`** stays in their environment, which effectively lends them your SSH identity. It's needed: with an SSH remote (my-app's is `git@github.com:…`), a worker's own `git fetch` for a rebase, and `radar pr push` and `radar pr create` (which run from the worker's shell, in its environment), all reach GitHub through it. Taking it away would mean routing every networked git command through Radar with the socket kept out of reach. That's possible, but on macOS the agent's socket sits at a findable path anyway, so a same-user agent could still use it: friction without a wall. It stays until sandbox mode makes it a real boundary.
+- **`HOME`** stays, so credentials other tools keep on disk (gh's token, git credential helpers, other keychain items) are reachable in principle. The policy engine refuses the known routes by name (`gh auth token`, `git credential fill`, `security find-*-password`, `op read`); a determined agent could find others.
+
+Everything above is enforced by Radar and its policy engine. It makes leaks hard, refuses the obvious routes, detects the rest and tells you. It is not an OS boundary: an agent running as you could, in principle, find a way around a guardrail. Two upgrades make it a real boundary, and the design leaves room for both:
+
+- **Sandbox mode:** run workers in Claude Code's sandbox with `denyRead` on the vault and keychain, and network limited to the gateway and the repo's hosts.
+- **Separate-user mode:** the vault and gateway run as a dedicated macOS or Linux user, and workers reach them only over a socket.
+
+## Order of work
+
+The order the work was planned in. Steps 1 to 5 are built (the gateway is the MCP servers each role is given); step 6 onward is next.
+
+1. **Prove the Google round trip first.** It's the step most likely to change the design. The person creates their own Google Cloud "desktop app" OAuth client, since a shared client asking for Drive scopes needs Google's verification. Radar runs the browser sign-in with a loopback redirect to its local server, keeps the refresh token in the vault, and lists one Drive folder's recent Gemini notes. If that's awkward, the framework's `auth` shape changes before anything is built on it.
+2. **A lean service framework.** Only what Drive needs:
+   - `defineService` and the registry;
+   - the `services` table;
+   - `radar connect`;
+   - health checks in "Needs fixing" and the lead's briefing.
+
+   Grants, subscriptions and the Services page in the web UI wait for the first write (Slack).
+3. **Google Drive meeting notes into the meeting pipeline,** straight after the framework: new Gemini notes and transcripts are polled in batches, stored once per content hash, and read by the same extraction pass files use.
+4. **Google Calendar:** what's coming and who's in it, with the docs attached to each meeting, so a transcript is matched to its meeting and attendees.
+5. **The read-only gateway, then Notion and Linear** as sources.
+6. **Slack, with the first writes** (now planned in detail, with Intercom and the customer loop, in [inbound.md](inbound.md)). That brings the rest of the framework:
+   - grants and approvals;
+   - subscriptions;
+   - the Services page;
+   - the manifest template and connect.
+
+   Then: DM the person on asks, PRs ready, escalations and commitments coming due; the Home tab mirroring the inbox.
+7. **A GitHub module** wrapping the PR follower; `prPowers` becomes its grants.
+8. **Hosted-MCP proxying** (Datadog, Sentry, Intercom, HubSpot), and the subscriptions editor in the UI. Radar holding MCP sign-ins (section 9) comes first, out of order, because harness switching made it a known issue.
+9. Later:
+   - Slack inbound, answering asks from Slack. This needs a Socket Mode listener in its own Herdr tab, which keeps the no-daemons rule.
+   - Gmail, read-only, if commitments made over email turn out to matter.
+   - Sandbox mode.
+
+## Decisions (from Radar's review)
+
+1. **Radar holds OAuth tokens** for hosted MCP servers, through the gateway: pi support and usage visibility are worth the extra build.
+2. **The vault is the keychain, read through `/usr/bin/security`,** falling back to the 0600 file. The keychain grants access per app; reading through the stable system binary means a Node upgrade (a new binary under nvm) doesn't trigger a prompt. To verify on a real machine in step 1.
+3. **Write actions:** "ask first" for anything other people see, "auto" for DMs to the person, and one rule above both: **anything that would appear as the person is always "ask first".**
+4. **Slack starts with a bot token only.** Radar speaks as itself. A user token comes later, limited to reading channels the bot isn't in.
+5. **Inputs before outputs:** Google Calendar and Drive transcripts, then Notion and Linear, before Slack. Google is where nearly all meeting notes live, so Drive is the first real source.
+6. **Meetings are never "only while the person is here".** That setting exists per source (Intercom uses it for privacy), but a meeting source that only works attended stops the moment nobody is there.
+
+## Still to check
+
+- **OAuth client registration.** The MCP spec's preferred client metadata documents need a public HTTPS URL serving Radar's client metadata; a localhost-only Radar can't serve one. A static page for the project (GitHub Pages) would do. Check before the hosted-MCP step.
+- **Google:** now step 1 of the order of work, not a check for later. Still open: whether a Workspace admin policy blocks a personal desktop client from Drive scopes in the person's domain, and which Drive folder Gemini writes notes to.

@@ -1,0 +1,666 @@
+// The API `radar ui` serves (src/ui/server.ts), typed. Same modules as the CLI behind it.
+import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+export class ApiError extends Error {}
+
+export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const r = await fetch(path, {
+    method: init?.method ?? "GET",
+    headers: { "content-type": "application/json" },
+    body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  if (r.status === 401) {
+    window.dispatchEvent(new Event("radar:locked-out"));
+    throw new ApiError("This page lost its access to Radar: open the link `radar ui` printed");
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError((data as { error?: string }).error ?? `${r.status} ${r.statusText}`);
+  return data as T;
+}
+
+export const R = (res: string, id?: string | number) => `/api/r/${res}${id !== undefined ? `/${encodeURIComponent(String(id))}` : ""}`;
+export const qs = (params: Record<string, string | number | undefined | null>) => {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") u.set(k, String(v));
+  const s = u.toString();
+  return s ? `?${s}` : "";
+};
+
+export const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 5_000, refetchOnWindowFocus: true, retry: 1 } },
+});
+
+/** GET with caching; `path` is the cache key. */
+export const useApi = <T>(path: string | null) =>
+  useQuery<T>({ queryKey: [path], queryFn: () => api<T>(path as string), enabled: path !== null });
+
+/** A change: runs, toasts the message (or the error), and refetches everything on screen. */
+export function useAction<V = void, T = unknown>(fn: (v: V) => Promise<T>, ok?: string | ((r: T, v: V) => string | null)) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (r, v) => {
+      const m =
+        typeof ok === "function"
+          ? ok(r, v)
+          : (ok ?? (r && typeof r === "object" && "message" in r ? String((r as { message: unknown }).message) : null));
+      if (m) toast.success(m);
+      qc.invalidateQueries();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+}
+
+/** Loads the theme again (/theme.css: the style's tokens as the CSS variables Tailwind's utilities read), so a new
+ *  style shows at once. The new sheet goes in beside the old one, and the old goes once it has loaded: no flash. */
+export function reloadStyle(): void {
+  const old = document.getElementById("radar-style") as HTMLLinkElement | null;
+  const next = document.createElement("link");
+  next.rel = "stylesheet";
+  next.href = `/theme.css?at=${Date.now()}`;
+  next.onload = () => {
+    old?.remove();
+    next.id = "radar-style";
+  };
+  (old ?? document.head.lastElementChild)?.after(next);
+}
+
+// ------------------------------------------------------------------------------------------------- shapes
+export type Kind = "ask" | "review" | "parked" | "rule" | "flag" | "machine";
+export type Option = { choice: string; cost?: string; risk?: string };
+export type InboxItem = {
+  kind: Kind;
+  id: string;
+  title: string;
+  detail: string;
+  since: number;
+  options?: Option[];
+  recommend?: number | null;
+  why?: string;
+  refs?: string[];
+  ticket?: string | null;
+  by?: string;
+  replyPrompt: string;
+  actions: { key: string; label: string; confirm: string | null }[];
+  facts?: string[];
+  links?: { label: string; url: string }[];
+  notes?: string;
+  detailHtml?: string;
+};
+export type Card = {
+  id: string;
+  title: string;
+  repo: string | null;
+  priority: number;
+  status: string;
+  role: string | null;
+  labels: string[];
+  attempts: number;
+  blockedBy: string[];
+  deferred: number | null;
+  error: string | null;
+  updated: number;
+};
+export type Board = Record<"running" | "review" | "ready" | "waiting" | "backlog" | "done", Card[]>;
+export type Field = {
+  type: string;
+  access: "rw" | "create" | "ro";
+  doc?: string;
+  values?: string[];
+  nullable?: boolean;
+  required?: boolean;
+};
+export type Schema = {
+  name: string;
+  plural: string;
+  doc: string;
+  id: string;
+  columns: string[];
+  filters?: string[];
+  operations: Record<string, true | string>;
+  fields: Record<string, Field>;
+};
+export type Ticket = {
+  id: string;
+  title: string;
+  type: string;
+  status: string;
+  priority: number;
+  repo: string | null;
+  branch: string | null;
+  role: string | null;
+  labels: string[];
+  acceptance: { text: string; done: boolean }[];
+  brief: string;
+  handoff: string | null;
+  context: string | null;
+  attempts: number;
+  last_error: string | null;
+  claimed_by: string | null;
+  lease_expires_at: number | null;
+  created_at: number;
+  created_by: string;
+  updated_at: number;
+  _html?: { brief?: string | null; handoff?: string | null; context?: string | null };
+};
+export type Event = { seq: number; at: number; actor: string; kind: string; ticket: string | null; payload: unknown };
+export type Relation = { src: string; dst: string; kind: string };
+export type Note = {
+  id: string;
+  kind: string;
+  title: string;
+  status: string;
+  body: string;
+  links: string[];
+  updated_at: number;
+  _html?: { body?: string | null };
+};
+export type Belief = {
+  id: string;
+  note: string;
+  claim: string;
+  basis: string;
+  evidence: string[];
+  valid_from: number;
+  valid_until: number | null;
+  recorded_at: number;
+  superseded_by: string | null;
+};
+export type Rule = {
+  id: string;
+  statement: string;
+  scope: string;
+  domain: string;
+  strength: string;
+  source: string;
+  status: string;
+  evidence: unknown[];
+  applied_count: number;
+};
+export type Voice = { name: string; description: string | null; examples: number; card: { traits?: string[] } };
+export type Slot = {
+  idx: number;
+  state: string;
+  ticket: string | null;
+  broken_why: string | null;
+  last_used_at: number | null;
+  stream?: string | null;
+};
+export type Repo = {
+  name: string;
+  path: string;
+  pool_size: number;
+  base: string;
+  push_remote: string | null;
+  push_on: string;
+  install: string[] | null;
+  land?: string;
+  trunk_push?: "ask" | "fast-forward-after-land" | "rewrite-with-lease";
+};
+export type Pool = { repo: Repo; health: { prunable: unknown[]; foreign: unknown[] }; slots: Slot[] }[];
+export type Hit = { ref: string; kind: string; title: string; snippet: string };
+export type LogEntry = { ts: string; level: string; proc: string; event: string; msg: string; task?: string };
+export type Usage = {
+  harness: string;
+  role: string;
+  runs: number;
+  input: number;
+  output: number;
+  cache_read: number;
+  usd: number;
+  avg_context: number;
+};
+// The work graph and workstream pages (src/ui/work.ts).
+export type Tone = "queued" | "working" | "waiting" | "done" | "failed" | "cancelled";
+export type GraphNode = {
+  id: string;
+  title: string;
+  type: string;
+  status: string;
+  tone: Tone;
+  ready: boolean;
+  priority: number;
+  repo: string | null;
+  role: string;
+  stream: string | null;
+  epic: string | null;
+  attempts: number;
+  error: string | null;
+  updated: number;
+  asks: number;
+  worker: { started: number; route: string | null; machine: string | null } | null;
+  pr: { key: string; url: string; state: string; rounds: number } | null;
+};
+export type GraphEdge = { src: string; dst: string; kind: "blocks" | "parent_of" };
+export type Graph = { scope: string; nodes: GraphNode[]; edges: GraphEdge[]; hiddenDone: number };
+export type StreamSummary = {
+  name: string;
+  title: string;
+  reserve: number;
+  cap: number | null;
+  lend: boolean;
+  priority: number;
+  open: number;
+  running: number;
+  ready: number;
+};
+export type StreamCounts = {
+  tickets: number;
+  open: number;
+  running: number;
+  ready: number;
+  waiting: number;
+  done: number;
+  failed: number;
+  cancelled: number;
+  messages: number;
+};
+export type StreamPage = {
+  stream: {
+    name: string;
+    title: string;
+    reserve: number;
+    cap: number | null;
+    lend: boolean;
+    priority: number;
+    land: string | null;
+    checkouts: Record<string, number>;
+    match: Record<string, string[]>;
+  } | null;
+  general: boolean;
+  counts: StreamCounts;
+  held: { repo: string; reserved: number; leased: number }[];
+  warnings: string[];
+  graph: Graph;
+  roles: {
+    role: string;
+    routes: string[];
+    done: number;
+    failed: number;
+    total: number;
+    tickets: { id: string; tone: Tone; title: string; by: "radar" | "you" | "agent" }[];
+  }[];
+  agents: {
+    ticket: string;
+    title: string;
+    role: string;
+    route: string | null;
+    machine: string | null;
+    started: number;
+    requests: number;
+    tokens: number;
+    context: number;
+  }[];
+  timeline: { at: number; ticket: string; sender: string; text: string; kind: string }[];
+  usage: {
+    key: string;
+    runs: number;
+    requests: number;
+    input: number;
+    cacheRead: number;
+    cacheWrite: number;
+    output: number;
+    tokens: number;
+    maxContext: number;
+    avgContext: number;
+    modelMs: number;
+    toolMs: number;
+    tools: number;
+  }[];
+  drive: StreamDrive;
+};
+/** Where a stream is going and how far Radar drives it (src/ui/work.ts streamDrive). */
+export type StreamDrive = {
+  goal: string;
+  milestone: string;
+  done_when: string;
+  autonomy: { level: number; name: string; ceiling: number; pinned: boolean };
+  held: { why: string; since: number; until: number | null } | null;
+  starved: boolean;
+  news: { kind: string; at: number; to: string; text: string } | null;
+};
+export type Meta = { style: string; profile: string; home: string; actor: string };
+
+export type Commitment = {
+  id: string;
+  text: string;
+  owner: string;
+  mine: boolean;
+  due_at: number | null;
+  status: "open" | "done" | "dropped";
+  source: string | null;
+  quote: string;
+  ticket: string | null;
+  created_at: number;
+};
+export type Meeting = {
+  id: string;
+  title: string;
+  created_at: number;
+  extracted_at: number | null;
+  extract_error: string | null;
+  meta: {
+    date?: string;
+    summary?: string;
+    attendees?: string[];
+    extracted?: { commitments: number; mine: number; decisions: number; learned: number; questions: number };
+  };
+};
+
+/** Sends files to Radar's drop folder; the conductor reads them. Returns one message per file. */
+export async function uploadFiles(files: File[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const f of files) {
+    const data = await new Promise<string>((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(f);
+    });
+    out.push((await api<{ message: string }>("/api/ingest", { method: "POST", body: { name: f.name, data } })).message);
+  }
+  return out;
+}
+
+export type Schedule = { days: number[]; from: number; to: number; everyMins: number };
+export type ServiceView = {
+  id: string;
+  name: string;
+  doc: string;
+  connect: string;
+  connected: boolean;
+  status: "connected" | "error" | "not_connected";
+  account: string | null;
+  lastOkAt: number | null;
+  lastError: string | null;
+  lastPolledAt: number | null;
+  schedule: Schedule;
+  foundThisWeek: number;
+  sources: { id: string; doc: string }[];
+  options: { key: string; label: string; doc: string; choices: { value: string; label: string }[]; value: string }[];
+};
+
+export type LoopMetrics = {
+  role: string;
+  tickets: number;
+  costUsd: number;
+  costPerTicket: number;
+  reviews: number;
+  blockedRounds: number;
+  findings: number;
+  repeatRate: number | null;
+  resolutionRate: number | null;
+  verifierRejectRate: number | null;
+  stepBacks: number;
+  proposals: number;
+  proposalsRejected: number;
+  alreadyDone: number;
+  restarts: number;
+};
+
+// ------------------------------------------------------------------------------------------------- models
+export type Effort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type Offer = {
+  route: string;
+  harness: string;
+  connectionKey: string;
+  connection: string;
+  provider: string | null;
+  model: string;
+  context: number | null;
+  maxOut: number | null;
+  thinking: boolean | null;
+  images: boolean | null;
+  efforts: Effort[];
+  cost: { input: number; output: number } | null;
+  custom: boolean;
+};
+/** Whether a provider may train on what it's sent (src/harness/data-use.ts). */
+export type DataUse = { trains: "no" | "setting" | "may" | "unknown"; why: string; check?: string };
+export type Scorecard = { runs: number; usd: number; avgUsd: number; avgSec: number; reviewed: number; passedFirst: number };
+export type ModelNode = {
+  route: string;
+  model: string;
+  enabled: boolean;
+  explicit: boolean | null;
+  added: boolean;
+  efforts: { level: Effort; enabled: boolean }[];
+  cost: Offer["cost"];
+  context: number | null;
+  custom: boolean;
+  notes: string;
+  tags: string[];
+  stats: Scorecard | null;
+  data: DataUse;
+};
+export type Budget = { window: "day" | "week" | "month"; usd: number; action: "warn" | "hold" };
+export type BudgetState = Budget & { spent: number; over: boolean; resets: number };
+export type ConnectionNode = {
+  key: string;
+  harness: string;
+  id: string;
+  name: string;
+  auth: "subscription" | "api-key" | "oauth" | "server" | "default";
+  ready: boolean;
+  why: string | null;
+  custom: boolean;
+  baseUrl?: string;
+  env?: string;
+  listed: number;
+  enabled: boolean;
+  mode: "all" | "pick";
+  budgets: BudgetState[];
+  notes: string;
+  held: { until: number; why: string; kind: string } | null;
+  spentToday: number;
+  spentMonth: number;
+  models: ModelNode[];
+  data: DataUse;
+  checked: boolean;
+  /** The worker machines it's on when only they have it (a server they run); null: this machine's. */
+  machines: string[] | null;
+};
+/** What a harness can do (src/harness/harness.ts, Supports). veto "hard": Radar's guardrails can stop any tool call. */
+export type Supports = {
+  veto: "hard" | "advisory" | "none";
+  steer: boolean;
+  effort: boolean;
+  cost: boolean;
+  rateLimits: boolean;
+  resume: boolean;
+  background: boolean;
+  mcp: boolean;
+};
+export type HarnessNode = {
+  name: string;
+  label: string;
+  supports: Supports | null;
+  notes: string[];
+  warning: string | null;
+  installed: boolean;
+  ready: boolean;
+  detail: string;
+  version?: string;
+  enabled: boolean;
+  connections: ConnectionNode[];
+};
+export type RouteState = {
+  route: string;
+  harness: string;
+  model: string | null;
+  account: string;
+  state: "ok" | "off" | "held" | "capped" | "missing" | "not-installed";
+  why: string | null;
+  warning: string | null;
+  data: DataUse;
+  offer: Offer | null;
+  stats: Scorecard | null;
+};
+export type RoleView = { name: string; description: string; tier: "frontier" | "small"; own: boolean; from: string; routes: RouteState[] };
+export type ModelsView = {
+  tree: HarnessNode[];
+  legacy: { active: boolean; harness: string; frontier: string; small: string };
+  defaults: RouteState[];
+  groups: { name: string; about: string; roles: RoleView[] }[];
+  holds: { account: string; until: number; why: string; kind: string }[];
+  usage: { route: string; runs: number; usd: number }[];
+  discovery: { at: number };
+  privacy: { noTraining: boolean; openRouterRouting: boolean };
+};
+export type TestResult = { ok: boolean; route: string; ms: number; usd: number; toolCall: boolean; text: string; error: string | null };
+export type CatalogOp =
+  | { op: "switch"; target: string; on: boolean | null; effort?: Effort }
+  | { op: "mode"; connection: string; mode: "all" | "pick" | null }
+  | { op: "budgets"; connection: string; budgets: Budget[] }
+  | { op: "note"; target: string; notes?: string; tags?: string[] }
+  | { op: "add"; connection: string; model: string }
+  | { op: "privacy"; noTraining: boolean }
+  | { op: "checked"; connection: string; on: boolean };
+
+// ------------------------------------------------------------------------------------------------- roles (src/roles/edit.ts)
+export type RoleInfo = {
+  name: string;
+  description: string;
+  useFor: string;
+  kind: "worker" | "system";
+  tools: string[];
+  tier: "frontier" | "small";
+  domains: string[];
+  skills: string[];
+  readOnly: boolean;
+  commits: boolean;
+  configures: string[];
+  persona: boolean;
+  budget: number;
+  body: string;
+  layer: "app" | "home" | "project";
+  builtIn: boolean;
+  path: string;
+};
+export type RoleChange = { seq: number; at: number; actor: string; role: string; what: string };
+
+// ------------------------------------------------------------------------------------------------- home (src/ui/home.ts)
+export type HomeStream = {
+  name: string;
+  title: string;
+  goal: string;
+  milestone: string;
+  done_when: string;
+  total: number;
+  done: number;
+  running: number;
+  ready: number;
+  waiting: number;
+  failed: number;
+  queued: number;
+  cancelled: number;
+  held: StreamDrive["held"];
+  overdue: boolean;
+  starved: boolean;
+  autonomy: StreamDrive["autonomy"];
+  news: StreamDrive["news"];
+};
+export type HomeWorker = {
+  ticket: string;
+  title: string;
+  role: string;
+  machine: string;
+  route: string | null;
+  started: number;
+  stream: string | null;
+};
+export type HomePr = { key: string; title: string; url: string; ticket: string | null; kind: "ours" | "review"; why: string };
+export type Broken = {
+  kind: "invariant" | "hold-overdue" | "held" | "capped" | "failing";
+  /** On an invariant's item: its name, what Acknowledge names (`at` is the break it covers). */
+  invariant?: string;
+  text: string;
+  href: string;
+  at: number;
+  until: number | null;
+};
+export type HomeSummary = {
+  at: number;
+  inbox: {
+    count: number;
+    byKind: Partial<Record<Kind, number>>;
+    top: { kind: Kind; label: string; id: string; title: string; since: number; ticket: string | null } | null;
+  };
+  broken: Broken[];
+  streams: HomeStream[];
+  workers: { running: number; max: number; byMachine: { machine: string; running: number }[]; list: HomeWorker[] };
+  prs: { open: number; yours: HomePr[]; fixing: number; waiting: number };
+  machines: {
+    total: number;
+    online: number;
+    offline: { name: string; lastSeen: number | null }[];
+    off: string[];
+    unhealthy: { machine: string; repo: string; step: string; until: number }[];
+    strained: { machine: string; alerts: string[] }[];
+  };
+  usage: { today: { tokens: number; activeMs: number; requests: number }; week: { tokens: number; activeMs: number; requests: number } };
+};
+
+// ------------------------------------------------------------------------------------------------- talking to Radar (src/lead/chat.ts)
+export type LeadState = "idle" | "working" | "waiting" | "no-tab" | "unknown";
+export type LeadStatus = { state: LeadState; agent: string | null; pane: string | null; draft: boolean; queued: number; says: string };
+export type LeadSession = {
+  harness: string | null;
+  label: string | null;
+  /** The configuration Radar runs on now (harness/connection/model@effort). */
+  route: string | null;
+  /** Changes when Radar starts another conversation or switches harness: the panel reads its conversation again. */
+  key: string;
+  id: string | null;
+  file: string | null;
+  readable: boolean;
+  why: string | null;
+};
+export type LeadMessage = {
+  id: string;
+  at: number;
+  by: string;
+  text: string;
+  state: "queued" | "typed" | "dropped";
+  typedAt: number | null;
+  why: string | null;
+  seen: boolean;
+};
+export type Lead = {
+  status: LeadStatus;
+  session: LeadSession;
+  messages: LeadMessage[];
+  last: { said: string | null; at: number | null; step: string | null; stepAt: number | null };
+};
+export type FoldItem =
+  | { n: number; kind: "person"; at: number | null; text: string }
+  | { n: number; kind: "radar"; at: number | null; text: string; html?: string }
+  | { n: number; kind: "failed"; at: number | null; text: string }
+  | { n: number; kind: "note"; at: number | null; text: string; from: string }
+  | {
+      n: number;
+      kind: "tool";
+      at: number | null;
+      id: string;
+      name: string;
+      line: string;
+      input: string;
+      result: string | null;
+      error: boolean;
+    }
+  | { n: number; kind: "compacted"; at: number | null };
+export type LeadTranscript = { session: LeadSession; version: string; items: FoldItem[] };
+export type RolesView = { roles: RoleInfo[]; tools: string[]; skills: string[]; history: RoleChange[] };
+export type RolePatch = Partial<{
+  description: string;
+  use_for: string;
+  kind: string;
+  prompt: string;
+  tier: string;
+  skills: string[];
+  domains: string[];
+  budget: number;
+  tools: string[];
+  read_only: boolean;
+}>;

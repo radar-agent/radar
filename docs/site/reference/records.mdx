@@ -1,0 +1,17 @@
+---
+title: Records
+description: Every kind of record Radar keeps, its fields, and who may set each. Generated from Radar's code at build time.
+---
+
+Every kind of record works the same way:
+
+```sh
+radar get <kind> [id] [--<filter> <value>] [--json]
+radar create <kind> --<field> <value>...
+radar patch <kind> <id> --<field> <value>...
+radar delete <kind> <id>
+```
+
+`radar schema` prints the same list in your terminal. **Who** says whether you can set a field (`read, set`), set it only when the record is created, or only read it; some records refuse some operations, and agents are refused more.
+
+<include>../../../site/.generated/records.md</include>

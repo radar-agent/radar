@@ -1,0 +1,117 @@
+---
+title: Self-hosted git
+description: Forgejo, Gitea, GitLab or a bare repo on your network. Radar pushes each ticket's branch there, and on Forgejo and Gitea opens and follows its pull request as it does on GitHub.
+---
+
+**Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** a clone whose remote is your server, with credentials git already uses (an ssh key, or a credential helper). For pull requests on Forgejo or Gitea, an API token for the account Radar acts as.
+
+Your code lives on a Forgejo server in the office, `git.home.lan`. Connect it once with an API token, and Radar treats it like GitHub: each reviewed ticket becomes a pull request there, a failed Forgejo Actions job or a reviewer's comment becomes a round of work on its branch, and Radar answers in the review. A repo on GitHub and one on Forgejo can sit side by side in the same Radar.
+
+## What works on each server
+
+| Server | Branches | Pull requests |
+|---|---|---|
+| Forgejo, Gitea | pushed | opened, followed, reviewed and worked on, as on GitHub |
+| GitLab | pushed | not yet: open the merge request yourself |
+| A bare repo, or anything else | pushed | none: open them yourself, or [keep the work local](/docs/automation/land-locally) |
+| GitHub Enterprise | pushed | as on github.com, once the GitHub CLI is logged in to it ([GitHub](/docs/integrations/github#several-accounts-or-github-enterprise)) |
+
+Radar pushes with your git setup; agents never push.
+
+## Connect Forgejo or Gitea
+
+<Steps>
+<Step>
+
+### Make an API token
+
+In the server, under Settings → Applications, make a token for the account Radar acts as, with read and write access to repositories and issues. Put it in Radar's vault (it's typed at a hidden prompt):
+
+```sh
+radar secret set FORGEJO_TOKEN
+```
+
+</Step>
+<Step>
+
+### Connect the server
+
+```sh
+radar forge add git.home.lan --kind forgejo --secret FORGEJO_TOKEN
+```
+
+Use `--kind gitea` for Gitea. Add `--url http://git.home.lan:3000` when its web address isn't `https://<host>`. If the remote is on another port (`http://git.home.lan:3000/team/app.git`), the host is `git.home.lan:3000`. Radar checks the token before it saves anything, and says as whom it's connected; if the check fails, nothing is saved.
+
+Or do the same in the web UI: **Git hosts → Connect a host**, pasting the token. It goes straight to the vault, and only once it works.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar forge list
+radar doctor
+```
+
+`radar forge list` shows each server and which repos use it; `radar doctor` says, for each repo, where its remote is and whether Radar follows its pull requests. `radar forge test git.home.lan` checks the token again at any time. Then file a small ticket and let it run: once it passes review, its pull request opens on the server.
+
+</Step>
+</Steps>
+
+From then on, every repo whose remote is on that server has its pull requests opened there once the review passes, and followed like GitHub's: reviews and their threads come back to a worker as rounds, Radar replies in them, and failed Forgejo Actions jobs can be re-run. [Pull requests](/docs/automation/pull-requests) covers what Radar does with each one.
+
+## Push branches without a pull request host
+
+On GitLab, a bare repo or any other server, Radar can still push each ticket's branch, `radar/<title words>`, so it's there for you to open the merge request or look at it:
+
+```sh
+radar repo set my-app --push-remote origin --push-on review
+```
+
+The branch goes to `origin` when its worker hands it back (`--push-on done` waits until you close the ticket). Pushes are never forced: a rejected push is logged on the ticket and nothing is overwritten. If you fetch from one remote and push to another, name both:
+
+```sh
+radar repo set my-app --fetch-remote upstream --push-remote mine
+```
+
+On Forgejo and Gitea this is optional: a ticket's branch is pushed when its pull request opens anyway.
+
+## Webhooks, so Radar reads at once
+
+Radar reads every server once a minute. A webhook makes it read as soon as a pull request changes:
+
+```sh
+radar forge hook git.home.lan
+```
+
+It prints the address and a secret to paste into the repo's (or organisation's) webhook settings, and which events to tick; the **Git hosts** page has a **Set up a webhook** button that does the same. Radar listens on port 7422 ([`hookPort`](/docs/reference/config#hookport)) and accepts only deliveries signed with that secret. Restart Radar (`radar stop`, then `radar`) after setting up the first one.
+
+<Callout title="Forgejo and Gitea block webhooks to your own network by default">
+They only send to public addresses unless told otherwise. In the server's `app.ini`, allow private ones, then restart it:
+
+```ini
+[webhook]
+ALLOWED_HOST_LIST = private
+```
+</Callout>
+
+A missed webhook costs nothing but a minute: the regular read is still what Radar goes by.
+
+## How it differs from GitHub
+
+- Forgejo and Gitea have no review threads as such: Radar groups review comments by file and line.
+- Forgejo can't resolve a thread through its API, so Radar replies "Resolved" and reads that back as resolved.
+- A draft is a `WIP:` title prefix.
+
+## Mixing hosts
+
+Settings are per repo: one Radar follows pull requests on GitHub for one repo and on Forgejo for another. `radar forge remove git.home.lan` forgets a server (its token stays in the vault until you `radar secret rm FORGEJO_TOKEN`).
+
+## Next
+
+<Cards>
+  <Card title="Keep work local" href="/docs/automation/land-locally">Land each ticket on a local trunk, and push the trunk as one pull request.</Card>
+  <Card title="GitHub" href="/docs/integrations/github">For the repos that live there, and several GitHub accounts.</Card>
+  <Card title="Pull requests" href="/docs/automation/pull-requests">Rounds, findings and step-backs: how Radar works a pull request.</Card>
+</Cards>

@@ -1,0 +1,8 @@
+# The docs site is its own pnpm root, apart from Radar's workspace, so contributors to Radar never install it.
+packages: []
+
+# Install scripts allowed for the site's build tools only (Radar's own root allows none): esbuild's binary, and
+# workerd's, which wrangler uses for `pnpm preview`.
+allowBuilds:
+  esbuild: true
+  workerd: true

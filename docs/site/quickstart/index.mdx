@@ -1,0 +1,280 @@
+---
+title: Quickstart
+description: Install Radar and watch an agent fix a bug in a demo project, in about five minutes.
+---
+
+One machine, your agent's default model, and a demo project with a bug in it. Nothing is pushed anywhere. Choose the agent you use, and the steps below show only what it needs:
+
+<HarnessPicker />
+
+The five minutes start once Node 26, git, Herdr and your agent are installed; step 1 has a command for each.
+
+<Steps>
+<Step>
+
+### Check what you need
+
+| You need | Check | Get it |
+|---|---|---|
+| Node.js 26 (the current LTS) | `node --version` prints `v26.…` | [nodejs.org](https://nodejs.org), or `nvm install 26` |
+| git | `git --version` | usually already there |
+| Herdr, the terminal workspace Radar's tabs live in | `herdr --version` | [herdr.dev](https://herdr.dev) |
+
+And your agent, installed and logged in once:
+
+<HarnessTabs>
+<Harness name="claude">
+
+Install Claude Code from [claude.com/claude-code](https://claude.com/claude-code), then run `claude` and type `/login`. Radar uses your Claude subscription through it.
+
+```sh
+claude --version
+```
+
+</Harness>
+<Harness name="pi">
+
+```sh
+npm install -g @earendil-works/pi-coding-agent
+pi auth login
+```
+
+pi runs on whichever provider you log in to; Radar starts it on pi's default model.
+
+</Harness>
+<Harness name="codex">
+
+```sh
+npm install -g @openai/codex
+codex login
+```
+
+Radar uses your ChatGPT plan through it.
+
+</Harness>
+<Harness name="grok">
+
+```sh
+curl -fsSL https://x.ai/cli/install.sh | bash
+grok login --device-auth
+```
+
+The device login prints a code and a link: open the link, choose to sign in with Cursor, and enter the code. Radar then runs the models your Cursor plan offers (Grok, and Claude, GPT and Gemini too) on Cursor's usage. Check it with:
+
+```sh
+grok models
+```
+
+</Harness>
+</HarnessTabs>
+
+</Step>
+<Step>
+
+### Install Radar
+
+```sh
+npm install -g radar-agent
+```
+
+The npm package is `radar-agent`; the command, and everything else, is `radar`.
+
+</Step>
+<Step>
+
+### Check your setup
+
+`radar init` creates `~/.radar`, where your config, memory and work live, and checks everything in step 1. `--harness` says which agent Radar's agents run on, and `--no-meet` skips the five-minute get-to-know-you for now.
+
+<HarnessTabs>
+<Harness name="claude">
+
+```sh
+radar init --no-meet --harness claude
+```
+
+<Output>
+
+```text
+Radar's home is /Users/you/.radar (your config, memory and work live here; nothing goes in the app).
+config: /Users/you/.radar/config.json
+
+✓ Node 26.13.1
+✓ git version 2.54.0
+✓ herdr 0.9.5 (server running)
+✓ agents run on Claude Code
+
+Ready. Next:  radar meet   (get to know each other, ~5 min)
+              radar demo   (a tiny project with a bug; watch an agent fix it)
+```
+
+</Output>
+
+</Harness>
+<Harness name="pi">
+
+```sh
+radar init --no-meet --harness pi
+```
+
+<Output>
+
+```text
+Radar's home is /Users/you/.radar (your config, memory and work live here; nothing goes in the app).
+config: /Users/you/.radar/config.json
+
+✓ Node 26.13.1
+✓ git version 2.54.0
+✓ herdr 0.9.5 (server running)
+✓ agents run on pi
+
+Ready. Next:  radar meet   (get to know each other, ~5 min)
+              radar demo   (a tiny project with a bug; watch an agent fix it)
+```
+
+</Output>
+
+</Harness>
+<Harness name="codex">
+
+```sh
+radar init --no-meet --harness codex
+```
+
+<Output>
+
+```text
+Radar's home is /Users/you/.radar (your config, memory and work live here; nothing goes in the app).
+config: /Users/you/.radar/config.json
+
+✓ Node 26.13.1
+✓ git version 2.54.0
+✓ herdr 0.9.5 (server running)
+✓ agents run on Codex
+
+Ready. Next:  radar meet   (get to know each other, ~5 min)
+              radar demo   (a tiny project with a bug; watch an agent fix it)
+```
+
+</Output>
+
+</Harness>
+<Harness name="grok">
+
+```sh
+radar init --no-meet --harness grok
+```
+
+<Output>
+
+```text
+Radar's home is /Users/you/.radar (your config, memory and work live here; nothing goes in the app).
+config: /Users/you/.radar/config.json
+
+✓ Node 26.13.1
+✓ git version 2.54.0
+✓ herdr 0.9.5 (server running)
+✓ agents run on Grok Build
+
+Ready. Next:  radar meet   (get to know each other, ~5 min)
+              radar demo   (a tiny project with a bug; watch an agent fix it)
+```
+
+</Output>
+
+</Harness>
+</HarnessTabs>
+
+A line with ✗ comes with the command that fixes it. If you have other agents installed too, the last ✓ line lists them; they stay available for later.
+
+</Step>
+<Step>
+
+### Make the demo
+
+```sh
+radar demo
+```
+
+<Output>
+
+```text
+Set up a demo project with a bug in it:
+  repo   demo   (/Users/you/.radar/demo, one reusable checkout)
+  ticket rd-fo9ghh   Fix the failing test
+  ticket rd-r1jwfv   Document the fix   (blocked until the fix is done)
+
+Now run:  radar
+Radar opens a workspace: the conductor tab picks up the ready ticket and starts an agent in its own tab, in its
+own checkout. Watch it find the bug, run the test and hand back. Then:
+  radar show rd-fo9ghh          what it did, in its own words
+  radar status rd-fo9ghh done    approve it; the blocked ticket becomes ready and starts next
+  radar pool                   one checkout, reused for both tickets
+```
+
+</Output>
+
+A tiny project where `sum(2, 3)` returns `-1`, and a test that says so. The second ticket waits for the first. Your ticket ids will differ.
+
+</Step>
+<Step>
+
+### Watch it work
+
+```sh
+radar
+```
+
+This opens Radar's workspace in Herdr. The **conductor** tab picks up the ready ticket, takes a checkout from the pool and opens a tab for it. In the ticket's tab the agent works one step per line, then says what it did:
+
+```text title="The ticket's tab (the agent's steps and words vary by model)"
+starting a coder on claude in pool.noindex/demo/slot-1 (804 tokens of starting context, headless)
+▸ Bash ls; cat package.json; git ls-files; npm test 2>&1 | tail -20
+▸ Read sum.js
+▸ Read sum.test.js
+▸ Edit sum.js
+▸ Bash npm test 2>&1 | grep -E "^ℹ (pass|fail)" && git add sum.js && git commit -q -m "Fix sum: add instead of subtract …"
+▸ Bash radar done rd-fo9ghh --handoff "Bug was in sum.js:3: returned a - b instead of a + b. …"
+The ticket is fixed, and `npm test` now passes (1 pass, 0 fail).
+agent exited with 0  (15 s, $0.08)
+```
+
+The workspace also has a **radar** tab, where you talk with Radar, an **inbox** of what waits on you, the **logs**, and the **web UI**.
+
+</Step>
+<Step>
+
+### Approve it
+
+In another terminal, with your own ticket id:
+
+```sh
+radar show rd-fo9ghh           # what it did, in its own words, and its branch
+radar status rd-fo9ghh done    # approve it: "Document the fix" becomes ready and starts next
+radar pool                     # one checkout, reused for both tickets
+```
+
+The work is a commit on the branch `radar/fix-failing-test` (a few words of the ticket's title) in `~/.radar/demo`. Nothing was pushed.
+
+</Step>
+<Step>
+
+### Stop
+
+```sh
+radar stop
+```
+
+The conductor stops first, then the workers; anything in progress is saved as a work-in-progress commit on its branch. `radar` brings it all back.
+
+</Step>
+</Steps>
+
+## Next
+
+<Cards>
+  <Card title="Your first repo" href="/docs/getting-started/first-repo">Point Radar at your own code, file real tickets, and connect GitHub.</Card>
+  <Card title="Choose your setup" href="/docs/getting-started/choose-your-setup">More models, a local model, another git host, more machines.</Card>
+  <Card title="How Radar works" href="/docs/concepts/how-radar-works">What you just watched, piece by piece.</Card>
+  <Card title="Troubleshooting" href="/docs/operating/troubleshooting">If a step above didn't do what it said.</Card>
+</Cards>

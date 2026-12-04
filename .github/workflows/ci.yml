@@ -1,0 +1,90 @@
+# Every pull request and every change to main: lint (Biome: formatting, lint rules, import order), typecheck, the tests
+# and the docs snippet check. The `gate` job is the one status check branch rules require: it passes only when every
+# job it needs passed, so jobs can be added here without touching the branch rules.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+# A newer push to the same pull request cancels the run it replaces; main's runs all finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes
+      # pnpm's version comes from package.json's packageManager
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Annotates each finding on the pull request's diff. To fix them locally: pnpm format
+      - run: pnpm exec biome ci --error-on-warnings --reporter=github .
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      # Every radar command, setting and config example in the docs still exists in the code.
+      - run: node scripts/docs/check-snippets.ts
+
+  # The same on macOS, which most people run Radar on. Reported, never required: GitHub's macOS arm64 runners are
+  # sometimes short, and a job can wait in the queue for a long time or be cancelled with "not acquired by Runner of
+  # type hosted". timeout-minutes counts from when a runner starts the job (queue time isn't counted, and can't be capped).
+  check-macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  # The required status check. It always runs (even when a job it needs failed or was cancelled), so it always reports,
+  # and it fails unless every job it needs passed. check-macos isn't one of them (see above).
+  gate:
+    if: always()
+    needs: [lint, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every required job passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          failed=$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"')
+          if [ -n "$failed" ]; then echo "::error::not passed: $failed"; exit 1; fi

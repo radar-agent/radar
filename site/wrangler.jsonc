@@ -1,0 +1,18 @@
+// The docs site on Cloudflare Workers static assets: no Worker code, only the files `pnpm build` writes. Deployed from
+// GitHub Actions (.github/workflows/docs.yml): `wrangler deploy` on main, `wrangler versions upload` per pull request.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "radar-docs",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./build/client",
+    // /docs/x serves docs/x/index.html; /docs/x/ redirects to /docs/x.
+    "html_handling": "drop-trailing-slash",
+    // An unknown path gets the prerendered 404.html, with a 404 status.
+    "not_found_handling": "404-page"
+  },
+  "routes": [{ "pattern": "radar-agent.dev", "custom_domain": true }],
+  // Preview URLs for pull requests live on workers.dev.
+  "workers_dev": true,
+  "preview_urls": true
+}

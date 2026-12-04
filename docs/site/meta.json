@@ -1,0 +1,16 @@
+{
+  "title": "Radar",
+  "pages": [
+    "index",
+    "getting-started",
+    "concepts",
+    "using-radar",
+    "automation",
+    "integrations",
+    "scaling",
+    "recipes",
+    "operating",
+    "reference",
+    "internals"
+  ]
+}

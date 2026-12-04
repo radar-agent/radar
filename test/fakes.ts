@@ -1,0 +1,325 @@
+// Fakes shared by the tests and the incident replays: GitHub as the PR follower sees it, and a pull request's snapshot;
+// the lead's tab as an agent's TUI, and the lead's harness process; and Herdr as Radar's launcher and pane sweep see it.
+import type { ForgeKind } from "../src/forge/forge.ts";
+import type { GitHub, PollResult, PrRef, PrSnap } from "../src/github/github.ts";
+import { GITHUB_CAPS, prKey } from "../src/github/github.ts";
+import { HerdrError, type HerdrIO, type PaneInfo, type TabInfo, type WorkspaceInfo } from "../src/herdr/client.ts";
+import type { LeadIO } from "../src/lead/deliver.ts";
+import type { LeadChild } from "../src/lead/sessions.ts";
+
+export const snap = (number: number, o: Partial<PrSnap> = {}): PrSnap => ({
+  owner: "acme",
+  name: "app",
+  number,
+  id: `PR_${number}`,
+  url: `https://github.com/acme/app/pull/${number}`,
+  title: `Change ${number}`,
+  author: "me",
+  state: "OPEN",
+  isDraft: false,
+  headRef: `radar/rd-${number}`,
+  headSha: "aaa111",
+  headOwner: "acme",
+  baseRef: "main",
+  mergeable: "MERGEABLE",
+  mergeState: "CLEAN",
+  reviewDecision: null,
+  updatedAt: "2026-11-27T10:00:00Z",
+  checks: [{ name: "test", state: "pass", url: null }],
+  threads: [],
+  reviews: [],
+  reviewRequested: [],
+  ...o,
+});
+
+export class FakeGitHub implements GitHub {
+  readonly kind: ForgeKind = "github";
+  readonly host: string = "github.com";
+  readonly caps = GITHUB_CAPS;
+  prs = new Map<string, PrSnap>();
+  asked: PrSnap[] = [];
+  calls = { poll: 0, merge: 0, details: 0, reply: 0, resolve: 0, review: 0 };
+  posted: unknown[] = [];
+  set(p: PrSnap) {
+    this.prs.set(prKey(p), p);
+  }
+  poll(q: { repos: string[]; tracked: PrRef[] }): PollResult {
+    this.calls.poll++;
+    const light = (p: PrSnap) => ({ ...p, mergeable: "UNKNOWN", mergeState: "UNKNOWN", checks: [], threads: [], reviews: [] }); // like the real poll: mergeability is asked separately
+    const open = [...this.prs.values()].filter((p) => p.state === "OPEN");
+    const tracked = new Map(
+      q.tracked
+        .map((t) => [prKey(t), this.prs.get(prKey(t))])
+        .filter((x): x is [string, PrSnap] => !!x[1])
+        .map(([k, v]) => [k, light(v)]),
+    );
+    return {
+      viewer: "me",
+      rate: { remaining: 4990, limit: 5000, resetAt: "2026-11-27T11:00:00Z", cost: 1 },
+      ours: open.filter((p) => p.author === "me").map(light),
+      reviewRequests: this.asked.map(light),
+      tracked,
+    };
+  }
+  mergeability(prs: PrRef[]) {
+    this.calls.merge++;
+    const all = [...this.prs.values(), ...this.asked];
+    return new Map(
+      prs.flatMap((r) =>
+        all.filter((p) => prKey(p) === prKey(r)).map((p) => [prKey(r), { mergeable: p.mergeable, mergeState: p.mergeState }] as const),
+      ),
+    );
+  }
+  details(prs: PrRef[]) {
+    this.calls.details++;
+    return prs.map((r) => this.prs.get(prKey(r)) ?? this.asked.find((a) => prKey(a) === prKey(r))).filter((x): x is PrSnap => !!x);
+  }
+  reply(_id?: string, _body?: string) {
+    this.calls.reply++;
+  }
+  resolve() {
+    this.calls.resolve++;
+  }
+  comment() {}
+  review(_: string, r: unknown) {
+    this.calls.review++;
+    this.posted.push(r);
+    return "https://github.com/acme/app/pull/9#review-1";
+  }
+  reran: string[][] = [];
+  rerunFailed(_pr: PrRef, failed: { url: string | null }[]) {
+    const runs = failed.map((f) => /runs\/(\d+)/.exec(f.url ?? "")?.[1]).filter((x): x is string => !!x);
+    this.reran.push(runs);
+    return runs;
+  }
+  labelled: { pr: string; add: string[]; remove: string[] }[] = [];
+  label(pr: PrRef, o: { add: string[]; remove: string[] }) {
+    this.labelled.push({ pr: prKey(pr), ...o });
+  }
+  created: unknown[] = [];
+  closed: string[] = [];
+  repoForPr(_o: string, _n: string, head: string) {
+    const open = [...this.prs.values()].find((p) => p.headRef === head && p.state === "OPEN");
+    return { id: "R_1", defaultBranch: "main", open: open ? { number: open.number, url: open.url } : null };
+  }
+  openPr(o: { head: string; title: string; base: string; draft: boolean }) {
+    this.created.push(o);
+    const n = 41 + this.created.length;
+    return { id: `PR_new${n}`, number: n, url: `https://github.com/acme/app/pull/${n}` };
+  }
+  closePr(id: string) {
+    this.closed.push(id);
+  }
+  readyPr() {}
+  editPr() {}
+}
+
+/** The lead's tab, faked as an agent's TUI: its state, what's above the input box, and the box. A line goes in when
+ *  Enter reaches a box with something in it; `swallow` loses the next Enters, the way a burst taken as a paste loses
+ *  its Enter. `workOnSubmit`: the agent goes to working when a line goes in. No test reaches a real terminal. */
+export class FakeLeadTab implements LeadIO {
+  status: string | null = "idle";
+  history: string[] = ["Radar"];
+  box = "";
+  /** The real text behind a paste's placeholder in the box. */
+  private pasted: string | null = null;
+  swallow = 0;
+  workOnSubmit = false;
+  /** The agent behind the tab, given each line that went in (the simulator answers through Radar's hook). */
+  onSubmit: ((text: string) => void) | null = null;
+  /** Every line that went in, in order. */
+  sent: string[] = [];
+  /** Everything Radar typed (send-text and run), whether or not it went in. */
+  typed: string[] = [];
+  enters = 0;
+  async leadPane() {
+    return this.status === null ? null : { id: "p-lead", agentStatus: this.status };
+  }
+  async screen(_?: string) {
+    return [...this.history.slice(-12), "────────────────", `> ${this.box}`, "────────────────", "  ? for shortcuts"].join("\n");
+  }
+  async type(_: string, text: string) {
+    this.typed.push(text);
+    if (text.includes("\n")) {
+      this.pasted = text;
+      this.box += `[Pasted text #1 +${text.split("\n").length} lines]`;
+    } else this.box += text;
+  }
+  async keys(_: string, keys: string[]) {
+    for (const k of keys) if (k === "enter") this.enter();
+  }
+  async run(_: string, line: string) {
+    this.typed.push(line);
+    this.box += line;
+    this.enter();
+  }
+  private enter() {
+    this.enters++;
+    if (this.swallow > 0) {
+      this.swallow--;
+      return;
+    }
+    if (!this.box) return;
+    const text = this.pasted ?? this.box;
+    this.sent.push(text);
+    this.history.push(`> ${text.split("\n")[0]}`);
+    this.box = "";
+    this.pasted = null;
+    if (this.workOnSubmit) this.status = "working";
+    this.onSubmit?.(text);
+  }
+  /** The person types into the box (the screen changes with each keystroke). */
+  personTypes(s: string) {
+    this.box = s;
+    this.pasted = null;
+  }
+  /** The agent answers and its turn ends. */
+  answer(text: string) {
+    this.history.push(`● ${text}`);
+    this.status = "idle";
+  }
+}
+
+/** The lead's harness process, faked: `argv` is what Radar would have run; kill() ends it, as the person quitting
+ *  does (`exit`). */
+export class FakeLeadChild implements LeadChild {
+  readonly argv: string[];
+  killed = false;
+  private done: (n: number) => void = () => {};
+  readonly exited: Promise<number>;
+  constructor(argv: string[]) {
+    this.argv = argv;
+    this.exited = new Promise((r) => {
+      this.done = r;
+    });
+  }
+  kill() {
+    this.killed = true;
+    this.done(143);
+  }
+  exit(code = 0) {
+    this.done(code);
+  }
+  /** The value after a flag in its command line. */
+  flag(f: string): string | undefined {
+    const i = this.argv.indexOf(f);
+    return i >= 0 ? this.argv[i + 1] : undefined;
+  }
+}
+
+type FakePane = PaneInfo & { command: string | null };
+
+/** Herdr in memory: workspaces, tabs and panes, with ids that start over when it restarts (as Herdr's can). Radar's
+ *  launcher and pane sweep drive it through the same calls they make on the real socket. `failRun`, `failClose`: the
+ *  next calls of that kind fail with this message (a pane whose shell never came up, a close Herdr didn't answer). */
+export class FakeHerdr implements HerdrIO {
+  private spaces: WorkspaceInfo[] = [];
+  private tabList: TabInfo[] = [];
+  readonly panesById = new Map<string, FakePane>();
+  private seq = 0;
+  failRun: string | null = null;
+  failClose: string | null = null;
+  /** Pane ids closed through closePane, in order. */
+  readonly closed: string[] = [];
+  private nextId(kind: string) {
+    return `${kind}-${++this.seq}`;
+  }
+
+  async workspaces(): Promise<WorkspaceInfo[]> {
+    return this.spaces.map((w) => ({ ...w, tab_count: this.tabList.filter((t) => t.workspace_id === w.workspace_id).length }));
+  }
+  async ensureWorkspace(label: string, _cwd: string): Promise<{ workspace: WorkspaceInfo; created: boolean; rootPane?: PaneInfo }> {
+    const found = this.spaces.find((w) => w.label === label);
+    if (found) return { workspace: found, created: false };
+    const workspace = { workspace_id: this.nextId("w"), label, active_tab_id: "", tab_count: 0 };
+    this.spaces.push(workspace);
+    return { workspace, created: true };
+  }
+  async tabs(workspaceId: string): Promise<TabInfo[]> {
+    return this.tabList
+      .filter((t) => t.workspace_id === workspaceId)
+      .map((t) => ({ ...t, pane_count: [...this.panesById.values()].filter((p) => p.tab_id === t.tab_id).length }));
+  }
+  async createTab(workspaceId: string, label: string, cwd: string): Promise<{ tab: TabInfo; pane: PaneInfo }> {
+    const tab = { tab_id: this.nextId("t"), workspace_id: workspaceId, label, pane_count: 1 };
+    this.tabList.push(tab);
+    const pane = this.add(workspaceId, tab.tab_id, cwd);
+    return { tab, pane: { ...pane } };
+  }
+  async panes(workspaceId: string): Promise<PaneInfo[]> {
+    return [...this.panesById.values()].filter((p) => p.workspace_id === workspaceId).map((p) => ({ ...p }));
+  }
+  async layout(paneId: string): Promise<{ panes: { pane_id: string; rect: { width: number; height: number } }[] }> {
+    const tab = this.get(paneId).tab_id;
+    return {
+      panes: [...this.panesById.values()]
+        .filter((p) => p.tab_id === tab)
+        .map((p) => ({ pane_id: p.pane_id, rect: { width: 120, height: 40 } })),
+    };
+  }
+  async splitPane(target: string, _direction: "right" | "down", cwd: string): Promise<PaneInfo> {
+    const t = this.get(target);
+    return { ...this.add(t.workspace_id, t.tab_id, cwd) };
+  }
+  async renamePane(paneId: string, label: string): Promise<void> {
+    this.get(paneId).label = label;
+  }
+  async runInPane(paneId: string, command: string): Promise<void> {
+    const p = this.get(paneId);
+    if (this.failRun) throw new HerdrError(`pane run ${paneId}: ${this.failRun}`);
+    p.command = command;
+  }
+  async closePane(paneId: string): Promise<void> {
+    if (this.failClose) throw new HerdrError(`pane.close: ${this.failClose}`);
+    const p = this.get(paneId);
+    this.panesById.delete(paneId);
+    this.closed.push(paneId);
+    if (![...this.panesById.values()].some((x) => x.tab_id === p.tab_id)) this.tabList = this.tabList.filter((t) => t.tab_id !== p.tab_id);
+  }
+  async closeTab(tabId: string): Promise<void> {
+    for (const p of [...this.panesById.values()].filter((x) => x.tab_id === tabId)) this.panesById.delete(p.pane_id);
+    this.tabList = this.tabList.filter((t) => t.tab_id !== tabId);
+  }
+
+  // ---- what happens outside Radar
+  /** The person opens a tab of their own in the workspace, with one pane labelled `label`. */
+  personOpens(workspace: string, tabLabel: string, label: string): PaneInfo {
+    const ws = this.spaces.find((w) => w.label === workspace);
+    if (!ws) throw new Error(`fake herdr: no workspace ${workspace}`);
+    const tab = { tab_id: this.nextId("t"), workspace_id: ws.workspace_id, label: tabLabel, pane_count: 1 };
+    this.tabList.push(tab);
+    const p = this.add(ws.workspace_id, tab.tab_id, "/home/someone");
+    p.label = label;
+    return { ...p };
+  }
+  /** Herdr restarts: every pane and tab is gone, and ids start over. The workspace comes back with the same label (and,
+   *  `sameIds`, the same id). */
+  restart(o: { sameIds?: boolean } = {}): void {
+    this.panesById.clear();
+    this.tabList = [];
+    const labels = this.spaces.map((w) => w.label);
+    const ids = this.spaces.map((w) => w.workspace_id);
+    if (o.sameIds) this.seq = 0;
+    this.spaces = labels.map((label, i) => ({
+      workspace_id: o.sameIds ? (ids[i] as string) : this.nextId("w"),
+      label,
+      active_tab_id: "",
+      tab_count: 0,
+    }));
+    if (o.sameIds) this.seq = Math.max(0, ...ids.map((id) => Number(id.split("-")[1]) || 0));
+  }
+  isOpen(paneId: string): boolean {
+    return this.panesById.has(paneId);
+  }
+
+  private add(workspaceId: string, tabId: string, cwd: string): FakePane {
+    const p: FakePane = { pane_id: this.nextId("p"), tab_id: tabId, workspace_id: workspaceId, cwd, label: null, command: null };
+    this.panesById.set(p.pane_id, p);
+    return p;
+  }
+  private get(paneId: string): FakePane {
+    const p = this.panesById.get(paneId);
+    if (!p) throw new HerdrError(`pane ${paneId}: not_found: no such pane`);
+    return p;
+  }
+}

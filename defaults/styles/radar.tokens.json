@@ -1,0 +1,99 @@
+{
+  "$description": "Radar's own look, the docs site's (radar-agent.dev): the logo's phosphor green on a plotting table at night, and the same green darkened to read on a pale page. Copy to ~/.radar/styles/<name>.tokens.json and change the values to make your own.",
+  "color": {
+    "text": { "$type": "color", "$value": "#1b211e" },
+    "heading": { "$type": "color", "$value": "#1b211e" },
+    "muted": { "$type": "color", "$value": "#56605b" },
+    "background": { "$type": "color", "$value": "#f6f8f7" },
+    "surface": { "$type": "color", "$value": "#ffffff" },
+    "popover": { "$type": "color", "$value": "#ffffff" },
+    "border": { "$type": "color", "$value": "#dde3e0" },
+    "accent": { "$type": "color", "$value": "#0a7a45" },
+    "accent-text": { "$type": "color", "$value": "#ffffff" },
+    "accent-bg": { "$type": "color", "$value": "#e3f3ea" },
+    "accent-bg-text": { "$type": "color", "$value": "#0a5c35" },
+    "muted-bg": { "$type": "color", "$value": "#eceff0" },
+    "secondary": { "$type": "color", "$value": "#edf2ef" },
+    "sidebar": { "$type": "color", "$value": "#f6f8f7" },
+    "ring": { "$type": "color", "$value": "#0a7a45" },
+    "code-bg": { "$type": "color", "$value": "#edf2ef" },
+    "chart": {
+      "$description": "Series colours, in this order and never cycled; checked with the dataviz contrast validator against the card (light #ffffff, dark #141616). Slots 2-5 sit under 3:1 on white: label those series.",
+      "1": { "$type": "color", "$value": "#257de0" },
+      "2": { "$type": "color", "$value": "#f47230" },
+      "3": { "$type": "color", "$value": "#00b894" },
+      "4": { "$type": "color", "$value": "#f2a600" },
+      "5": { "$type": "color", "$value": "#ee7fac" },
+      "6": { "$type": "color", "$value": "#0a7a45" },
+      "7": { "$type": "color", "$value": "#6a4ce2" },
+      "8": { "$type": "color", "$value": "#ec4647" }
+    },
+    "status": {
+      "$description": "Where a ticket stands, in the work graph and on a stream's page: queued, being worked on, waiting on you, done, failed. Reserved for status, never a chart series; each is shown with a label too. All over 3:1 on the card.",
+      "queued": { "$type": "color", "$value": "#7d8782" },
+      "working": { "$type": "color", "$value": "#b27600" },
+      "waiting": { "$type": "color", "$value": "#2f6fd6" },
+      "done": { "$type": "color", "$value": "#0a7a45" },
+      "failed": { "$type": "color", "$value": "#d03a3a" }
+    },
+    "dark": {
+      "text": { "$type": "color", "$value": "#bac4be" },
+      "heading": { "$type": "color", "$value": "#f3f6f4" },
+      "muted": { "$type": "color", "$value": "#8e9a94" },
+      "background": { "$type": "color", "$value": "#0e0f0f" },
+      "surface": { "$type": "color", "$value": "#141616" },
+      "popover": { "$type": "color", "$value": "#141616" },
+      "border": { "$type": "color", "$value": "#262a2a" },
+      "accent": { "$type": "color", "$value": "#4be592" },
+      "accent-text": { "$type": "color", "$value": "#070808" },
+      "accent-bg": { "$type": "color", "$value": "#17261e" },
+      "accent-bg-text": { "$type": "color", "$value": "#d4ffe8" },
+      "muted-bg": { "$type": "color", "$value": "#1d2020" },
+      "secondary": { "$type": "color", "$value": "#1a1d1d" },
+      "sidebar": { "$type": "color", "$value": "#0e0f0f" },
+      "ring": { "$type": "color", "$value": "#21cc76" },
+      "code-bg": { "$type": "color", "$value": "#070808" },
+      "chart": {
+        "1": { "$type": "color", "$value": "#338ced" },
+        "2": { "$type": "color", "$value": "#e76624" },
+        "3": { "$type": "color", "$value": "#00a888" },
+        "4": { "$type": "color", "$value": "#d28e05" },
+        "5": { "$type": "color", "$value": "#e24d8b" },
+        "6": { "$type": "color", "$value": "#0aac23" },
+        "7": { "$type": "color", "$value": "#9887ef" },
+        "8": { "$type": "color", "$value": "#eb6263" }
+      },
+      "status": {
+        "queued": { "$type": "color", "$value": "#6f7a75" },
+        "working": { "$type": "color", "$value": "#e0a92a" },
+        "waiting": { "$type": "color", "$value": "#5b9cf0" },
+        "done": { "$type": "color", "$value": "#3fd683" },
+        "failed": { "$type": "color", "$value": "#f06565" }
+      }
+    }
+  },
+  "font": {
+    "body": { "$type": "fontFamily", "$value": ["Inter", "system-ui", "-apple-system", "Segoe UI", "sans-serif"] },
+    "heading": { "$type": "fontFamily", "$value": ["Archivo", "Inter", "system-ui", "sans-serif"] },
+    "mono": { "$type": "fontFamily", "$value": ["JetBrains Mono", "SF Mono", "Menlo", "monospace"] }
+  },
+  "size": {
+    "base": { "$type": "dimension", "$value": "16px" },
+    "small": { "$type": "dimension", "$value": "0.875rem" },
+    "h1": { "$type": "dimension", "$value": "2rem" },
+    "h2": { "$type": "dimension", "$value": "1.4rem" },
+    "h3": { "$type": "dimension", "$value": "1.1rem" },
+    "slide-title": { "$type": "dimension", "$value": "3rem" }
+  },
+  "weight": {
+    "body": { "$type": "fontWeight", "$value": 400 },
+    "heading": { "$type": "fontWeight", "$value": 700 }
+  },
+  "line": { "height": { "$type": "number", "$value": 1.6 } },
+  "space": {
+    "page": { "$type": "dimension", "$value": "2.5rem" },
+    "block": { "$type": "dimension", "$value": "1rem" }
+  },
+  "radius": { "base": { "$type": "dimension", "$value": "10px" } },
+  "width": { "content": { "$type": "dimension", "$value": "46rem" } }
+}

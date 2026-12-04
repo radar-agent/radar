@@ -1,0 +1,407 @@
+// Architecture rules, checked on the source. Each rule says what it guards and why; a new rule is one more entry in
+// RULES. Today:
+//   - all SQL lives in src/data/ (docs/ARCHITECTURE.md, "Data layer"), and src/data/ depends on nothing in src/ but
+//     src/lib/, so the same adapters can serve the hub's database, a worker machine's copy, or another engine;
+//   - src/ is layered (docs/ARCHITECTURE.md, "Layers"): every folder is in one layer of LAYERS, and a module imports
+//     only its own layer or lower;
+//   - the import graph has no cycles, so every module can be loaded, read and tested on top of what it imports.
+//
+// The import graph is the one Node loads: `import … from` and `export … from` with a relative specifier, a bare
+// `import "…"`, and `await import("…")` with a literal one. `import type` and `export type` are erased before the code
+// runs, so they're no edge; `import { type A }` is one (Node still loads the module, as `import {} from`). A dynamic
+// import counts like a static one: deferring a load (a CLI command that loads a heavy module only when it runs) is
+// fine, hiding a cycle or a reach up a layer behind one is not.
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { test } from "node:test";
+
+const ROOT = join(import.meta.dirname, "..");
+const SRC = join(ROOT, "src");
+
+type Source = { path: string; text: string; code: string };
+/** `show`: how the violation prints, when `path:line: text` isn't it. */
+type Violation = { path: string; line: number; text: string; show?: string };
+type Rule = { name: string; why: string; find: () => Violation[] };
+
+function walk(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) return walk(p);
+    return /\.(ts|tsx)$/.test(e.name) && !e.name.endsWith(".d.ts") ? [p] : [];
+  });
+}
+
+/** The source with comments blanked (kept to the same lines), so prose about SQL in a comment isn't SQL. A `//` only
+ *  starts a comment at a line's start or after whitespace, so a URL in a string (`https://…`) survives. */
+function stripComments(text: string): string {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+    .split("\n")
+    .map((l) => l.replace(/(^|\s)\/\/.*$/, "$1"))
+    .join("\n");
+}
+
+const toSource = (path: string, text: string): Source => ({ path, text, code: stripComments(text) });
+const sources: Source[] = walk(SRC).map((p) => toSource(relative(ROOT, p).split(sep).join("/"), readFileSync(p, "utf8")));
+const known = new Set(sources.map((s) => s.path));
+
+function matches(s: Source, patterns: RegExp[]): Violation[] {
+  const out: Violation[] = [];
+  const lines = s.code.split("\n");
+  lines.forEach((l, i) => {
+    if (patterns.some((re) => re.test(l))) out.push({ path: s.path, line: i + 1, text: l.trim().slice(0, 160) });
+  });
+  return out;
+}
+
+/** A rule checked file by file, on the files it applies to. */
+const perFile = (applies: (path: string) => boolean, check: (s: Source) => Violation[]) => () =>
+  sources.filter((s) => applies(s.path)).flatMap(check);
+
+const inData = (p: string) => p.startsWith("src/data/");
+
+// ------------------------------------------------------------------------------------------------- imports
+
+/** One import of a module in src/ (or, for a file outside src/, any relative one). `to` is the imported file, from the
+ *  repo's root; `typeOnly`: `import type` or `export type`, which Node never loads. */
+type Import = { from: string; to: string; line: number; text: string; typeOnly: boolean; dynamic: boolean };
+
+// `import … from "…"`, `export … from "…"` (the clause may span lines), at the start of a statement.
+const STATIC = /(?<=^|[;{}\n])[ \t]*(?:import|export)\s+(type\s+)?[\w$*{}\s,]*?\s*from\s*["']([^"']+)["']/g;
+// `import "…"`: loaded for its effects.
+const BARE = /(?<=^|[;\n])[ \t]*import\s*["']([^"']+)["']/g;
+// `import("…")`: a dynamic import, or a type (`import("…").Home`, `typeof import("…")`), which isn't one.
+const DYNAMIC = /\bimport\s*\(\s*["']([^"']+)["']\s*\)(\s*\.\s*([A-Za-z_$][\w$]*))?/g;
+
+/** A file's relative imports and re-exports, static and dynamic, with the line each starts on. */
+function importsOf(s: Source, all = false): Import[] {
+  const out: Import[] = [];
+  const lineAt = (i: number) => s.code.slice(0, i).split("\n").length;
+  const add = (spec: string, at: number, typeOnly: boolean, dynamic: boolean) => {
+    if (!spec.startsWith(".")) return; // node: built-ins and packages
+    const to = relative(ROOT, resolve(ROOT, dirname(s.path), spec))
+      .split(sep)
+      .join("/");
+    if (!all && !known.has(to)) return;
+    const line = lineAt(at);
+    out.push({ from: s.path, to, line, text: (s.code.split("\n")[line - 1] ?? "").trim().slice(0, 160), typeOnly, dynamic });
+  };
+  for (const m of s.code.matchAll(STATIC))
+    add(m[2] as string, (m.index ?? 0) + (m[0].length - m[0].trimStart().length), Boolean(m[1]), false);
+  for (const m of s.code.matchAll(BARE)) add(m[1] as string, (m.index ?? 0) + (m[0].length - m[0].trimStart().length), false, false);
+  for (const m of s.code.matchAll(DYNAMIC)) {
+    const before = s.code.slice(Math.max(0, (m.index ?? 0) - 12), m.index);
+    const member = m[3];
+    if (/\btypeof\s*$/.test(before) || (member && !["then", "catch", "finally"].includes(member))) continue;
+    add(m[1] as string, m.index ?? 0, false, true);
+  }
+  return out.sort((a, b) => a.line - b.line);
+}
+
+const imports = new Map(sources.map((s) => [s.path, importsOf(s)]));
+/** The edges Node loads: every import but the type-only ones. */
+const runtime = (path: string) => (imports.get(path) ?? []).filter((i) => !i.typeOnly);
+
+// ------------------------------------------------------------------------------------------------- layers
+
+// Lowest first. A module may import its own layer or a lower one, never a higher one. Where a folder sits is decided by
+// what it is, not by what it happens to import today: when a module needs something from above, the shared piece moves
+// down, the module splits along its seam, or the caller passes the higher piece in.
+const LAYERS: { name: string; why: string; folders: string[] }[] = [
+  {
+    name: "lib",
+    why: "what everything stands on: the home, config.json and its shapes, logging, time, running a process; no records",
+    folders: ["lib"],
+  },
+  {
+    name: "data",
+    why: "the database: the connection, migrations, one adapter per table and the queries; dumb CRUD, no business rules",
+    folders: ["data"],
+  },
+  {
+    name: "domain",
+    why: "the records and their rules (tickets, the pool, memory, PRs, asks, configurations, the policy engine) and what is built from them (an agent's context, a one-shot agent run, the briefing, the invariants); no loop, no worker",
+    folders: [
+      // records and their rules
+      "tasks",
+      "pool",
+      "memory",
+      "identity",
+      "roles",
+      "secrets",
+      "machines",
+      "usage",
+      "settings",
+      "inbox",
+      "resources",
+      // the outside world: forges, GitHub, connected services, Herdr's tabs
+      "forge",
+      "github",
+      "services",
+      "herdr",
+      // models: the four layers, the harness adapters, a one-shot run (runRole), and the policy engine they call
+      "harness",
+      "policy",
+      // what's built from the records
+      "context",
+      "ingest",
+      "learn",
+      "voices",
+      "styles",
+      "render",
+      "stance",
+      "review",
+      "evals",
+      "onboarding",
+    ],
+  },
+  {
+    name: "orchestration",
+    why: "the processes that run unattended and drive agents: the conductor and the worker, the lead's sessions and news, worker machines, and the hook every agent's tool call goes through",
+    folders: ["conductor", "lead", "node", "hook"],
+  },
+  {
+    name: "interfaces",
+    why: "how people reach Radar: the command line and the web UI; nothing imports them",
+    folders: ["cli", "ui"],
+  },
+];
+
+const folderOf = (path: string) => path.split("/")[1] ?? "";
+const layerOf = new Map(LAYERS.flatMap((l, i) => l.folders.map((f) => [f, i] as const)));
+const layerName = (i: number) => LAYERS[i]?.name ?? "?";
+
+// ------------------------------------------------------------------------------------------------- cycles
+
+/** The runtime import graph's strongly connected components with more than one module (or a module importing itself). */
+function cyclicComponents(): string[][] {
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const out: string[][] = [];
+  let next = 0;
+  const visit = (v: string) => {
+    index.set(v, next);
+    low.set(v, next++);
+    stack.push(v);
+    onStack.add(v);
+    for (const { to } of runtime(v)) {
+      if (!index.has(to)) {
+        visit(to);
+        low.set(v, Math.min(low.get(v) as number, low.get(to) as number));
+      } else if (onStack.has(to)) low.set(v, Math.min(low.get(v) as number, index.get(to) as number));
+    }
+    if (low.get(v) !== index.get(v)) return;
+    const c: string[] = [];
+    let w: string;
+    do {
+      w = stack.pop() as string;
+      onStack.delete(w);
+      c.push(w);
+    } while (w !== v);
+    if (c.length > 1 || runtime(v).some((i) => i.to === v)) out.push(c.sort());
+  };
+  for (const s of sources) if (!index.has(s.path)) visit(s.path);
+  return out;
+}
+
+/** For each module of a component, the shortest cycle through it, as a path (`a → b → a`), without repeats. */
+function cyclePaths(component: string[]): string[] {
+  const inside = new Set(component);
+  const found = new Set<string>();
+  for (const start of component) {
+    const prev = new Map<string, string>();
+    const queue = [start];
+    let end: string | null = null;
+    while (queue.length && !end) {
+      const v = queue.shift() as string;
+      for (const { to } of runtime(v)) {
+        if (!inside.has(to)) continue;
+        if (to === start) {
+          end = v;
+          break;
+        }
+        if (!prev.has(to)) {
+          prev.set(to, v);
+          queue.push(to);
+        }
+      }
+    }
+    if (!end) continue;
+    const path = [end];
+    while (path[0] !== start) path.unshift(prev.get(path[0] as string) as string);
+    const at = path.indexOf([...path].sort()[0] as string);
+    const turned = [...path.slice(at), ...path.slice(0, at)];
+    found.add([...turned, turned[0]].join(" → "));
+  }
+  return [...found];
+}
+
+// ------------------------------------------------------------------------------------------------- rules
+
+// SQL as it's written in this codebase: upper-case keywords in their statement shapes. Upper case and the shape (a
+// table name after UPDATE, FROM after SELECT) keep prose out: "Update the ticket" or "select from the list" don't match.
+// `.prepare(` is node:sqlite's only way to run a statement with parameters; `db.exec(` its way to run raw SQL (a regex's
+// `.exec(` is not flagged: only a database handle's).
+const SQL: RegExp[] = [
+  /\.prepare\(/,
+  /\bdb\.exec\(/,
+  /\bSELECT\s+(?:DISTINCT\s+)?(?:\*|[\w.]+|COUNT\(|SUM\(|MAX\(|MIN\(|1\b)[\s\S]*\bFROM\s+\w+/,
+  /\bINSERT\s+(?:OR\s+(?:IGNORE|REPLACE)\s+)?INTO\s+\w+/,
+  /\bUPDATE\s+\w+\s+SET\b/,
+  /\bDELETE\s+FROM\s+\w+/,
+  /\b(?:CREATE|DROP|ALTER)\s+(?:TABLE|INDEX|TRIGGER|VIEW)\b/,
+  /\bPRAGMA\s+\w+/,
+  /\bON\s+CONFLICT\s*\(/,
+  // Fragments a statement is built from: they belong with it.
+  /\bjson_(?:extract|each|object|array|patch|group_array|group_object)\(/,
+  /\b(?:NOT\s+)?IN\s*\(\s*'/,
+  /\bCOALESCE\(/,
+  /\bIS\s+(?:NOT\s+)?NULL\b/,
+  /\b\w+\s*(?:=|<=|>=|<>|!=|<|>|LIKE)\s*\?(?=[\s"'`,)]|$)/, // a placeholder comparison: `repo = ?`
+];
+
+const RULES: Rule[] = [
+  {
+    name: "no SQL outside src/data/",
+    why: "services call the table adapters (src/data/tables/) and queries (src/data/queries/); one place holds every statement",
+    find: perFile(
+      (p) => !inData(p),
+      (s) => matches(s, SQL),
+    ),
+  },
+  {
+    name: "src/data/ imports nothing from src/ but src/lib/",
+    why: "the data layer is dumb CRUD and queries: no business rules, and no way for a cycle to run through it (types included)",
+    find: perFile(inData, (s) =>
+      importsOf(s, true)
+        .filter((i) => i.to.startsWith("src/") && !i.to.startsWith("src/data/") && !i.to.startsWith("src/lib/"))
+        .map((i) => ({ ...i, path: s.path })),
+    ),
+  },
+  {
+    name: "no import cycles",
+    why: "a module in a cycle can't be loaded, read or tested without the others, and whichever loads first sees the other half-built",
+    find: () =>
+      cyclicComponents().flatMap((c) => cyclePaths(c).map((p) => ({ path: c[0] as string, line: 0, text: p, show: `cycle: ${p}` }))),
+  },
+  {
+    name: "every folder in src/ is in exactly one layer",
+    why: "a new folder says where it sits (LAYERS, above, and docs/ARCHITECTURE.md), or the layer rule can't hold it",
+    find: () => {
+      const placed = LAYERS.flatMap((l) => l.folders);
+      const folders = [...new Set(sources.map((s) => folderOf(s.path)))];
+      return [
+        ...folders.filter((f) => !layerOf.has(f)).map((f) => ({ path: `src/${f}/`, line: 0, text: "", show: `src/${f}/ is in no layer` })),
+        ...placed
+          .filter((f, i) => placed.indexOf(f) !== i)
+          .map((f) => ({ path: `src/${f}/`, line: 0, text: "", show: `src/${f}/ is in two layers` })),
+        ...placed
+          .filter((f) => !folders.includes(f))
+          .map((f) => ({ path: `src/${f}/`, line: 0, text: "", show: `src/${f}/ is in LAYERS but doesn't exist` })),
+      ];
+    },
+  },
+  {
+    name: "a module imports only its own layer or lower",
+    why: "what the code is decides what it may use: records don't reach into the processes that run on them, nor those into the CLI",
+    find: () =>
+      sources.flatMap((s) =>
+        runtime(s.path)
+          .filter((i) => (layerOf.get(folderOf(i.to)) ?? -1) > (layerOf.get(folderOf(s.path)) ?? Number.MAX_SAFE_INTEGER))
+          .map((i) => {
+            const [a, b] = [layerName(layerOf.get(folderOf(s.path)) as number), layerName(layerOf.get(folderOf(i.to)) as number)];
+            return { ...i, path: s.path, show: `${s.path}:${i.line} → ${i.to} (layer ${a} imports layer ${b})` };
+          }),
+      ),
+  },
+  {
+    name: "nothing outside src/cli/ imports src/cli/",
+    why: "the CLI parses arguments and prints; what it calls is shared with the web UI and agents, so nothing may depend on it",
+    find: () =>
+      sources
+        .filter((s) => folderOf(s.path) !== "cli")
+        .flatMap((s) => (imports.get(s.path) ?? []).filter((i) => folderOf(i.to) === "cli").map((i) => ({ ...i, path: s.path }))),
+  },
+  {
+    name: "nothing outside src/ui/ imports src/ui/, but `radar ui` starting its server",
+    why: "the web UI's API and pages serve the browser; what they call is shared with the CLI, so nothing may depend on them",
+    find: () =>
+      sources
+        .filter((s) => folderOf(s.path) !== "ui")
+        .flatMap((s) =>
+          (imports.get(s.path) ?? [])
+            .filter((i) => folderOf(i.to) === "ui" && !(s.path === "src/cli/commands/ui.ts" && i.to === "src/ui/server.ts"))
+            .map((i) => ({ ...i, path: s.path })),
+        ),
+  },
+];
+
+const shown = (v: Violation) => v.show ?? `${v.path}:${v.line}: ${v.text}`;
+
+for (const rule of RULES)
+  test(`architecture: ${rule.name}`, () => {
+    const found = rule.find();
+    assert.deepEqual(found.map(shown), [], `${rule.name} (${rule.why}):\n${found.map((v) => `  ${shown(v)}`).join("\n")}`);
+  });
+
+test("architecture: the SQL patterns catch SQL and leave prose and regexes alone", () => {
+  const hit = (l: string) => SQL.some((re) => re.test(l));
+  for (const sql of [
+    'db.prepare("SELECT 1 FROM tickets WHERE id = ?")',
+    "`SELECT t.* FROM relations r JOIN tickets t`",
+    '"INSERT OR IGNORE INTO relations (src) VALUES (?)"',
+    '"UPDATE tickets SET status = ?"',
+    '"DELETE FROM relations WHERE src = ?"',
+    'db.exec("BEGIN")',
+    '"SELECT COUNT(*) AS n FROM usage"',
+  ])
+    assert.ok(hit(sql), sql);
+  for (const prose of [
+    "const m = /^Bearer (.+)$/.exec(header)",
+    '"Update the ticket and select from the list"',
+    '"select a model from the list"',
+    '"radar update rd-4f2a9k --status done"',
+    '"From the ticket, select IN the brief: is it null?"',
+  ])
+    assert.ok(!hit(prose), prose);
+});
+
+test("architecture: the import reader sees what Node loads, and only that", () => {
+  const src = toSource(
+    "src/x/a.ts",
+    [
+      'import { a } from "./b.ts";',
+      "import {",
+      "  c,",
+      "  d,",
+      '} from "./c.ts";',
+      'import type { T } from "./t.ts";',
+      'export type { U } from "./u.ts";',
+      'import { type V } from "./v.ts";',
+      'export * from "./e.ts";',
+      'export { f } from "../y/f.ts";',
+      'import "./side.ts";',
+      'const g = await import("./g.ts");',
+      'type H = import("./h.ts").Home;',
+      'type I = typeof import("./i.ts");',
+      '// import { j } from "./j.ts";',
+      'const s = "not an import from \\"./k.ts\\"";',
+    ].join("\n"),
+  );
+  const got = importsOf(src, true).map((i) => `${i.to}:${i.line}${i.typeOnly ? " type" : ""}${i.dynamic ? " dynamic" : ""}`);
+  assert.deepEqual(got, [
+    "src/x/b.ts:1",
+    "src/x/c.ts:2",
+    "src/x/t.ts:6 type",
+    "src/x/u.ts:7 type",
+    "src/x/v.ts:8",
+    "src/x/e.ts:9",
+    "src/y/f.ts:10",
+    "src/x/side.ts:11",
+    "src/x/g.ts:12 dynamic",
+  ]);
+});

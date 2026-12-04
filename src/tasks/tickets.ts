@@ -1,0 +1,573 @@
+// Tickets: the unit of work humans and agents share.
+//
+// Stored lifecycle:  backlog -> todo -> in_progress -> review -> done,  cancelled from any open state.
+// Derived, never stored:
+//   blocked  - an open ticket it depends on (a `blocks` edge into it) isn't done or cancelled yet
+//   ready    - status todo, not blocked, not deferred, no live lease
+//   stale    - claimed, but the lease has expired (the worker or conductor died)
+// A claim is a lease, not a status: claim() moves todo -> in_progress and records who holds it, until when, and a
+// fencing epoch. Every later write from that worker must present the epoch, so a zombie can't overwrite its successor.
+
+import { randomBytes } from "node:crypto";
+import { type Actor, type Db, event, tx } from "../data/db.ts";
+import {
+  listTicketRows,
+  openChildIds,
+  openSourcesOf,
+  readyTicketRows,
+  repoBranchInfo,
+  eventsOf as storedEventsOf,
+} from "../data/queries/tickets.ts";
+import * as relations from "../data/tables/relations.ts";
+import * as repos from "../data/tables/repos.ts";
+import * as streams from "../data/tables/streams.ts";
+import * as tickets from "../data/tables/tickets.ts";
+import { roundRan } from "../github/rounds.ts";
+import { parseRoute } from "../harness/routes.ts";
+import { run } from "../lib/run.ts";
+import { nowMs } from "../lib/time.ts";
+import { clearLive } from "../usage/live-context.ts";
+
+export const STATUSES = ["backlog", "todo", "in_progress", "review", "done", "cancelled"] as const;
+export type Status = (typeof STATUSES)[number];
+export const TYPES = ["task", "bug", "epic", "chore"] as const;
+export type TicketType = (typeof TYPES)[number];
+export const RELATIONS = ["blocks", "parent_of", "related", "discovered_from", "duplicates", "supersedes"] as const;
+export type RelationKind = (typeof RELATIONS)[number];
+/** Edges whose source must close before the target is ready; cycle-checked on insert. */
+const BLOCKING: RelationKind[] = ["blocks"];
+/** Edges that form a hierarchy; also cycle-checked. */
+const ACYCLIC: RelationKind[] = ["blocks", "parent_of"];
+
+/** Allowed manual transitions. Claim (todo -> in_progress) and release (in_progress -> todo) have their own calls. */
+export const TRANSITIONS: Record<Status, Status[]> = {
+  backlog: ["todo", "cancelled"],
+  todo: ["backlog", "done", "cancelled"],
+  in_progress: ["review", "done", "cancelled"],
+  review: ["todo", "done", "cancelled"],
+  done: ["todo"],
+  cancelled: ["todo"],
+};
+
+export type Acceptance = { text: string; done: boolean };
+
+export type Ticket = {
+  id: string;
+  title: string;
+  type: TicketType;
+  status: Status;
+  priority: number;
+  repo: string | null;
+  base: string | null;
+  /** pr | local, or null for its epic's, stream's or repo's (src/pool/repos.ts landing). */
+  land?: string | null;
+  /** The stream it's put in by hand; null: whichever matches it (src/tasks/streams.ts streamOf). */
+  stream?: string | null;
+  /** A route (`claude:opus`, `pi:openrouter/…`) this ticket runs on instead of its role's (src/harness/routes.ts). */
+  model?: string | null;
+  role: string | null;
+  branch: string | null;
+  brief: string;
+  handoff: string;
+  acceptance: Acceptance[];
+  labels: string[];
+  assignee: string | null;
+  claimed_by: string | null;
+  claim_epoch: number;
+  lease_expires_at: number | null;
+  attempts: number;
+  last_error: string | null;
+  defer_until: number | null;
+  close_reason: string | null;
+  /** How the last worker's run ended (OUTCOMES), when it said. */
+  outcome?: string | null;
+  /** Risk and effort as set (src/tasks/risk.ts riskOf gives what it runs at). */
+  risk?: string | null;
+  effort?: string | null;
+  effort_why?: string | null;
+  /** The machine its last run started on; placement tries it first (src/machines/machines.ts). */
+  last_machine?: string | null;
+  /** The trunk its worker may land other branches onto and fast-forward to the remote (radar trunk assign). */
+  owns_trunk?: string | null;
+  /** Why it waits in backlog (what it's waiting on), as whoever put it there said. */
+  backlog_why?: string | null;
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+};
+
+export class TicketError extends Error {
+  override name = "TicketError";
+}
+
+function checkStream(db: Db, name: string): void {
+  if (!streams.exists(db, { name })) throw new TicketError(`no stream named ${name} (radar stream)`);
+}
+
+function newId(db: Db): string {
+  for (;;) {
+    const id = `rd-${randomBytes(4).readUInt32BE(0).toString(36).padStart(6, "0").slice(-6)}`;
+    if (!tickets.exists(db, { id })) return id;
+  }
+}
+
+export type NewTicket = {
+  title: string;
+  type?: TicketType;
+  status?: "backlog" | "todo";
+  priority?: number;
+  repo?: string | null;
+  base?: string | null;
+  land?: "pr" | "local" | null;
+  stream?: string | null;
+  model?: string | null;
+  role?: string | null;
+  brief?: string;
+  acceptance?: string[];
+  labels?: string[];
+  assignee?: string | null;
+  /** Tickets this one waits on. */
+  blockedBy?: string[];
+  parent?: string | null;
+  /** The ticket whose work turned this one up. */
+  discoveredFrom?: string | null;
+  /** Why it waits in backlog. The lead must give one to file there (src/tasks/tickets.ts createTicket). */
+  backlogWhy?: string | null;
+};
+
+/** Who may put work on the queue (create a ticket in todo, or move one there): the person (at the keyboard, in the UI,
+ *  or confirmed through the lead), the lead, and Radar itself (its PR rounds, step-backs and retries). Other agents,
+ *  workers above all, propose: what they file lands in the backlog, labelled `proposed` and assigned to the lead, who
+ *  weighs it against what matters most and queues it or not. Unchecked follow-ups were most of a weekend's spend. */
+/** A ticket's `model` is a route; a bad one is refused when it's set, not when a worker would start. */
+function checkModel(m: string): void {
+  try {
+    parseRoute(m);
+  } catch (e) {
+    throw new TicketError((e as Error).message);
+  }
+}
+
+export const canQueue = (actor: Actor) => !actor.startsWith("agent:") || actor === "agent:lead";
+export const PROPOSED = "proposed";
+/** The lead, however its command is recorded: `agent:lead`, or `human:<you> via lead` (src/cli/context.ts actorOf: the lead's
+ *  session is attended). The rules that bound the lead's own planning (backlog needs a reason, autonomy) read both. */
+export const isLead = (actor: string) => actor === "agent:lead" || / via lead$/.test(actor);
+
+/** The lead's planned work goes to todo, chained with blockers where order matters, and runs on its own: backlog,
+ *  where nothing starts, needs a reason (docs/plans/driving.md). On 2026-12-03 the lead's planned chains sat in backlog
+ *  next to proposals, parked with no reason, while workers idled; the convention lived in a prompt, and prompts drift. */
+export const LEAD_BACKLOG_NEEDS_WHY =
+  'a ticket you file goes to todo (order it with --blocked-by; it starts once its blockers are done). Backlog is for work that waits on something: say what with --backlog --why "…"';
+
+export function createTicket(db: Db, actor: Actor, t: NewTicket): Ticket {
+  if (!canQueue(actor) && (t.status ?? "todo") === "todo")
+    t = { ...t, status: "backlog", labels: [...new Set([...(t.labels ?? []), PROPOSED])], assignee: t.assignee ?? "lead" };
+  // An epic is a container, not work: it lives in backlog.
+  if (isLead(actor) && t.status === "backlog" && t.type !== "epic" && !t.backlogWhy?.trim()) throw new TicketError(LEAD_BACKLOG_NEEDS_WHY);
+  if (!t.title.trim()) throw new TicketError("a ticket needs a title");
+  const priority = t.priority ?? 2;
+  if (!Number.isInteger(priority) || priority < 0 || priority > 4) throw new TicketError("priority is 0..4");
+  if (t.land != null && t.land !== "pr" && t.land !== "local") throw new TicketError("land is pr or local");
+  if (t.model) checkModel(t.model);
+  if (t.repo && !repos.exists(db, { name: t.repo })) throw new TicketError(`no repo named ${t.repo} (radar repo add)`);
+  if (t.stream) checkStream(db, t.stream);
+  return tx(db, () => {
+    const id = newId(db);
+    const now = nowMs();
+    tickets.insert(db, {
+      id,
+      title: t.title.trim(),
+      type: t.type ?? "task",
+      status: t.status ?? "todo",
+      priority,
+      repo: t.repo ?? null,
+      base: t.base ?? null,
+      land: t.land ?? null,
+      stream: t.stream ?? null,
+      model: t.model ?? null,
+      role: t.role ?? null,
+      brief: t.brief ?? "",
+      acceptance: (t.acceptance ?? []).map((text) => ({ text, done: false })),
+      labels: t.labels ?? [],
+      assignee: t.assignee ?? null,
+      backlog_why: t.status === "backlog" ? t.backlogWhy?.trim() || null : null,
+      created_by: actor,
+      created_at: now,
+      updated_at: now,
+    });
+    event(db, actor, "created", id, {
+      title: t.title,
+      status: t.status ?? "todo",
+      priority,
+      ...(t.status === "backlog" && t.backlogWhy?.trim() ? { why: t.backlogWhy.trim() } : {}),
+    });
+    for (const b of t.blockedBy ?? []) relateIn(db, actor, b, id, "blocks");
+    if (t.parent) relateIn(db, actor, t.parent, id, "parent_of");
+    if (t.discoveredFrom) relateIn(db, actor, t.discoveredFrom, id, "discovered_from");
+    return mustGet(db, id);
+  });
+}
+
+export function getTicket(db: Db, id: string): Ticket | null {
+  return tickets.get(db, id) ?? null;
+}
+
+export function mustGet(db: Db, id: string): Ticket {
+  const t = getTicket(db, id);
+  if (!t) throw new TicketError(`no ticket ${id}`);
+  return t;
+}
+
+export function listTickets(db: Db, o: { status?: Status[]; repo?: string } = {}): Ticket[] {
+  return listTicketRows(db, o);
+}
+
+/** Open tickets that block `id` (its unresolved blockers). */
+export function blockersOf(db: Db, id: string): Ticket[] {
+  return openSourcesOf(db, id, BLOCKING);
+}
+
+/** Tickets ready to start, best first: priority, then how many open tickets each unblocks, then age. */
+export function readyTickets(db: Db, now = nowMs(), o: { repo?: string } = {}): Ticket[] {
+  return readyTicketRows(db, now, o.repo ?? null);
+}
+
+/** Moves `id` to `to` along an allowed transition. Closing a parent with open children is refused. A claimed
+ * (in_progress) ticket is refused: it holds a checkout, so it's handed back with release() (`radar done`), which
+ * saves its work and frees the slot. Moving a parked ticket from backlog to todo resets its attempts. */
+export function setStatus(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string } = {}): Ticket {
+  return tx(db, () => setStatusIn(db, actor, id, to, o));
+}
+
+function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string } = {}): Ticket {
+  const t = mustGet(db, id);
+  if (t.status === to) return t;
+  if (t.status === "in_progress")
+    throw new TicketError(`${id} is in progress (claimed by ${t.claimed_by}); hand it back with: radar done ${id} --status ${to}`);
+  if (!TRANSITIONS[t.status].includes(to))
+    throw new TicketError(`${id} can't go from ${t.status} to ${to} (allowed: ${TRANSITIONS[t.status].join(", ")})`);
+  if (to === "done") {
+    const open = openChildIds(db, id);
+    if (open.length) throw new TicketError(`${id} has open children: ${open.join(", ")}`);
+  }
+  if (to === "todo" && !canQueue(actor))
+    throw new TicketError(
+      `only the lead or the person puts work on the queue: say in your handoff why ${id} should run, and the lead decides`,
+    );
+  const closing = to === "done" || to === "cancelled";
+  // Unparking is a fresh start: attempts from zero, and the old error goes too (it stays in the events), or a ticket
+  // shelved later to backlog reads as parked after failing (the inbox and the lead's "parked" both key on it).
+  const unpark = t.status === "backlog" && to === "todo";
+  // A proposed follow-up the lead or the person queues is theirs no longer to decide: it runs like any other ticket.
+  if (to === "todo" && t.labels.includes(PROPOSED))
+    tickets.unpropose(
+      db,
+      id,
+      t.labels.filter((l) => l !== PROPOSED),
+    );
+  // Into backlog, the reason is why it waits there (the parked-planned-work news keys on it: src/tasks/drive.ts).
+  tickets.setStatusRow(db, id, {
+    status: to,
+    now: nowMs(),
+    closeReason: closing ? (o.reason ?? null) : null,
+    unpark,
+    backlogWhy: to === "backlog" ? o.reason?.trim() || null : null,
+  });
+  event(db, actor, "status", id, { from: t.status, to, reason: o.reason });
+  return mustGet(db, id);
+}
+
+/** The fields a patch may change. Everything else is either set by the system (claims, attempts, timestamps) or
+ * fixed once set (`branch`, at the first claim). */
+export type TicketPatch = Partial<{
+  title: string;
+  type: TicketType;
+  status: Status;
+  priority: number;
+  repo: string | null;
+  base: string | null;
+  land: "pr" | "local" | null;
+  stream: string | null;
+  model: string | null;
+  role: string | null;
+  brief: string;
+  handoff: string;
+  acceptance: Acceptance[];
+  labels: string[];
+  assignee: string | null;
+  defer_until: number | null;
+}>;
+
+export const PATCHABLE: (keyof TicketPatch)[] = [
+  "title",
+  "type",
+  "status",
+  "priority",
+  "repo",
+  "base",
+  "land",
+  "stream",
+  "model",
+  "role",
+  "brief",
+  "handoff",
+  "acceptance",
+  "labels",
+  "assignee",
+  "defer_until",
+];
+
+/** Changes the ticket's fields in `patch` in one transaction and records one `updated` event with each field's old
+ * and new value. `status` follows the same rules as setStatus. `repo` and `base` can change only before the ticket's
+ * branch exists (its first claim). */
+export function patchTicket(db: Db, actor: Actor, id: string, patch: TicketPatch, o: { reason?: string } = {}): Ticket {
+  return tx(db, () => {
+    const t = mustGet(db, id);
+    for (const k of Object.keys(patch))
+      if (!PATCHABLE.includes(k as keyof TicketPatch)) throw new TicketError(`can't change ticket field ${k}`);
+    const { status, ...fields } = patch;
+    if (fields.title !== undefined && !fields.title.trim()) throw new TicketError("title can't be empty");
+    if (fields.type !== undefined && !TYPES.includes(fields.type)) throw new TicketError(`type is one of ${TYPES.join(", ")}`);
+    if (fields.priority !== undefined && (!Number.isInteger(fields.priority) || fields.priority < 0 || fields.priority > 4))
+      throw new TicketError("priority is 0..4");
+    if (fields.model) checkModel(fields.model);
+    if (fields.land !== undefined && fields.land !== null && fields.land !== "pr" && fields.land !== "local")
+      throw new TicketError("land is pr or local (empty: its epic's, stream's or repo's)");
+    if (fields.stream) checkStream(db, fields.stream);
+    if (t.branch && (("repo" in fields && fields.repo !== t.repo) || ("base" in fields && fields.base !== t.base)))
+      throw new TicketError(`${id} already has branch ${t.branch} in ${t.repo}; its repo and base are fixed`);
+    if (fields.repo && !repos.exists(db, { name: fields.repo })) throw new TicketError(`no repo named ${fields.repo}`);
+    if (
+      fields.acceptance !== undefined &&
+      !(Array.isArray(fields.acceptance) && fields.acceptance.every((a) => a && typeof a.text === "string" && typeof a.done === "boolean"))
+    )
+      throw new TicketError("acceptance is a list of {text, done}");
+    if (fields.labels !== undefined && !(Array.isArray(fields.labels) && fields.labels.every((l) => typeof l === "string")))
+      throw new TicketError("labels is a list of strings");
+    if (fields.defer_until !== undefined && fields.defer_until !== null && !Number.isInteger(fields.defer_until))
+      throw new TicketError("defer_until is a timestamp (ms) or null");
+    const changes: Record<string, [unknown, unknown]> = {};
+    for (const [k, v] of Object.entries(fields)) {
+      const old = t[k as keyof Ticket];
+      if (JSON.stringify(old) !== JSON.stringify(v)) changes[k] = [old, v];
+    }
+    if (Object.keys(changes).length) {
+      // The adapter serialises acceptance and labels; a field given as undefined is set NULL, as it always was.
+      const set: Record<string, unknown> = {};
+      for (const k of Object.keys(changes)) {
+        const v = (fields as Record<string, unknown>)[k];
+        set[k] = v === undefined ? null : typeof v === "string" && k === "title" ? v.trim() : v;
+      }
+      tickets.patch(db, id, { ...(set as tickets.TicketPatch), updated_at: nowMs() });
+      event(db, actor, "updated", id, { changes });
+    }
+    if (status !== undefined && status !== t.status) setStatusIn(db, actor, id, status, o);
+    return mustGet(db, id);
+  });
+}
+
+/** Deletes a ticket that never started: it and its relations go; its events stay (the log is append-only). A
+ * ticket that was ever claimed has a branch and history, so it's refused: cancel it instead. */
+export function deleteTicket(db: Db, actor: Actor, id: string): Ticket {
+  return tx(db, () => {
+    const t = mustGet(db, id);
+    if (t.claim_epoch > 0 || t.branch)
+      throw new TicketError(
+        `${id} has been worked on (branch ${t.branch ?? "-"}); cancel it instead: radar patch ticket ${id} --status cancelled`,
+      );
+    relations.removeAllOf(db, id);
+    tickets.remove(db, id);
+    event(db, actor, "deleted", id, { ticket: t });
+    return t;
+  });
+}
+
+export function relate(db: Db, actor: Actor, src: string, dst: string, kind: RelationKind): void {
+  tx(db, () => relateIn(db, actor, src, dst, kind));
+}
+
+function relateIn(db: Db, actor: Actor, src: string, dst: string, kind: RelationKind): void {
+  if (!RELATIONS.includes(kind)) throw new TicketError(`unknown relation ${kind} (${RELATIONS.join(", ")})`);
+  mustGet(db, src);
+  mustGet(db, dst);
+  if (src === dst) throw new TicketError(`${src} can't relate to itself`);
+  if (ACYCLIC.includes(kind) && reaches(db, dst, src, kind)) throw new TicketError(`${src} ${kind} ${dst} would make a cycle`);
+  relations.insert(db, { src, dst, kind, created_by: actor, created_at: nowMs() }, { or: "ignore" });
+  event(db, actor, "relation_added", dst, { src, dst, kind });
+}
+
+export function unrelate(db: Db, actor: Actor, src: string, dst: string, kind: RelationKind): void {
+  tx(db, () => {
+    if (relations.remove(db, { src, dst, kind })) event(db, actor, "relation_removed", dst, { src, dst, kind });
+  });
+}
+
+/** Whether `from` reaches `to` along `kind` edges (recursive CTE). */
+function reaches(db: Db, from: string, to: string, kind: RelationKind): boolean {
+  return relations.reaches(db, from, kind, to);
+}
+
+export type Relation = { src: string; dst: string; kind: RelationKind };
+
+export function relationsOf(db: Db, id: string): Relation[] {
+  return relations.edgesOf(db, id) as Relation[];
+}
+
+export type Claim = { ticket: Ticket; epoch: number };
+
+const FILLER = new Set([
+  "a",
+  "an",
+  "the",
+  "of",
+  "to",
+  "into",
+  "in",
+  "on",
+  "for",
+  "and",
+  "or",
+  "with",
+  "from",
+  "by",
+  "at",
+  "as",
+  "is",
+  "it",
+  "its",
+]);
+
+/** A new ticket's branch: a few words of its title (`radar/hoist-acme-forms`), so a person reading the forge can
+ *  tell what it is, and no internal id (docs/plans/trackers.md: Radar's ids stay inside Radar). Radar finds a ticket
+ *  by the branch it stored, never by parsing the name. A name already taken (`taken`: another ticket's, or a branch
+ *  in the repo or on its remote) gets `-2`, `-3`. A title with no usable words: `radar/change`. */
+export function branchName(prefix: string, title: string, taken: (name: string) => boolean = () => false): string {
+  const words = title
+    .toLowerCase()
+    .replace(/^[a-z]+(\([^)]*\))?!?:\s*/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w && !FILLER.has(w));
+  let slug = "";
+  for (const w of words.slice(0, 5)) {
+    if (slug && slug.length + 1 + w.length > 40) break;
+    slug = slug ? `${slug}-${w}` : w.slice(0, 40);
+  }
+  const name = `${prefix}${slug || "change"}`;
+  if (!taken(name)) return name;
+  for (let n = 2; ; n++) if (!taken(`${name}-${n}`)) return `${name}-${n}`;
+}
+
+/** Whether a branch name is in use: another ticket's, or a branch in the repo's clone or on its remotes. */
+function branchTaken(db: Db, repoPath: string | null, name: string): boolean {
+  if (tickets.exists(db, { branch: name })) return true;
+  if (!repoPath) return false;
+  const refs = run("git", ["-C", repoPath, "for-each-ref", "--format=%(refname)", `refs/heads/${name}`, `refs/remotes/*/${name}`]);
+  return refs.ok && refs.stdout.trim() !== "";
+}
+
+/** Leases ticket `id` to `worker` until now + `leaseMs`, if it's ready. Atomic: two claimants can't both win. Sets the
+ * ticket's branch the first time (`branchName`); it never changes after that, so a retry reuses its own branch, and a
+ * ticket that already has one (every ticket claimed before names had words) keeps it. */
+export function claim(db: Db, actor: Actor, id: string, worker: string, leaseMs: number, now = nowMs()): Claim {
+  return tx(db, () => {
+    const t = mustGet(db, id);
+    if (t.status !== "todo") throw new TicketError(`${id} is ${t.status}, not todo`);
+    const blockers = blockersOf(db, id);
+    if (blockers.length) throw new TicketError(`${id} is blocked by ${blockers.map((b) => b.id).join(", ")}`);
+    if (t.defer_until && t.defer_until > now) throw new TicketError(`${id} is deferred`);
+    const repo = t.repo ? repoBranchInfo(db, t.repo) : undefined;
+    const prefix = repo?.branch_prefix ?? "radar/";
+    const branch = t.branch ?? branchName(prefix, t.title, (n) => branchTaken(db, repo?.path ?? null, n));
+    if (tickets.claimRow(db, id, worker, now + leaseMs, branch, now) !== 1) throw new TicketError(`${id} is already claimed`);
+    const after = mustGet(db, id);
+    event(db, actor, "claimed", id, { worker, epoch: after.claim_epoch, until: now + leaseMs });
+    return { ticket: after, epoch: after.claim_epoch };
+  });
+}
+
+/** Throws unless `epoch` is the ticket's live claim (fencing). */
+function fence(t: Ticket, epoch: number): void {
+  if (t.claim_epoch !== epoch || !t.claimed_by)
+    throw new TicketError(
+      t.claim_epoch === epoch
+        ? `${t.id}: claim epoch ${epoch} was released (it's ${t.status} now); not writing`
+        : `${t.id}: claim epoch ${epoch} is stale (current ${t.claim_epoch}); not writing`,
+    );
+}
+
+export function heartbeat(db: Db, id: string, epoch: number, leaseMs: number, now = nowMs()): void {
+  tx(db, () => {
+    fence(mustGet(db, id), epoch);
+    tickets.patch(db, id, { lease_expires_at: now + leaseMs });
+  });
+}
+
+export type ReleaseOutcome =
+  | { to: "review"; handoff?: string }
+  | { to: "done"; handoff?: string }
+  | { to: "cancelled"; handoff?: string }
+  /** The work stopped without finishing: back to todo, counted as an attempt. */
+  | { to: "todo"; handoff?: string; error?: string; agentDown?: boolean };
+
+export type RetryPolicy = { maxAttempts: number; retryBaseMs: number };
+export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 3, retryBaseMs: 30_000 };
+
+/** Ends a claim. A failed attempt (`todo` with an error) is retried after a doubling delay (`defer_until`); after
+ * `maxAttempts` the ticket parks in `backlog` with the error, so nothing retries it until a human looks. (The old
+ * conductor retried a failing start every minute, forever, making a new checkout each time.) */
+export function release(
+  db: Db,
+  actor: Actor,
+  id: string,
+  epoch: number,
+  out: ReleaseOutcome,
+  policy: RetryPolicy = DEFAULT_RETRY,
+  now = nowMs(),
+): Ticket {
+  return tx(db, () => {
+    const t = mustGet(db, id);
+    fence(t, epoch);
+    const error = out.to === "todo" ? out.error : undefined;
+    // The agent couldn't run at all (a usage limit): not the ticket's attempt. The conductor's hold does the waiting.
+    const agentDown = out.to === "todo" && out.agentDown === true;
+    const failed = Boolean(error) && !agentDown;
+    const attempts = failed ? t.attempts + 1 : out.to === "todo" ? t.attempts : 0;
+    const parked = failed && attempts >= policy.maxAttempts;
+    const to: Status = parked ? "backlog" : out.to;
+    const deferUntil = failed && !parked ? now + policy.retryBaseMs * 2 ** (attempts - 1) : null;
+    tickets.releaseRow(db, id, { status: to, attempts, deferUntil, lastError: error ?? t.last_error, handoff: out.handoff ?? null, now });
+    event(db, actor, "released", id, { epoch, to, attempts, parked, error, retry_at: deferUntil, ...(agentDown ? { agentDown } : {}) });
+    clearLive(db, id); // the run is over: its live context goes (src/usage/live-context.ts)
+    if (!agentDown) roundRan(db, actor, id, now); // a run of a PR's ticket is a round on that PR
+    return mustGet(db, id);
+  });
+}
+
+/** Tickets whose lease has expired: the holder stopped heart-beating. */
+export function staleClaims(db: Db, now = nowMs()): Ticket[] {
+  return tickets.staleClaims(db, now);
+}
+
+export function setHandoff(db: Db, actor: Actor, id: string, text: string): void {
+  tx(db, () => {
+    mustGet(db, id);
+    tickets.patch(db, id, { handoff: text, updated_at: nowMs() });
+    event(db, actor, "handoff", id, { chars: text.length });
+  });
+}
+
+export function addNote(db: Db, actor: Actor, id: string, text: string): void {
+  tx(db, () => {
+    mustGet(db, id);
+    event(db, actor, "note", id, { text });
+  });
+}
+
+export type EventRow = { seq: number; ticket: string | null; actor: string; kind: string; payload: string; at: number };
+
+export function eventsOf(db: Db, id: string | null, limit = 200): EventRow[] {
+  return storedEventsOf(db, id, limit);
+}

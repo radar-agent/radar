@@ -1,0 +1,141 @@
+---
+title: Local models
+description: Run Radar's agents on a model you serve yourself (Ollama, LM Studio, llama.cpp or vLLM) through pi.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** pi (`npm install -g @earendil-works/pi-coding-agent`) and a model server with an OpenAI-compatible API, serving a model that can call tools.
+
+A coding model on your own GPU costs nothing per token and never sends your code anywhere. Point Radar at the server, and research, reviews or all the work can run there, with a hosted model behind it for when the local one isn't up to a task. Nothing but the agent's own traffic to your server leaves your machine, and a server you run counts as **not trained on** for the [privacy switch](/docs/integrations/hosted-models#keep-your-code-away-from-models-that-train-on-it).
+
+Local models run through **pi**: Claude Code, Codex and Grok Build can't reach a server you run.
+
+## Servers that work
+
+| Server | Default address | Start it |
+|---|---|---|
+| Ollama | `http://127.0.0.1:11434/v1` | `ollama serve`; pull a model with tool calling (`qwen3-coder`, `gpt-oss`) and raise its context (`OLLAMA_CONTEXT_LENGTH=32768`) |
+| LM Studio | `http://127.0.0.1:1234/v1` | start the server in LM Studio's Developer tab, with a model loaded |
+| llama.cpp | `http://127.0.0.1:9931/v1` | `llama serve -ngl all -c 32768` (models load on demand) |
+| vLLM | `http://127.0.0.1:8000/v1` | `vllm serve <model> --enable-auto-tool-choice --tool-call-parser <parser>` |
+
+Any other server with an OpenAI-compatible API works the same way.
+
+## Add your server
+
+<Steps>
+<Step>
+
+### See what it serves
+
+With the server running:
+
+```sh
+radar models server probe http://127.0.0.1:11434/v1
+```
+
+It lists the models the server offers.
+
+</Step>
+<Step>
+
+### Add it to Radar
+
+```sh
+radar models server add ollama --url http://127.0.0.1:11434/v1 --model qwen3-coder:30b:65536
+```
+
+<Output>
+
+```text
+Saved ollama. Its models are pi/ollama/<model>, switched on; check one: radar models test pi/ollama/qwen3-coder:30b
+```
+
+</Output>
+
+`--model <id>:<context>` names a model and its context window (32768 tokens if you leave it out); repeat it for more. `--key` gives a server that wants an API key its key, and `--name` a display name. The server goes into pi's own `models.json` (`~/.pi/agent/`), so pi on its own can use it too.
+
+</Step>
+<Step>
+
+### Test it
+
+```sh
+radar models test pi/ollama/qwen3-coder:30b
+```
+
+The test runs one small task that needs a tool call, which is what local models most often get wrong, and prints the time it took. If it fails, try a larger model or a longer context before routing real work to it. If it prints `not tested: <reason>`, the configuration is switched off: switch it on (`radar models enable pi/ollama/qwen3-coder:30b`) and test again.
+
+</Step>
+<Step>
+
+### Route work to it
+
+All work, with a hosted model behind it:
+
+```sh
+radar models route '*' pi/ollama/qwen3-coder:30b claude/subscription/opus
+```
+
+<Output>
+
+```text
+*: pi/ollama/qwen3-coder:30b → claude/subscription/opus
+```
+
+</Output>
+
+Or only some roles, such as research:
+
+```sh
+radar models route researcher pi/ollama/qwen3-coder:30b
+```
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar models
+```
+
+<Output>
+
+```text
+pi 1.7.0: 1 connection(s) ready: ollama
+  pi/ollama                1 of 1 model(s) on
+…
+Building
+  coder          1. pi/ollama/qwen3-coder:30b   2. claude/subscription/opus  (default)
+```
+
+</Output>
+
+The server's models are switched on, and each role lists them first. The next ticket's tab says it started on `pi`, with your server's model.
+
+</Step>
+</Steps>
+
+## When a local model isn't enough
+
+A small model can loop or stall on a task a frontier model finishes in minutes. Radar treats a model on your own server as small: before it codes, a frontier model writes the plan it carries out, and a run that lasts past [`smallRunMinutes`](/docs/reference/config#smallrunminutes) (25 minutes by default) is stopped and the ticket moves to a frontier configuration. Keeping a hosted model in the list, as above, is what gives it somewhere to go.
+
+## A GPU on another computer
+
+If the model server runs on another machine, make that machine a [worker machine](/docs/scaling/worker-machine) and add the server there with `radar models server add`. The hub then sees its models (`radar machine list` shows `its servers: pi/llamacpp/local`), and you route a role to one on the hub as above. Work that needs it runs on that machine.
+
+## Remove a server
+
+```sh
+radar models server remove ollama
+```
+
+It comes out of pi's `models.json`. Take it out of any role's list too (`radar models route '*' …`).
+
+## Next
+
+<Cards>
+  <Card title="Everything on this machine" href="/docs/recipes/private-local">A local model, the privacy switch, and work that's never pushed.</Card>
+  <Card title="Worker machines" href="/docs/scaling/worker-machine">If the GPU is on another computer.</Card>
+  <Card title="Hosted models" href="/docs/integrations/hosted-models">A hosted model behind your local one, with a spending cap.</Card>
+</Cards>

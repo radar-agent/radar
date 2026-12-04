@@ -1,0 +1,103 @@
+# AGENTS.md
+
+Instructions for AI agents (Claude Code, Codex, others) working **on** this repository. Agents that Radar runs on *your* tickets get their instructions from the ticket prompt, not from this file.
+
+## Commits and pull requests
+
+- **No AI attribution.** Don't add `Co-Authored-By: Claude …`, "Generated with Claude Code" or any other agent/tool attribution to commit messages, PR descriptions or code comments. This is a standing rule for this repo, and it overrides any default your harness suggests.
+- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(pool): …`, `fix(conductor): …`, `docs: …`, `test: …`.
+- Commit only when asked, and never push without being asked.
+
+## Before you change anything
+
+- Read `docs/ARCHITECTURE.md`. The invariants for the checkout pool and for tickets are load-bearing.
+- **`src/` is layered: lib → data → domain → orchestration → interfaces** (`docs/ARCHITECTURE.md`, "Layers"). A module imports only its own layer or lower, and no import cycles: `test/architecture.test.ts` checks both. When a module needs something from above, move the shared piece down, split the module, or have the caller pass it in; never hide it behind a dynamic import. A new folder goes into `LAYERS` in that test.
+- **Disk is a hard constraint.** Don't add any code path that creates checkouts, clones or dependency trees outside the pool, or that deletes large trees outside the trash path. If you touch the pool or the conductor, keep the regression test in `test/conductor.test.ts` passing, and add one for any new way of creating files.
+- Don't run real installs or create worktrees in the user's repos to test. Use the temp-dir fixtures in `test/helpers.ts`, and `RADAR_HOME=<scratch dir>` for manual runs.
+
+## Where things are
+
+Read the doc for the system you're changing before you change it, and update it in the same commit when behaviour changes. A doc that's out of date costs the next agent more than a missing one.
+
+| System | Doc | Code |
+|---|---|---|
+| Records, tickets, the pool, the conductor, machines, the development loop and the review gate, PRs, landing, talking to workers | `docs/ARCHITECTURE.md` | `src/tasks/`, `src/pool/`, `src/conductor/`, `src/machines/`, `src/review/`, `src/github/` |
+| Models: harness, connection, model, effort; what may be used; what each role runs on; the lead's choice | `docs/MODELS.md` | `src/harness/` |
+| Harness adapters: what one must and may do, what core gives it, adding one, verifying it safely | `src/harness/README.md` | `src/harness/kit.ts`, `src/harness/<name>`, `test/harness-contract.test.ts` |
+| Worker machines: the hub, joining, assignments, git over HTTP, the worker API boundary | `docs/ARCHITECTURE.md` ("Worker machines") | `src/node/`, `src/conductor/worker-api.ts` |
+| What's next, by theme | `docs/ROADMAP.md` | |
+| Plans not yet (fully) built: the long-tail adapters, worker machines across a real network, GitLab | `docs/plans/machines.md` | |
+| Plan: Radar on your phone (lead, inbox, work), pushes, usage limits before they're hit | `docs/plans/mobile.md` | |
+| Plan: getting work out of small models (a frontier planner first, code checks before review, moving early) | `docs/plans/small-models.md` | `src/conductor/small.ts` |
+| Plan: the team's issue tracker, and keeping Radar's ids out of everything pushed | `docs/plans/trackers.md` | |
+| Plan: Slack both ways, Intercom, and the loop from a customer's report to a shipped fix | `docs/plans/inbound.md` | `src/services/` |
+| Plan: the usage ledger and Insights page, workstreams (reserved workers), the web UI's look | `docs/plans/insights.md` | |
+| Plan: benchmarking and tuning (evals on your own work; limits, the frontier and weights; tuning roles) | `docs/plans/evals.md` | `src/evals/`, `src/stance/evals.ts` |
+| How the lead works, in its own words (its "Your controls, at a glance" debrief lists every command it has; add a new lead-facing command there and to its section) | `defaults/prompts/operating.md`, `defaults/roles/lead.md` | `src/context/situation.ts` (its briefing), `src/lead/wake.ts` (its news) |
+| The data layer: the connection, migrations, `tx`, `event()`, one adapter per table, queries; no SQL anywhere else | `docs/ARCHITECTURE.md` ("Data layer"), `CONTRIBUTING.md` | `src/data/`, `test/architecture.test.ts`, `test/data-contract.test.ts` |
+| Who may do what | `src/policy/policy.ts` (each rule says why), `src/hook/hook.ts` (every agent tool call goes through it) | `test/stance-policy.test.ts`, `test/routes.test.ts`, `test/tell.test.ts` |
+| The docs site (radar-agent.dev): its pages, the reference generated from code, the checks on them | `docs/plans/docs.md`, `site/AGENTS.md` | `docs/site/` (the pages), `site/` (the app), `scripts/docs/` |
+
+## Radar's own processes: definitions, invariants, incident replays
+
+The conductor, the PR follower, holds and step-backs are processes that run unattended for hours. Their bugs don't show in a unit test of one call; they show as a sequence going wrong (a refresh counted as a round, a hold lifted by the wrong exit). Three things guard them, and a change to any of these processes keeps all three true.
+
+**Definitions.** Use these words in exactly this sense, in code, comments and events:
+
+- **Radar** (the agent): the one the person talks to, in charge of the whole operation and answerable for every project, workstream and PR it drives. Its role is `lead` (`agent:lead`), so code and these docs call it "the lead"; in anything the person or an agent reads, it's Radar. The person is the only one above it: they set direction and the limits (autonomy ceilings, pins, person-only settings).
+- **The person**: the human Radar works for, named on the `me` note (`human:<user>` in the event log). What they say anywhere is direction Radar takes in and turns into the system's state (stream goals, holds and autonomy, tickets and briefs, settings, rules): nothing acts on chat alone.
+- **Lead** (of a worker): who a worker reports to, files proposals with and asks first. Today Radar leads every workstream, so every worker's lead is Radar. Write worker-facing text as "your lead (today, Radar)", not as if the two were the same thing.
+- **Team lead** (later, not built): a lead for one workstream or project, answerable for that alone and reporting to Radar, which stays responsible for everything (docs/plans/driving.md, "Teams of leads").
+- **Run**: a worker's claim of a ticket, from `claimed` to `released`. Nothing else is a run.
+- **Round** (on a PR): a run of the PR's own ticket that ended (`pr_round`). Queuing or refreshing a round (`pr_round_queued`) is not a round, and nothing may count it as one.
+- **Agent down**: the agent itself can't work (a usage limit, a lost login), whatever the ticket. Known by its message (`isAgentDown`), however long the run lasted. It costs the ticket no attempt.
+- **Quick death**: a run that failed within `QUICK_CRASH_MS` having spent nothing. Evidence the agent is failing, not proof of why.
+- **Hold**: the conductor starting no workers because the agent is down or failing (`workers_held`); it ends at the limit's reset, after `HOLD_MS`, with `radar resume`, or for one connection with a `limit_lifted` (a limit check that went through, or `radar resume <connection>`).
+- **Probe**: after a hold, one worker goes first; more start once it has lasted past the quick-crash window.
+- **Finding** (on a PR): one check, one review thread (by thread id), or one reviewer's requested changes. It "comes back" when it has something new after a round ran on it.
+- **Step-back**: a read-only pass filed instead of another round, when rounds that ran aren't converging.
+- **Configuration**: what an agent runs on, `harness/connection/model@effort` (`claude/subscription/opus@high`). The code calls it a route (`Route`); a role's **routes** are its configurations, best first. See `docs/MODELS.md`.
+- **Connection**: how a harness reaches models and who pays (`claude/subscription`, `pi/openrouter`, a server). Holds and spending caps belong to a connection, never to a harness or the whole system (`accountOf`).
+- **Switched on**: all four layers allowed by the person (`layerOff` returns null). Nothing may start an agent on a configuration that isn't, whatever a list says.
+- **Proposal** (a ticket): something an agent other than the lead filed. It sits in `backlog` labelled `proposed` until the lead or the person queues it (`canQueue`).
+- **Lands locally**: a ticket whose work is never pushed and opens no PR, put on its base by `radar land` (`landing()`).
+- **Shepherded** (a PR): Radar spends workers on it. A PR that isn't is only read and shown.
+- **Workstream** (stream): a named group of tickets with workers (`reserve`) and checkouts (`checkouts`) set aside for them (`src/tasks/streams.ts`). Which stream a ticket is in is resolved when read (`streamOf`), never stored; a ticket's own `stream` is only an explicit choice. **General** is everything no stream matches. A stream's worker or checkout used by another stream's ticket, or General's, is **lent**, and only while the owner lends and has nothing ready.
+- **Machine**: where a worker runs. Today only `local`; its switch, worker cap and labels decide placement.
+
+**Invariants** (`src/evals/invariants.ts`): rules about the event log that must never be broken, each named for the incident that taught it. They run after every incident replay, and live: `radar eval invariants [--since 24h]`, and the conductor checks hourly and tells the lead when one breaks. The person (only) acknowledges a break on Home or with `radar eval ack`, which takes it off Home until it breaks again. A new class of mistake gets an invariant.
+
+**Incident replays** (`test/incidents/*.ts`, run by `test/incidents.test.ts`): each re-runs something that went wrong in production through the real code, with the simulator in `test/sim.ts` playing GitHub, the agent and the clock. When a Radar process misbehaves:
+
+1. Write the replay first, from the event log (`radar events`, `radar logs`, the database), and watch it fail. Use the real inputs: copy the agent's exact error text, the PR's real shape (threads, lines, checks), the real times.
+2. Assert what should have happened, in the replay's own words.
+3. Fix the code until the replay and every invariant pass. If the mistake is a class (not a one-off), add the invariant, and check it against the live database to see it would have caught the incident.
+
+The simulator drives the same functions production uses (`tick`, `syncPrs`, `recordExit`/`handBackExit`, `release`, `queueRound`, `acceptProposal`). If a replay needs a shortcut around them (a raw `UPDATE`), that's a sign the production path isn't factored to be driven: refactor it instead. A test that fakes the event under test (marking a ticket `done` instead of running it) is how the round-counting bug passed its tests.
+
+## Changing models, harnesses or how agents start
+
+- Every path that starts an agent picks its configuration through `routesFor` + `pickRoute`, passing `layerOff` (the person's switches) and holds per connection. That covers the conductor, `runRole`, the lead and anything new.
+- Anything that records an agent stopping records its connection (`account`); anything that reads holds passes one.
+- Never branch on a harness's name. Ask its adapter (`adapter(name)` in `src/harness/registry.ts`): its label, effort levels, environment, hook format and what it `supports`. A new harness is one adapter in `src/harness/<name>/`, built from the kit (`src/harness/kit.ts`: tool aliases, the Claude-style hook dialect, headless runs from the stream) and listed in `ADAPTERS`. If a new harness needs a change outside its folder, prefer growing the kit or the adapter interface over a special case.
+- A harness adapter must:
+  - pass the model, connection and effort it's given;
+  - send every tool call through `radar hook pre-tool --harness <name>`, and answer in its harness's format (`hook`);
+  - deliver mid-run messages;
+  - deliver the lead's news as its turn ends (`hook.stop`), so no lead depends on remembering to listen; one that can wake itself when idle delivers from there too (see "How the lead hears news" in `docs/ARCHITECTURE.md`);
+  - report a failed model call as a failure (pi and Codex can exit 0 when one fails).
+
+  The checklist for adding one is in `src/harness/README.md`, and `test/harness-contract.test.ts` checks every adapter against this list.
+- Spend real money only on purpose: model tests run against `RADAR_HOME=<scratch dir>` and a cheap model, and never write the person's `~/.pi` or `~/.radar` (set `PI_CODING_AGENT_DIR` to a temp dir, as `test/ui.test.ts` does).
+
+## Writing Markdown
+
+Don't hard-wrap prose. Write each paragraph, list item and blockquote as one line, and let the reader's screen wrap it: a line break inside a paragraph shows as a break in some views (GitHub comments, editors, terminals). Code blocks and tables keep their lines.
+
+## The user docs (docs/site/)
+
+The pages at radar-agent.dev live in `docs/site/`, so a change and its docs land in one pull request. Update them in the same commit when you change anything a user types or sees: a command or flag, a setting or its default, a record field, a harness, connection or provider, a port, path or file Radar creates, or output a page shows as expected. The command and config reference are generated from the code (`scripts/docs/generate.ts`); don't hand-write either. `node scripts/docs/check-snippets.ts` fails on a `radar` command, setting or config example in the docs that no longer exists. To see the site: `pnpm --dir site install && pnpm --dir site dev`.
+
+## Done means
+
+`pnpm check` passes (lint, typecheck, tests and the docs snippet check; `pnpm format` fixes formatting), and new behaviour has a test. No runtime dependencies beyond TypeBox (the database contracts) without a strong reason (see `CONTRIBUTING.md`). No SQL outside `src/data/`, no import cycles and no import up a layer (`test/architecture.test.ts`). A user-visible change updates `docs/site/` and `CHANGELOG.md`, and `node scripts/docs/check-snippets.ts` passes.

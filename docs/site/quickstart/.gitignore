@@ -1,0 +1,3 @@
+# One page per harness, generated from index.mdx by scripts/docs/generate.ts.
+*.mdx
+!index.mdx
