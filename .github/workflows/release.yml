@@ -1,30 +1,33 @@
-# Stages a release of Radar on npm as radar-agent. Run it by hand: Actions → release → Run workflow.
+# Stages a release of Radar on npm as radar-agent. Run it by hand from main: Actions → release → Run workflow.
 #
-# It checks the code (pnpm check), moves CHANGELOG.md's [Unreleased] section under the new version
-# (scripts/release.ts), and shows what the package would contain. With "stage" ticked it then commits that to main,
-# tags vX.Y.Z, stages the package on npm with provenance, and drafts a GitHub release from the changelog section.
-# Unticked (the default), it's a dry run: nothing is pushed, tagged or staged.
+# main is protected, so this workflow never commits. A release starts as a pull request that bumps the version:
+#   node scripts/release.ts patch      # or minor, major, x.y.z; a prerelease: 0.2.0-beta.1, then beta, rc (see the script)
+# which sets package.json and moves CHANGELOG's [Unreleased], merged like any other change. Then run this on main:
+#   release   releases the version package.json names. It checks the code, shows what the package would contain and,
+#             with "stage" ticked, stages it on npm, tags the commit vX.Y.Z and drafts a GitHub release from the
+#             changelog. A release (0.2.0) goes to npm's latest; a prerelease (0.2.0-beta.3) to the dist-tag its name
+#             starts with (beta), so only people who ask for it get it (npm install -g radar-agent@beta), and its GitHub
+#             release is marked a prerelease. It refuses a version that's already on npm or tagged: bump it first.
+#   snapshot  stages a build of whatever main holds now, as <next version>-next.<run> (0.2.0-next.7), on the dist-tag
+#             next (npm install -g radar-agent@next). No tag, no GitHub release, nothing in the repo changes.
+# Unticked (the default), "stage" makes it a dry run: nothing is staged, tagged or drafted.
 #
-# Staged, not published: you release it yourself, with 2FA, which the CI token can't do:
+# Publishing is npm's trusted publishing: npm trusts this file (release.yml in radar-agent/radar, environment npm) and
+# the job gets a short-lived token over OIDC, so there's no npm token in the repo's secrets. The npm environment's
+# required reviewer approves the job before it starts. Staged, not published: npm holds the version until a maintainer
+# releases it with 2FA, which CI can't do:
 #   npm stage list radar-agent
-#   npm stage approve <stage-id>       # now it's on npm
-# then publish the drafted GitHub release. (npm stage reject <stage-id> drops it; the tag stays, so the next run
-# releases the next version.)
-#
-# The very first version can't be staged: npm only stages a package that already exists. Publish it by hand once,
-# from a clean checkout of main:  npm login && npm publish --access public  (prepack builds dist/ and the web UI).
+#   npm stage approve <stage-id>       # now it's on npm (npm stage reject <stage-id> drops it)
+# then publish the drafted GitHub release.
 name: release
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Version: x.y.z, or patch, minor or major. The first release can be the version already in package.json (0.1.0)."
-        required: true
-      dist_tag:
-        description: "npm dist-tag: latest for everyone, next for a pre-release people opt into (publish-next.yml also stages next on every change to main)"
+      what:
+        description: "release: package.json's version (bump it by PR first). snapshot: a build of main as it is, on next."
         type: choice
-        options: [latest, next]
-        default: latest
+        options: [release, snapshot]
+        default: release
       stage:
         description: "Stage on npm (unticked: a dry run that stages nothing)"
         type: boolean
@@ -35,71 +38,122 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write # the release commit, the tag and the GitHub release
-  id-token: write # npm provenance
+  contents: read
 
 jobs:
-  release:
+  # Checks the code and the version, and shows what would go to npm. Needs no approval and can't publish.
+  check:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      dist_tag: ${{ steps.version.outputs.dist_tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # persist-credentials stays on: the last step pushes the release commit and tag
+          persist-credentials: false
+      # pnpm's version comes from package.json's packageManager
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
           cache: pnpm
-          registry-url: https://registry.npmjs.org
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
-      - name: Stamp the version and the changelog
+      - name: Choose the version
         id: version
+        env:
+          WHAT: ${{ inputs.what }}
         run: |
-          node scripts/release.ts "${{ inputs.version }}" --notes "$RUNNER_TEMP/notes.md"
           v=$(node -p "require('./package.json').version")
-          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then echo "tag v$v already exists" >&2; exit 1; fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          core=${v%%-*}
+          if [ "$WHAT" = release ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+              echo "::error::v$v is already tagged. Bump the version in a pull request first: node scripts/release.ts patch"; exit 1
+            fi
+            if npm view "radar-agent@$v" version >/dev/null 2>&1; then
+              echo "::error::radar-agent@$v is already on npm. Bump the version in a pull request first: node scripts/release.ts patch"; exit 1
+            fi
+            if ! grep -qF "## [$v]" CHANGELOG.md; then
+              echo "::error::CHANGELOG.md has no section for $v. Bump with node scripts/release.ts, which writes it."; exit 1
+            fi
+            if [ "$v" = "$core" ]; then tag=latest; prerelease=false; else
+              # 0.2.0-beta.3 → beta. A prerelease must say what it is, so it never lands on latest by accident.
+              tag=$(echo "${v#*-}" | cut -d. -f1)
+              if ! echo "$tag" | grep -qE '^[a-z]+$' || [ "$tag" = latest ] || [ "$tag" = next ]; then
+                echo "::error::$v: a prerelease is named for its channel (0.2.0-alpha.1, -beta.3, -rc.1); next is the snapshots'."; exit 1
+              fi
+              prerelease=true
+            fi
+          else
+            # Snapshots lead to the next release: this version's x.y.z if it isn't out yet, else the next patch.
+            if npm view "radar-agent@$core" version >/dev/null 2>&1; then
+              core=$(echo "$core" | awk -F. '{ print $1 "." $2 "." $3 + 1 }')
+            fi
+            v="$core-next.${{ github.run_number }}"
+            tag=next; prerelease=true
+            npm version "$v" --no-git-tag-version >/dev/null
+          fi
+          { echo "version=$v"; echo "dist_tag=$tag"; echo "prerelease=$prerelease"; } >> "$GITHUB_OUTPUT"
+          echo "radar-agent@$v on $tag" >> "$GITHUB_STEP_SUMMARY"
 
       # What would go to npm (prepack builds dist/ and the web UI).
-      - run: npm publish --dry-run --access public --tag "${{ inputs.dist_tag }}"
+      - run: npm publish --dry-run --access public --tag "${{ steps.version.outputs.dist_tag }}"
 
-      - name: Commit and tag
-        if: inputs.stage
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "chore(release): v${{ steps.version.outputs.version }}"
-          git tag "v${{ steps.version.outputs.version }}"
+  # Stages the version on npm, then tags it and drafts the GitHub release. Waits for the npm environment's reviewer.
+  publish:
+    needs: check
+    if: inputs.stage
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write # the tag and the draft GitHub release
+      id-token: write # npm's trusted publishing, and provenance
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      DIST_TAG: ${{ needs.check.outputs.dist_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: ${{ inputs.what == 'release' }} # only a release pushes, and only its tag
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # No registry-url: that writes an .npmrc wanting NODE_AUTH_TOKEN, and trusted publishing needs no token.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - if: inputs.what == 'snapshot'
+        run: npm version "$VERSION" --no-git-tag-version >/dev/null
 
       - name: Stage on npm
-        if: inputs.stage
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_API_TOKEN }}
-        run: |
-          if ! npm view radar-agent name >/dev/null 2>&1; then
-            echo "::error::radar-agent isn't on npm yet, and npm can only stage a package that exists. Publish the first version by hand (see the top of release.yml)."
-            exit 1
-          fi
-          npm stage publish --provenance --access public --tag "${{ inputs.dist_tag }}"
+        run: npm stage publish --provenance --access public --tag "$DIST_TAG"
 
-      # Pushed only after npm accepted the package, so a failed stage leaves main and the tags as they were.
-      - name: Push and draft the GitHub release
-        if: inputs.stage
+      # Tagged only after npm accepted the package, so a failed stage leaves no tag behind.
+      - name: Tag and draft the GitHub release
+        if: inputs.what == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git push origin HEAD:main "v${{ steps.version.outputs.version }}"
-          gh release create "v${{ steps.version.outputs.version }}" --title "v${{ steps.version.outputs.version }}" \
-            --notes-file "$RUNNER_TEMP/notes.md" --draft ${{ inputs.dist_tag == 'next' && '--prerelease' || '' }}
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" -m "v$VERSION"
+          git push origin "v$VERSION"
+          awk -v head="## [$VERSION]" 'index($0, head) == 1 { on = 1; next } /^## \[/ { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --draft --verify-tag \
+            ${{ needs.check.outputs.prerelease == 'true' && '--prerelease' || '' }}
+
+      - name: Summary
+        run: |
           {
-            echo "Staged radar-agent@${{ steps.version.outputs.version }} (${{ inputs.dist_tag }}). To release it:"
+            echo "Staged radar-agent@$VERSION ($DIST_TAG). To release it (asks for 2FA):"
             echo '```sh'
             echo 'npm stage list radar-agent'
-            echo 'npm stage approve <stage-id>   # asks for 2FA'
+            echo 'npm stage approve <stage-id>'
             echo '```'
-            echo "Then publish the draft GitHub release v${{ steps.version.outputs.version }}."
+            if [ "${{ inputs.what }}" = release ]; then echo "Then publish the draft GitHub release v$VERSION."; fi
           } >> "$GITHUB_STEP_SUMMARY"
