@@ -1,6 +1,6 @@
 {
   "name": "radar-agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Radar: more than a team of AI agents. A work queue that runs Claude Code, pi, Codex or Grok Build agents for you, in parallel, on this machine or your others, with a review gate, memory, learned rules, evidence-backed pushback, and a bounded checkout pool that never fills your disk.",
   "keywords": [
     "ai",
