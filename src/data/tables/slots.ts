@@ -19,6 +19,8 @@ export const SlotRow = Type.Object({
   deps_error_at: Nullable(Type.Integer()),
   stream: Nullable(Type.String()),
   machine: Type.String(),
+  /** The process holding a borrowed checkout (withCheckout, withCommitCheckout); null for a run's lease. */
+  holder_pid: Nullable(Type.Integer()),
 });
 export type SlotRow = Static<typeof SlotRow>;
 export type SlotInsert = InsertOf<SlotRow, "repo" | "idx" | "path">;
@@ -41,10 +43,10 @@ export const removeWhere = table.removeWhere;
  *  docker project and port block. */
 export type PoolSlot = Pick<
   SlotRow,
-  "repo" | "idx" | "path" | "state" | "ticket" | "leased_at" | "deps_print" | "broken_why" | "last_used_at" | "stream"
+  "repo" | "idx" | "path" | "state" | "ticket" | "leased_at" | "deps_print" | "broken_why" | "last_used_at" | "stream" | "holder_pid"
 > & { num: number };
 
-const SLOT_COLS = "repo, idx, path, state, ticket, leased_at, deps_print, broken_why, last_used_at, stream, rowid AS num";
+const SLOT_COLS = "repo, idx, path, state, ticket, leased_at, deps_print, broken_why, last_used_at, stream, holder_pid, rowid AS num";
 
 /** Every slot (of `repo`, when given), by repo and index. */
 export function poolSlots(db: Db, repo?: string): PoolSlot[] {

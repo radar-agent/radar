@@ -1,7 +1,8 @@
 // The conductor: a foreground loop (it runs in its own Herdr tab, never as a daemon) that turns ready tickets into
 // running workers, within hard limits, and tidies up after them. Each tick:
 //   1. reap   - claims whose lease expired (the worker died) are released: work saved as a WIP commit, slot freed,
-//               the ticket retried later with backoff, or parked after maxAttempts.
+//               the ticket retried later with backoff, or parked after maxAttempts. Checkouts borrowed for a push by a
+//               process that died mid-way are given back.
 //   2. tidy   - the panes Radar recorded whose owner (a run, a job) ended are closed once their grace has passed
 //               (src/herdr/panes.ts): tabGraceMs after a clean hand-back, failedTabGraceMs after a failure.
 //   3. start  - ready tickets are claimed, given a slot (only if their repo has room: no claim churn when full) and
@@ -39,6 +40,7 @@ import {
   heldComposeProjects,
   lease,
   PoolFull,
+  reclaimBorrowed,
   releaseSlot,
   slotEnv,
   slotOfTicket,
@@ -229,6 +231,9 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     );
     report.reaped.push(t.id);
   }
+  // 1b. Checkouts borrowed for a push or a PR whose process died mid-way (a restart during a pre-push hook): its
+  // `finally` never ran, so give them back here, or the pool is a checkout short for good.
+  reclaimBorrowed(pc, undefined, now);
 
   // 2. Close the panes whose owner finished: soon after a clean hand-back (its handoff has the story), later after a
   // failure (so the person can read what went wrong). Only panes Radar recorded, each checked against Herdr first,

@@ -3,10 +3,20 @@
 // kept. Before this, Radar pushed later PRs from the clone's own checkout (another branch entirely), and kept three
 // lines of stderr: "failed to push some refs".
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { addRepo, withCheckout } from "../src/pool/pool.ts";
+import { nowMs } from "../src/lib/time.ts";
+import {
+  abandonedBorrows,
+  addRepo,
+  getRepo,
+  health,
+  LEGACY_BORROW_MS,
+  reclaimBorrowed,
+  withCheckout,
+  withCommitCheckout,
+} from "../src/pool/pool.ts";
 import { forgePush, PrError } from "../src/prs/prs.ts";
 import { createTicket } from "../src/tasks/tickets.ts";
 import { g, type World, world } from "./helpers.ts";
@@ -173,4 +183,42 @@ test("a hook planted in the clone's shared .git never runs when Radar itself run
   );
   const ran = readFileSync(marker, "utf8").split("\n").filter(Boolean);
   assert.deepEqual(ran, ["pre-push"], "only the repo's pre-push: no reference-transaction or post-checkout on Radar's own git");
+});
+
+test("a borrow records its process: in use while that process lives, and not an orphan for radar doctor", () => {
+  const t = ticketOn("radar/feature");
+  withCheckout(w.pc, t.id, (s) => {
+    const row = w.db.prepare("SELECT holder_pid FROM slots WHERE idx = ?").get(s.idx) as { holder_pid: number };
+    assert.equal(row.holder_pid, process.pid);
+    assert.deepEqual(abandonedBorrows(w.db), [], "its process is alive: not abandoned");
+    assert.deepEqual(reclaimBorrowed(w.pc), [], "nothing given back from under it");
+    const h = health(w.pc, getRepo(w.db, "app"));
+    assert.deepEqual([h.orphaned, h.abandoned], [[], []], "a live borrow for a ticket in review is in use");
+  });
+  withCommitCheckout(w.pc, "app", g(w.clone, "rev-parse", "HEAD"), (s) => {
+    const row = w.db.prepare("SELECT holder_pid, ticket FROM slots WHERE idx = ?").get(s.idx) as { holder_pid: number; ticket: null };
+    assert.deepEqual({ ...row }, { holder_pid: process.pid, ticket: null });
+  });
+  const after = w.db
+    .prepare("SELECT state, holder_pid FROM slots")
+    .all()
+    .map((r) => ({ ...(r as object) }));
+  assert.ok(after.every((r) => (r as { state: string }).state === "free" && (r as { holder_pid: null }).holder_pid === null));
+});
+
+test("a borrow left by a version before borrows recorded their process is given back once it's older than any push", () => {
+  const t = ticketOn("radar/feature");
+  const path = withCheckout(w.pc, t.id, (s) => s.path); // the repo's checkout, free again
+  // What such a version left: leased with no ticket and no process, and whatever the push's hook wrote.
+  const lease = (at: number) =>
+    w.db.prepare("UPDATE slots SET state = 'leased', ticket = NULL, holder_pid = NULL, leased_at = ? WHERE path = ?").run(at, path);
+  writeFileSync(join(path, "hook-output.txt"), "x\n");
+  lease(nowMs() - 5 * 60_000);
+  assert.deepEqual(reclaimBorrowed(w.pc), [], "five minutes in, it may still be pushing");
+  lease(nowMs() - LEGACY_BORROW_MS - 60_000);
+  assert.deepEqual(health(w.pc, getRepo(w.db, "app")).abandoned, [1]);
+  assert.equal(reclaimBorrowed(w.pc).length, 1);
+  const row = w.db.prepare("SELECT state, ticket, leased_at FROM slots WHERE path = ?").get(path) as Record<string, unknown>;
+  assert.deepEqual({ ...row }, { state: "free", ticket: null, leased_at: null });
+  assert.ok(!existsSync(join(path, "hook-output.txt")), "given back clean");
 });

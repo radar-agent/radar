@@ -12,7 +12,7 @@ import { withheld } from "../lib/agent-env.ts";
 import { budgetProblem, diskSpace } from "../lib/hygiene.ts";
 import { nowMs } from "../lib/time.ts";
 import { git } from "../pool/git.ts";
-import { health, listRepos, type PoolCtx, releaseSlot, repairSlot, slotsOf } from "../pool/pool.ts";
+import { health, listRepos, type PoolCtx, reclaimBorrowed, releaseSlot, repairSlot, slotsOf } from "../pool/pool.ts";
 import { prerequisites } from "./onboarding.ts";
 
 /** Runs every check, writing each line as it goes (`✓`/`✗` and what it found, then what was fixed); returns how many
@@ -79,6 +79,11 @@ export function doctor(c: AttendedCtx, fix: boolean, write: (line: string) => vo
           write(`  not fixed: ${(e as Error).message}\n`);
         }
       }
+    }
+    for (const idx of h.abandoned) say(true, `${r.name}/slot-${idx}: borrowed for a push or a PR by a process that's gone`);
+    if (fix && h.abandoned.length) {
+      const freed = reclaimBorrowed(pc, r.name);
+      write(`  fixed: gave back ${freed.length} of ${h.abandoned.length}\n`);
     }
     for (const idx of h.orphaned) {
       const s = slotsOf(c.db, r.name).find((x) => x.idx === idx);

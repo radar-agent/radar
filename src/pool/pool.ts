@@ -5,7 +5,8 @@
 //   1. A repo never has more slots than its pool_size. A slot is created only when every existing slot is busy and
 //      the repo is under its size; otherwise a lease waits (PoolFull), it never makes another copy.
 //   2. The lease is recorded in the database before anything touches the disk, and every failure after that hands
-//      the slot back (free, or broken with the reason). Nothing is ever orphaned.
+//      the slot back (free, or broken with the reason). Nothing is ever orphaned: a borrow outside a run records its
+//      process, and one whose process died is given back by the conductor (reclaimBorrowed).
 //   3. A ticket's branch is fixed at its first claim (`radar/<id>`) and never renamed: a retry reuses its branch.
 //   4. Dependencies are installed only when the slot's lockfile fingerprint changes; ignored files (node_modules,
 //      build caches, target/) survive from task to task because 99% of them are the same.
@@ -34,7 +35,7 @@ import * as slots from "../data/tables/slots.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import type { Home } from "../lib/home.ts";
 import { budgetProblem, DEFAULT_BUDGET, excludeFromIndexing } from "../lib/hygiene.ts";
-import { withLock } from "../lib/lock.ts";
+import { pidAlive, withLock } from "../lib/lock.ts";
 import type { Logger } from "../lib/log.ts";
 import { run } from "../lib/run.ts";
 import { nowMs } from "../lib/time.ts";
@@ -68,6 +69,8 @@ export type Slot = {
   last_used_at: number | null;
   /** The stream it's set aside for (src/tasks/streams.ts), or null for General's checkouts. */
   stream: string | null;
+  /** The process that borrowed it for a moment outside a run (withCheckout, withCommitCheckout); null for a run's. */
+  holder_pid: number | null;
   /** A stable number for the slot across the whole machine (its rowid): names its docker project and port block. */
   num: number;
 };
@@ -140,7 +143,7 @@ export function withCheckout<T>(c: PoolCtx, ticketId: string, fn: (slot: Slot) =
   if (t.status === "in_progress" && t.claimed_by) throw new PoolError(`${ticketId} is running: its run pushes from its own checkout`);
   if (!t.branch || !refExists(getRepo(c.db, t.repo ?? "").path, `refs/heads/${t.branch}`))
     throw new PoolError(`${ticketId}'s branch ${t.branch ?? "(none)"} isn't in the clone`);
-  const slot = take(c, ticketId, {});
+  const slot = take(c, ticketId, { holder: process.pid });
   try {
     return fn(slot);
   } finally {
@@ -169,6 +172,7 @@ export function withCommitCheckout<T>(c: PoolCtx, repoName: string, commit: stri
         broken_why: null,
         last_used_at: null,
         stream: null,
+        holder_pid: null,
         num: 0,
       } as Slot);
     } finally {
@@ -180,7 +184,7 @@ export function withCommitCheckout<T>(c: PoolCtx, repoName: string, commit: stri
       .filter((x) => x.state === "free")
       .sort((a, b) => (b.last_used_at ?? 0) - (a.last_used_at ?? 0))[0];
     if (!free) throw new PoolFull(`${repo.name}: every checkout is busy; try again when one is free`);
-    slots.patch(c.db, { repo: repo.name, idx: free.idx }, { state: "leased", ticket: null, leased_at: nowMs() });
+    slots.patch(c.db, { repo: repo.name, idx: free.idx }, { state: "leased", ticket: null, leased_at: nowMs(), holder_pid: process.pid });
     return free;
   });
   const log = c.log.with({ repo: slot.repo, slot: `slot-${slot.idx}` });
@@ -194,26 +198,75 @@ export function withCommitCheckout<T>(c: PoolCtx, repoName: string, commit: stri
       gitMust(slot.path, ["reset", "--hard", "--quiet"]);
       gitMust(slot.path, ["clean", "-fd", "--quiet"]);
     } catch {}
-    slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "free", ticket: null, leased_at: null, last_used_at: nowMs() });
+    slots.patch(
+      c.db,
+      { repo: slot.repo, idx: slot.idx },
+      { state: "free", ticket: null, leased_at: null, last_used_at: nowMs(), holder_pid: null },
+    );
   }
 }
 
 /** Gives a borrowed checkout back clean: what the moment changed is dropped (it was clean when taken). */
-function giveBack(c: PoolCtx, ticketId: string, slot: Slot): void {
-  const log = c.log.with({ task: ticketId, repo: slot.repo, slot: `slot-${slot.idx}` });
+function giveBack(c: PoolCtx, ticketId: string | null, slot: Slot, o: { kind?: string; extra?: Record<string, unknown> } = {}): void {
+  const log = c.log.with({ ...(ticketId ? { task: ticketId } : {}), repo: slot.repo, slot: `slot-${slot.idx}` });
   try {
     gitMust(slot.path, ["reset", "--hard", "--quiet"]);
     gitMust(slot.path, ["clean", "-fd", "--quiet"]);
     gitMust(slot.path, ["switch", "--detach", "--quiet"]);
     tx(c.db, () => {
-      slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "free", ticket: null, leased_at: null, last_used_at: nowMs() });
-      event(c.db, c.actor, "slot_released", ticketId, { slot: `${slot.repo}/slot-${slot.idx}`, wip: null, borrowed: true });
+      slots.patch(
+        c.db,
+        { repo: slot.repo, idx: slot.idx },
+        { state: "free", ticket: null, leased_at: null, last_used_at: nowMs(), holder_pid: null },
+      );
+      event(c.db, c.actor, o.kind ?? "slot_released", ticketId, {
+        slot: `${slot.repo}/slot-${slot.idx}`,
+        wip: null,
+        borrowed: true,
+        ...o.extra,
+      });
     });
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "broken", ticket: null, leased_at: null, broken_why: why });
+    slots.patch(
+      c.db,
+      { repo: slot.repo, idx: slot.idx },
+      { state: "broken", ticket: null, leased_at: null, broken_why: why, holder_pid: null },
+    );
     log.error("pool.slot_broken", `couldn't give a borrowed checkout back cleanly; marked broken: ${why}`);
   }
+}
+
+/** How old a borrow from before borrows recorded their process (leased, no ticket, no holder) must be to count as
+ *  abandoned: longer than any push's pre-push hook takes. */
+export const LEGACY_BORROW_MS = 60 * 60_000;
+
+/** Checkouts borrowed for a moment (a push, opening a PR) whose process died before giving them back: a restart
+ *  during a push's pre-push hook skips its `finally`, and the checkout stays leased with nothing in it. */
+export function abandonedBorrows(db: Db, repo?: string, now = nowMs()): Slot[] {
+  return slotsOf(db, repo).filter(
+    (s) =>
+      s.state === "leased" &&
+      (s.holder_pid !== null ? !pidAlive(s.holder_pid) : s.ticket === null && now - (s.leased_at ?? now) > LEGACY_BORROW_MS),
+  );
+}
+
+/** Gives back every abandoned borrow (above) as its process would have: clean, nothing committed. The conductor runs
+ *  this each tick and `radar doctor --fix` on demand. Returns the checkouts freed. */
+export function reclaimBorrowed(c: PoolCtx, repo?: string, now = nowMs()): Slot[] {
+  const out: Slot[] = [];
+  for (const s of abandonedBorrows(c.db, repo, now)) {
+    // Still the same lease? (Its process may have given it back, and another taken it, since the read.)
+    const cur = slots.get(c.db, { repo: s.repo, idx: s.idx });
+    if (cur?.state !== "leased" || cur.holder_pid !== s.holder_pid || cur.leased_at !== s.leased_at) continue;
+    giveBack(c, s.ticket, s, { kind: "slot_reclaimed", extra: { pid: s.holder_pid, leased_at: s.leased_at } });
+    c.log.warn(
+      "pool.reclaimed",
+      `${s.repo}/slot-${s.idx} was borrowed${s.ticket ? ` for ${s.ticket}` : ""} by ${s.holder_pid ? `process ${s.holder_pid}` : "a process"} that's gone; given back`,
+    );
+    out.push(s);
+  }
+  return out;
 }
 
 /** The slot at a path, if it's one of Radar's checkouts. */
@@ -221,7 +274,7 @@ export function slotAt(db: Db, path: string): Slot | null {
   return slots.poolSlotAt(db, path) ?? null;
 }
 
-function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups }): Slot {
+function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups; holder?: number }): Slot {
   const t = mustGet(c.db, ticketId);
   if (!t.repo) throw new PoolError(`${ticketId} has no repo`);
   if (!t.branch) throw new PoolError(`${ticketId} has no branch`);
@@ -241,6 +294,7 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
   const slot = tx(c.db, () => {
     const every = slotsOf(c.db, repo.name);
     const now = nowMs();
+    const holder_pid = o.holder ?? null;
     let leased = false;
     for (const g of groups) {
       const all = every.filter((s) => (s.stream ?? null) === g);
@@ -249,11 +303,15 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
       const free = all.filter((s) => s.state === "free").sort((a, b) => (b.last_used_at ?? 0) - (a.last_used_at ?? 0))[0];
       const taken = !free && all.length < size && every.length >= repo.pool_size ? spare(every, shares, g) : undefined;
       if (free) {
-        slots.patch(c.db, { repo: repo.name, idx: free.idx }, { state: "leased", ticket: ticketId, leased_at: now });
+        slots.patch(c.db, { repo: repo.name, idx: free.idx }, { state: "leased", ticket: ticketId, leased_at: now, holder_pid });
       } else if (taken) {
         // The repo is at its size but another group holds more than its share (the streams changed after its slots
         // were made): take over that group's free checkout, the most recently used.
-        slots.patch(c.db, { repo: repo.name, idx: taken.idx }, { state: "leased", ticket: ticketId, leased_at: now, stream: g });
+        slots.patch(
+          c.db,
+          { repo: repo.name, idx: taken.idx },
+          { state: "leased", ticket: ticketId, leased_at: now, stream: g, holder_pid },
+        );
       } else if (all.length < size && every.length < repo.pool_size) {
         const used = new Set(every.map((s) => s.idx));
         let idx = 1;
@@ -266,6 +324,7 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
           ticket: ticketId,
           leased_at: now,
           stream: g,
+          holder_pid,
         });
       } else continue;
       leased = true;
@@ -664,8 +723,10 @@ export type RepoHealth = {
   prunable: string[];
   /** Slots in the database whose directory is missing. */
   missing: number[];
-  /** Leases whose ticket isn't in progress any more. */
+  /** Leases whose ticket isn't in progress any more (a borrow for one, by a live process, is in use: not these). */
   orphaned: number[];
+  /** Checkouts borrowed by a process that died before giving them back (abandonedBorrows). */
+  abandoned: number[];
 };
 
 /** Compares the database with what's on disk and in git. Reads only; `radar doctor --fix` acts on it. */
@@ -673,8 +734,9 @@ export function health(c: PoolCtx, repo: Repo): RepoHealth {
   const slots = slotsOf(c.db, repo.name);
   const known = new Set(slots.map((s) => s.path));
   const wts = worktrees(repo.path).slice(1);
+  const abandoned = abandonedBorrows(c.db, repo.name).map((s) => s.idx);
   const orphaned = slots
-    .filter((s) => s.state === "leased" && s.ticket)
+    .filter((s) => s.state === "leased" && s.ticket && s.holder_pid === null)
     .filter((s) => tickets.get(c.db, s.ticket as string)?.status !== "in_progress")
     .map((s) => s.idx);
   return {
@@ -689,6 +751,7 @@ export function health(c: PoolCtx, repo: Repo): RepoHealth {
     prunable: wts.filter((w) => w.prunable).map((w) => w.path),
     missing: slots.filter((s) => !existsSync(s.path)).map((s) => s.idx),
     orphaned,
+    abandoned,
   };
 }
 
