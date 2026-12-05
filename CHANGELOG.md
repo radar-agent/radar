@@ -4,6 +4,10 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Changed
+
+- The review gate's two reviewers are the first two models in the code-reviewer's routes that can run; the rest of the list are fallbacks, used when one is switched off, held or fails. Codex fills a place the list leaves open when it's set up.
+
 ## [0.1.1] - 2026-12-04
 
 ### Added

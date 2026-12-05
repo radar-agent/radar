@@ -4,8 +4,7 @@
 //   1. Once per head commit: a head already reviewed is never reviewed again.
 //   2. What goes out: the diff from where the work sits (its stack base), minus what the path policy keeps home
 //      (lockfiles, vendored and generated files), after the secret scan. A secret stops the run; nothing is sent.
-//   3. Blind review: the code-reviewer role on its own routes and, when set up, on Codex too (codex/subscription or
-//      codex/api, through the Codex adapter: codexReview), each without the other.
+//   3. Blind review: two different models, each without the other (reviewTwice).
 //   4. Every finding verified against the code (the verifier role: one tier cheaper, except at full risk).
 //   5. Severity: blocking = verified (confirmed) and about correctness or security; everything else is advisory, goes
 //      in the handoff, and never starts a round (good enough ships).
@@ -24,8 +23,8 @@ import * as reviewRuns from "../data/tables/review-runs.ts";
 import type { Tool } from "../harness/harness.ts";
 import { parseJsonReply, routeBlocked, runRole } from "../harness/index.ts";
 import { connectionKeyEnv } from "../harness/kit.ts";
-import { adapter } from "../harness/registry.ts";
-import { type Route, routeText } from "../harness/routes.ts";
+import { adapter, installed } from "../harness/registry.ts";
+import { type Route, routesFor, routeText } from "../harness/routes.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { newId } from "../lib/ids.ts";
@@ -35,6 +34,7 @@ import { run } from "../lib/run.ts";
 import { nowMs } from "../lib/time.ts";
 import type { Repo } from "../pool/repos.ts";
 import { stackBase } from "../prs/prs.ts";
+import { loadRole } from "../roles/roles.ts";
 import { codexAuth } from "../services/codex.ts";
 import { riskOf } from "../tasks/risk.ts";
 import { createTicket, type Ticket } from "../tasks/tickets.ts";
@@ -350,7 +350,7 @@ export function setOutcome(db: Db, actor: Actor, id: string, outcome: string, wh
 
 // ------------------------------------------------------------------------------------------ the real reviewers
 
-/** Claude (always) and Codex (unless it's off or can't sign in: the Codex service), blind to each other. */
+/** The gate's reviewers (reviewTwice) and verifier. */
 export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
   const ac = { db: c.db, home: c.home, cfg: c.cfg, log: c.log };
   const task = (diff: string, intent: string, decided: Decided[]) => {
@@ -359,26 +359,7 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
   };
   return {
     review({ cwd, diff, intent, decided }) {
-      const out: { source: string; findings: Raw[] }[] = [];
-      const r = runRole(ac, {
-        role: "code-reviewer",
-        task: "Review this change.",
-        input: task(diff, intent, decided),
-        cwd,
-        timeoutMs: REVIEW_TIMEOUT_MS,
-        ticket: t,
-      });
-      if (r.ok) {
-        try {
-          // Named for the configuration that reviewed (the code-reviewer's route), not a vendor.
-          out.push({ source: r.ranOn || "reviewer", findings: parseJsonReply<{ findings: Raw[] }>(r.text).findings ?? [] });
-        } catch (e) {
-          c.log.warn("gate.reviewer", `the review (${r.ranOn}) wasn't usable JSON: ${(e as Error).message}`);
-        }
-      } else c.log.warn("gate.reviewer", `the review (${r.ranOn}) failed: ${r.error ?? "unknown"}`);
-      const codex = codexReview(c, cwd, task(diff, intent, decided), t);
-      if (codex) out.push({ source: "codex", findings: codex });
-      return out;
+      return reviewTwice(c, cwd, task(diff, intent, decided), t);
     },
     verify({ cwd, diff, finding, full, earlier }) {
       const before = earlier
@@ -417,6 +398,62 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
       }
     },
   };
+}
+
+/** A configuration's model, ignoring connection and effort. */
+const modelOf = (r: Route) => `${r.harness}/${r.model ?? "default"}`;
+
+/** Reviews on the first two models in the code-reviewer's routes that can run. A route that's blocked, or whose
+ *  review fails, gives its place to the next; a model reviews once. A place still open goes to the Codex service when
+ *  it's set up and no Codex model has reviewed. */
+export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | null = null): { source: string; findings: Raw[] }[] {
+  const role = "code-reviewer";
+  const out: { source: string; findings: Raw[] }[] = [];
+  const ask = (route?: Route): { source: string; findings: Raw[] } | null => {
+    const r = runRole(c, {
+      role,
+      task: "Review this change.",
+      input,
+      cwd,
+      timeoutMs: REVIEW_TIMEOUT_MS,
+      ticket: t,
+      ...(route ? { route } : {}),
+    });
+    if (!r.ok) {
+      c.log.warn("gate.reviewer", `the review (${r.ranOn}) failed: ${redact(r.error ?? "unknown").slice(0, 300)}`);
+      return null;
+    }
+    try {
+      return { source: r.ranOn || "reviewer", findings: parseJsonReply<{ findings: Raw[] }>(r.text).findings ?? [] };
+    } catch (e) {
+      c.log.warn("gate.reviewer", `the review (${r.ranOn}) wasn't usable JSON: ${(e as Error).message}`);
+      return null;
+    }
+  };
+  const { routes, from } = routesFor(c.cfg, role, loadRole(c.home, role).tier, installed);
+  const tried = new Set<string>();
+  if (from.startsWith("harness ")) {
+    const one = ask();
+    if (one) out.push(one);
+  } else
+    for (const route of routes) {
+      if (out.length === 2) break;
+      if (tried.has(modelOf(route))) continue;
+      const why = installed(route.harness) ? routeBlocked(c, route) : `${adapter(route.harness).label} isn't installed`;
+      if (why) {
+        c.log.info("gate.reviewer", `${routeText(route)} doesn't review: ${why}`);
+        continue;
+      }
+      tried.add(modelOf(route));
+      const got = ask(route);
+      if (got) out.push(got);
+    }
+  if (out.length < 2 && ![...tried].some((m) => m.startsWith("codex/"))) {
+    const codex = codexReview(c, cwd, input, t);
+    if (codex) out.push({ source: "codex", findings: codex });
+  }
+  if (out.length < 2) c.log.info("gate.reviewer", `${out.length} reviewer(s): no other route can run`);
+  return out;
 }
 
 /** Whether the second reviewer may run on this configuration, like any agent Radar starts: your switches and the

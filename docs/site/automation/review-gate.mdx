@@ -43,8 +43,8 @@ The reviewers have read-only tools in the checkout, at the head of the change, s
 
 ## Who reviews
 
-- **The `code-reviewer` role**, on its configurations from the Models page (a frontier model by default). It reports defects of three kinds: correctness, security and simplicity (new code doing a job existing code already does).
-- **Codex, as a second reviewer**, when the `codex` CLI is installed and signed in (your ChatGPT plan, or an `OPENAI_API_KEY` in the vault). It runs the same role, blind to the first review, with a read-only sandbox, and through Radar's policy hook like any agent. When Codex can't sign in, the first reviewer reviews alone, and Radar's briefing says so.
+- **Two reviewers on different models**: the `code-reviewer` role on the first two configurations in its list that can run (Models page, or `radar models route code-reviewer …`), each blind to the other. The rest of the list are fallbacks: a configuration that's switched off, held, or whose review fails gives its place to the next one on a different model. Each reports correctness, security and simplicity defects (new code doing a job existing code already does).
+- **Codex** fills a place the list leaves open when the `codex` CLI is installed and signed in (your ChatGPT plan, or an `OPENAI_API_KEY` in the vault) and no Codex model has reviewed. It runs the same role with a read-only sandbox, through Radar's policy hook.
 - **The `verifier` role** checks each finding: it opens the file, follows the failure scenario, and says `confirmed`, `plausible` or `rejected`. It runs one tier cheaper than the reviewers, except at full risk (below). Two reviewers reporting the same thing at the same place is one finding, from both.
 
 Each runs only on a configuration you've switched on, and a usage limit or spending cap on a connection holds it there too, like any agent Radar starts.
@@ -88,9 +88,10 @@ radar patch repo my-app --risk full     # every ticket in the repo
 ## Change who reviews, or turn it off
 
 ```sh
-radar models route code-reviewer claude/subscription/opus@high   # the reviewer's configurations, best first
+radar models route code-reviewer claude/subscription/opus@high codex/subscription/gpt-5 pi/openrouter/deepseek/deepseek-v4-pro
+                                                                 # the top two review; the rest are fallbacks
 radar models route verifier claude/subscription/sonnet@medium     # the verifier's
-radar services set codex --auth off                              # no second reviewer
+radar services set codex --auth off                              # Codex never fills an open place
 radar patch config config --gate off                             # no review: work comes to you as the worker left it
 ```
 
