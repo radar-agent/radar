@@ -20,6 +20,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 - GitHub reads are paged and batched, and a batch GitHub's gateway drops (a 502 or 504) is read again in halves, so following many PRs no longer times out.
 - A followed PR's stored read keeps its mergeability, so a PR in conflict gets a round and a green one settles.
+- A checkout borrowed for a push or for opening a PR is given back when the process holding it dies (a restart during a pre-push hook), instead of staying leased with nothing in it. The conductor does it on its next tick, and `radar doctor` names any it finds, including ones left by earlier versions once they're an hour old.
+- Opening a PR no longer fails with "Cannot read properties of undefined (reading 'repository')" in a terminal that forces colour (`CLICOLOR_FORCE`, `GH_FORCE_TTY`): Radar asks `gh` for plain output, and says so when it can't read what `gh` printed.
 
 ## [0.1.0] - 2026-12-04
 

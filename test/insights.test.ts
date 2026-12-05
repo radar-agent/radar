@@ -166,7 +166,12 @@ test("totals are the provider's; the composition's estimated shares add up to ex
   );
   assert.deepEqual(d.rankings.section.map((r) => r.key).sort(), ["memory", "role", "rules"]);
   assert.equal(d.heatmap.length, 56);
-  assert.equal(d.byDay.at(-1)?.tokens, d.totals.tokens, "today's row");
+  // Every token on the day it was used, once. Not all on today's row: an hour ago is yesterday just after midnight.
+  assert.equal(
+    d.byDay.reduce((x, r) => x + r.tokens, 0),
+    d.totals.tokens,
+    "the days' rows add up to the totals",
+  );
   assert.equal(d.runs.length, 2);
   assert.equal(d.run, null, "more than one run: no single run's detail");
 

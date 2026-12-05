@@ -37,6 +37,8 @@ With more than one installed and none chosen, Radar picks pi, then Claude Code, 
 
 The repo has as many agents working as its pool allows; the ticket starts when a checkout frees up. To allow more: `radar repo set my-app --pool 4`.
 
+A checkout can also be busy for a moment without an agent: Radar borrows one to push or open a PR, so the repo's pre-push hook runs with its tools. If that push is cut off (Radar restarted during the hook), Radar gives the checkout back on its next pass, and `radar doctor` lists any it finds.
+
 ### Workers are "held"
 
 Radar stopped starting workers because the agent is down: a usage limit, a lost login, or agents dying as they start. `radar now` says which connection and until when. While Claude Code is held for a usage limit, Radar checks every five minutes whether it has lifted (a one-word request on the cheapest model) and starts work again as soon as one goes through, so a limit you reset or bought more of doesn't wait for its stated reset. Other connections try one worker each hour. To end a hold now: `radar resume claude/subscription` for one connection, or `radar resume` for all.

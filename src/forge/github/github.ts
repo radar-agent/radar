@@ -222,6 +222,15 @@ export const GITHUB_CAPS: ForgeCaps = {
   reviewRequests: true,
 };
 
+/** `env` for a gh command whose output Radar reads: gh colours its JSON when forced to (CLICOLOR_FORCE, GH_FORCE_TTY,
+ *  which some terminals and agent harnesses export), and coloured JSON doesn't parse. NO_COLOR alone isn't enough:
+ *  CLICOLOR_FORCE=1 overrides it. */
+export function plainGh(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env, NO_COLOR: "1", CLICOLOR_FORCE: "0" };
+  delete out.GH_FORCE_TTY;
+  return out;
+}
+
 /** GitHub through `gh api graphql`, with gh's own login: the default account for the host, or `user`'s (one of the
  *  accounts `gh auth login` added), whose token goes into that one command's environment and nowhere else. A host
  *  other than github.com is a GitHub Enterprise server gh is logged in to. */
@@ -239,10 +248,12 @@ export class GhCli implements Forge {
     this.user = opts.user ?? null;
   }
 
-  /** The environment each gh command gets: its host, and the chosen account's token (refreshed by gh as needed). */
-  private env(): NodeJS.ProcessEnv | undefined {
-    if (this.host === "github.com" && !this.user) return undefined;
-    const env: NodeJS.ProcessEnv = { ...process.env, GH_HOST: this.host };
+  /** The environment each gh command gets: plain output, its host, and the chosen account's token (refreshed by gh as
+   *  needed). */
+  private env(): NodeJS.ProcessEnv {
+    const env = plainGh();
+    if (this.host === "github.com" && !this.user) return env;
+    env.GH_HOST = this.host;
     if (this.user) {
       if (!this.token || nowMs() - this.token.at > 5 * 60_000) {
         const t = run(this.bin, ["auth", "token", "-u", this.user, "-h", this.host], { timeoutMs: 15_000, input: "" });
@@ -259,11 +270,11 @@ export class GhCli implements Forge {
   protected graphql(query: string, vars: Record<string, string> = {}): Node {
     const args = ["api", "graphql", "-f", `query=${query}`, ...Object.entries(vars).flatMap(([k, v]) => ["-f", `${k}=${v}`])];
     const env = this.env();
-    let r = run(this.bin, args, { timeoutMs: 60_000, ...(env ? { env } : {}) });
+    let r = run(this.bin, args, { timeoutMs: 60_000, env });
     // GitHub's gateway sometimes drops a request (a 502 or 504, or a cut-off body gh can't parse). A read is safe to
     // ask again once; a mutation isn't (it may have happened).
     if (!r.ok && query.trimStart().startsWith("query") && /HTTP 50[234]|unexpected end of JSON/i.test(r.stderr))
-      r = run(this.bin, args, { timeoutMs: 60_000, ...(env ? { env } : {}) });
+      r = run(this.bin, args, { timeoutMs: 60_000, env });
     let body: Node = {};
     try {
       body = JSON.parse(r.stdout || "{}");
@@ -272,6 +283,8 @@ export class GhCli implements Forge {
       const why = body.errors?.map((e: Node) => e.message).join("; ") || r.stderr.trim() || "no response";
       throw new GitHubError(/rate limit/i.test(why) ? `GitHub's rate limit is used up: ${why}` : `GitHub: ${why}`);
     }
+    // gh said it worked but printed nothing Radar can read: say so, rather than fail later on a missing field.
+    if (!body.data) throw new GitHubError(`GitHub: gh printed no data Radar could read: ${JSON.stringify(r.stdout.slice(0, 120))}`);
     return body.data;
   }
 
@@ -391,7 +404,7 @@ export class GhCli implements Forge {
       const r = run(
         this.bin,
         ["api", "-H", "Accept: application/vnd.github.diff", `repos/${pr.repository.nameWithOwner}/pulls/${pr.number}`],
-        { timeoutMs: 60_000, ...(env ? { env } : {}) },
+        { timeoutMs: 60_000, env },
       );
       return r.ok ? r.stdout : null;
     } catch {
@@ -449,7 +462,7 @@ export class GhCli implements Forge {
       const r = run(
         this.bin,
         ["run", "rerun", id, "--failed", "-R", `${this.host === "github.com" ? "" : `${this.host}/`}${pr.owner}/${pr.name}`],
-        { timeoutMs: 60_000, ...(env ? { env } : {}) },
+        { timeoutMs: 60_000, env },
       );
       if (!r.ok) throw new GitHubError(`rerun ${id}: ${r.stderr.trim()}`);
     }
@@ -461,7 +474,7 @@ export class GhCli implements Forge {
     const r = run(
       this.bin,
       ["pr", "edit", String(pr.number), "-R", `${this.host === "github.com" ? "" : `${this.host}/`}${pr.owner}/${pr.name}`, ...args],
-      { timeoutMs: 60_000, ...(env ? { env } : {}) },
+      { timeoutMs: 60_000, env },
     );
     if (!r.ok) throw new GitHubError(`label #${pr.number}: ${r.stderr.trim()}`);
   }

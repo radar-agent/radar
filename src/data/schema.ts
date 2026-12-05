@@ -820,6 +820,11 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE tool_calls ADD COLUMN done_at INTEGER;
   `,
+  // 43: the process that borrowed a checkout for a moment outside a run (a push, opening a PR: src/pool/pool.ts), so
+  // a borrow whose process died before giving it back (a restart mid-push) is freed rather than held for good.
+  `
+  ALTER TABLE slots ADD COLUMN holder_pid INTEGER;
+  `,
 ];
 
 let hashed: number | undefined;

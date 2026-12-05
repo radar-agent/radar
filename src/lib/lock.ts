@@ -5,7 +5,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nowMs } from "./time.ts";
 
-const alive = (pid: number) => {
+/** Whether process `pid` is running (on this machine; one owned by another user counts). */
+export const pidAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -29,7 +30,7 @@ export function withLock<T>(dir: string, name: string, fn: () => T, o: { waitMs?
       try {
         holder = Number(readFileSync(join(path, "pid"), "utf8"));
       } catch {}
-      if (holder && !alive(holder)) {
+      if (holder && !pidAlive(holder)) {
         rmSync(path, { recursive: true, force: true });
         continue;
       }
