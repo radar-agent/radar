@@ -4,6 +4,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-04
+
 ### Added
 
 - PR stages: every followed PR is sorted into ready to merge, approved but blocked (a failing check or a conflict), waiting on feedback (changes requested or open threads, bots' included), green and needing a reviewer, or other. The PRs page has a tab for each, and a "Your review" tab for PRs where your review is requested; `radar pr list --stage <stage>` and `radar pr list --review` filter the same way, and `radar pr show` names a PR's stage.
