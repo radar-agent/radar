@@ -3,14 +3,14 @@
 import { run } from "../../lib/run.ts";
 import { nowMs } from "../../lib/time.ts";
 import type { Connect, ForgeAdapter } from "../adapter.ts";
-import { GhCli } from "./github.ts";
+import { GhCli, plainGh } from "./github.ts";
 
 let ghHosts: { at: number; hosts: string[] } | null = null;
 /** Hosts the GitHub CLI is logged in to (github.com, GitHub Enterprise servers), read from `gh auth status --json
  *  hosts` without tokens. Cached for a minute. */
 export function githubHosts(): string[] {
   if (ghHosts && nowMs() - ghHosts.at < 60_000) return ghHosts.hosts;
-  const r = run("gh", ["auth", "status", "--json", "hosts"], { timeoutMs: 15_000, input: "" });
+  const r = run("gh", ["auth", "status", "--json", "hosts"], { timeoutMs: 15_000, env: plainGh(), input: "" });
   let hosts: string[] = [];
   try {
     hosts = Object.keys((JSON.parse(r.stdout) as { hosts?: Record<string, unknown> }).hosts ?? {}).map((h) => h.toLowerCase());
@@ -21,7 +21,7 @@ export function githubHosts(): string[] {
 
 /** The environment one gh command gets to act on `host` as `user` (gh's default account when there's none). */
 function ghEnv(o: Connect): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, GH_HOST: o.host };
+  const env: NodeJS.ProcessEnv = { ...plainGh(), GH_HOST: o.host };
   if (o.user) {
     const t = run("gh", ["auth", "token", "-u", o.user, "-h", o.host], { timeoutMs: 15_000, input: "" });
     if (!t.ok) throw new Error(`gh has no login for ${o.user} on ${o.host} (gh auth login -h ${o.host})`);
