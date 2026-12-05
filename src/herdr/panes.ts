@@ -89,7 +89,7 @@ export function dueAt(p: OpenPane, g: Graces, now: number): number | null {
     return now - p.opened_at > JOB_MAX_MS ? after(p.opened_at + JOB_MAX_MS, false) : null;
   }
   if (p.kind === "node-viewer") return p.owner_ended_at === null ? null : after(p.owner_ended_at, true);
-  return after(p.opened_at, false); // a kind this version doesn't know: never live forever
+  return after(p.opened_at, false); // an unknown kind: never live forever
 }
 
 /** Whether Herdr's pane is the one Radar recorded: same workspace, and the same tab, label and terminal where those

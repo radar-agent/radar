@@ -169,7 +169,7 @@ export type NewBelief = {
   id?: string;
 };
 
-/** Belief ids look like `<note>#b<n>`; a ref to one is `belief:<note>#b<n>` (or `note:<note>#b<n>` from older notes). */
+/** Belief ids look like `<note>#b<n>`; a ref to one is `belief:<note>#b<n>` (`note:<note>#b<n>` is read too). */
 const beliefIdOfRef = (ref: string) => ref.replace(/^(belief|note|thread|person|topic|project|customer):/, "");
 
 export function addBelief(db: Db, actor: Actor, b: NewBelief): Belief {

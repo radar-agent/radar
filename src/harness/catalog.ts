@@ -10,9 +10,8 @@
 //               (src/harness/data-use.ts); a connection marked {"checked": true} is one the person has checked: its
 //               account setting is off, or its terms don't train
 //
-// A provider's own limit (a usage limit, a key's credit cap) is what really stops a connection; Radar holds it when the
-// harness reports one (src/harness/holds.ts). A cap here tracks spend in Radar's own usage log against a window,
-// to compare with the provider's: by default it warns; set to hold, it holds the connection like a limit.
+// A cap here tracks spend in Radar's own usage log against a window: by default it warns; set to hold, it holds the
+// connection like a usage limit. A provider's own limits are held separately (src/harness/holds.ts).
 import type { Db } from "../data/db.ts";
 import { spentSince } from "../data/queries/harness.ts";
 import type { Config } from "../lib/config.ts";
@@ -30,7 +29,6 @@ import type { DataUse } from "./data-use.ts";
 import { adapterOf, dataUse, harnessLabel, harnessNames } from "./registry.ts";
 import { accountOf, modelKey, type Route } from "./routes.ts";
 
-// The catalog's shape is checked when config.json loads, so it lives with the config (src/lib/config-sections.ts).
 export { type Budget, CatalogError, type CatalogSettings, type ConnectionSettings, type ModelSettings, validateCatalog };
 
 /** Whether a connection's catalog is opt-in by default: hosted catalogs list hundreds of models, so you pick (its
@@ -45,7 +43,7 @@ const cat = (cfg: Config): CatalogSettings => cfg.catalog ?? {};
 export function layerOff(cfg: Config, r: Route, o: { custom?: boolean; supported?: EffortLevel[] | null } = {}): string | null {
   const c = cat(cfg);
   if (c.harnesses?.[r.harness]?.enabled === false) return `${harnessLabel(r.harness)} is switched off`;
-  // Your privacy switch comes before the rest: it holds for a harness's own default too.
+  // The privacy switch applies to a harness's own default too.
   if (c.privacy?.noTraining) {
     const d = trainsFor(cfg, r, dataUse(r, Boolean(o.custom)));
     if (d.trains !== "no")
@@ -115,8 +113,6 @@ export function budgetHold(db: Db, cfg: Config, account: string, now = nowMs()):
     .sort((a, b) => b.resets - a.resets)[0];
   return over ? { until: over.resets, why: `spent $${over.spent.toFixed(2)} of its $${over.usd} ${over.window} cap` } : null;
 }
-
-// ---------------------------------------------------------------------------------------------------- changing it
 
 /** One change to the catalog, as the Models page and `radar models` send them. A target is a harness (`pi`), a
  *  connection (`pi/openrouter`) or a model (`pi/openrouter/deepseek/deepseek-v4-pro`). */

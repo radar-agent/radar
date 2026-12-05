@@ -1,12 +1,11 @@
-// Risk and effort, on every ticket (docs/ARCHITECTURE.md, "The development loop"): depth follows risk, never urgency; high usually does the job; xhigh only
-// for a critical change; never max.
+// Risk and effort, on every ticket (docs/ARCHITECTURE.md, "The development loop"): depth follows risk, never urgency.
 //
 //   risk    standard | full. Full for a repo marked full (a regulated or validated system) or when the lead says so, and
 //           raised at hand-back when the change touches a high-risk path (migrations, auth, validation…). It can be
 //           raised, never lowered below the repo's.
 //   effort  medium | high | xhigh: how hard the worker's model thinks, and the level of its one self-review. The floor
 //           comes from risk (standard: medium, full: high). The lead can raise it; xhigh needs a reason. Nothing
-//           below medium ("anything less is false assurance") and never max.
+//           below medium and never max.
 import { type Actor, type Db, event } from "../data/db.ts";
 import { repoRisk as repoRiskOf } from "../data/queries/tasks.ts";
 import * as tickets from "../data/tables/tickets.ts";

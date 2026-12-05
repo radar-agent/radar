@@ -1,7 +1,5 @@
-// What a git host's adapter is: everything Radar core needs to know about one kind of forge, so nothing outside the
-// adapter's folder (src/forge/<name>/) asks which forge it is. Core asks the adapter instead: what to call it, how it's
-// reached, which hosts are it without being connected, whether Radar follows its pull requests, and for the Forge that
-// does the talking (src/forge/forge.ts). The list of adapters is src/forge/registry.ts; adding one: src/forge/README.md.
+// A git host's adapter: everything core needs to know about one kind of forge, so nothing outside src/forge/<name>/
+// asks which forge it is. The list of adapters is src/forge/registry.ts; adding one: src/forge/README.md.
 
 import type { ForgeHost, ForgeKind } from "../lib/config-sections.ts";
 import type { Forge } from "./forge.ts";
@@ -13,12 +11,11 @@ export type Connect = { kind: ForgeKind; host: string; url?: string; user?: stri
 export type ForgeAdapter = {
   /** Its folder under src/forge/. */
   name: string;
-  /** The config `kind`s it serves (`forges[].kind`, `radar forge add --kind`). One adapter can serve several close
-   *  relatives (Forgejo and Gitea), telling them apart by the kind it's given. */
+  /** The config `kind`s it serves (`forges[].kind`). One adapter can serve close relatives (Forgejo and Gitea). */
   kinds: readonly ForgeKind[];
   /** What people call a kind: "GitHub", "Forgejo". */
   label: (kind: ForgeKind) => string;
-  /** false: Radar recognises its remotes (branches push), but opens and follows no pull requests there yet. */
+  /** false: Radar recognises its remotes (branches push), but opens and follows no pull requests there. */
   follows: boolean;
   /** How Radar reaches it. `token`: an API token in Radar's vault, named by the entry's `secret` (required). `login`:
    *  the adapter's own CLI login, so Radar holds no token; an entry's `user` picks one of that CLI's accounts. */
@@ -37,11 +34,11 @@ export type ForgeAdapter = {
   hookNote?: string;
   /** How to connect one, for the person (the Git hosts page): where its token comes from, or what an entry adds. */
   setup?: string;
-  /** Why a host Radar would use can't be used as it stands (its CLI isn't logged in there), or null. Asked by
-   *  `radar doctor`; a missing token is core's to say, for every `token` adapter. */
+  /** Why a host can't be used as it stands (its CLI isn't logged in there), or null. A missing token is core's to
+   *  report, not the adapter's. */
   problem?: (host: string, entry: ForgeHost | null) => string | null;
   /** The Forge for one host. Throws a ForgeError when it can't be (one that doesn't follow PRs). */
   connect: (o: Connect) => Forge;
-  /** Reaches the host and says as whom (the account's name), or throws with why (`radar forge test`, adding one). */
+  /** Reaches the host and returns the account's name, or throws with why. */
   who: (o: Connect) => string;
 };

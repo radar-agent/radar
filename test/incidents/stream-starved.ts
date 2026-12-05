@@ -7,11 +7,7 @@ import type { Incident, Sim } from "../sim.ts";
 
 const MIN = 60_000;
 
-// 2026-12-03, as the lead and the person found it: three workers free all day, nine todo tickets in the catalog stream
-// blocked by one ticket used as a gate and parked in backlog since 2026-11-30, the ui stream's planned chain parked in
-// backlog by the lead, and a day of news that was all PR rounds. Nothing reported what wasn't happening. And the busy
-// version the next day: PR rounds fill every worker, the ui stream's lent reserve among them, so "a free worker and
-// nothing ready" never fires while ui still has nothing of its own going.
+// A stream with nothing of its own going is news, whether its workers sit free or are lent to PR rounds.
 export default {
   id: "stream-starved",
   incident:
@@ -33,7 +29,7 @@ export default {
       checkouts: { clone: 1 },
     });
 
-    // 2026-11-30: the gate, filed into backlog by the person, and the nine catalog steps the lead queued behind it.
+    // The gate, filed into backlog by the person, and the nine catalog steps the lead queued behind it.
     const gate = createTicket(sim.db, "human:sim", {
       title: "Catalog: gate (wait for the loans API decision)",
       repo: "clone",
@@ -82,7 +78,6 @@ export default {
       sim.sync();
     };
 
-    // ---- 2026-12-03
     sim.advance(Temporal.Instant.from("2026-12-03T08:00:00Z").epochMilliseconds - sim.now());
     const morning = failing([130, 131]);
     await tickFor(1 * MIN);
@@ -134,7 +129,7 @@ export default {
     assert.equal(about(/stream catalog: nothing ready or running/).length, 1, "catalog: once; its state never changed");
     assert.equal(about(new RegExp(`blocked by ${gate}`)).length, 1, "the dead chain: once");
 
-    // ---- 2026-12-04: the busy version. Each wake carries every stream's news at once (one batch per tick).
+    // The next day, busy: each wake carries every stream's news at once (one batch per tick).
     sim.advance(Temporal.Instant.from("2026-12-04T08:00:00Z").epochMilliseconds - sim.now());
     const footer = createTicket(sim.db, "human:sim", { title: "UI: footer", repo: "clone" }).id;
     await tickFor(1 * MIN);

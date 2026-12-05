@@ -1,7 +1,6 @@
-// Loaded before every test file (`node --import ./test/setup.ts --test`, package.json), and by test/helpers.ts for a
-// file run on its own: no test, and no process a test starts, can reach the person's real Herdr. Its socket points at a
-// path that never exists (so `herdrRunning()` is false and every request fails), and its CLI at a binary that doesn't
-// exist (so `herdr pane run`, `herdr pane current` and `herdr server` fail). A test that needs Herdr passes a fake.
+// Loaded before every test file (package.json) and by test/helpers.ts: no test, and no process a test starts, can
+// reach the person's real Herdr. Its socket and its CLI point at paths that never exist, so every request fails.
+// A test that needs Herdr passes a fake.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 

@@ -8,9 +8,7 @@ const outcomes = (sim: Parameters<Incident["run"]>[0]) =>
     (r) => (JSON.parse(r.payload) as { outcome: string }).outcome,
   );
 
-// The person's own typing in the lead's tab is theirs: a wake waits while the box is changing, and never types into a
-// box holding their unsent text, however still it sits. The news isn't lost: it isn't marked delivered, so the hooks
-// hand it over when the person sends their message and the lead's turn ends.
+// A wake never types into the lead's box while it holds the person's unsent text; the news arrives at the turn's end.
 export default {
   id: "lead-wake-person-typing",
   incident:

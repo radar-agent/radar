@@ -1,9 +1,8 @@
-// How a headless worker's tab reads to a person watching it. The agent's own event stream is a wall of tool calls;
-// this turns it into three layers, so the pane answers "what is it doing and why" at a glance:
+// How a headless worker's tab reads to a person watching it, in three layers:
 //   - what it says (its reasoning between steps), in full, wrapped, as the loudest thing on screen;
 //   - each step as its purpose ("Fetch master and rebase onto it"), with the command itself dimmed underneath;
 //   - how the step went: a ✓ or ✗ and the line of output that matters, dimmed.
-// Both harnesses (Claude Code, pi) feed it the same calls, so the tab looks the same whichever runs the worker.
+// Every harness feeds it the same calls, so the tab looks the same whichever runs the worker.
 import { local, nowMs } from "../lib/time.ts";
 
 const ESC = "\x1b[";
@@ -198,7 +197,7 @@ export class Transcript {
     }
     if (tool === "grep") return `        ${c.dim(`${all.length ? `${all.length} match${all.length === 1 ? "" : "es"}` : "no matches"}`)}`;
     if (!all.length) return `        ${c.green("✓")}`;
-    // A failure inside a command that still exited 0 (a pipe to tail, `|| true`) is worth the red too.
+    // A failure inside a command that still exited 0 (a pipe to tail, `|| true`).
     const bad = all.findLast((l) => PROBLEM.test(l));
     const shown = bad ?? (all.at(-1) as string);
     const more = all.length > 1 ? c.dim(` (${all.length} lines)`) : "";

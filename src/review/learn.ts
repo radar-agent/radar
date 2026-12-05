@@ -1,11 +1,10 @@
-// Learning from the loop (docs/ARCHITECTURE.md, "The development loop") and the numbers that tune it (the metrics section).
+// Learning from the development loop (docs/ARCHITECTURE.md, "The development loop"):
 //
-//   - A class of mistake the gate confirms on two or more tickets within a month becomes a candidate rule. The person
-//     accepts it (it then reaches every code worker) or retires it; rules broken often on purpose are flagged
-//     separately (src/memory/departures.ts).
+//   - A class of mistake the gate confirms on two or more tickets within a month becomes a candidate rule, which the
+//     person accepts (it then reaches every code worker) or retires.
 //   - Brief lessons: when recent tickets keep ending "already done" or proposing a change, the lead's briefing says so.
 //   - Metrics per role: cost, rounds, repeat findings, resolution rate, the verifier's rejection rate, step-backs,
-//     proposals (and how many the lead rejected), restarts. The first weeks are the baseline.
+//     proposals (and how many the lead rejected), restarts.
 import { type Db, event } from "../data/db.ts";
 import {
   classLearned,

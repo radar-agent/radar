@@ -1,5 +1,4 @@
-// Reading what kind of thing you said, so Radar knows how much weight to give it. Code, not a model: cues from speech
-// acts, checked sentence by sentence.
+// Classifies what the person said, so Radar knows how much weight to give it: speech-act cues, sentence by sentence.
 //   ruling       a standing rule: permanence ("always", "never", "from now on", "going forward"), a decision ("we're
 //                going with", "decided", "the rule is"). Only rulings may become accepted rules, and only after a
 //                one-line confirmation of their scope.

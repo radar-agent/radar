@@ -11,14 +11,12 @@ import { gitlab } from "./gitlab/adapter.ts";
  *  a PR Radar meets on no repo it knows (one adopted by URL). */
 export const ADAPTERS: readonly ForgeAdapter[] = [github, gitea, gitlab];
 
-/** The adapter that serves a kind. */
 export function forgeAdapter(kind: ForgeKind | string): ForgeAdapter {
   const a = ADAPTERS.find((x) => x.kinds.includes(kind as ForgeKind));
   if (!a) throw new ForgeError(`no git host adapter for ${kind} (${ADAPTERS.flatMap((x) => x.kinds).join(", ")})`);
   return a;
 }
 
-/** What people call a kind ("Forgejo"). */
 export const forgeLabel = (kind: ForgeKind | string) => forgeAdapter(kind).label(kind as ForgeKind);
 
 /** The forge a host is with no entry for it: one an adapter always knows (github.com), or one it finds on this machine

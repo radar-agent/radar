@@ -71,7 +71,7 @@ export type { WorkerCtx };
 /** An ask filed by a worker. One about its own running ticket hands the ticket back to wait on the answer
  * (`outcome` "asked"): its checkout frees up while the question waits on the person, and the last answer puts it back
  * on the queue by itself (`requeueAnswered`, src/inbox/asks.ts). Not once it has handed back with `radar done`: the review
- * gate still has to run on the change (asking then skipped the gate and replaced the handoff with the question). */
+ * gate still has to run on the change. */
 export function askFromWorker(c: WorkerCtx, actor: Actor, a: NewAsk, run: { ticket?: string | null; epoch?: number | null }): Ask {
   const ask = createAsk(c.db, actor, a);
   const id = a.ticket;
@@ -122,7 +122,7 @@ export function handBackExit(
 }
 
 /** The handoff for a run that ended cleanly without `radar done`. Its last words are kept, since they're often its
- *  report; a small model can write the `radar done` command in its reply instead of running it (seen twice). */
+ *  report; a small model can write the `radar done` command in its reply instead of running it. */
 export function exitedWithoutDone(id: string, lastWords: string): string {
   const said = lastWords.trim();
   const printed = new RegExp(`radar\\s+done\\s+${id}\\b`).test(said);
@@ -239,8 +239,7 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
   const repo = t?.repo ? findRepo(c.db, t.repo) : null;
   if (!t || !repo || t.status !== "in_progress" || t.claim_epoch !== epoch) return false;
   // The gate runs synchronously, so the worker's heartbeat timer can't fire while it does: promise the lease past each
-  // step before it starts (the reviewers, then each verification), however many findings there are. (2026-12-01:
-  // one promise that never reached the database let the conductor reap a ticket mid-review, twice.)
+  // step before it starts (the reviewers, then each verification), however many findings there are.
   const margin = 5 * 60_000;
   beat(2 * REVIEW_TIMEOUT_MS + margin);
   const real = gateReviewers.make(c, t);
@@ -341,10 +340,9 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
 /** Rebase rounds a ticket gets when its passed work doesn't apply on its trunk, before the lead takes it. */
 export const LAND_ROUNDS = 2;
 
-/** Local work that passed review, where land_by is the lead's: Radar lands it on its trunk at once (the lead used to,
- *  by hand, and a busy lead left it waiting), and fast-forwards the remote's trunk when the repo's trunk_push allows.
- *  Work that doesn't apply goes back to its worker to rebase, twice; anything else that stops it is the lead's, as
- *  before. Dependents start once it's done, so a stack lands in order. */
+/** Local work that passed review, where land_by is the lead's: Radar lands it on its trunk at once, and fast-forwards
+ *  the remote's trunk when the repo's trunk_push allows. Work that doesn't apply goes back to its worker to rebase,
+ *  twice; anything else that stops it is the lead's. Dependents start once it's done, so a stack lands in order. */
 export function landPassed(c: WorkerCtx, id: string, repo: Repo, from: string): void {
   const log = c.log.with({ task: id });
   const toLead = (why: string) => {
@@ -435,7 +433,7 @@ function openAfterGate(
   }
   if (c.cfg.prOpen === "off" || c.cfg.prPowers === "none") return { below: [] };
   // A repo with no git host Radar opens pull requests on (no remote, a plain git server, one whose adapter doesn't
-  // follow PRs yet): its work waits on its branch, quietly. That's a setup, not a failure.
+  // follow PRs): its work waits on its branch, quietly. That's a setup, not a failure.
   const host = forgeRepo(repo, c.cfg);
   if (!host || !forgeAdapter(host.kind).follows) {
     log.info("pr.skipped", `${t.id}: ${repo.name}'s remote isn't on a git host Radar opens pull requests on; the branch waits`);
@@ -819,7 +817,6 @@ export async function runAgent(
                 log.warn("secret.exposed", `${name} appeared in the agent's tool output or commands; rotate it (radar secret set ${name})`);
                 void api.events([{ kind: "secret_exposed", payload: { name } }]);
               }
-            // The stream's reduction is the one a headless run's is (StreamFold): the same answer either way.
             const ev = fold.add(stream.parse(line));
             if (ev?.context) {
               try {

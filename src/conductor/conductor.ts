@@ -76,7 +76,7 @@ export interface Launcher {
   /** Opens a pane and runs the command in it; the production launcher records the pane first (src/herdr/panes.ts). */
   start(spec: LaunchSpec): Promise<Launched>;
   /** Closes what `start` opened: the worker's pane (or its tab, when it had one of its own). For runs whose pane
-   *  wasn't recorded (from before panes were). */
+   *  isn't recorded. */
   close(w: Launched): Promise<void>;
   /** Closes the recorded panes whose owner ended past its grace. A launcher that records none has none. */
   sweep?(o: SweepOpts): Promise<SweepReport>;
@@ -244,7 +244,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   } catch (e) {
     c.log.warn("conductor.sweep_failed", (e as Error).message);
   }
-  // Runs from before panes were recorded: their row's pane, marked closed once the close went through or it's gone.
+  // Runs without a recorded pane: their row's pane, marked closed once the close went through or it's gone.
   const done = workers.endedWithOpenTabs(c.db, now - c.cfg.tabGraceMs, now - c.cfg.failedTabGraceMs, CLEAN_OUTCOMES);
   for (const w of done) {
     try {
@@ -476,8 +476,8 @@ export function harnessInstalled(c: Pick<ConductorCtx, "cfg" | "available">, h: 
 }
 
 /** The route a ticket's worker runs on: its own model if it names one, else its role's routes, the first whose harness
- *  is installed and whose account isn't held. With no routes set, the legacy `harness` setting, unchecked as before. */
-/** `fits`: on a worker machine, whether it has the configuration set up; `ownServer`: whether its connection is a server
+ *  is installed and whose account isn't held. With no routes set, the legacy `harness` setting, unchecked.
+ *  `fits`: on a worker machine, whether it has the configuration set up; `ownServer`: whether its connection is a server
  *  that machine runs (one this machine's discovery can't see, so it can't tell a server from a hosted catalog). */
 export function routeForTicket(
   c: Pick<ConductorCtx, "cfg" | "home" | "available">,

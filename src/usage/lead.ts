@@ -1,13 +1,10 @@
-// Radar's own session in the usage ledger (docs/plans/insights.md, 3c). Radar talks with the person interactively, so no
-// run ends and hands its transcript over the way a worker's does: instead the conductor folds Radar's conversations
-// every few minutes, adding the requests that settled since the last fold (recordLedgerSince: idempotent, nothing
-// counted twice), tagged role and kind `lead`. Each conversation Radar started is in job_runs ('lead-session': its id,
-// harness and configuration, written by `radar lead` as each session starts, fallbacks and switches included:
-// src/lead/sessions.ts recordLeadStart). It's read through its harness's adapter: the harness's ledger() folds it (a
-// transcript for Claude Code, Grok Build's per-turn usage report), with sessionLog, where there is one, for where its
-// file is. A harness without a ledger (pi, Codex today) isn't folded: Radar's sessions on it stay out of the ledger, and
-// Insights says so. The same fold catches up every run with no ledger rows (catchUpSummaries) and stamps Radar's
-// sessions that have no configuration with the one their notes, or a switch away from them, name (backfillLeadRoutes).
+// Radar's own session in the usage ledger. Radar's session never ends and hands its transcript over the way a worker's
+// run does, so the conductor folds Radar's conversations every few minutes, adding the requests settled since the last
+// fold (recordLedgerSince: idempotent), tagged role and kind `lead`. Each conversation is in job_runs ('lead-session':
+// its id, harness and configuration, written by recordLeadStart in src/lead/sessions.ts). Its harness's adapter reads
+// it: `ledger()` folds it, and `sessionLog`, where there is one, says where its file is. A harness without a ledger
+// isn't folded, and Insights says so. The same fold catches up every run with no ledger rows (catchUpSummaries) and
+// stamps Radar's sessions that name no configuration (backfillLeadRoutes).
 import { existsSync, statSync } from "node:fs";
 import type { Db } from "../data/db.ts";
 import {
@@ -131,10 +128,10 @@ function routeCols(
   return { config: routeText({ ...r, effort: null }), connection: accountOf(r), model: r.model ?? null, effort: r.effort ?? null };
 }
 
-/** Radar's sessions in the ledger with rows that name no configuration (folded before its notes carried one) get the
- *  one that can be determined: their own note's route, else, for the session that was going when the lead switched
- *  away from a configuration (`lead_switched`), the configuration it switched from, when its harness is the session's.
- *  Where neither says, the rows stay unattributed. Returns the rows stamped. */
+/** Radar's sessions with ledger rows that name no configuration get the one that can be determined: their own note's
+ *  route, else, for the session that was going when the lead switched away from a configuration (`lead_switched`), the
+ *  configuration it switched from, when its harness is the session's. Otherwise the rows stay unattributed. Returns
+ *  the rows stamped. */
 export function backfillLeadRoutes(db: Db): number {
   const open = leadSessionsWithoutRoute(db);
   if (!open.length) return 0;

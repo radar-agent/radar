@@ -46,7 +46,7 @@ test("every form of git URL parses to a host and a path", () => {
 });
 
 test("an ssh profile alias resolves to GitHub; other hosts and shapes don't", () => {
-  // The remote that broke opening PRs: the alias sits between github.com and the colon.
+  // The alias sits between github.com and the colon.
   assert.deepEqual(gh("git@github.com-personal:acme/app.git"), { host: "github.com", owner: "acme", name: "app", slug: "acme/app" });
   assert.equal(gh("github.com-work:org/repo")?.slug, "org/repo");
   assert.equal(gh("https://github.com/o/r.git/")?.slug, "o/r");

@@ -1,6 +1,6 @@
 // The command line's shape: one command per file under src/cli/commands/, at the path its name spells, every one in
-// the registry (commands/index.ts), every help entry placed in `radar help` exactly once, and the words people type
-// finding the command they always found.
+// the registry (commands/index.ts), every help entry placed in `radar help` exactly once, and every spelling people
+// type finding its command.
 import assert from "node:assert/strict";
 import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";

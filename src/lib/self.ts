@@ -8,9 +8,8 @@ export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 export const RADAR_CMD = `${shq(process.execPath)} ${shq(BIN)}`;
 
 /** The shell command a harness runs for one of Radar's hooks. The guardrail (pre-tool) fails closed: if Radar can't
- *  run at all (Node moved after an upgrade, a module failed to load), the command exits 2, which Claude Code and Codex
- *  read as "block this call"; any other failure they treat as a warning and let the call run. Radar's own errors
- *  already answer with a deny (cmdHook). */
+ *  run at all, the command exits 2, which Claude Code and Codex read as "block this call" (any other failure lets the
+ *  call run). Radar's own errors already answer with a deny (cmdHook). */
 export const hookCommand = (event: string, harness: string): string => {
   const cmd = `${RADAR_CMD} hook ${event} --harness ${harness}`;
   return event === "pre-tool"

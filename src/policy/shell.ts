@@ -2,8 +2,7 @@
 // each part runs, which paths it writes, deletes or names, and where it sends data. Deterministic and conservative: a
 // command whose meaning can't be worked out from its text is judged by what it could mean.
 //
-// This is a guardrail, not a sandbox. A determined agent can still hide a command (a script it writes and then runs, an
-// interpreter's own file and network calls); SECURITY.md says so, and says to run agents in an OS sandbox as well.
+// This is a guardrail, not a sandbox: a script an agent writes and then runs can still hide a command (SECURITY.md).
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -11,10 +10,10 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 /** macOS and Windows disks ignore case by default: `~/.RADAR` is `~/.radar` there. */
 const CASELESS = process.platform === "darwin" || process.platform === "win32";
 
-/** A path as the disk sees it: symlinks in the part that exists followed, case folded where the disk ignores case. */
 /** Automount points: touching a path under one can wait on the network, so it's taken as written. */
 const AUTOMOUNT = /^\/(home|net|Network|mnt|media)(\/|$)/;
 
+/** A path as the disk sees it: symlinks in the part that exists followed, case folded where the disk ignores case. */
 export function canon(p: string, hops = 0): string {
   let head = resolve(p);
   if (AUTOMOUNT.test(head)) return CASELESS ? head.toLowerCase() : head;
@@ -159,7 +158,7 @@ export function segments(cmd: string): string[] {
  *  - `G=gh; $G pr merge` → `gh pr merge`: a variable set in the same command is replaced by its value;
  *  - `g\h`, `gi''t`, `"git" "push"` → git push: escapes and empty or whole-word quotes undone (`clean`);
  *  - `find . -exec gh … \;` → a command of its own;
- *  - `node …/bin/radar.js`, `…/bin/radar`, `node src/cli/main.ts` (or the old `src/cli.ts`), `'radar'` → radar.
+ *  - `node …/bin/radar.js`, `…/bin/radar`, `node src/cli/main.ts`, `node src/cli.ts`, `'radar'` → radar.
  *  `code` keeps quotes (for reading words); `flat` has none (for the rules that match text). */
 export function normalizeCommand(cmd: string): { code: string; flat: string } {
   let code = cmd.replace(/''|""/g, "");
@@ -424,8 +423,7 @@ const TEXT_FLAG =
   /(^|\s)(--body|--brief|--title|--why|--message|--text|--note|--description|--summary|--handoff|--question|--answer|-m)(=|\s+)$/;
 const blank = (s: string) => s.replace(/[^\n]/g, " ");
 
-/** `cmd` with the prose it carries blanked out, so the rules judge only what runs (a memory note that mentioned
- *  `git push` was refused as a push). Blanked: the body of a heredoc fed to `cat` or `tee` (writing a file, or
+/** `cmd` with the prose it carries blanked out, so the rules judge only what runs. Blanked: the body of a heredoc fed to `cat` or `tee` (writing a file, or
  *  `$(cat <<'EOF' …)` as a flag's value), and the quoted value of a prose flag (--body, --brief, -m …). Never blanked:
  *  a heredoc fed to anything else (`bash <<EOF` is code), or text the shell would expand (`$(…)` or backticks in
  *  double quotes or under an unquoted delimiter), so text can't hide a command. */

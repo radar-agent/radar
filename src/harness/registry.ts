@@ -1,11 +1,6 @@
-// The harness registry: every agent runtime Radar can drive, each described by one adapter (src/harness/harness.ts,
-// HarnessAdapter). Everything that used to ask "is this Claude Code or pi?" asks the adapter instead: its label, its
-// effort levels, how it logs in, how its hook talks, what it supports. Adding a harness is writing an adapter and
-// listing it here; nothing else branches on a harness's name.
-//
-// Today: Claude Code (claude), pi, Codex (codex), Grok Build (grok), all native adapters with a hard veto on tool calls. Agents that only
-// speak ACP (Goose, OpenCode, Gemini CLI…) are the next family (docs/plans/machines.md): one generic adapter, driven by
-// data, whose veto is advisory; the Models page warns when one is chosen for a role that changes things.
+// The harness registry: every agent runtime Radar can drive, each described by one adapter (HarnessAdapter in
+// src/harness/harness.ts). Adding a harness is writing an adapter and listing it here; nothing else branches on a
+// harness's name.
 import type { Config } from "../lib/config.ts";
 import { nowMs } from "../lib/time.ts";
 import { claudeAdapter } from "./claude.ts";

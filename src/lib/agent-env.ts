@@ -1,15 +1,13 @@
-// The environment every agent starts with. Not a copy of yours: your shell may export tokens (GH_TOKEN,
-// OPENAI_API_KEY, a Slack key from an old .env), and an agent's environment is one `printenv` away from its
-// transcript. So agents start from an allowlist: what tools need to run (paths, locale, terminal, toolchains), Radar's
-// own variables, and whatever you add by name in config (agentEnvPass). Credentials the agent needs to do its job go
-// through Radar (`radar pr`, `radar deps`, services), which reads them from the vault when it acts. The one token an
-// agent holds is a read-only GitHub token, when you've stored one (src/forge/github/read-token.ts).
+// The environment every agent starts with: an allowlist, never a copy of yours, since your shell may export tokens and
+// an agent's environment is one `printenv` away from its transcript. It holds what tools need (paths, locale, terminal,
+// toolchains), Radar's own variables, and what you add in config (agentEnvPass). Credentials go through Radar (`radar
+// pr`, `radar deps`, services), which reads them from the vault when it acts. The one token an agent holds is a
+// read-only GitHub token, when one is stored (src/forge/github/read-token.ts).
 //
-// The harness's own login is the one exception: each harness must reach its model provider, so its adapter names the
-// variables it reads (src/harness/registry.ts). Claude Code is told to scrub its credentials from everything it starts
-// (Bash, hooks, MCP servers): CLAUDE_CODE_SUBPROCESS_ENV_SCRUB. Codex is told to leave keys out of its shell's
-// environment (shell_environment_policy). pi has no such switch, so a provider key in your environment does reach a pi
-// agent's shell; pi's own login file (`pi /login`) avoids that.
+// The harness's own login is the exception: its adapter names the variables it reads. Claude Code scrubs them from
+// everything it starts (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB); Codex leaves them out of its shell
+// (shell_environment_policy). pi has no such switch, so a provider key in your environment reaches a pi agent's shell;
+// pi's own login file (`pi /login`) avoids that.
 
 const PASS =
   /^(PATH|HOME|USER|LOGNAME|SHELL|SHLVL|PWD|TERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|COLORTERM|COLUMNS|LINES|LANG|LANGUAGE|LC_[A-Z]+|TZ|TMPDIR|EDITOR|VISUAL|PAGER|LESS|NO_COLOR|FORCE_COLOR|CI|SSH_AUTH_SOCK|__CF_USER_TEXT_ENCODING|XDG_[A-Z_]+|HERDR_[A-Z_]+|RADAR_[A-Z_]+|NVM_DIR|NVM_BIN|NVM_INC|PNPM_HOME|VOLTA_HOME|BUN_INSTALL|COREPACK_HOME|DENO_INSTALL|GOPATH|GOROOT|CARGO_HOME|RUSTUP_HOME|JAVA_HOME|PYENV_ROOT|VIRTUAL_ENV|CONDA_PREFIX|HOMEBREW_PREFIX|HOMEBREW_CELLAR|HOMEBREW_REPOSITORY|MANPATH|INFOPATH|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|http_proxy|https_proxy|no_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|GIT_SSH_COMMAND)$/;

@@ -16,7 +16,7 @@ export const slugify = (s: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 60) || "note";
 
-/** Parses a date given as ms, an ISO date or "YYYY-MM-DD"; null for null/undefined. Throws on junk. */
+/** `parseWhen`: null for nothing, throws on junk. */
 export function toMs(v: unknown, what = "date"): number | null {
   return parseWhen(v, what);
 }

@@ -11,7 +11,7 @@
 //
 // The switch "never use models that may train on my code" (catalog.privacy.noTraining) stops every configuration that
 // isn't "no" (or a checked "setting" or "unknown") from running, and turns on OpenRouter's no-training routing for pi.
-// Policies change: the sources are linked, and the answer is the provider's terms as of the date below, not a promise.
+// The answers are the providers' terms as of the date below, with the sources linked.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,7 +68,7 @@ export function openRouterNoTraining(o: { refresh?: boolean } = {}): Set<string>
   const file = CACHE();
   const fresh = existsSync(file) && nowMs() - statSync(file).mtimeMs < 86_400_000;
   if (o.refresh || !fresh) {
-    // A child process, so discovery stays synchronous; no key is sent (the list is public).
+    // A child process keeps discovery synchronous; the list is public, so no key is sent.
     const r = run(
       process.execPath,
       [

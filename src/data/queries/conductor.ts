@@ -1,6 +1,5 @@
 // Queries the conductor and its workers read (src/conductor/): holds and probes from the event log, what's running
 // where, the clock's due items, plans for small models, and what a run's events say (stops, hand-backs, releases).
-// Each statement is the one the service ran, moved here verbatim; payloads are parsed where the caller parsed them.
 
 import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../db.ts";

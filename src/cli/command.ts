@@ -20,7 +20,7 @@ type Common = {
   /** Its entries in `radar help`, each as shown there without the section's two-space indent (columns included). Where
    *  each goes is src/cli/help.ts's sections. A command documented on another's line (`radar pr drop`) has none. */
   help?: string | string[];
-  /** On purpose not in `radar help`: Radar runs it itself (a tab, a hook, a harness), or it's an old spelling. */
+  /** On purpose not in `radar help`: Radar runs it itself (a tab, a hook, a harness), or it's an alias. */
   hidden?: true;
   /** When it's this command only if the words after its name fit (`radar ask escalate <ask-…>`); otherwise the
    *  shorter name runs them (`radar ask escalate this?` asks a question). */
@@ -35,7 +35,7 @@ type OwnContext = Common & { context: null; run: (a: Args) => Result };
 /** `run` gets the words after the command's name (a.pos) and every flag. */
 export type Command = WithContext | OwnContext;
 
-// Overloads rather than one union parameter, so a `run` that takes only the context (`run: (c) => …`) is still typed.
+// Overloads, so a `run` that takes only the context (`run: (c) => …`) is still typed.
 export function defineCommand(c: WithContext): Command;
 export function defineCommand(c: OwnContext): Command;
 export function defineCommand(c: Command): Command {

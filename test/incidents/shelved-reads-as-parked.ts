@@ -3,10 +3,7 @@ import { inboxItems } from "../../src/inbox/inbox.ts";
 import { setStatus } from "../../src/tasks/tickets.ts";
 import type { Incident } from "../sim.ts";
 
-// Dozens of tickets: on 2026-11-27 each crashed three times ("agent exited with code 1") and parked. The lead queued
-// them again that night (attempts back to 0), and days later shelved the whole queue to backlog. Unparking kept
-// last_error, so every shelved ticket still read as "parked after failing", and the person's inbox filled with
-// failures that weren't.
+// A ticket that was parked, unparked and then shelved to backlog doesn't read as "parked after failing".
 export default {
   id: "shelved-reads-as-parked",
   incident:

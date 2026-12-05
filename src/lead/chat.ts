@@ -2,23 +2,18 @@
 // goes into Radar's own tab as if they had typed it there, and Radar's side of the conversation is read back from the
 // session log its harness writes.
 //
-// Sending goes through deliverToLead (src/lead/deliver.ts), like every line Radar types into the lead's tab, over the
-// same pane I/O (LeadIO: Herdr in production, a fake in tests): a message is typed only while the tab is at rest (not
-// working, not waiting on a question in the tab), its input box empty and still, and it counts as typed once the turn
-// is seen to start. Otherwise it waits, queued, and goes in as soon as that's true, oldest first.
-// Each message is an event (`lead_message`, then `lead_message_typed` or `lead_message_dropped`), so the queue
-// survives a restart of the UI, and the panel and Activity show where each one is. Only the UI's own process types
-// queued messages (LeadLine.deliver, from its tick): with the UI stopped they wait for it.
+// Sending goes through deliverToLead (src/lead/deliver.ts): a message is typed only while the tab is at rest (not
+// working, not waiting on a question), its input box empty and still, and it counts as typed once the turn is seen to
+// start. Otherwise it waits, queued, oldest first. Each message is an event (`lead_message`, then `lead_message_typed`
+// or `lead_message_dropped`), so the queue survives a restart. Only the UI's own process types queued messages
+// (LeadLine.deliver, from its tick).
 //
 // What may be typed is policy (typedProblem, src/policy/policy.ts): only the person's words, never a slash command or
-// a shell line, with control characters taken out first (cleanTyped). Whatever Radar then does on the message goes
-// through the same hooks as anything typed in its tab: the prompt hook, and the policy engine on every tool call.
+// a shell line, with control characters taken out first (cleanTyped).
 //
 // Reading asks the lead's harness adapter where its conversation is (sessionLog.file) and what each line says
-// (sessionLog.parts), and folds it (SessionFold): what the person and Radar said in full, each tool call as one line
-// with its input and result behind it, and the notes Radar's own code put in the conversation. The fold is
-// incremental: each read takes only the lines added since the last. A harness whose adapter declares no session log
-// (Grok Build today) leaves the panel with the messages it sent, and the panel says why.
+// (sessionLog.parts), and folds it incrementally (SessionFold). A harness with no session log leaves the panel with
+// only the messages it sent.
 import { randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { type Db, event } from "../data/db.ts";
@@ -51,7 +46,6 @@ export class LeadChatError extends Error {
   override name = "LeadChatError";
 }
 
-// ------------------------------------------------------------------------------------------------- what's sent
 export type LeadMessage = {
   id: string;
   at: number;
@@ -163,7 +157,6 @@ export class LeadLine {
   }
 
   private says(l: Look, queued: number): string {
-    // What the person sends next goes in after these, oldest first.
     const behind = queued ? ` (after the ${queued === 1 ? "one" : queued} already queued)` : "";
     switch (l.state) {
       case "idle":
@@ -256,7 +249,6 @@ export class LeadLine {
   }
 }
 
-// ------------------------------------------------------------------------------------------------- what's said
 export type FoldItem =
   | { n: number; kind: "person"; at: number | null; text: string }
   | { n: number; kind: "radar"; at: number | null; text: string }
@@ -394,7 +386,6 @@ export class SessionFold {
   }
 }
 
-// ------------------------------------------------------------------------------------------------- whose conversation
 export type LeadSession = {
   harness: string | null;
   label: string | null;
@@ -423,7 +414,7 @@ export function leadSession(c: { db: Db; home: Home; cfg: Config }): LeadSession
     }
   };
   let started = note<{ harness?: string; id?: string; since?: number; route?: string }>("lead-started");
-  // A switch recorded after the session it left started: the panel follows it at once, before the new session's row.
+  // A switch newer than the last start: follow it before the new session's row is written.
   const sw = lastLeadSwitch(c.db);
   if (sw?.p.to && (!started || sw.at > started.at)) started = { at: sw.at, harness: sw.p.to.split("/")[0] as string, route: sw.p.to };
   let harness = started?.harness ?? null;
@@ -529,8 +520,7 @@ export class LeadTranscript {
     return { session: s, items: this.fold.list(), version: `${s.file}:${this.tail.offset}` };
   }
 
-  /** Whether the conversation grew (or a new one began) since this was last asked (cheap: one stat), for the UI's live
-   *  updates. */
+  /** Whether the conversation grew (or a new one began) since this was last asked. One stat. */
   changed(now = nowMs()): boolean {
     const s = this.current(now);
     let size = -1;

@@ -99,13 +99,11 @@ function fetchBase(r: Repo): string {
   return s;
 }
 
-// --------------------------------------------------------------------------------------------------- who may
-
 function mayPush(c: TrunkCtx, t: { repo: Repo; name: string }): void {
   const w = whoIs(c.actor);
   if (w.kind === "person") return;
   if (w.kind === "worker") mustOwn(c.db, w.ticket, t.name);
-  // "radar": the fast-forward after Radar lands passed work itself (landPassed), under the repo's trunk_push like the lead.
+  // "radar": the fast-forward after landPassed, under the repo's trunk_push like the lead.
   else if (w.kind !== "lead" && c.actor !== "radar") throw new TrunkError("pushing a trunk is the lead's or the person's");
   if (t.repo.trunk_push === "ask")
     throw new TrunkError(
@@ -147,8 +145,6 @@ function mayRewrite(c: TrunkCtx, t: { repo: Repo; name: string }, askId: string 
   if (a.choice !== 0) throw new TrunkError(`${askId} wasn't answered yes (its first option)`);
   if (!`${a.question} ${a.context}`.includes(trunk)) throw new TrunkError(`${askId} isn't about ${trunk}`);
 }
-
-// --------------------------------------------------------------------------------------------------- the verbs
 
 export function createTrunk(c: TrunkCtx, name: string, repoName: string, from?: string): { repo: string; name: string; at: string } {
   mayLead(c, "making a trunk");
@@ -405,12 +401,10 @@ export function pushRebased(c: TrunkCtx, name: string, o: { repo?: string; ask?:
   return { from: remote, to };
 }
 
-/** The trunk replaced with a commit made of it elsewhere: a worker's rebase on its own branch, its conflicts resolved
- *  and its checks run, which rebase-onto-base can't redo (it stops at the first conflict). The remote's trunk is
- *  force-pushed with a lease on what was just read, from a checkout of that commit (the repo's pre-push hook runs);
- *  then the local trunk and the tickets queued on it follow. Rewrites, so it needs the person's yes like push-rebased.
- *  Refuses when the local trunk has commits the remote doesn't (landed since) whose subjects the new commit lacks:
- *  adopting would drop them. */
+/** The trunk replaced with a version of it made elsewhere (a worker's rebase with its conflicts resolved): force-pushed
+ *  with a lease on what was just read, then the local trunk and the tickets queued on it follow. Rewrites, so it needs
+ *  the person's yes like push-rebased. Refuses when unpushed local commits are missing from the new commit (by
+ *  subject). */
 export function adoptTrunk(
   c: TrunkCtx,
   name: string,

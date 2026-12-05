@@ -1,5 +1,5 @@
 // The harness registry: every adapter declares what it is and what it supports, Radar's guardrails speak each
-// harness's hook format, and Codex (the third adapter) is driven entirely through its adapter.
+// harness's hook format, and Codex is driven entirely through its adapter.
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

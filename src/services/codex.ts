@@ -1,9 +1,6 @@
-// Codex as a service: OpenAI's Codex CLI, the review gate's second reviewer (src/review/gate.ts). It reads nothing on a
-// schedule; what the person chooses is how it signs in. Their ChatGPT plan (Plus, Pro, Business, Enterprise) is what
-// `codex login` keeps in ~/.codex; an API key is the vault's OPENAI_API_KEY (the same one the codex/api connection uses),
-// passed to that one process. Codex prefers a key in its environment over its own login, so Radar passes one only when
-// the key is the choice. Either way the gate runs it as a configuration (codex/subscription or codex/api), so your
-// switches, the privacy switch, holds and spending caps decide whether it runs (src/review/gate.ts: codexReview).
+// Codex as a service: the review gate's second reviewer (src/review/gate.ts). The person chooses how it signs in: the
+// ChatGPT plan `codex login` keeps in ~/.codex, or the vault's OPENAI_API_KEY (shared with the codex/api connection).
+// Codex prefers a key in its environment over its own login, so Radar passes one only when the key is the choice.
 import type { Db } from "../data/db.ts";
 import { onPath } from "../harness/harness.ts";
 import type { Home } from "../lib/home.ts";
@@ -13,12 +10,12 @@ import { getMeta, readSecret } from "../secrets/vault.ts";
 import { optionOf, type Service } from "./service.ts";
 
 export const CODEX_KEY = "OPENAI_API_KEY";
-/** The name the gate used to read; still read, so a key stored under it keeps working. */
+/** An alternative name for the key, also read. */
 export const LEGACY_CODEX_KEY = "OPEN_AI_API_KEY";
 const keyStored = (db: Db) => !!getMeta(db, CODEX_KEY) || !!getMeta(db, LEGACY_CODEX_KEY);
 export const CODEX_AUTH = ["auto", "chatgpt", "key", "off"] as const;
 
-// `codex login status` is a process; the Services page asks often. A minute is fresh enough.
+// `codex login status` spawns a process; its answer is cached for a minute.
 let login: { at: number; chatgpt: boolean } | null = null;
 export function signedInWithChatGpt(): boolean {
   if (login && nowMs() - login.at < 60_000) return login.chatgpt;

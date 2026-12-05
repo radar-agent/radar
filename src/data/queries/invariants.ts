@@ -1,12 +1,12 @@
-// Queries the invariants (src/evals/invariants.ts) check the event log and the tables with. Each is the statement one
-// invariant runs, verbatim; what counts as a violation, and its message, stay with the invariant.
+// Queries the invariants (src/evals/invariants.ts) run on the event log and the tables. What counts as a violation,
+// and its message, stay with the invariant.
 
 import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../db.ts";
 import { ACCOUNT_SQL, WORKER_ACCOUNT_SQL } from "../sql.ts";
 import { Nullable } from "../table.ts";
 
-/** The connection a claim's worker counts against (its workers row); before routes, Claude's. */
+/** The connection a claim's worker counts against (its workers row); Claude's subscription when there is none. */
 const CLAIM_ACCOUNT = `COALESCE((SELECT ${WORKER_ACCOUNT_SQL} FROM workers w WHERE w.ticket = events.ticket AND w.epoch = json_extract(events.payload, '$.epoch')), 'claude/subscription')`;
 const EXIT_ACCOUNT = ACCOUNT_SQL;
 

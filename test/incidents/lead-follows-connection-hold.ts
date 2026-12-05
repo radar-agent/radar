@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import type { Incident } from "../sim.ts";
 
-// Times, tickets and words invented. The lead's own session can say nothing Radar recognises when a limit stops it
-// (a harness whose wording changed, one with no readable session log, a pause instead of an exit). The workers on the
-// same connection do say so, and the conductor holds the connection: the lead moves too, at its next quiet moment.
+// A lead whose own session says nothing at a limit moves when the conductor holds its connection, at a quiet moment.
 const LIMIT = "You've hit your 5-hour limit · resets 9pm (UTC)";
 
 export default {

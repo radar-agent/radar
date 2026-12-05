@@ -1,5 +1,5 @@
-// Rules: how you like things done, as Radar has learned it. This is what turns "learns from you" into something you can
-// see, edit and veto, and what keeps a passing remark from becoming law.
+// Rules: how you like things done, as Radar has learned it, for you to see, edit and veto. A passing remark never
+// becomes a rule on its own.
 //
 //   status   candidate -> proposed -> accepted -> retired   (retired from anywhere; proposed -> candidate on reject)
 //   source   explicit_ruling  you said it as a standing rule (and confirmed the scope): may start accepted
@@ -47,10 +47,9 @@ export type Rule = {
 };
 
 const isHuman = (actor: Actor) => actor.startsWith("human:");
-/** The person themselves, not through an agent's session: in a terminal, or in the web UI. Radar's (`human:<you> via
- *  lead`) records a ruling the person states in conversation, but promoting an existing rule (one learned from findings,
- *  or proposed by an agent) to accepted is the person's own act: an agent misled by what it read could otherwise turn
- *  that into a standing instruction for every agent. */
+/** The person themselves, not through an agent's session: in a terminal, or in the web UI. `human:<you> via lead`
+ *  may record a ruling the person states, but accepting an existing rule is the person's own act, so an agent misled
+ *  by what it read can't make it a standing instruction. */
 const isPersonDirectly = (actor: Actor) => isHuman(actor) && (!actor.includes(" via ") || actor.endsWith(" via ui"));
 /** How many independent pieces of evidence move a candidate to proposed. */
 export const PROMOTE_AT = 3;

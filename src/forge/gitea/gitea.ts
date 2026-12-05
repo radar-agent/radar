@@ -1,18 +1,16 @@
 // Forgejo and Gitea, through their REST API (/api/v1, the same on both), with a token from Radar's vault. What differs
-// from GitHub, and how Radar gets the same result (docs/plans/machines.md, section 4):
+// from GitHub, and how Radar gets the same result:
 //
 //   - Review threads: neither has thread objects, only review comments with a file and line. Radar builds threads by
 //     (path, line), oldest comment first.
-//   - Replying: no reply-in-thread; a reply is a new review comment at the same file and line, which the next read puts
-//     in the same thread.
+//   - Replying: a reply is a new review comment at the same file and line, which the next read puts in the same thread.
 //   - Resolving: Gitea has an endpoint; Forgejo doesn't. Where it's missing Radar replies "Resolved" with a hidden
 //     marker, and reads a thread whose last comment carries it as resolved.
 //   - Drafts: a `WIP:` title prefix.
 //   - Mergeability: a boolean, read with the PR.
 //   - CI: commit statuses (Forgejo Actions reports there too). Failed jobs re-run where the forge has the endpoint.
 //
-// Synchronous, like the rest of the forge interface: each call is one `curl`, with the token passed on stdin (never on
-// the command line, where `ps` would show it).
+// Each call is one synchronous `curl`, with the token passed on stdin (never on the command line, where `ps` shows it).
 
 import { run } from "../../lib/run.ts";
 import { iso, nowMs } from "../../lib/time.ts";
@@ -57,7 +55,7 @@ export class GiteaForge implements Forge {
     };
   }
 
-  /** One API call. Returns the parsed body; throws with the forge's message on an error status. */
+  /** Returns the parsed body; throws with the forge's message on an error status. */
   api(method: string, path: string, body?: unknown, o: { ok404?: boolean } = {}): J | J[] | null {
     // curl's config format: a quoted string, with \\, \" and \n escaped.
     const q = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
@@ -285,7 +283,7 @@ export class GiteaForge implements Forge {
     return rerun;
   }
 
-  /** Labels by id (the issue-labels API takes ids): the repo's labels read once, a missing name refused. */
+  /** The issue-labels API takes ids: the repo's labels are read once, and a missing name is refused. */
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void {
     const all = ((this.api("GET", `/repos/${pr.owner}/${pr.name}/labels?limit=200`) as J[] | null) ?? []) as J[];
     const idOf = (name: string) => {
@@ -335,7 +333,7 @@ export class GiteaForge implements Forge {
     const patch: J = {};
     if (o.body !== undefined) patch.body = o.body;
     if (o.title !== undefined) {
-      // Keep a draft a draft: its WIP prefix stays in front of the new title.
+      // A draft keeps its WIP prefix.
       const cur = String((this.api("GET", `/repos/${p.owner}/${p.name}/pulls/${p.number}`) as J).title ?? "");
       patch.title = WIP.test(cur) ? `WIP: ${o.title}` : o.title;
     }

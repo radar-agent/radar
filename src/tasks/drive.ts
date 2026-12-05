@@ -1,13 +1,9 @@
-// News about what isn't happening (docs/plans/driving.md). Everything else that reaches the lead is an event: a worker
-// asked, finished, failed. Nothing reported a stream with nothing going, so an empty queue stayed empty: on 2026-12-03
-// three workers sat free all day while nine todo tickets waited on a gate parked in backlog for three days. Each
-// conductor tick, plain code (no model) looks for:
+// News about what isn't happening (docs/plans/driving.md). Each conductor tick, plain code (no model) looks for:
 //
 //   starved      a stream with nothing of its own ready or running for STARVED_MS, not held, with a reason to be
 //                working (workers it reserves, or a milestone not met). What its workers are doing doesn't count: a
-//                stream that lends hands its idle reserve to General, so on a busy day General's PR rounds fill them and
-//                "a free worker and nothing ready" never fires. General (no reserve, no milestone) is starved when it
-//                has nothing ready and this machine has a worker idle.
+//                lending stream's idle reserve may be busy with General's work. General (no reserve, no milestone) is
+//                starved when it has nothing ready and this machine has a worker idle.
 //   dead chain   todo tickets blocked by a ticket that isn't moving: in backlog, or waiting on the person for a day.
 //   parked       planned work the lead filed that sits in backlog with no blocker and no reason, for over a day.
 //   hold over    a stream held past its --until, or for a week with none.

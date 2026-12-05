@@ -1,5 +1,4 @@
-// Worker machines, hardened (docs/plans/machines.md, section 0): what stands between "worked between two homes on one
-// Mac" and "safe to leave running on a second computer". Each test names the failure it guards against.
+// Worker machines, hardened: each test names the failure it guards against.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";

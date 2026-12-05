@@ -1,7 +1,7 @@
 // The Models page and `radar models`: the four layers as a tree you switch on and off (harness, connection, model,
 // effort), what each connection has spent against its caps, a scorecard per model from Radar's own runs, and who runs
-// what (each role's configurations, best first, and whether each can run now). One builder for the UI, the CLI and
-// the lead's briefing, so they always agree.
+// what (each role's configurations, best first, and whether each can run now). Shared by the UI, the CLI and the
+// lead's briefing.
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -300,7 +300,6 @@ export function modelsView(c: { db: Db; home: Home; cfg: Config }, o: { refresh?
     }
     const own = routes[name]?.map(parseRoute);
     const list = own ?? star ?? [legacyRoute(c.cfg, role.tier, installed)];
-    // A role changes things when it isn't read-only and has a tool that writes or runs commands.
     const writes = !role.readOnly && role.tools.some((t) => t === "write" || t === "edit" || t === "bash");
     return {
       name,
@@ -386,10 +385,9 @@ const recordOf = (s: Scorecard | null) =>
     ? `; here: ${s.runs} runs, ~$${s.avgUsd.toFixed(2)} and ${s.avgSec}s each${s.reviewed ? `, ${Math.round((100 * s.passedFirst) / s.reviewed)}% of ${s.reviewed} passed review first time` : ""}`
     : "; no runs here yet";
 
-/** This machine's discovery plus the servers only worker machines run (`pi/llamacpp` on box), from what each last
- *  said (`nodeModels`). This machine can't see those, so without them the Models page had no switch for one, role
- *  lists showed it as missing, and the lead's brief left it out. `on`: the worker machines with each such connection,
- *  reachable ones first. A connection this machine has itself stays its own. */
+/** This machine's discovery plus the servers only worker machines run, from what each last reported (`nodeModels`).
+ *  `on`: the worker machines with each such connection, reachable ones first. A connection this machine has itself
+ *  stays its own. */
 export function withNodeServers(d: Discovery, db: Db): { d: Discovery; on: Map<string, string[]> } {
   const models = new Map<string, Set<string>>();
   const on = new Map<string, string[]>();
@@ -454,7 +452,7 @@ export function testRoute(c: { db: Db; home: Home; cfg: Config }, route: string)
   const h = harnessByName(c.cfg, r.harness);
   if (!h.available())
     return { ok: false, route, ms: 0, usd: 0, toolCall: false, text: "", error: `${harnessLabel(r.harness)} isn't installed` };
-  // A test starts an agent like any other: never on a configuration you've switched off (or your privacy switch rules out).
+  // A test starts an agent, so a switched-off configuration isn't tested.
   const info = modelInfo(r);
   const off = layerOff(c.cfg, r, { custom: info.custom, supported: info.efforts });
   if (off) return { ok: false, route, ms: 0, usd: 0, toolCall: false, text: "", error: `not tested: ${off}` };

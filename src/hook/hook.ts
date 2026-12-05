@@ -1,6 +1,6 @@
-// `radar hook <event> --harness <name>`: the one entry point every harness calls, with the payload on stdin. It
-// normalizes the harness's payload, asks the shared code (the policy engine, the stance classifier) and answers in the
-// harness's format, both through its adapter (src/harness/registry.ts). Every decision is logged; every denial is also an event.
+// `radar hook <event> --harness <name>`: the entry point every harness calls, with the payload on stdin. It normalizes
+// the payload and answers in the harness's format through its adapter (src/harness/registry.ts). Every decision is
+// logged; every denial is also an event.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { deliver } from "../conductor/tell.ts";
@@ -21,25 +21,22 @@ import { linearReads } from "../services/linear.ts";
 import { optionOf } from "../services/service.ts";
 import { classify, stanceHint } from "../stance/classify.ts";
 
-/** `messages`: on a worker machine, the messages waiting for this run, already fetched from the hub (they live there);
- *  absent on the hub, where they're read from the database. */
+/** `messages`: on a worker machine, this run's waiting messages, already fetched from the hub; absent on the hub, where
+ *  they're read from the database. */
 export type HookCtx = { home: Home; db: Db; log: Logger; env: NodeJS.ProcessEnv; messages?: string | null };
 
-/** A message waiting for this worker, taken (once) from where it lives. */
 const takeMessage = (c: HookCtx, ticket: string, epoch: number) =>
   c.messages !== undefined ? c.messages : deliver(c.db, ticket, epoch, "mid-run");
 
-/** The role whose policy the agent calling gets: RADAR_ROLE, else `lead` (a session you started yourself, with Radar's
- *  hook: it's governed as the lead, as it always was). */
+/** The role whose policy the calling agent gets: RADAR_ROLE, else `lead` (a session the person started themselves). */
 function roleOf(c: HookCtx): Role {
   return loadRole(c.home, c.env.RADAR_ROLE || "lead");
 }
-/** Who the calling agent is, as recorded (events, logs): its RADAR_ROLE, or unattributed when it has none. Only how it's
- *  recorded: the policy it gets stays the lead's (roleOf). */
+/** The calling agent's role as recorded in events and logs; its policy still comes from roleOf. */
 const recordedRole = (c: HookCtx): string => c.env.RADAR_ROLE || "unattributed";
 
-/** What a prompt hook would have added, for a harness that can't add to a prompt (its adapter's `prompt` is null):
- *  held for its session (a small file under <home>/run) until the agent's next tool call or the end of its turn. */
+/** For a harness that can't add to a prompt (adapter `prompt` is null): what the prompt hook would have added, held in
+ *  a file per session until the agent's next tool call or the end of its turn. */
 const heldFile = (c: HookCtx, payload: Record<string, unknown>): string | null => {
   const session = String(payload.session_id ?? payload.sessionId ?? "").replace(/[^A-Za-z0-9_-]/g, "");
   return session ? join(c.home.root, "run", "held", `${session}.md`) : null;
@@ -60,8 +57,7 @@ function takeHeld(c: HookCtx, payload: Record<string, unknown>): string {
 
 /** The lead: a session with no role, or the lead's own (never a worker on a ticket). */
 const isLead = (c: HookCtx) => (c.env.RADAR_ROLE || "lead") === "lead" && !c.env.RADAR_TICKET;
-/** Radar's own session, started by `radar lead` (a session you started yourself is governed as the lead, but its pulse
- *  isn't Radar's). */
+/** Radar's own session, started by `radar lead`. A session the person started is governed as the lead but has no pulse. */
 const isRadar = (c: HookCtx) => c.env.RADAR_ROLE === "lead" && !c.env.RADAR_TICKET;
 
 /** Returns what to print on stdout. */
@@ -76,9 +72,9 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
   if (ev === "post-tool") {
     const ticket = c.env.RADAR_TICKET;
     const epoch = Number(c.env.RADAR_EPOCH);
-    // A worker's call came back: it's no longer in flight, and the silence watchdog's clock runs again.
+    // The call is no longer in flight; the silence watchdog's clock runs again.
     if (ticket && Number.isInteger(epoch) && epoch > 0) noteResult(c.db, ticket, epoch, normalizeAll(harness, payload));
-    // After each tool call (Claude Code, Codex): a message for this worker, if one is waiting (src/conductor/tell.ts).
+    // Harnesses that steer on post-tool get a waiting message here (src/conductor/tell.ts).
     if (io.steerOn !== "post-tool") return io.postTool(null, payload);
     const msg = ticket && Number.isInteger(epoch) && epoch > 0 ? takeMessage(c, ticket, epoch) : null;
     const held = io.prompt ? "" : takeHeld(c, payload);
@@ -98,7 +94,7 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
       d = decide(x, role, c.home, { attribution });
       if (!d.allow) break;
     }
-    // An MCP server you connected and set to read-only: only its tools that read.
+    // An MCP server set to read-only allows only its reading tools.
     const mcp = /^mcp__(.+?)__(.+)$/.exec(call.name);
     const def = mcp ? mcpDef(cfg, mcp[1] as string) : null;
     const reads = mcp ? (def ? mcpReads(def, mcp[2] as string) : linearReads(mcp[2] as string)) : true;
@@ -110,7 +106,7 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
     const ticket = c.env.RADAR_TICKET ?? null;
     const what =
       call.tool === "bash" ? String(call.input.command ?? "").slice(0, 200) : String(call.input.file_path ?? call.input.path ?? "");
-    // A worker's run (it has a ticket and an epoch) is watched for repetition: a loop isn't allowed to continue.
+    // A worker's run is watched for repetition; a loop is denied.
     const epoch = Number(c.env.RADAR_EPOCH);
     const stuck = ticket && Number.isInteger(epoch) && epoch > 0 ? noteCall(c.db, ticket, epoch, call, !d.allow) : null;
     if (stuck) {
@@ -121,12 +117,11 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
       });
       return io.deny(stuck.message);
     }
-    // pi: a message for this worker rides on an allowed call's reply; its extension steers it in after this turn's
-    // tool calls (Claude Code and Codex get the same through their post-tool hooks).
+    // Harnesses that steer on pre-tool get a waiting message on an allowed call's reply.
     const steer =
       d.allow && io.steerOn === "pre-tool" && ticket && Number.isInteger(epoch) && epoch > 0 ? takeMessage(c, ticket, epoch) : null;
     if (d.allow) {
-      // A change made in Linear (or any service's MCP) is recorded: what Radar did outside, in its own log.
+      // A change made through a service's MCP is recorded.
       if (mcp && !reads)
         event(c.db, `agent:${recordedRole(c)}`, "service_call", ticket, {
           service: mcp[1],
@@ -143,33 +138,29 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
   if (ev === "prompt") {
     if (isRadar(c)) leadAsked(c.db, nowMs()); // a message reached it: an answer should follow (src/lead/pulse.ts)
     const text = String(payload.prompt ?? "");
-    // Only a person typing is read for rulings: an attended session (the lead, the interviewer, a session you started
-    // yourself) or a worker's interactive tab. Everything else is Radar's own prompt: a headless worker's brief and PR
-    // conventions (a pi worker once asked about a "ruling" that was a line of them), or a reviewer's ticket and diff.
+    // Only a person typing is read for rulings: an attended session or a worker's interactive tab. Every other prompt
+    // is Radar's own text (a brief, a reviewer's diff).
     const role = c.env.RADAR_ROLE || "lead";
     const typed = c.env.RADAR_EPOCH ? loadConfig(c.home).workerMode === "interactive" : ["lead", "interviewer"].includes(role);
     const cls = classify(typed ? text : "");
     const hint = stanceHint(cls);
     c.log.debug("stance.classify", `${cls.kind}: ${text.slice(0, 80)}`, { harness });
     if (cls.kind === "ruling" && hint) event(c.db, "hook", "ruling_candidate", c.env.RADAR_TICKET ?? null, { text: text.slice(0, 500) });
-    // A harness that can't add to a prompt: the hint waits for the next tool call or the turn's end, and the lead's
-    // news stays unread until then (the stop hook delivers it).
+    // A harness that can't add to a prompt: the hint waits for the next tool call or the turn's end; the stop hook
+    // delivers the lead's news.
     if (!io.prompt) {
       hold(c, payload, hint);
       return "";
     }
-    // The lead hears what's waiting with your message, instead of Radar typing it into the tab.
+    // The lead's waiting news rides on the person's message.
     const news = isLead(c) ? leadBriefing(c.db) : "";
     const add = [hint, news].filter(Boolean).join("\n\n");
-    // Each harness adds it its own way (Claude Code: the hook's stdout; pi: `text` appended; Codex: additionalContext).
     return io.prompt(add);
   }
   if (ev === "stop") {
-    // The agent is about to sit idle. The lead gets what came in meanwhile, so it never goes idle with news unread;
-    // nobody else gets anything. pi's extension also asks every few seconds while idle (payload.idle): that beat says
-    // something delivers the lead's news itself, so the conductor needn't type it into the tab.
-    // Only a turn's own end: Grok Build also fires Stop as the session shuts down (reason "shutdown"), with no turn
-    // left to carry on.
+    // The agent is about to sit idle: the lead gets its news so it never idles with news unread. `payload.idle` is a
+    // beat from a harness that polls while idle; it tells the conductor the lead's news is delivered without typing
+    // into the tab. Only a turn's own end counts: some harnesses also fire Stop at shutdown (reason "shutdown").
     if (payload.reason !== undefined && payload.reason !== "end_turn") return io.stop("");
     if (isRadar(c) && !payload.idle) leadAlive(c.db, nowMs()); // a turn ended: its model answered (src/lead/pulse.ts)
     const held = io.prompt ? "" : takeHeld(c, payload);

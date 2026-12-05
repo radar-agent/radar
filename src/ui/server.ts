@@ -99,8 +99,7 @@ export type UiOpts = {
   leadIO?: LeadIO | null;
 };
 
-/** The UI's session token, kept in the home (owner-only) so a restart doesn't lock out a page that's already open:
- *  before, every restart made a new one, and an open tab's calls all failed (a "No services yet" that was really a 401). */
+/** The UI's session token, kept in the home (owner-only) so a restart doesn't lock out a page that's already open. */
 function uiToken(root: string): string {
   const file = join(root, "ui-token");
   try {
@@ -112,8 +111,8 @@ function uiToken(root: string): string {
   return t;
 }
 
-/** Board columns, derived (never stored): what's running, waiting on you, ready, waiting on something, and the rest. */
-/** The board's columns; with `stream`, only that stream's tickets (`general`: those no stream matches). */
+/** The board's columns, derived (never stored): what's running, waiting on you, ready, waiting on something, and the
+ *  rest. With `stream`, only that stream's tickets (`general`: those no stream matches). */
 function board(c: Ctx, stream?: string) {
   const now = nowMs();
   const streams = listStreams(c.db);
@@ -148,8 +147,6 @@ function board(c: Ctx, stream?: string) {
     done: done.map(card),
   };
 }
-
-/** Open tickets that take part in a blocking chain, and the edges between them. */
 
 function logs(c: Ctx, lines: number, proc?: string, task?: string): Entry[] {
   const dir = c.home.logs;
@@ -291,7 +288,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
             fields: r.fields,
           })),
         );
-      // Every setting explained (src/settings/catalog.ts), with the defaults an older config.json lacks.
+      // Every setting explained (src/settings/catalog.ts), with defaults for those config.json lacks.
       if (path === "/api/settings")
         return json(res, 200, {
           groups: GROUPS,
@@ -528,7 +525,6 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
             slots: slotsOf(c.db, r.name),
           })),
         );
-      // Models: who runs what, what this machine offers, keys and servers for pi, and a test that runs a tool call.
       // A worker, live: what it's doing (radar peek), and a message for it between its steps (radar tell).
       const live = /^\/api\/workers\/([^/]+)\/(peek|panel|tell)$/.exec(path);
       if (live) {

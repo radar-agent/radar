@@ -1,7 +1,5 @@
-// GitHub's gateway gives up on a query after ten seconds (a 502 or 504), and the PR poll was one query: both searches
-// and every PR Radar followed (60 and more), so it failed again and again ("GitHub: gh: HTTP 502", "HTTP 504"). The
-// searches stopped at 50, so a 51st open PR was never seen. Now every read is paged or batched, and a batch the gateway
-// drops is read again in halves (src/forge/github/github.ts).
+// GitHub's gateway gives up on a query after ten seconds (a 502 or 504), so every PR read is paged or batched, and a
+// batch the gateway drops is read again in halves (src/forge/github/github.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DETAIL_BATCH, GhCli, GitHubError, inBatches, SEARCH_PAGE, TRACK_BATCH } from "../src/forge/github/github.ts";

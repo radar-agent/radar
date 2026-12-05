@@ -34,7 +34,7 @@ const DEFAULT_SETTINGS: InvariantSettings = { tabGraceMs: DEFAULT_CONFIG.tabGrac
 
 type Ev = { seq: number; at: number; actor: string; kind: string; ticket: string | null; p: Record<string, unknown> };
 const events = (db: Db, kinds: string[], since = 0): Ev[] => q.eventsOfKinds(db, kinds, since);
-/** The account a hold, or the worker of a claim, counts against (src/harness/routes.ts); before routes, Claude's. */
+/** The account a hold, or the worker of a claim, counts against (src/harness/routes.ts); with none named, Claude's. */
 const normal = (a: unknown) =>
   a == null || a === "claude" ? "claude/subscription" : a === "pi" ? "pi/default" : String(a).replace(":", "/");
 const holdAccount = (h: Ev) => normal(h.p.account);
@@ -74,7 +74,7 @@ export const INVARIANTS: Invariant[] = [
           resets(db, pr)
             .filter((s) => s < e.seq)
             .at(-1) ?? 0;
-        // A hand round: marked `hand` since 2026-12-01; before that, the last queuing before it named who (`by`).
+        // A hand round: marked `hand`, else the last queuing before it names who (`by`).
         const ran = q.followerRoundsBetween(db, pr, from, e.seq);
         const need = /rounds without converging/.test(String(e.p.why)) ? ROUND_BUDGET : 1;
         return ran < need ? [v(this.id, e, `${pr} stepped back (${e.p.why}) after ${ran} round(s) that ran; needs ${need}`)] : [];
@@ -501,7 +501,7 @@ export const INVARIANTS: Invariant[] = [
           return null;
         }
       };
-      // What the lead ran on, and when that changed: each session's start (older rows don't name their route) and
+      // What the lead ran on, and when that changed: each session's start (a row may not name its route) and
       // each switch (which names where it went).
       const sessions = [
         ...jobRuns.list(db, { job: "lead-session" }).map((r) => ({ at: r.at, route: routeOf(r.note) })),
@@ -553,7 +553,7 @@ export const INVARIANTS: Invariant[] = [
           ),
         ];
       });
-      // Runs from before panes were recorded: their row says whether their pane was closed.
+      // Runs without a recorded pane: their row says whether their pane was closed.
       const legacy = q.legacyOpenTabs(db).flatMap((w) => {
         const clean = (CLEAN_OUTCOMES as readonly string[]).includes(w.outcome ?? "");
         const due = w.ended_at + (clean ? s.tabGraceMs : s.failedTabGraceMs);

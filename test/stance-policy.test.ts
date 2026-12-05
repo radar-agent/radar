@@ -90,7 +90,7 @@ describe("the policy engine", () => {
   });
   test("gh may only read: a worker's GraphQL ref update reached the real repo (gh sends any call with fields as a POST)", () => {
     const writes = [
-      // The incident: two updateRefs mutations, one at master (refused only by branch protection).
+      // updateRefs mutations, one at master.
       `gh api graphql -f query='mutation($r:ID!,$b:GitObjectID!,$a:GitObjectID!){updateRefs(input:{repositoryId:$r,refUpdates:[{name:"refs/heads/master",beforeOid:$b,afterOid:$a}]}){clientMutationId}}' -f r=R_x -f b=abc -f a=def`,
       `REPO=o/r gh api graphql -F query=@mutation.graphql`,
       `gh api graphql --input q.json`,
@@ -184,7 +184,7 @@ describe("the policy engine", () => {
     );
   });
   test("a worker commits only on its own branch: no pointing git elsewhere, no writing refs by hand", () => {
-    // What a worker did when its commit failed: it wrote the commit onto main through the clone's .git.
+    // Writing a commit onto main through the clone's .git.
     for (const cmd of [
       "GIT_DIR=/repo/.git git commit-tree abc -p HEAD -m x",
       "GIT_INDEX_FILE=/tmp/index git --git-dir=/repo/.git add -A",
@@ -208,7 +208,7 @@ describe("the policy engine", () => {
     assert.equal(write(join(w.home.documents, "notes.md")).allow, true);
     assert.equal(write(join(w.home.pool, "repo", "slot-1", "src", "a.ts")).allow, true);
     assert.equal(write(join(w.home.pool, "repo", "slot-2", "src", "a.ts")).allow, false, "not another worker's checkout");
-    // After `cd` into a subfolder, every edit elsewhere in its own checkout was refused (dozens in a day).
+    // After `cd` into a subfolder, an edit elsewhere in its own checkout is still its own.
     const sub = join(w.home.pool, "repo", "slot-1", "apps", "web");
     assert.equal(
       write(join(w.home.pool, "repo", "slot-1", "packages", "ui", "dialog.ts"), sub).allow,

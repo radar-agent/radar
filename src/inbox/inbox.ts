@@ -452,8 +452,7 @@ function reviewWork(c: Ctx, t: Ticket): Work {
       : { kind: "none", commits: 0, facts: ["no branch: nothing committed"], pr: null };
   else {
     const baseName = t.base ?? repo.base;
-    // The work is what isn't on the remote yet, whatever the branch was cut from (master, a trunk, another PR), and
-    // isn't on its base here either (a trunk never pushed isn't this ticket's work).
+    // The work is what isn't on the remote yet, nor on its base here (an unpushed trunk isn't this ticket's work).
     const mine = git(repo.path, ["rev-list", `refs/heads/${t.branch}`, "--not", ...settledRefs(repo.path, repo.fetch_remote, baseName)])
       .stdout.trim()
       .split("\n")

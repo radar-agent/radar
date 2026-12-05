@@ -1,8 +1,6 @@
-// Step back when it isn't converging (docs/ARCHITECTURE.md, "The development loop"): several review cycles of whack-a-mole mean the design needs
-// another look, not another round. Instead of another round of the
-// same, the follower files a read-only step-back ticket (role "stepback"): a fresh context reads the brief, the ledger
-// and the attempts, and hands back one page (what was tried, why it isn't converging, alternatives, a
-// recommendation) as a proposal the lead decides. Until it's decided, no more rounds go to the PR.
+// Step back when a PR isn't converging (docs/ARCHITECTURE.md, "The development loop"): instead of another round, the
+// follower files a read-only step-back ticket (role "stepback") that hands back one page (what was tried, why it isn't
+// converging, alternatives, a recommendation) as a proposal the lead decides. Until then, no more rounds go to the PR.
 //
 // Triggers, counted since the last step-back on the PR:
 //   - a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer
@@ -22,9 +20,7 @@ export const ROUND_BUDGET = 3;
 
 /** Why this PR should step back now, or null. */
 export function stepBackTrigger(db: Db, pr: string, items: Item[]): string | null {
-  // Counted from the last step-back, or the decision on it, or its cancelling: once the lead has decided what to do
-  // instead (or that no step-back is needed), the PR starts afresh rather than stepping back again at the next read.
-  // A cancelled step-back was refiled within a minute on #101, on the same rounds.
+  // Counted from the last step-back, the decision on it, or its cancelling: after that the PR starts afresh.
   const since = stepBackSince(db, pr);
   // Only findings a worker has run a round on (rounds counts runs, not queuings), and not the item itself.
   const prior = (fp: string, key: string) => prItems.priorRounds(db, pr, fp, key, since);

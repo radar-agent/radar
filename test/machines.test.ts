@@ -1,4 +1,4 @@
-// Machines: where workers run. Today only this one runs work; its switch, its worker cap and its labels already decide.
+// Machines: where workers run, decided by each machine's switch, worker cap and labels.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { withNodeServers } from "../src/harness/models-view.ts";

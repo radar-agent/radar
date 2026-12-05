@@ -1,7 +1,6 @@
 // A Claude Code run's requests and tool calls, read from its transcript (~/.claude/projects/<cwd>/<session>.jsonl and
-// its subagents/ folder) for the usage ledger. The transcript, not the stream: the stream reports each request's
-// output tokens from its first chunk and never shows some subagent requests, while the transcript's counts add up to
-// the run's total exactly (checked against a recorded run with a subagent: test/fixtures/claude-transcript/).
+// its subagents/ folder) for the usage ledger. The stream reports each request's output tokens from its first chunk
+// and omits some subagent requests; the transcript's counts add up to the run's total.
 //
 // What it reads:
 //   api-request        a request starting (its timestamp); a retry starts another
@@ -187,7 +186,6 @@ export function foldLines(lines: string[], parentTool: string | null, file = "ma
       const key = `${file}:${e.message.id}`;
       let r = reqs.get(key);
       if (!r) {
-        // A new request: the last one's output is now part of the window.
         carryOutput(current);
         // Its start: the last request started before its first block (an earlier one with no blocks was a retry).
         while (starts.length > 1 && (starts[1] as number) <= at) starts.shift();

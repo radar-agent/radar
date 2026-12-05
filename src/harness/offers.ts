@@ -1,10 +1,8 @@
-// What models this machine can run, and how to set more up. Each harness's adapter reads its own (src/harness/
-// registry.ts gathers them); this file holds the shared types and pi's side:
-//   - pi: installed, and every model `pi --list-models` shows: hosted providers that have a key, and servers declared
-//     in pi's models.json (Ollama, LM Studio, vLLM, llama.cpp, anything OpenAI-compatible, on this machine or the
-//     network). Prices come from pi's catalog (models-store.json) or the server's entry in models.json.
-// Radar never reads or prints a key. It writes one only when you give it one (setProviderKey), into pi's own file,
-// and checks it with `pi auth check`, which reports ready or not without the credential.
+// What models this machine can run, and how to set more up: the shared discovery types, and pi's side. pi offers
+// every model `pi --list-models` shows: hosted providers that have a key, and OpenAI-compatible servers declared in
+// pi's models.json. Prices come from pi's catalog (models-store.json) or the server's entry in models.json.
+// Radar never reads or prints a key. It writes one only when given one (setProviderKey), into pi's own file, and
+// checks it with `pi auth check`, which reports ready or not without the credential.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +18,7 @@ export type Offer = {
   /** The connection's key (`claude/subscription`, `pi/openrouter`) and its id within the harness. */
   connectionKey: string;
   connection: string;
-  /** Kept for the older views: the pi provider, or null for Claude Code. */
+  /** The pi provider, or null for Claude Code. */
   provider: string | null;
   model: string;
   /** Context window and output limit, in tokens, when known. */
@@ -51,7 +49,7 @@ export type ConnectionStatus = {
   env?: string;
   models: number;
 };
-/** Kept for the older views. */
+/** A pi connection, in the provider-keyed shape. */
 export type ProviderStatus = {
   id: string;
   name: string;
@@ -226,8 +224,8 @@ export function piEfforts(m: { reasoning?: boolean; thinkingLevelMap?: Record<st
 }
 
 let files: { at: number; store: Record<string, { models?: StoreModel[] }>; custom: ModelsJson } | null = null;
-/** What Radar knows about a configuration's model without running anything (pi's files, read at most once a minute):
- *  whether it's on a server you run, its effort levels, price and context. Cheap enough for every conductor tick. */
+/** What Radar knows about a configuration's model without running anything (pi's files, read at most once a minute,
+ *  so cheap enough for every conductor tick): whether it's on a server you run, its effort levels, price and context. */
 export function piModelInfo(connection: string | null, model: string | null): ModelInfo {
   if (!connection || !model) return { custom: false, efforts: null, cost: null, context: null };
   if (!files || nowMs() - files.at > 60_000) {

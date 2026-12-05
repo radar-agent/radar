@@ -171,8 +171,6 @@ test("rewriting a trunk needs the person: the lead only with an ask they answere
   assert.equal(g(w.clone, "rev-parse", "ui-trunk"), pushed.to, "the local trunk matches what was pushed");
 });
 
-// 2026-12-01: a worker rebased the UI trunk onto master on its own branch, resolving a pnpm-lock conflict that
-// rebase-onto-base stops at. No verb could make that the trunk, and agents may not git push, so it came to the person.
 test("adopt: the trunk becomes a branch rebased elsewhere, pushed with a lease; it never drops commits landed since", () => {
   createTrunk(person(), "ui-trunk", "clone");
   landOnTrunk(lead(), finished("Account menu", "menu.txt"));

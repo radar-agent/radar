@@ -9,7 +9,7 @@ type Section = { id: string; title?: string; entries: Entry[]; flush?: true };
 
 /** The sections of `radar help`, in order. `title` is the section's first line; a section without one carries on the
  *  one before it after a blank line. Sections are a blank line apart, except a `flush` one, which starts on the line
- *  after the one before (as radar help has always printed those). The root command (`radar` alone) is "". */
+ *  after the one before. The root command (`radar` alone) is "". */
 export const SECTIONS: Section[] = [
   {
     id: "radar",

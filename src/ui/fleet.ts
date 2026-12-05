@@ -2,13 +2,11 @@
 // and what Radar handed to whom, over a window of time. Read-only, from the event log, the workers table, the usage
 // ledger and the live context rows; nothing here is inferred that the records don't say.
 //
-// The hierarchy, the right way round: the person, then Radar (the lead, which today leads every workstream, and
-// Radar's own code: the conductor, the review gate), then the workers, one per ticket, each reporting to Radar. So the
-// lanes are "you" and "radar", then one per worker (`worker-<ticket>`, as its events are signed).
+// Lanes: "you", "radar" (the lead and Radar's own code: the conductor, the review gate), then one per worker
+// (`worker-<ticket>`, as its events are signed).
 //
-// A delegation is real: a ticket Radar (or the person) filed or queued, then a worker claimed, each a recorded event.
-// The arrow runs from the filing or queueing event to the first claim after it; a claim with no such event in the
-// window has no arrow.
+// A delegation's arrow runs from a filing or queueing event by Radar or the person to the first claim of that ticket
+// after it; a claim with no such event in the window has no arrow.
 
 import { type Peek, peek } from "../conductor/tell.ts";
 import type { Db } from "../data/db.ts";

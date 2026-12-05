@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { createStream } from "../../src/tasks/streams.ts";
 import type { Incident } from "../sim.ts";
 
-// The situation workstreams were built for (docs/plans/insights.md): one pool shared by the catalog trunk, the Design system
-// stack and a queue of older Loans tickets, which took every worker and checkout first.
+// A queue of older tickets doesn't take every worker and checkout from the workstreams sharing its pool.
 export default {
   id: "streams-mixed-queue",
   incident:

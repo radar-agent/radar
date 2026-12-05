@@ -141,8 +141,8 @@ test("regression: an agent that hands its ticket back itself isn't killed by the
 });
 
 test("regression: a ticket the lead hands back while its agent runs stops the agent (slot-3, 2026-11-30)", async () => {
-  // The lead ran `radar done <id> --status todo` on a running ticket: the claim and slot went back, but the
-  // worker took it for the agent's own hand-back and let the agent write on in a checkout the next ticket was given.
+  // `radar done <id> --status todo` on a running ticket gives back its claim and slot, so its agent must stop: the
+  // checkout goes to the next ticket.
   const { claim } = await import("../src/tasks/tickets.ts");
   const { runWorker } = await import("../src/conductor/worker-api.ts");
   const t = createTicket(w.db, "t", { title: "research it" });
@@ -172,7 +172,7 @@ test("a stop asked of a running worker saves its uncommitted work as a WIP commi
   const { epoch } = claim(w.db, "t", t.id, "w1", 60_000);
   const slot = lease(w.pc, t.id, { deps: false });
   const c = { db: w.db, home: w.home, cfg: { ...w.cfg, heartbeatMs: 60_000, leaseMs: 60_000 }, log: consoleLogger("test", "off") };
-  // The agent writes a file and keeps going, as it did then.
+  // The agent writes a file and keeps going.
   process.env.RADAR_WORKER_COMMAND = JSON.stringify(["sh", "-c", "echo half > half-done.ts; sleep 20; exit 0"]);
   try {
     w.db.prepare("INSERT INTO workers (ticket, epoch, cwd, started_at) VALUES (?, ?, ?, ?)").run(t.id, epoch, slot.path, Date.now());

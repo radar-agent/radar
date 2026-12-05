@@ -1,21 +1,16 @@
-// A forge is wherever a repo's pull requests live: GitHub (github.com or Enterprise), Forgejo, Gitea, GitLab. Radar
-// needs the same few things from each (docs/plans/machines.md, section 4): find PRs, read their checks, review threads
-// and reviews, open, edit, close and mark them ready, reply in and resolve threads, comment, review, and re-run failed
-// CI. This is that list, with what each forge can do (`caps`). The PR follower, the shepherd and the review rounds sit
-// above it and never ask which forge they're talking to; where a forge can't do something, its adapter does the
-// nearest thing and says so in `caps`.
-//
-// The types are Radar's, not any forge's: an adapter turns its forge's JSON into these.
+// A forge is wherever a repo's pull requests live (GitHub, Forgejo, Gitea, GitLab). This is what Radar needs from
+// each, with what each can do (`caps`); callers never ask which forge they're talking to. Where a forge can't do
+// something, its adapter does the nearest thing and says so in `caps`. The types are Radar's: an adapter turns its
+// forge's JSON into these.
 
 import type { ForgeKind } from "../lib/config-sections.ts";
 
 export type { ForgeKind };
 
 export type Check = { name: string; state: "pass" | "fail" | "pending" | "skipped"; url: string | null };
-/** `trusted: false` when the forge says the author has no standing in the repo (on GitHub: not its owner, a member or a
- *  collaborator, and not an app installed on it). Anyone can comment on a public repo's PR, so what such an account
- *  writes is shown, never turned into work: it would be a stranger's instructions to an agent with a shell. Absent when
- *  the forge doesn't say. */
+/** `trusted: false` when the forge says the author has no standing in the repo (on GitHub: not its owner, a member, a
+ *  collaborator or an installed app). Such comments are shown, never turned into work: they would be a stranger's
+ *  instructions to an agent with a shell. Absent when the forge doesn't say. */
 export type ThreadComment = { id: string; author: string; body: string; url: string; at: string; trusted?: boolean };
 export type Thread = {
   id: string;
@@ -68,11 +63,9 @@ export type ForgeCaps = {
   replyInThread: boolean;
   /** native: the forge resolves threads; marker: Radar replies "Resolved" with a marker and reads it back as resolved. */
   resolveThread: "native" | "marker";
-  /** Failed CI can be re-run from Radar. */
   rerunFailed: boolean;
   /** native drafts, or a `WIP:` / `Draft:` title prefix. */
   draft: "native" | "title-prefix";
-  /** The forge can say which PRs ask for the person's review. */
   reviewRequests: boolean;
 };
 
@@ -104,7 +97,6 @@ export interface Forge {
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void;
   /** The repository's id and default branch, and an open PR from `head` if there is one: one read before opening. */
   repoForPr(owner: string, name: string, head: string): { id: string; defaultBranch: string; open: { number: number; url: string } | null };
-  /** Opens a pull request; returns its id, number and URL. */
   openPr(o: { repositoryId: string; base: string; head: string; title: string; body: string; draft: boolean }): {
     id: string;
     number: number;
@@ -147,8 +139,8 @@ export function commentableLines(diff: string): Map<string, [number, number][]> 
   return out;
 }
 
-/** A review fitted to its diff: comments on lines the diff has stay inline; the rest go into the body, by file and
- *  line, so nothing the reviewer said is lost and the forge takes the review. */
+/** A review fitted to its diff: comments on lines the diff has stay inline; the rest move into the body, by file and
+ *  line, so the forge accepts the review. */
 export function fitToDiff<R extends { body: string; comments: ReviewComment[] }>(r: R, diff: string): R {
   const lines = commentableLines(diff);
   const fits = (c: ReviewComment) => (lines.get(c.path) ?? []).some(([a, b]) => c.line >= a && c.line <= b);

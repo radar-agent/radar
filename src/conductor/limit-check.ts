@@ -1,6 +1,4 @@
-// Checking a usage limit instead of assuming it. A limit hold used to last until the reset the message gave, tested
-// only by one ticket's run an hour; a limit lifted early (more usage bought, a plan changed, a reset by hand) still held
-// every worker (2026-11-30, a weekly limit for days; 2026-12-01, a 5-hour limit reset by hand). Now, while a connection
+// Checking a usage limit instead of assuming it, since a limit can lift before its stated reset. While a connection
 // is held for a usage limit, the conductor sends it its smallest request (the adapter's `limitCheck`: the cheapest
 // model, one word, no tools) every LIMIT_CHECK_MS, in the background. When one goes through, the hold on that
 // connection lifts (a `limit_lifted` event, which agentsFailing reads like `radar resume` for that connection). A check

@@ -1,20 +1,15 @@
-// Waking the lead. The lead is an agent that only acts when prompted, and the conductor is code that never judges,
-// so things that need judgement (a worker handed work back, failed, parked, asked a question, hit a guardrail, or an
-// install broke) used to wait until the person happened to type something. Nothing here relies on the lead
-// remembering to listen: code delivers the news at each point the lead could otherwise miss it.
+// Waking the lead. The lead only acts when prompted, so code delivers what needs its judgement at each point it could
+// otherwise miss it; nothing relies on the lead remembering to listen.
 //   - leadEvents(): what's happened since the lead last heard, from the event log, as short lines.
-//   - Your message: the prompt hook hands the lead whatever's waiting with it (leadBriefing()).
-//   - The end of each turn: the stop hook (`radar hook stop`) hands it whatever came in meanwhile, so it never goes
-//     idle with news unread (leadNews()). Claude Code and Codex: their Stop hook, which keeps the turn going. pi:
-//     Radar's extension asks when a run settles, and every few seconds while idle, and sends the news in itself.
-//   - While idle: an agent whose extension asks for news (pi) beats a heartbeat each time (listenerAlive()), and gets
-//     it within seconds. For one that can't (Claude Code, Codex, Grok Build), LeadWaker, run by the conductor every
-//     tick, wakes it once news has waited half a minute: one short line, `[conductor] N updates waiting: radar events`,
-//     typed through deliverToLead (src/lead/deliver.ts: an idle tab, an empty input box held still, the turn seen to
-//     start). It moves its own cursor (lead-woken), never the lead's: the news itself still reaches the lead by
-//     `radar events` or as the woken turn ends. leadWake: quiet turns that off.
-//   - `radar events [--wait]`: reads the news by hand (and moves the cursor), or blocks until there is some; it also
-//     beats the heartbeat while it waits.
+//   - The person's message: the prompt hook hands the lead whatever's waiting with it (leadBriefing()).
+//   - The end of each turn: the stop hook (`radar hook stop`) hands it whatever came in meanwhile (leadNews()), or,
+//     for a harness with an extension, the extension asks when a run settles and sends the news in itself.
+//   - While idle: an extension that asks for news beats a heartbeat each time (listenerAlive()). For a harness with
+//     none, LeadWaker, run by the conductor every tick, wakes it once news has waited WAIT_MS: one short line typed
+//     through deliverToLead (src/lead/deliver.ts). It moves its own cursor (lead-woken), never the lead's: the news
+//     itself still reaches the lead by `radar events` or as the woken turn ends. leadWake: quiet turns that off.
+//   - `radar events [--wait]`: reads the news by hand (and moves the cursor), or blocks until there is some, beating
+//     the heartbeat while it waits.
 
 import type { Db } from "../data/db.ts";
 import {
@@ -43,7 +38,7 @@ export const setCursor = (db: Db, seq: number, name = "lead") => cursors.advance
 const maxSeq = (db: Db) => lastEventSeq(db);
 
 const WATCH = "lead-watch";
-/** Beaten by whatever is listening for news on the lead's behalf and delivers it itself: pi's extension each time it
+/** Beaten by whatever listens for news on the lead's behalf and delivers it itself: a harness extension each time it
  *  asks, `radar events --wait` while it waits (0 clears it). */
 export const beatListener = (db: Db, at: number) => cursors.set(db, WATCH, at);
 /** Something delivers the lead's news itself (its heartbeat is recent), so the conductor doesn't type it. */
@@ -119,7 +114,7 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
           text: `${name} failed (attempt ${p.attempts}), retrying at ${local(p.retry_at as number, "time")}: ${first(t?.last_error)}`,
         });
     } else if (r.kind === "asked" && r.actor.startsWith("agent:")) {
-      // A worker's ask comes to the lead first (src/inbox/asks.ts): answer it from what you know, or pass it on.
+      // A worker's ask comes to the lead first (src/inbox/asks.ts).
       const a = getAsk(db, String(p.ask));
       const who = r.ticket ? `${r.ticket}'s worker` : r.actor.replace(/^agent:/, "");
       if (a?.status === "open" && a.for_whom === "lead") {
@@ -163,8 +158,8 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         text: `${r.ticket} ${quote(title(r.ticket))}: every ask on it is answered, so it's back on the queue with the answers in its handoff. Nothing to do unless it shouldn't run (radar status ${r.ticket} backlog)`,
       });
     } else if (r.kind === "answered" && r.actor.startsWith("human:")) {
-      // The person decided something. A ticket that waited on it requeues itself once every ask is in (answers_in,
-      // above); any other ticket's next step is the lead's call.
+      // A ticket that waited on the answer requeues itself once every ask is in (answers_in); any other ticket's next
+      // step is the lead's call.
       const t = ticketRow(r.ticket);
       const q = askQuestion(db, String(p.ask)) ?? "";
       const said = `the person answered ${p.ask}${r.ticket ? ` on ${r.ticket} ${quote(title(r.ticket))}` : ""} (${quote(q, 80)}): ${quote(String(p.answer ?? ""), 160)}`;
@@ -320,7 +315,7 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
 }
 
 /** The one short line typed into the lead's tab to wake it: how many updates wait, and where they are. Never the
- *  updates themselves: a long line was taken as a paste and its Enter lost (2026-12-04). */
+ *  updates themselves: a long line can be taken as a paste and its Enter lost. */
 export function nudgeText(items: LeadItem[]): string {
   return `[conductor] ${items.length === 1 ? "1 update" : `${items.length} updates`} waiting: radar events`;
 }
@@ -341,9 +336,7 @@ export function leadNews(db: Db, when: "message" | "turn-end", askLeadMs = DEFAU
 /** For the lead's prompt hook: what's waiting, delivered with the person's message. */
 export const leadBriefing = (db: Db) => leadNews(db, "message");
 
-// ------------------------------------------------------------------------------------------------- the waker
-/** How far the waker has woken the lead: news up to here it was told about (the lead's own cursor moves when it reads
- *  the news, with `radar events` or as its turn ends). */
+/** How far the waker has woken the lead; separate from the lead's own cursor, which moves when it reads the news. */
 const WOKEN = "lead-woken";
 
 export class LeadWaker {
@@ -352,7 +345,7 @@ export class LeadWaker {
   private readonly c: { db: Db; cfg: Pick<Config, "leadWake" | "leadWakeEveryMs"> & Partial<Pick<Config, "askLeadMs">>; log: Logger };
   private readonly io: LeadIO;
   private readonly pause: ((ms: number) => Promise<void>) | undefined;
-  /** How long news waits (for the lead's turn to end, which delivers it, or for your message) before the waker types. */
+  /** How long news waits (for the lead's turn to end, or the person's message) before the waker types. */
   static readonly WAIT_MS = 30_000;
   constructor(
     c: { db: Db; cfg: Pick<Config, "leadWake" | "leadWakeEveryMs"> & Partial<Pick<Config, "askLeadMs">>; log: Logger },
@@ -374,10 +367,9 @@ export class LeadWaker {
     }
     const woken = cursors.get(this.c.db, WOKEN)?.seq ?? 0;
     const fresh = items.filter((i) => i.seq > woken);
-    // Already woken about these: the lead reads them with `radar events`, or its turn's end hands them over.
     if (!fresh.length) return null;
-    if (listenerAlive(this.c.db, now)) return null; // the lead's own listener delivers it (pi's extension)
-    if (now - (fresh[0] as LeadItem).at < LeadWaker.WAIT_MS) return null; // the lead's turn end or your message may yet
+    if (listenerAlive(this.c.db, now)) return null; // the lead's own listener delivers it
+    if (now - (fresh[0] as LeadItem).at < LeadWaker.WAIT_MS) return null;
     if (now - this.lastNudge < this.c.cfg.leadWakeEveryMs) return null;
     const text = nudgeText(items);
     const d = await deliverToLead(this.io, text, {

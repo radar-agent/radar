@@ -19,9 +19,7 @@ const finding: Raw = {
   failure_scenario: "an invoice with three items totals two",
 };
 
-// The review gate sent a worker's change back as a round: the run ended with its ticket back in todo, no error. That
-// was read as a failure, so its pane stayed for the 15-minute failed grace while the next run of the same ticket opened
-// beside it: two panes for one ticket, which looked like a leak.
+// A run the review gate sends back as a round isn't a failure: its pane closes after the short grace.
 export default {
   id: "round-pane-grace",
   incident:

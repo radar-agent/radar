@@ -177,7 +177,7 @@ export type CategoryBreakdown = {
   /** The part of it the windows held, and the output's split. */
   window: Cats;
   output: { reasoning: number; answers: number; calls: number };
-  /** Share of the tokens from requests the ledger split by category; the rest is split by the older carry-forward. */
+  /** Share of the tokens from requests the ledger split by category; the rest is split by the carry-forward estimate. */
   covered: number;
   /** Whether System prompt and Tool schemas could be told apart (the harness reported both): when not, System prompt
    *  holds both. */
@@ -281,7 +281,7 @@ export type RunRequest = Classes & {
   context: number;
   tools: number;
   compacted: boolean;
-  /** Its window by category (≈, adding up to `context`); null for a request recorded before the ledger split them. */
+  /** Its window by category (≈, adding up to `context`); null for a request recorded with no category split. */
   cats: Cats | null;
   /** Its output's split (reasoning exact when the provider counts it). */
   out: { reasoning: number; answers: number; calls: number } | null;
@@ -372,7 +372,7 @@ export type Insights = {
   waste: Waste;
   runs: RunSummary[];
   run: RunDetail | null;
-  /** What the ledger doesn't record (yet), for the cards to say rather than guess. */
+  /** What the ledger doesn't record, for the cards to say rather than guess. */
   gaps: string[];
 };
 
@@ -382,8 +382,8 @@ const n = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0)) || 0;
 export function insights(db: Db, s: InsightScope, o: { now?: number } = {}): Insights {
   const now = o.now ?? nowMs();
   const asked = window(s, now);
-  // A window reaching before the ledger covers everything starts where it does (a run, a session or a ticket reads
-  // all of its own): comparing the lead's fortnight with a few days of workers is how Radar looked like most of it.
+  // A window reaching before the ledger covers every run starts where coverage does, so every role is measured over
+  // the same span. A run, a session or a ticket reads all of its own.
   const own = Boolean(s.run || s.session || s.ticket);
   const cov = own ? { since: asked.since, coverage: null } : coveredSince(db, asked.since);
   const win: Window = { since: cov.since, until: asked.until };
@@ -466,12 +466,12 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 const catsOf = (r: Record<string, unknown>): Cats => Object.fromEntries(CATEGORIES.map((k) => [k, n(r[k])])) as Cats;
 
 /** Every token in scope by category: what the windows held (c_*, ≈) and what was generated (o_*: reasoning exact when
- *  counted, answers and tool-call arguments ≈). Requests from before the split fall back to the carry-forward fold. */
+ *  counted, answers and tool-call arguments ≈). Requests with no split fall back to the carry-forward fold. */
 function categoriesOf(db: Db, w: Where, t: Totals, sessions: Map<string, SessionFold>): CategoryBreakdown {
   const split = categorySplitTotals(db, w);
   const o = outputSplitTotals(db, w);
   const window = catsOf(split);
-  // The rest, from the older fold: the harness's part as System prompt, Radar's sections as Injected context.
+  // The rest, from the carry-forward fold: the harness's part as System prompt, Radar's sections as Injected context.
   const legacy = zeroCats();
   for (const f of sessions.values()) {
     legacy.system += f.legacy.harness;
@@ -481,7 +481,7 @@ function categoriesOf(db: Db, w: Where, t: Totals, sessions: Map<string, Session
     legacy.user += f.legacy.other;
   }
   const windowAll = t.input + t.cacheRead + t.cacheWrite;
-  // Round the legacy part so the window adds up to every request's context exactly.
+  // Scale that part so the window adds up to every request's context exactly.
   const legacyTarget = Math.max(0, windowAll - n(split.context));
   const legacyCats = anchor(legacy, legacyTarget);
   if (legacyTarget > 0 && sumCats(legacyCats) === 0) legacyCats.system = legacyTarget;
@@ -1115,13 +1115,13 @@ function runDetail(db: Db, which: { run: string } | { session: string }, session
   };
 }
 
-// ------------------------------------------------------------------------------------------------- waste (7e)
+// ------------------------------------------------------------------------------------------------- waste
 /** Spend on runs that bought nothing, from what the ledger and the event log already hold. Each run counts once, under
  *  the first reason that fits:
  *   reaped     its agent handed back, then the conductor reaped it for an expired lease (the work was thrown away);
  *   infra      it ended on an infrastructure failure: the agent down (a usage limit, a lost login), the worker gone
  *              (lease expired), or its checkout lost (a lease step failed) — the retry pays for it again;
- *   rerun      a PR round that pushed nothing and only re-ran checks (what a round on a cancelled check did);
+ *   rerun      a PR round that pushed nothing and only re-ran checks;
  *   nocommits  a PR round that pushed no commits. */
 function waste(db: Db, w: Where, total: number): Waste {
   const runs = wasteRuns(db, w);

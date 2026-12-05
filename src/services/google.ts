@@ -1,13 +1,12 @@
-// Google, for meeting notes (Drive) and the calendar: the round trip the services plan proves first.
+// Google, for meeting notes (Drive) and the calendar.
 //
-// Each person uses their own Google Cloud OAuth client (type "Desktop app"): a client shared by everyone who installs
-// Radar would need Google's verification for Drive scopes. In a Google Workspace, make the consent screen "Internal":
-// no verification, and refresh tokens don't expire after a week as they do for an external app in testing.
+// Each person uses their own Google Cloud OAuth client (type "Desktop app"): a shared client would need Google's
+// verification for Drive scopes. In a Google Workspace an "Internal" consent screen needs no verification, and its
+// refresh tokens don't expire after a week as an external app's in testing do.
 //
-// Sign-in is OAuth 2.0 for installed apps: the browser opens Google's consent page, Google redirects to a one-off
-// listener on 127.0.0.1 (loopback), and PKCE proves the code came back to the same process that asked. The client id
-// and secret (not a real secret for a desktop app, but kept in the vault anyway) and the refresh token live in the
-// vault; access tokens are fetched when needed and never stored.
+// Sign-in is OAuth 2.0 for installed apps: Google redirects to a one-off listener on 127.0.0.1, and PKCE proves the
+// code came back to the process that asked. The client id, client secret and refresh token live in the vault; access
+// tokens are fetched when needed and never stored.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { Db } from "../data/db.ts";
@@ -163,7 +162,6 @@ export async function recentMeetingNotes(v: Vault, o: { since?: string; limit?: 
   return j.files ?? [];
 }
 
-// ------------------------------------------------------------------------------------------- the service
 const SETTLE_MS = 15 * 60_000; // Gemini keeps writing a meeting's notes for a while after it ends
 const BACKFILL_DAYS = 7; // the first poll reaches back this far
 

@@ -1,12 +1,12 @@
-// The usage ledger: where a run's tokens and time went. Three tables (migration 34):
+// The usage ledger: where a run's tokens and time went. Three tables:
 //   run_context   the compiled starting context of each run, one row per section (soul, role, rules, memory, …)
 //   requests      one row per model request (from the harness's transcript: src/harness/claude-transcript.ts)
 //   tool_runs     one row per tool call
 // Numbers only: prompts, arguments and output stay in the harness's own transcript.
 //
-// Every row is stamped with its tags when it's written (usageTags, their one writer), not joined later: history keeps
-// the truth of the moment, and every filter is a plain indexed WHERE. A dimension added later is a column and a line
-// in usageTags. `usage` (one row per run, with its cost) stays as it is: holds and spending caps read it.
+// Every row is stamped with its tags when it's written (usageTags, their one writer), not joined later: each row keeps
+// the truth of its moment, and every filter is a plain indexed WHERE. A new dimension is a column and a line in
+// usageTags. `usage` (one row per run, with its cost) is separate: holds and spending caps read it.
 import { type Db, tx } from "../data/db.ts";
 import {
   claimEpochAt,
@@ -338,9 +338,8 @@ export function recordRunSummary(db: Db, u: RunTotals, o: { epoch?: number | nul
 }
 
 /** Every run with tokens that has nothing in the ledger gets in: its harness's own report when `read` finds one (a
- *  harness whose report is kept by session id, Grok Build's), else its summary row (recordRunSummary). Runs from
- *  before the ledger, and any whose report was missing when it ended. Idempotent; the conductor runs it with the
- *  lead's fold. Returns the runs added. */
+ *  harness whose report is kept by session id, Grok Build's), else its summary row (recordRunSummary). Idempotent; the
+ *  conductor runs it with the lead's fold. Returns the runs added. */
 export function catchUpSummaries(db: Db, read?: (u: RunTotals) => Ledger | null): number {
   let added = 0;
   for (const u of usageWithoutLedger(db))
@@ -363,9 +362,8 @@ export function catchUpSummaries(db: Db, read?: (u: RunTotals) => Ledger | null)
 }
 
 /** Where the ledger covers everything: from the later of the first run (every run reaches it from there, by its own
- *  requests or a summary row) and the first of Radar's sessions it can fold (their notes). Before it, a window would set
- *  one source's whole history against part of another's (the lead's fortnight against a few days of workers), so views
- *  start there and say so. Null with nothing recorded. */
+ *  requests or a summary row) and the first of Radar's sessions it can fold (their notes). Before it, one source's
+ *  history would be set against part of another's, so views start there and say so. Null with nothing recorded. */
 export function ledgerCoverage(db: Db): number | null {
   const { runs, lead } = ledgerSources(db);
   const known = [runs, lead].filter((x): x is number => x != null);

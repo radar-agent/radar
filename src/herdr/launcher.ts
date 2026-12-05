@@ -1,7 +1,7 @@
 // The production Launcher. Workers (and Radar's own jobs) share a "workers" tab, each in a pane of its own labelled
 // with what it's doing: the tab splits its largest pane for each new one, so they tile into a grid, and a pane closes
 // when its worker is done (a tab closes with its last pane). Past PER_TAB panes a second tab ("workers 2") opens,
-// so no pane gets too small to read. Anything launched without a group gets a tab of its own, as before.
+// so no pane gets too small to read. Anything launched without a group gets a tab of its own.
 //
 // Every pane is recorded (src/herdr/panes.ts) as soon as Herdr has made it, before its label or its command: a pane
 // whose command never started is still Radar's to close. `sweep` closes the recorded panes whose owner has ended.

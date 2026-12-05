@@ -1,6 +1,4 @@
-// Work that lands locally: never pushed, no PR, landed on a local trunk with `radar land`. The incident: the lead was
-// told "do everything locally, push only once it's all merged", but a ticket couldn't say so, so the PR opener pushed
-// and opened #112 for an Design system change that lands on the trunk.
+// Work that lands locally: never pushed, no PR, landed on a local trunk with `radar land`.
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -111,7 +109,7 @@ test("a local ticket starts from the local trunk, is never pushed, opens no PR, 
 
 test("radar land cherry-picks the ticket's own commits onto the trunk, not master's, and pushes nothing", () => {
   const repo = setup();
-  // Cut from main (like #112), with main having moved on since the trunk was cut.
+  // Cut from main, with main having moved on since the trunk was cut.
   writeFileSync(join(w.upstream, "master-only.txt"), "m\n");
   g(w.upstream, "add", "-A");
   g(w.upstream, "commit", "-qm", "feat: on master only");

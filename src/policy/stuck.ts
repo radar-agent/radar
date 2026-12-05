@@ -1,12 +1,9 @@
-// The stuck detector (docs/ARCHITECTURE.md, "The development loop"). Failed agent runs are long runs that repeat themselves:
-// the same command with nothing changed, the same refused call, two calls ping-ponging. Every tool call already
-// passes through Radar's policy hook, so this sees repetition as it happens, for Claude Code and pi alike. Thresholds
-// follow OpenHands' StuckDetector, with an edit counting as progress (a test re-run after a change isn't repetition):
+// The stuck detector (docs/ARCHITECTURE.md, "The development loop"): sees a run repeating itself through the policy
+// hook. An edit counts as progress. A run is stuck on:
 //   - the same call 4 times with no edit in between;
 //   - the same call refused twice.
-// (Two calls ping-ponging is caught by the first rule: each repeats four times well before six cycles.)
 // The first time, the call is refused with a message to change approach. The second time in the same run, Radar
-// stops the run (the worker watches for it) and requeues it clean, with a summary of where it got stuck.
+// stops the run and requeues it clean, with a summary of where it got stuck.
 import { createHash } from "node:crypto";
 import { type Db, event } from "../data/db.ts";
 import { stuckCount } from "../data/queries/conductor.ts";

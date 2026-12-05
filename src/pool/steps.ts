@@ -1,7 +1,5 @@
 // Checkout setup: what a repo needs beyond its dependency install before an agent can work in a checkout, and what to
-// tear down after. The same stages every comparable tool runs (Dev Containers' lifecycle, Conductor's setup and archive
-// scripts, Codex cloud's setup script): a step on each new piece of work, services started, then a gate before the
-// agent begins. Isolation comes from what Radar hands each checkout (COMPOSE_PROJECT_NAME, a block of ports from
+// tear down after. Isolation comes from what Radar hands each checkout (COMPOSE_PROJECT_NAME, a block of ports from
 // RADAR_PORT_BASE), never from the script's own logic.
 //
 //   setup    on every lease, after the install: migrations, generated files, a .env from .env.example
@@ -9,11 +7,11 @@
 //   health   run until it passes (or its timeout): the gate before the agent starts
 //   down     on release: stop the services and drop their volumes
 //
-// Each is an argv with a timeout, kept in Radar's repo settings (a repo can point one at a script it keeps), with a
-// per-machine override. A step runs in its own process group with the checkout's environment and no secrets; on its
-// timeout it gets SIGTERM, then SIGKILL five seconds later. A failed setup, up or health is the machine's fault, not
-// the agent's: the run stops before the agent starts, costs no attempt, and rules that machine out for that repo for
-// a while (src/machines/health.ts). A failed down is logged and left to the sweep; it never blocks a release.
+// Each is an argv with a timeout, in the repo's settings, with a per-machine override. A step runs in its own process
+// group with the checkout's environment and no secrets; on its timeout it gets SIGTERM, then SIGKILL five seconds
+// later. A failed setup, up or health is the machine's fault, not the agent's: the run stops before the agent starts,
+// costs no attempt, and rules that machine out for that repo for a while (src/machines/health.ts). A failed down is
+// logged and left to the sweep; it never blocks a release.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -170,7 +168,6 @@ export async function prepareCheckout(
   }
   const health = steps.health;
   if (!health) return;
-  // The gate: run the check until it passes, for as long as its timeout allows.
   const until = nowMs() + (health.timeout ?? STEP_TIMEOUT.health) * 1000;
   let last: StepResult | null = null;
   show(`\x1b[2mhealth: ${health.run.join(" ")} (until it passes)\x1b[0m`);
@@ -237,9 +234,8 @@ function composeDown(names: string[], log: Logger, why: string): string[] {
   return stopped;
 }
 
-/** On a checkout's release: stops every compose project started from its files, whatever named it. A repo's own
- *  scripts often name a stack for the ticket (`rd-<id>`), not COMPOSE_PROJECT_NAME, so the down step
- *  (or a repo with none) left them running and filled the disk. Never blocks the release. */
+/** On a checkout's release: stops every compose project started from its files, whatever its name (a repo's scripts
+ *  may not use COMPOSE_PROJECT_NAME). Never blocks the release. */
 export function stopStacksIn(dir: string, log: Logger): string[] {
   return composeDown(
     composeProjects()

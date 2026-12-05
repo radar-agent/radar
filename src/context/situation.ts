@@ -77,8 +77,8 @@ const alive = (pid: number) => {
 
 export type ConductorState = { running: boolean; pid?: number; since?: number; lastTick?: number };
 
-/** A `radar conductor` for this home in the process table (one started before heartbeats existed, or whose file is
- * gone). The conductor runs in a tab opened in the home, so its working directory says which home it serves. */
+/** A `radar conductor` for this home in the process table, for when its heartbeat file is missing. The conductor runs
+ * in a tab opened in the home, so its working directory says which home it serves. */
 function conductorProcess(home: Home): number | null {
   const r = spawnSync("ps", ["-Ao", "pid=,command="], { encoding: "utf8", timeout: 5_000 });
   const root = realpathOr(home.root);
@@ -165,8 +165,7 @@ export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
     out.push(
       `rule ${d.rule} ("${d.statement.slice(0, 70)}") was broken on purpose ${d.n} times in 30 days: it may need rewording or an exception (radar events, then ask the person)`,
     );
-  // A secret an agent saw stays a problem until it's replaced (set again after the exposure) or the person deletes it
-  // (they've dealt with it where it was issued, or it was never theirs to keep: Radar no longer holds it either way).
+  // A secret an agent saw stays a problem until it's replaced (set again after the exposure) or the person deletes it.
   const leaks = openLeaks(db);
   for (const l of leaks)
     out.push(
@@ -248,8 +247,8 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
   lines.push(
     `- Waiting on the person (radar inbox): ${asks} decision(s), ${theirs("review")} review(s), ${parked - yours.filter((x) => x.status === "backlog").length} parked after failing, ${proposed} rule(s) to accept, ${flags} flag(s) from the sleep pass.`,
   );
-  // Workers' asks wait on the lead first (src/inbox/asks.ts): listed here so none is forgotten across a busy afternoon or a
-  // compacted conversation. Each goes on to the person by itself once it has waited askLeadMs.
+  // Workers' asks wait on the lead first (src/inbox/asks.ts), so they're listed every time. Each goes on to the person
+  // by itself once it has waited askLeadMs.
   const leadAsks = listAsks(db, { status: "open", for: "lead" });
   if (leadAsks.length) {
     const mins = (a: { created_at: number }) => Math.max(0, Math.round((nowMs() - a.created_at) / 60_000));

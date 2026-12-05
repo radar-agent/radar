@@ -6,8 +6,8 @@
 // goes into the next run's context instead, so nothing said is lost.
 //
 // `radar peek <ticket>` shows what the worker is doing: how long it's run and on what, its last steps (the tool calls
-// the hook saw), the tail of what it printed, and messages still on their way. A worker on another machine will show
-// the same, streamed through the hub (docs/plans/machines.md).
+// the hook saw), the tail of what it printed, and messages still on their way. A worker on another machine shows
+// the same, streamed through the hub.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Actor, type Db, event } from "../data/db.ts";

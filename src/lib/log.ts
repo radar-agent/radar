@@ -1,7 +1,7 @@
 // Structured logging. Every process writes one JSON object per line to <home>/logs/<proc>.jsonl and a readable line
 // to stderr, so the conductor's tab shows what it's doing and `radar logs` can filter and follow everything.
 //
-// Fields are stable and flat so they're easy to grep, jq and (later) show in the UI:
+// Fields are stable and flat:
 //   ts, level, proc, pid, event (dotted, e.g. "pool.lease"), msg, plus context: task, repo, slot, ms, err, ...
 
 import {

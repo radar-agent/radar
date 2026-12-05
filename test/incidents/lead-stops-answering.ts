@@ -8,11 +8,7 @@ const switches = (sim: Parameters<Incident["run"]>[0]) =>
     (r) => JSON.parse(r.payload) as { from: string; to: string; why: string },
   );
 
-// Times and words invented. Radar's own session stops answering and nothing it writes says why: a harness that words
-// its limit in a way Radar doesn't know (each has its own, and they change as it updates), or says nothing at all. What
-// every harness does do goes through Radar's hook: a message reaches it, and a model that works calls a tool or ends its
-// turn. A message with neither for five minutes, its tab quiet, gets its connection checked; a check that doesn't go
-// through moves the lead on, and one that does leaves it be.
+// A lead that stops answering without saying why gets its connection checked, and moves on when the check fails.
 export default {
   id: "lead-stops-answering",
   incident:

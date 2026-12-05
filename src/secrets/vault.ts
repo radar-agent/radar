@@ -1,14 +1,10 @@
-// The vault: where the person's credentials live, so that Radar's own code can use them and agents never see them.
-//
-//   - Values go to the OS keychain when there is one (macOS: through /usr/bin/security, so the keychain's per-app
-//     access list names that stable binary and a Node upgrade doesn't prompt again), else to <home>/vault.env, a
-//     0600 file. A secret can instead be a reference: `op://vault/item/field` (1Password's CLI) or `cmd:<command>`
-//     (any command that prints it), resolved each time it's used, so nothing is copied out of a secret manager.
-//   - The database keeps only what's safe to show: each secret's name, where it lives, the last four characters,
-//     when it was set and last used. Never the value.
-//   - Values are written (`radar secret set` reads a hidden prompt or stdin) and read back only inside Radar's own
-//     processes, at the moment they're needed. Nothing exports them into an agent's environment, and the policy
-//     engine refuses an agent every command that would print one.
+// The vault: the person's credentials, usable by Radar's own code and never seen by agents.
+//   - Values go to the OS keychain when there is one (macOS: through /usr/bin/security, a stable binary for the
+//     keychain's per-app access list), else to <home>/vault.env, a 0600 file. A secret can instead be a reference,
+//     `op://vault/item/field` or `cmd:<command>`, resolved each time it's used.
+//   - The database keeps only metadata: name, where it lives, the last four characters, when set and last used.
+//   - Values are read only inside Radar's own processes, when needed. Nothing exports them into an agent's
+//     environment, and the policy engine refuses an agent every command that would print one.
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Db } from "../data/db.ts";
@@ -53,7 +49,6 @@ const checkName = (name: string) => {
   if (!NAME_RE.test(name)) throw new SecretError(`a secret's name is UPPER_SNAKE_CASE, like SLACK_BOT_TOKEN (got ${JSON.stringify(name)})`);
 };
 
-// ------------------------------------------------------------------------------------------- the 0600 file
 function readFile(home: Home): Map<string, string> {
   const p = vaultFile(home);
   const out = new Map<string, string>();
@@ -82,7 +77,6 @@ function writeFile(home: Home, values: Map<string, string>): void {
   chmodSync(p, 0o600);
 }
 
-// ----------------------------------------------------------------------------------------------- keychain
 // `security -i` reads its commands from stdin, so the value never appears in a process list or a shell history.
 const quoteForSecurity = (s: string) => {
   if (/["\\\n\r]/.test(s))
@@ -106,7 +100,6 @@ function keychainDelete(home: Home, name: string): void {
   run(SECURITY, ["delete-generic-password", "-s", service(home), "-a", name], { timeoutMs: 30_000 });
 }
 
-// ------------------------------------------------------------------------------------------------ the API
 export function listSecrets(db: Db): SecretMeta[] {
   return secrets.list(db, {}, { order: [["name", "asc"]] }) as SecretMeta[];
 }
@@ -141,7 +134,7 @@ export function setSecret(c: { home: Home; db: Db }, actor: string, name: string
   if (old && old.source !== source) dropValue(c.home, old);
   const tail = ref ? "" : tailOf(v);
   secrets.upsert(c.db, name, source, ref, tail, nowMs(), actor);
-  event(c.db, actor, "secret_set", null, { name, source }); // the name and where it lives; never the value
+  event(c.db, actor, "secret_set", null, { name, source }); // never the value
   forgetValues();
   return getMeta(c.db, name) as SecretMeta;
 }
@@ -164,8 +157,7 @@ export function deleteSecret(c: { home: Home; db: Db }, actor: string, name: str
   return true;
 }
 
-/** Reads a secret's value, inside Radar's own process, at the moment it's needed. Null when it isn't in the vault or
- * can't be read right now (`why` says which). */
+/** A secret's value, or null when it isn't in the vault or can't be read right now (`why` says which). */
 export function readSecret(c: { home: Home; db: Db }, name: string, o: { touch?: boolean } = {}): { value: string | null; why?: string } {
   const m = getMeta(c.db, name);
   if (!m) return { value: null, why: `${name} isn't in Radar's vault (radar secret set ${name})` };
@@ -190,7 +182,7 @@ export function readSecret(c: { home: Home; db: Db }, name: string, o: { touch?:
   return value === null ? { value, why } : { value };
 }
 
-/** A secret from the vault, else from Radar's own environment (how registries and the like worked before the vault). */
+/** A secret from the vault, else from Radar's own environment. */
 export function secretOrEnv(c: { home: Home; db: Db }, name: string): { value: string | null; why?: string } {
   const v = readSecret(c, name);
   if (v.value !== null) return v;
@@ -214,7 +206,6 @@ export function allValues(c: { home: Home; db: Db }): Map<string, string> {
   return out;
 }
 
-// ----------------------------------------------------------------------------------------- importing .env
 /** Parses a dotenv file: KEY=value, quoted or not, `export ` allowed, comments and blank values skipped. */
 export function parseDotenv(text: string): Map<string, string> {
   const out = new Map<string, string>();

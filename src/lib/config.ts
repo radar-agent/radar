@@ -48,7 +48,7 @@ export type Config = {
    * `provider/model` (e.g. anthropic/claude-sonnet-4-5, openai/gpt-5); Claude Code takes opus, sonnet, haiku or an id. */
   models: Record<HarnessName, Record<Tier, string>>;
   /** Which model runs each role, best first, with fallback: {"coder": ["claude:opus", "pi:openrouter/…"], "*": […]}.
-   *  `*` covers every role not named. Empty: `harness` and `models` decide, as before (src/harness/routes.ts). */
+   *  `*` covers every role not named. Empty: `harness` and `models` decide (src/harness/routes.ts). */
   routes: Record<string, string[]>;
   /** Which harnesses, connections, models and effort levels may be used, and what each connection may spend
    *  (src/harness/catalog.ts). Empty: everything installed, with hosted catalogs opt-in. */
@@ -120,7 +120,7 @@ export type Config = {
   /** How the lead hears that workers finished, failed, parked, asked or hit a guardrail. Always: with your next message
    * and as each of its turns ends (src/lead/wake.ts); a pi lead also wakes itself when idle. watch: for a lead that can't
    * (Claude Code, Codex), once news has waited 30 seconds, one `[conductor] …` line typed into its tab (only when it's
-   * idle and the input box is empty). quiet: never typed. ("nudge", the old name, means watch.) */
+   * idle and the input box is empty). quiet: never typed. ("nudge" also means watch.) */
   leadWake: "watch" | "quiet";
   /** Your time zone, when the system's is wrong (an OS that hasn't caught up with a rule change): an IANA name
    *  (America/Vancouver) or a fixed offset (-07:00). Empty: the system clock. */
@@ -157,8 +157,8 @@ export type Config = {
   prShepherd: "on" | "off";
   /** Whether a PR someone else opened that requests your review starts shepherded: draft, a reviewer drafts a review
    *  for you (posted only if postReviews says so); off, it's only read and shown. Separate from prShepherd: drafting
-   *  reviews costs one run per PR, fix rounds on your own PRs cost many. Unset in an older config: it follows
-   *  prShepherd, as it did when one setting covered both. */
+   *  reviews costs one run per PR, fix rounds on your own PRs cost many. Unset in config.json: off when prShepherd is
+   *  off. */
   prReviews: "draft" | "off";
   /** Reviews Radar writes for PRs you were asked to review: posted under your GitHub account (true), or kept as a
    * draft in your inbox until you choose "Post it" (false). */
@@ -230,9 +230,8 @@ export class ConfigError extends Error {
 
 const configPath = (h: Home) => join(h.root, "config.json");
 
-/** Reloads `cfg` in place when config.json changed since `seen` (its mtime), so a long-running process (the
- *  conductor) follows a setting changed in the UI or with radar patch config without a restart. Everything holding the
- *  same object sees the change. A bad file is reported and the settings in use stay. Returns the mtime now. */
+/** Reloads `cfg` in place when config.json changed since `seen` (its mtime), so a long-running process follows a
+ *  changed setting without a restart. A bad file is reported and the settings in use stay. Returns the mtime now. */
 export function followConfig(h: Home, cfg: Config, seen: number, onError?: (e: Error) => void): number {
   let m = 0;
   try {
@@ -259,7 +258,7 @@ export function loadConfig(h: Home): Config {
     throw new ConfigError(`${p}: not valid JSON: ${(e as Error).message}`);
   }
   const c = { ...DEFAULT_CONFIG, ...(raw as object) } as Config;
-  // One setting used to cover both kinds of PR: a config from then keeps what it chose for review requests too.
+  // prReviews unset: it follows prShepherd.
   if ((raw as Partial<Config>).prReviews === undefined) c.prReviews = c.prShepherd === "off" ? "off" : "draft";
   return validate(c, p);
 }

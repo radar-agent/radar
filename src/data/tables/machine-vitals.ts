@@ -1,7 +1,6 @@
 // The `machine_vitals` table. Each machine's latest vitals, updated in place (src/machines/vitals.ts).
 // Row contract and CRUD (src/data/table.ts); single-table operations with their own SQL go below them.
-// Its JSON columns (sample, spark, docker) stay text here: src/machines/vitals.ts reads them tolerantly (a row it can't
-// parse reads as no sample, not an error), so it parses them itself.
+// The JSON columns stay text: src/machines/vitals.ts parses them tolerantly (an unparseable row reads as no sample).
 
 import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../db.ts";

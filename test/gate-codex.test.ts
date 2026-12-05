@@ -1,6 +1,5 @@
 // The review gate's second reviewer, Codex, starts like every other agent: only on a configuration the person's
-// switches allow (codex/subscription or codex/api), never past the privacy switch, a hold or a spending cap. Before
-// this it ran whenever Codex was installed and signed in, so a setup that looked local-only still sent diffs to OpenAI.
+// switches allow (codex/subscription or codex/api), never past the privacy switch, a hold or a spending cap.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

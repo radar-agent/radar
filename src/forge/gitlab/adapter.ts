@@ -1,6 +1,5 @@
-// The GitLab adapter (src/forge/adapter.ts): recognised, not followed. A repo on a connected GitLab host is known to be
-// there (its branches push, `radar doctor` says so), but Radar opens and follows no merge requests on it yet
-// (docs/plans/machines.md).
+// The GitLab adapter: recognised, not followed. A repo on a connected GitLab host is known (its branches push), but
+// Radar opens and follows no merge requests on it.
 import type { ForgeAdapter } from "../adapter.ts";
 import { ForgeError } from "../forge.ts";
 

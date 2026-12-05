@@ -1,5 +1,5 @@
 // `radar skill stats [--since 7d] [--json]`: how often each skill was loaded, against how often the roles that have
-// it started: a skill that's rarely loaded is either not needed or not described well enough to be found.
+// it started.
 import { skillStats } from "../../../context/skills.ts";
 import { local } from "../../../lib/time.ts";
 import { listRoles, loadRole } from "../../../roles/roles.ts";

@@ -105,8 +105,7 @@ export function pickUp(db: Db, machine: string): Assignment[] {
 
 /** Of the runs a node says it has, the ones it should stop: claimed again since, or released by anyone but the run's
  *  own worker (cancelled, reaped). A run whose worker handed the ticket back is wrapping up (its agent's last words,
- *  its usage, carrying the branch home) and is left to finish, for ten minutes at most. Stopping it there killed runs
- *  before they could report their end (the node test's intermittent timeout, 2026-11-30). */
+ *  its usage, carrying the branch home) and is left to finish, for ten minutes at most, so it can report its end. */
 export function stale(db: Db, running: { ticket: string; epoch: number }[], now = nowMs()): { ticket: string; epoch: number }[] {
   return running.filter((r) => {
     const t = getTicket(db, r.ticket);

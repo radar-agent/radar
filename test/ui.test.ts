@@ -101,7 +101,7 @@ test("insights serve the same shape for any scope, and a bad scope is a 400 that
     const r = await call(p);
     assert.equal(r.status, 200, p);
     const d: any = await r.json();
-    // Backward compatible: every key the pages read before is still there, with the additions beside them.
+    // Every key the pages read.
     for (const k of ["config", "machine", "program", "repo", "role", "rules", "section", "slowest", "stream", "tool"])
       assert.ok(k in d.rankings, `${p}: rankings.${k}`);
     for (const k of ["scope", "range", "totals", "composition", "timing", "byDay", "heatmap", "waste", "runs", "run", "gaps"])

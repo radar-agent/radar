@@ -11,10 +11,9 @@
 //   6. Rounds: blocking findings send the work back, sorted first (fix, refute, file), with the class fixed and every
 //      outcome recorded. One round, a second for verified correctness or security, never a third: a blocked third
 //      review, or a blocking finding back in a place a round claimed to fix, is a step-back instead.
-//   7. Memory across rounds: reviewers get the whole brief (its scope included) and every earlier finding with what
-//      was decided about it and why. A finding that comes back where one was filed elsewhere, or marked a duplicate,
-//      stops blocking only when the verifier says it's the same claim; anything else blocks, shown beside the earlier
-//      decision (once the scope sat past the brief's first 1200 characters, and a filed finding blocked again).
+//   7. Memory across rounds: reviewers get the whole brief and every earlier finding with what was decided about it
+//      and why. A finding that comes back where one was filed elsewhere, or marked a duplicate, stops blocking only
+//      when the verifier says it's the same claim; anything else blocks, shown beside the earlier decision.
 
 import { type Actor, type Db, event } from "../data/db.ts";
 import { decidedFindingRows, findingLedger, openFindingRows } from "../data/queries/review.ts";
@@ -60,9 +59,8 @@ export type GateResult =
   | { status: "secret"; head: string; hits: string[] }
   | { status: "skipped"; head: string; why: string };
 
-/** Who reviews and who verifies: real models in production, fakes in tests. */
-/** How long one review (the configured reviewer, then Codex) and one verification may take: the gate is synchronous,
- *  so a worker promises its lease past each step before it starts (runGate in src/conductor/worker.ts). */
+/** How long one review and one verification may take. The gate is synchronous, so a worker extends its lease past
+ *  each step before it starts (runGate in src/conductor/worker.ts). */
 export const REVIEW_TIMEOUT_MS = 20 * 60_000;
 export const VERIFY_TIMEOUT_MS = 10 * 60_000;
 
@@ -78,6 +76,7 @@ export type Decided = {
   fingerprint: string;
 };
 
+/** Who reviews and who verifies: real models in production, fakes in tests. */
 export type Reviewers = {
   review: (o: { cwd: string; diff: string; intent: string; decided: Decided[] }) => { source: string; findings: Raw[] }[];
   /** `earlier`: a decided finding at the same place; `same` in the answer says whether this one makes the same claim. */
@@ -90,7 +89,7 @@ export type Reviewers = {
 
 /** Outcomes that put a finding's defect somewhere other than this change: when it comes back, it needn't block. */
 const ELSEWHERE = new Set(["filed", "duplicate"]);
-/** How much of the brief reviewers get: all of any brief a person or the lead writes. */
+/** How much of the brief reviewers get: enough for any brief a person or the lead writes. */
 const INTENT_CHARS = 20_000;
 
 /** The ticket's earlier findings that have an outcome, oldest first. */
@@ -135,7 +134,7 @@ const VENDORED = new Set(["node_modules", "vendor", "third_party", "third-party"
 const GENERATED_DIRS = new Set(["dist", "build", "out", "coverage", "__generated__", "generated", ".next"]);
 const GENERATED_FILE = /\.(min\.(js|css)|map|snap|pb\.go|pb\.ts|g\.dart)$|[._-]generated\.|_pb2\.py$/;
 
-/** Why a changed file stays out of the review , or null. */
+/** Why a changed file stays out of the review, or null. */
 export function excluded(path: string): string | null {
   const parts = path.split("/");
   const name = parts.at(-1) ?? path;
@@ -155,9 +154,8 @@ const git = (cwd: string, ...args: string[]) => run("git", ["-C", cwd, ...args],
 /** Where a ticket's work starts in `cwd`: the merge base with its base branch (or the PR below it, for a stack). */
 export function workBase(cwd: string, repo: Pick<Repo, "fetch_remote" | "base">, t: Pick<Ticket, "branch" | "base">): string {
   const baseName = stackBase(cwd, repo.fetch_remote, t.branch ?? "HEAD", t.base ?? repo.base)?.base ?? t.base ?? repo.base;
-  // The base as it stands: the remote's copy, unless there's none (a repo with no remote) or the local branch has all
-  // of it and more (a trunk work lands on locally). Diffing against a missing remote ref found "no changes" and skipped
-  // the review entirely.
+  // The remote's copy of the base, unless there's none (a repo with no remote) or the local branch has all of it and
+  // more (a trunk work lands on locally).
   const remoteRef = `${repo.fetch_remote}/${baseName}`;
   const has = (ref: string) => git(cwd, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`).ok;
   const localAhead =
@@ -176,8 +174,8 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
   const out = files.filter((f) => !excluded(f));
   if (!out.length)
     return record(c, t, head, { status: "skipped", head, why: "no reviewable changes (only lockfiles, vendored or generated files)" });
-  // Nothing outbound until the secret scan passes: known vault values and well-known token shapes. What the change
-  // adds stops the run; a matching line it didn't write (context, or removed) is withheld from what's sent instead.
+  // Nothing outbound until the secret scan (vault values and token shapes) passes. A hit in what the change adds stops
+  // the run; a matching line it didn't write (context, or removed) is withheld from what's sent.
   const scanned = scanDiff(git(cwd, "diff", `${base}..HEAD`, "--", ...out).stdout, (s) => exposed(s).map((n) => `vault:${n}`));
   if (scanned.added.length) return record(c, t, head, { status: "secret", head, hits: scanned.added });
   if (scanned.withheld)
@@ -201,7 +199,6 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
     const fingerprint = fingerprintOf(f);
     const earlier = decided.findLast((d) => d.fingerprint === fingerprint);
     const v = reviewers.verify({ cwd, diff, finding: f, full, ...(earlier ? { earlier } : {}) });
-    // Filed elsewhere or a duplicate, and the verifier says it's that same claim: tracked already, so it doesn't block.
     const tracked = Boolean(earlier && ELSEWHERE.has(earlier.outcome) && v.same === true);
     const blocking = v.verdict === "confirmed" && (f.kind === "correctness" || f.kind === "security") && !tracked;
     const reason =
@@ -222,7 +219,6 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
   const used = raw.map((r) => r.source);
   if (!blocking.length) return record(c, t, head, { status: "pass", head, blocking, advisory, reviewers: used }, found);
 
-  // Rounds: never a third; and a blocking finding back where a round claimed to fix it is a step-back.
   const blockedBefore = reviewRuns.count(c.db, { ticket: t.id, status: "blocked" });
   const back = blocking.find((f) => findings.exists(c.db, { ticket: t.id, fingerprint: f.fingerprint, outcome: "fixed" }));
   if (blockedBefore >= 2 || back) {
@@ -348,8 +344,6 @@ export function setOutcome(db: Db, actor: Actor, id: string, outcome: string, wh
   event(db, actor, "finding_outcome", null, { finding: id, outcome });
 }
 
-// ------------------------------------------------------------------------------------------ the real reviewers
-
 /** The gate's reviewers (reviewTwice) and verifier. */
 export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
   const ac = { db: c.db, home: c.home, cfg: c.cfg, log: c.log };
@@ -376,13 +370,13 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
       });
       try {
         if (!r.ok) return { verdict: "plausible", reason: `the verifier failed: ${r.error ?? "unknown"}` };
-        // A reply without a verdict we know (or none at all) is no verdict: plausible, never a crash on the insert.
+        // A missing or unknown verdict counts as plausible.
         const v = parseJsonReply<{ verdict?: unknown; reason?: unknown; same_as_earlier?: unknown }>(r.text) ?? {};
         const verdict =
           typeof v.verdict === "string" && ["confirmed", "plausible", "rejected"].includes(v.verdict.toLowerCase())
             ? v.verdict.toLowerCase()
             : "plausible";
-        // Only a plain true counts as the same claim: anything else blocks as usual.
+        // Only a plain true counts as the same claim.
         return {
           verdict,
           reason:
@@ -456,20 +450,16 @@ export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | 
   return out;
 }
 
-/** Whether the second reviewer may run on this configuration, like any agent Radar starts: your switches and the
- *  privacy switch (layerOff), then the connection's hold and spending cap. Null when it may, else why not. */
+/** Why the second reviewer may not run on this configuration (the person's switches, the connection's hold and
+ *  spending cap), or null when it may. */
 export const codexBlocked = (c: Pick<GateCtx, "db" | "cfg">, route: Route): string | null => routeBlocked(c, route);
 
-/** The second reviewer's tools: it reads, nothing else (Codex's read-only sandbox follows from them). */
+/** The second reviewer's tools: read-only, which also puts Codex in its read-only sandbox. */
 const CODEX_REVIEW_TOOLS: Tool[] = ["read", "grep", "find"];
 
-/** Codex as the second reviewer: the code-reviewer role on the configuration its sign-in fixes (codex/subscription on
- *  the ChatGPT plan, codex/api on the vault key), run by runRole on that configuration like any one-shot agent: every
- *  tool call goes through Radar's hook under the code-reviewer's policy, your ~/.codex config isn't read (no MCP
- *  servers or web search of yours), and its sandbox is read-only. It runs only when that configuration may
- *  (codexBlocked); runRole records the run on the usage ledger under its connection, and a usage limit or a lost login
- *  as the agent stopping on that connection (an agent_exit), so the connection is held for everyone. Null when it
- *  doesn't review: the configured reviewer then reviews alone. */
+/** Codex as the second reviewer: the code-reviewer role, run by runRole on the configuration its sign-in fixes
+ *  (codex/subscription on the ChatGPT plan, codex/api on the vault key), read-only and without the person's ~/.codex
+ *  config. Null when it doesn't review. */
 export function codexReview(c: GateCtx, cwd: string, input: string, t: Ticket | null = null): Raw[] | null {
   const auth = codexAuth(c);
   if (!auth.via) {
@@ -484,9 +474,8 @@ export function codexReview(c: GateCtx, cwd: string, input: string, t: Ticket | 
   }
   const on = routeText(route);
   try {
-    // The key codexAuth found (the vault's OPENAI_API_KEY, or the legacy OPEN_AI_API_KEY) is in this one process's
-    // environment only, in the variables codex/api's key travels in; on the ChatGPT plan, the connection's environment
-    // (runRole's) withholds any key your shell exports.
+    // The vault key goes only into this process's environment; on the ChatGPT plan, the connection's environment
+    // withholds any key the shell exports.
     const keyed = auth.via === "key" ? adapter(route.harness).connections?.find((x) => x.id === route.connection) : undefined;
     const r = runRole(c, {
       role: "code-reviewer",

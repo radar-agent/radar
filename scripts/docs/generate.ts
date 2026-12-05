@@ -2,8 +2,8 @@
 // build (`pnpm --dir site build`) and by CI; no dependencies, Node 26 runs it as is. Writes to site/.generated/ and
 // the per-harness quickstart pages in docs/site/quickstart/, all gitignored:
 //   harnesses.json        every harness adapter (src/harness/registry.ts), with its support label
-//   cli.md                every command, from `radar help` (until the command table exists: docs/plans/docs.md)
-//   config.md             every setting, from the Config type's doc comments and DEFAULT_CONFIG (until the schema)
+//   cli.md                every command, from `radar help`
+//   config.md             every setting, from the Config type's doc comments and DEFAULT_CONFIG
 //   quickstart/<slug>.mdx the quickstart for one harness, at a stable URL (docs/site/quickstart/index.mdx reduced)
 //   site/public/          the brand assets from assets/ (one copy of each, there)
 //   records.md            every kind of record and its fields, from `radar schema --json`

@@ -1,13 +1,11 @@
-// Where a repo's remote really points, the way git and ssh see it: not a regex over the URL text.
+// Where a repo's remote really points, the way git and ssh see it:
 //
 //   1. The URL git uses: `git remote get-url` applies your `url.<base>.insteadOf` rewrites.
 //   2. Its form: an scp-like `[user@]host:path`, `ssh://`, `git://`, `http(s)://`, or a local path.
-//   3. For ssh, the real host: `ssh -G <host>` applies your ~/.ssh/config, so a profile alias
-//      (`github.com-personal` with `HostName github.com`) resolves to the host it names. Git uses the same config, which
-//      is why a URL like `git@github.com-personal:org/repo.git` works for git while looking odd as text.
+//   3. For ssh, the real host: `ssh -G <host>` applies your ~/.ssh/config, so an alias (`github.com-personal` with
+//      `HostName github.com`) resolves to the host it names, as it does for git.
 //
-// Which forge the host is, is src/forge/hosts.ts's to say. Nothing here prints or reads a credential: ssh -G prints
-// configuration.
+// Which forge the host is, is src/forge/hosts.ts's to say.
 import { run } from "../lib/run.ts";
 
 export type Remote = { url: string; host: string; port: number | null; path: string; protocol: "ssh" | "https" | "http" | "git" | "file" };

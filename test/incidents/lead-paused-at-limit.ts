@@ -6,9 +6,8 @@ const said = (role: "user" | "assistant", text: string) => ({
   type: role,
   message: role === "user" ? { role, content: text } : { role, content: [{ type: "text", text }] },
 });
-// What an interactive Claude Code session writes at a usage limit now (times and words of the conversation invented):
-// no failed model call and no exit. It adds a note of its own to the conversation (a grace allowance to finish the
-// turn), lets the turn end, then pauses with a system line, and waits to continue by itself at the reset.
+// An interactive Claude Code session at a usage limit neither fails a call nor exits: it adds a grace note, lets the
+// turn end, then pauses with a system line until the reset.
 const grace = {
   type: "user",
   isMeta: true,

@@ -1,6 +1,5 @@
-// A migration edited after it ran: the live database ran migration 34 from an agent's working tree before
-// `ALTER TABLE usage ADD COLUMN session` was added to it, so every worker's exit failed with "table usage has no column
-// named session" and its run was thrown away. Opening the database now repairs it, and doctor's check sees the drift.
+// A migration edited after it ran (a column added to one already applied): opening the database repairs the schema,
+// and doctor's check sees the drift.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

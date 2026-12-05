@@ -1,6 +1,5 @@
-// Claude Code as a harness: your Claude subscription (or API key), Claude models. Radar's guardrails ride on Claude
-// Code's hooks: PreToolUse, PostToolUse, UserPromptSubmit and Stop, all `radar hook …`, passed with --settings so nothing
-// in your own ~/.claude is touched.
+// Claude Code as a harness: a Claude subscription or API key, Claude models. Radar's guardrails ride on Claude Code's
+// hooks, all `radar hook …`, passed with --settings so nothing in the person's ~/.claude is touched.
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -36,8 +35,7 @@ import { Transcript } from "./transcript.ts";
 /** Claude Code's login and model choice: what its environment may carry, and the credential scrub for what it starts. */
 export const CLAUDE_ENV: AgentEnvSpec = {
   auth: /^(ANTHROPIC_[A-Z_]+|CLAUDE_[A-Z_]+|DISABLE_[A-Z_]+|AWS_PROFILE|AWS_REGION|AWS_DEFAULT_REGION|CLOUD_ML_REGION|VERTEX_REGION_[A-Z0-9_]+|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT)$/,
-  // Claude Code's own auto memory is off: what an agent learns goes in Radar's memory (`radar search`, notes, the
-  // journal), where every harness reads it, not in ~/.claude/projects/…/memory, where only Claude Code would.
+  // Claude Code's auto memory is off: what an agent learns goes in Radar's memory, which every harness reads.
   set: { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
 };
 type ClaudeUsage = {
@@ -49,7 +47,7 @@ type ClaudeUsage = {
 type ModelUsage = { inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number };
 
 /** A run's tokens from its result: every model's (\`modelUsage\`), which counts subagents' requests; the result's own
- *  \`usage\` is the main thread's only, so it undercounted any run that started a subagent. */
+ *  \`usage\` is the main thread's only. */
 export function resultUsage(u: ClaudeUsage | undefined, byModel: Record<string, unknown> | undefined, costUsd: number | undefined): Usage {
   const models = Object.values(byModel ?? {}) as ModelUsage[];
   if (models.length) {
@@ -85,9 +83,8 @@ export function claudeLedger(cwd: string, session: string, env: NodeJS.ProcessEn
   return null;
 }
 
-/** Where Claude Code compacts on its own, when the person set it: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, a percentage of the
- *  window (Claude Code's own setting). Its default threshold isn't published or written anywhere Radar can read, so
- *  without the setting this says nothing and Insights falls back to where the ledger saw it compact. */
+/** Where Claude Code compacts on its own, in tokens, when the person set CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (a percentage
+ *  of the window). Its default threshold isn't readable, so without the setting this is null. */
 export function claudeAutoCompact(window: number, env: NodeJS.ProcessEnv = process.env): number | null {
   const pct = Number(env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE);
   return Number.isFinite(pct) && pct > 0 && pct <= 100 ? Math.round((window * pct) / 100) : null;
@@ -95,7 +92,7 @@ export function claudeAutoCompact(window: number, env: NodeJS.ProcessEnv = proce
 
 export const CLAUDE_EFFORTS: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 
-/** Its connections: your subscription (an ANTHROPIC_API_KEY your shell exports withheld, so the plan pays), or the API
+/** Its connections: the subscription (an ANTHROPIC_API_KEY the shell exports withheld, so the plan pays), or the API
  *  on the vault's key. */
 const CONNECTIONS: KeyedConnection[] = [
   { id: "subscription", auth: "subscription", withhold: ["ANTHROPIC_API_KEY"] },
@@ -110,16 +107,14 @@ const TOOL_MAP: Record<Tool, string[]> = {
   grep: ["Grep"],
   find: ["Glob"],
   web: ["WebSearch", "WebFetch"],
-  // claude.ai Artifacts: publish a page, read an artifact link, list them, reply to and watch comments, a page's
-  // shared data. Comments and data are deferred tools, loaded through ToolSearch, so it comes with them. Claude Code
-  // offers these only in an interactive session signed in to claude.ai (the lead's); a name it doesn't offer is
-  // skipped, so listing them elsewhere is harmless.
+  // claude.ai Artifacts. Comments and data are deferred tools, loaded through ToolSearch. Claude Code offers these only
+  // in an interactive session signed in to claude.ai; a name it doesn't offer is skipped.
   artifacts: ["Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck", "ToolSearch"],
 };
 const toolNames = (tools: Tool[]) => mappedTools(TOOL_MAP, tools);
 
-/** The settings that route every tool call and every prompt through Radar, turn off Claude Code's own memory (Radar's
- * memory is the one every harness shares), and (unless you allow it) turn off its commit and PR attribution. */
+/** The settings that route every tool call and every prompt through Radar, turn off Claude Code's own memory, and
+ * (unless the config allows it) turn off its commit and PR attribution. */
 export function claudeHookSettings(o: { attribution?: boolean } = {}): object {
   const cmd = (event: string) => ({ type: "command", command: hookCommand(event, "claude") });
   return {
@@ -132,7 +127,7 @@ export function claudeHookSettings(o: { attribution?: boolean } = {}): object {
       // A call that failed fires this instead: it still ended, so the silence watchdog stops waiting on it.
       PostToolUseFailure: [{ matcher: "*", hooks: [cmd("post-tool")] }],
       UserPromptSubmit: [{ hooks: [cmd("prompt")] }],
-      // The lead never goes idle with news unread: what came in during its turn is handed to it as the turn ends.
+      // News that came in during the lead's turn is handed to it as the turn ends.
       Stop: [{ hooks: [cmd("stop")] }],
     },
   };
@@ -157,7 +152,7 @@ export class ClaudeHarness implements Harness {
     mcp?: RunSpec["mcp"];
   }): string[] {
     const tools = toolNames(spec.tools);
-    // Only the servers Radar names (--strict-mcp-config ignores the person's own), each allowed as a whole server.
+    // Only the servers Radar names (--strict-mcp-config ignores the person's own), each allowed whole.
     const mcp = Object.keys(spec.mcp ?? {});
     const model = specModel(this.cfg, "claude", spec);
     return [
@@ -175,10 +170,10 @@ export class ClaudeHarness implements Harness {
   }
 
   runHeadless(spec: RunSpec): RunResult {
-    // A one-shot with no tools gets Radar's prompt as its whole system prompt (lean); with tools, Radar's prompt is
-    // appended to Claude Code's, which carries the tool-use instructions.
+    // With no tools, Radar's prompt is the whole system prompt; with tools, it's appended to Claude Code's, which
+    // carries the tool-use instructions.
     const sys = spec.tools.length ? ["--append-system-prompt", spec.system] : ["--system-prompt", spec.system];
-    // A session of its own, kept like a worker's, so its requests and tool calls reach the usage ledger (ledger()).
+    // A known session id, so ledger() can find its transcript.
     const session = randomUUID();
     const args = ["-p", "--output-format", "json", "--session-id", session, ...sys, ...this.common(spec)];
     const r = run("claude", args, {
@@ -283,7 +278,7 @@ export class ClaudeHarness implements Harness {
           return parts.length ? { print: parts.join("\n"), ...context } : sent > 0 && !ev.parent_tool_use_id ? context : null;
         }
         if (ev.type === "user") {
-          // Tool results come back as the "user" turn: how each step went.
+          // Tool results come back as the "user" turn.
           const parts = blocks
             .filter((b) => b.type === "tool_result")
             .map((b) => tx.result(b.tool_use_id, b.content, b.is_error === true))
@@ -313,9 +308,8 @@ export class ClaudeHarness implements Harness {
   interactiveCommand(spec: InteractiveSpec): string[] {
     const sysFile = join(spec.scratchDir, `${spec.role}.system.md`);
     writeFileSync(sysFile, spec.system);
-    // Resuming keeps the conversation; the system prompt, settings and hooks are today's, as on any start. A prompt
-    // goes in as the resumed conversation's next message (the lead's first message when it can't be typed into its
-    // tab: src/lead/sessions.ts).
+    // Resuming keeps the conversation but takes the current system prompt, settings and hooks. A prompt goes in as the
+    // conversation's next message.
     const prompt = spec.prompt.trim() ? [spec.prompt] : [];
     if (spec.session?.resume)
       return ["claude", "--resume", spec.session.id, "--append-system-prompt-file", sysFile, ...this.common(spec), ...prompt];
@@ -331,10 +325,8 @@ export class ClaudeHarness implements Harness {
 }
 
 /** A line of Claude Code's transcript as a message: its chat lines (chatMessage), plus the system line an interactive
- *  session writes when a usage limit pauses it ("Usage limit reached · set to continue automatically at 2:10pm"). That
- *  pause is the agent down, though no model call failed and the process doesn't exit: read as a failed turn in Claude
- *  Code's words, so the lead's fallback moves on. Its other notes (the grace allowance before the pause, "Automatic
- *  continue stopped") aren't. */
+ *  session writes when a usage limit pauses it ("Usage limit reached · …"). That pause is the agent down though no
+ *  model call failed and the process doesn't exit, so it reads as a failed turn. */
 export function claudeMessage(l: Record<string, unknown>): SessionMessage | null {
   if (l.type === "system" && l.subtype === "informational" && typeof l.content === "string" && /^usage limit reached\b/i.test(l.content))
     return { role: "assistant", text: l.content, failed: true };
@@ -346,7 +338,7 @@ export function claudeTranscript(cwd: string, id: string, env: NodeJS.ProcessEnv
   return join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
 }
 
-/** Claude Code's models: the aliases it resolves to the newest of each (fable is claude-fable-5-2 today). */
+/** Claude Code's models: the aliases it resolves to the newest of each. */
 export const CLAUDE_MODELS: { id: string; context: number }[] = [
   { id: "fable", context: 1_000_000 },
   { id: "opus", context: 1_000_000 },
@@ -354,7 +346,7 @@ export const CLAUDE_MODELS: { id: string; context: number }[] = [
   { id: "haiku", context: 200_000 },
 ];
 
-/** Claude Code: your Claude subscription (claude/subscription) or the API (claude/api, with a key in Radar's vault). */
+/** Claude Code: a Claude subscription (claude/subscription) or the API (claude/api, with a key in Radar's vault). */
 export const claudeAdapter: HarnessAdapter = {
   name: "claude",
   label: "Claude Code",
@@ -367,14 +359,13 @@ export const claudeAdapter: HarnessAdapter = {
   docs: { support: "Maintained", blurb: "Your Claude subscription, or an Anthropic API key." },
   supports: { veto: "hard", steer: true, effort: true, cost: true, rateLimits: false, resume: true, background: true, mcp: true },
   notes: [],
-  // Claude Code protects .claude/ itself: its Edit and Write tools ask there whatever the allow rules or a hook say,
-  // and a worker has no one to answer, so the edit is refused. Radar's own rules still check the shell.
+  // Claude Code's Edit and Write tools ask for permission under .claude/ whatever the allow rules or a hook say, and a
+  // worker has no one to answer.
   workerNote:
     "Claude Code refuses its Edit and Write tools under `.claude/` (skills, agents, commands), even when the change is yours to make. To change a file there, write it with a shell command (a heredoc, or `perl -pi -e` for a one-line edit), then check the result.",
   efforts: CLAUDE_EFFORTS,
-  // "You've hit your 5-hour limit · resets 3pm (America/Los_Angeles)", "…your weekly limit · resets Dec 3, 9am (UTC)";
-  // an interactive session paused at a limit, "Usage limit reached · set to continue automatically at 2:10pm";
-  // "Not logged in · Please run /login", an OAuth token that expired or was revoked.
+  // "You've hit your 5-hour limit · resets 3pm (America/Los_Angeles)", "…your weekly limit · resets Dec 3, 9am (UTC)",
+  // "Usage limit reached · set to continue automatically at 2:10pm", "Not logged in · Please run /login".
   down: {
     limit: /hit your (?:[\w-]+ )*limit|usage limit reached · set to continue/i,
     login: /please run \/login|oauth token (?:has )?(?:expired|revoked)/i,
@@ -476,8 +467,6 @@ export const claudeAdapter: HarnessAdapter = {
   modelArg: (r) => r.model,
   pickByDefault: () => false,
   hubSecret: (connection) => hubSecretOf(CONNECTIONS, connection),
-  // On an API key, the key comes from Radar's vault; on your subscription, any key your shell exports is withheld so
-  // it can't be used instead.
   connectionEnv: (c, r) => vaultConnectionEnv(c, "claude", CONNECTIONS, r.connection),
   // On a plan, its privacy setting decides; on the API, Anthropic's commercial terms (no training).
   dataUse: (r) => (r.connection === "api" ? { trains: "no", ...TERMS.anthropicApi } : { trains: "setting", ...TERMS.claudePlan }),
@@ -485,11 +474,9 @@ export const claudeAdapter: HarnessAdapter = {
     model
       ? { harness: "claude", connection: "subscription", model, effort: null }
       : { harness: "claude", connection: null, model: null, effort: null },
-  // Its transcript, under the id Radar starts it with (--session-id), in Claude Code's chat lines.
   sessionLog: { file: (cwd, o) => claudeTranscript(cwd, o.id, o.env), message: claudeMessage, parts: chatParts },
   autoCompact: (window, env) => claudeAutoCompact(window, env),
-  // Claude Code's hook format is the one the kit speaks; a UserPromptSubmit hook's stdout is added to the prompt as is.
-  // Its input box: `> ` inside a box, `Try "…"` while empty; Enter sends it.
+  // A UserPromptSubmit hook's stdout is added to the prompt as is.
   tui: promptBox(),
   hook: claudeHooks({ prompt: "stdout" }),
 };

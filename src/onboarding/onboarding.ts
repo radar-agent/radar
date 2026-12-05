@@ -1,5 +1,4 @@
-// The first five minutes: what you need installed (checked, with the fix for each gap) and a demo project that gives
-// you a real win before you point Radar at your own code.
+// First run: what you need installed (checked, with the fix for each gap) and a demo project to try Radar on.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Db } from "../data/db.ts";
@@ -66,8 +65,8 @@ export function prerequisites(cfg: Config): Check[] {
 }
 
 /** `radar init --harness <name>`: which harness Radar's agents run on, chosen up front. Without it, `auto` picks the
- *  first installed (pi, then Claude Code, then the rest), which surprises someone who has two. A name Radar doesn't
- *  know is refused, with the names it does; one that isn't installed is allowed (init's check then says so). */
+ *  first installed (pi, then Claude Code, then the rest). An unknown name is refused; one that isn't installed is
+ *  allowed (init's check then says so). */
 export function chooseHarness(h: Home, name: string): Config {
   if (name !== "auto" && !harnessNames().includes(name))
     throw new Error(`--harness is auto or one of ${harnessNames().join(", ")} (got ${name})`);

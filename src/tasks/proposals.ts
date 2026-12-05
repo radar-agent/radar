@@ -1,7 +1,6 @@
-// A worker that finds its ticket already done, or its brief wrong, hands back with `--outcome already-done|propose`
-// instead of building on a bad premise. The lead decides each one, after checking it against the code: accept (the
-// ticket closes, or starts again on a revised brief) or reject (back to the queue with the reason). Every decision is
-// journalled, so the person can audit them, and rejected proposals are counted next to accepted ones.
+// A worker that finds its ticket already done, or its brief wrong, hands back with `--outcome already-done|propose`.
+// The lead decides each one: accept (the ticket closes, or starts again on a revised brief) or reject (back to the
+// queue with the reason). Every decision is an event, and rejected proposals are counted next to accepted ones.
 import { type Actor, type Db, event } from "../data/db.ts";
 import { proposalDecisions } from "../data/queries/tasks.ts";
 import * as tickets from "../data/tables/tickets.ts";

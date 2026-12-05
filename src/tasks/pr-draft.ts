@@ -1,6 +1,6 @@
 // The pull request a code ticket would open, written by its worker before the code and kept true as the work changes
-// (docs/ARCHITECTURE.md, "The development loop"). It lives beside the ticket's context file, and it's what the person sees in the
-// review entry and what "open the PR" publishes: nothing reaches GitHub that the person hasn't seen.
+// (docs/ARCHITECTURE.md, "The development loop"). It lives beside the ticket's context file; it's what the person sees
+// in the review entry and what "open the PR" publishes, so nothing reaches the forge that the person hasn't seen.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Home } from "../lib/home.ts";

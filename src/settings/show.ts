@@ -22,7 +22,7 @@ export function shown(s: Setting, v: unknown): string {
   return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 
-/** The value of `s` in a config or repo; for the config, the default where it's missing (an older config.json). */
+/** The value of `s` in a config or repo; for the config, the default where it's missing. */
 export function settingValue(s: Setting, from: Record<string, unknown>): unknown {
   const [k, sub] = s.key.split(".") as [string, string | undefined];
   const dflt = s.scope === "config" ? (DEFAULT_CONFIG as unknown as Record<string, unknown>)[k] : undefined;

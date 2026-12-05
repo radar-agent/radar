@@ -1,13 +1,10 @@
-// Grok Build (`grok`) as a harness. Signed in with Cursor (`grok login --device-auth`, then Cursor), it reaches the
-// models your Cursor plan offers: Grok, and Claude, GPT and Gemini too, on Cursor's usage rather than theirs, so it's a
-// fallback when another connection hits its limit. Almost everything here is a description; the parts it shares with
-// the other harnesses come from src/harness/kit.ts.
+// Grok Build (`grok`) as a harness. Signed in with Cursor, it reaches the models a Cursor plan offers (Grok, Claude,
+// GPT, Gemini) on Cursor's usage rather than theirs.
 //
 // Radar's guardrails ride on Grok Build's hooks, which follow Claude Code's format. They're loaded per run from a
 // plugin directory Radar writes (`--plugin-dir`: for that process only, trusted, and only its hooks load), so nothing
-// in your own ~/.grok is read for them or changed. The PreToolUse hook fails closed: if Radar can't answer (or can't
-// start at all: the command exits 2), the call doesn't run. Grok Build discards what a prompt hook adds, so a ruling hint for the lead arrives with its next tool
-// call or as its turn ends, with the news (src/hook/hook.ts).
+// in the person's ~/.grok is read for them or changed. The PreToolUse hook fails closed. Grok Build discards what a
+// prompt hook adds, so a hint for the lead arrives with its next tool call or as its turn ends (src/hook/hook.ts).
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,7 +45,7 @@ import type { ConnectionStatus, Offer } from "../offers.ts";
 import { Transcript } from "../transcript.ts";
 
 const NAME = "grok";
-/** Its own login lives in GROK_HOME; an xAI key in the shell would switch it from your sign-in to the key. */
+/** Its own login lives in GROK_HOME; an xAI key in the shell would switch it from the sign-in to the key. */
 export const GROK_ENV: AgentEnvSpec = { auth: /^GROK_HOME$/, set: { GROK_DISABLE_AUTOUPDATER: "1", XAI_API_KEY: "" } };
 export const GROK_EFFORTS: EffortLevel[] = ["low", "medium", "high"];
 
@@ -66,9 +63,8 @@ export const GROK_TOOLS: ToolAliases = {
   web_fetch: "WebFetch",
   todo_write: "TodoWrite",
 };
-/** The ids `--tools` takes, where they differ from the name the model (and so a hook, and the stream) sees. Grok Build
- *  2.0.9 warns that `--tools run_terminal_command` "names no tool, so other tools stay available": the allowlist
- *  would hold nothing back. (`--disallowed-tools` takes either spelling.) */
+/** The ids `--tools` takes, where they differ from the name the model (and so a hook, and the stream) sees. A name
+ *  `--tools` doesn't know leaves every other tool available. (`--disallowed-tools` takes either spelling.) */
 const TOOL_IDS: Record<string, string> = { run_terminal_command: "run_terminal_cmd" };
 const toolId = (name: string) => TOOL_IDS[name] ?? name;
 /** The allowlist for a role with no tools: Grok Build has no empty one (`--tools ""` or a name of no tool leaves every
@@ -100,8 +96,8 @@ export function hookPlugin(dir: string): string {
     `${JSON.stringify(
       {
         hooks: {
-          // Fails closed, twice over: if Radar can't run at all, the command exits 2, which Grok Build reads as a deny
-          // whatever else the entry says (hookCommand); and `failClosed` denies on any failed run (a timeout, a crash).
+          // Fails closed: if Radar can't run at all, the command exits 2, which Grok Build reads as a deny
+          // (hookCommand); and `failClosed` denies on any failed run (a timeout, a crash).
           PreToolUse: [cmd("pre-tool", { timeout: 60, failClosed: true })],
           PostToolUse: [cmd("post-tool", { timeout: 30 })],
           UserPromptSubmit: [cmd("prompt", { timeout: 30 })],
@@ -204,8 +200,8 @@ export function grokParser(tx: Transcript): (line: string) => ReturnType<StreamC
 }
 
 /** Where Grok Build keeps a session's usage report: $GROK_HOME/agent-host/sessions/<id>/usage.json (GROK_HOME defaults to
- *  ~/.grok). One entry per turn, written as each turn ends. Checked with Grok Build 2.0.9: a turn's inputTokens include
- *  its cache reads (its stream's input_tokens don't); its reasoningTokens are part of its outputTokens. */
+ *  ~/.grok). One entry per turn, written as each turn ends. A turn's inputTokens include its cache reads (its stream's
+ *  input_tokens don't); its reasoningTokens are part of its outputTokens. */
 export function grokUsageFile(session: string, env: NodeJS.ProcessEnv = process.env): string {
   return join(env.GROK_HOME || join(homedir(), ".grok"), "agent-host", "sessions", session.replace(/[^A-Za-z0-9_-]/g, ""), "usage.json");
 }
@@ -278,7 +274,7 @@ export class GrokHarness implements Harness {
 
   /** Flags every start shares: Radar's hooks and instructions, the model and effort, and the role's tools. Its own
    *  permission prompts are off (Radar's hook is the veto; deny rules and hooks still apply), and so are its memory
-   *  (Radar's is the one every harness shares) and subagents (their calls would be out of Radar's sight). */
+   *  and subagents (whose calls Radar couldn't see). */
   private common(spec: Pick<RunSpec, "tools" | "tier" | "model" | "effort" | "system">, plugin: string): string[] {
     const model = specModel(this.cfg, NAME, spec);
     const tools = harnessTools(GROK_TOOLS, spec.tools);
@@ -291,9 +287,8 @@ export class GrokHarness implements Harness {
       spec.system,
       ...(model ? ["--model", model] : []),
       ...(effort ? ["--effort", effort] : []),
-      // Always an explicit allowlist, so a tool Radar doesn't know (one a new Grok Build adds) is never given: the
-      // policy would judge it "other" and let it run. A role with none gets only the to-do list, and the tools Radar
-      // knows are refused too, in case the allowlist were ever ignored.
+      // Always an explicit allowlist, so a tool Radar doesn't know is never given: the policy would judge it "other"
+      // and let it run. A role with none gets only the to-do list, and the tools Radar knows are refused too.
       "--tools",
       (tools.length ? tools.map(toolId) : [NO_TOOLS]).join(","),
       "--disallowed-tools",
@@ -348,8 +343,8 @@ export class GrokHarness implements Harness {
   }
 
   interactiveCommand(spec: InteractiveSpec): string[] {
-    // A new conversation under Radar's id (`--session-id`), so the lead's note names the session whose usage report is
-    // folded (src/usage/lead.ts). It can't resume yet (supports.resume), so a resume starts fresh, under no id.
+    // A new conversation under Radar's id, so its usage report can be found (src/usage/lead.ts). It can't resume, so a
+    // resume starts fresh, under no id.
     const id = spec.session && !spec.session.resume ? ["--session-id", spec.session.id] : [];
     return [
       "grok",
@@ -392,13 +387,13 @@ export function grokTyped(cwd: string, o: { since: number; env?: NodeJS.ProcessE
   return out.sort((a, b) => a.at - b.at);
 }
 
-/** What Grok Build says about its sign-in and models (`grok models`): who you're signed in with, and the models. */
+/** What `grok models` says: who it's signed in with, and the models. */
 export function parseGrokModels(out: string): { login: string | null; models: string[] } {
   const login = /logged in with ([\w-]+(?:\.[\w-]+)*)/i.exec(out)?.[1]?.toLowerCase() ?? null;
   const models = [...out.matchAll(/^\s*[-*]\s+(\S+)/gm)].map((m) => m[1] as string);
   return { login, models };
 }
-/** The connection is who you signed in with: your Cursor plan, or Grok's own. */
+/** The connection is who it's signed in with: a Cursor plan, or Grok's own. */
 const connectionOf = (login: string | null) => (login && /cursor/.test(login) ? "cursor" : "subscription");
 
 export const grokAdapter: HarnessAdapter = {
@@ -413,7 +408,7 @@ export const grokAdapter: HarnessAdapter = {
     "It can't add Radar's notes to a typed prompt: they arrive with its next tool call, or as its turn ends",
   ],
   efforts: GROK_EFFORTS,
-  // Grok Build 2.0.9: "Not signed in. To authenticate without a browser, run: grok login --device-code".
+  // "Not signed in. To authenticate without a browser, run: grok login --device-code".
   down: { login: /not signed in/i },
   env: GROK_ENV,
   available: () => onPath("grok"),
@@ -470,7 +465,7 @@ export const grokAdapter: HarnessAdapter = {
   },
   modelInfo: () => ({ custom: false, efforts: GROK_EFFORTS, cost: null, context: null }),
   modelArg: (r) => r.model,
-  // Cursor lists dozens of models across providers: you pick the ones to use (radar models add grok/cursor <model>).
+  // Cursor lists dozens of models across providers, so the person picks.
   pickByDefault: () => true,
   connectionEnv: () => ({}),
   // Its sign-in lives on the machine that runs it.
@@ -484,13 +479,10 @@ export const grokAdapter: HarnessAdapter = {
           check: "https://cursor.com/settings",
         }
       : { trains: "setting", why: "your Grok account's data setting decides", check: "https://grok.com/settings" },
-  // Its input box, read the kit's way (a `>`-style prompt line, Enter to send): not yet checked against a live Grok
-  // Build screen.
   tui: promptBox(),
   hook: claudeHooks({ aliases: GROK_TOOLS, inputKeys: KEYS, prompt: null }),
-  // No sessionLog: Grok Build 2.x keeps each conversation in a content-addressed store
-  // ($GROK_HOME/agent-host/sessions/<id>/session.sqlite) that Radar can't read line by line, so a Grok Build lead
-  // neither resumes nor notices a limit mid-conversation. What was typed into it is a plain file, though: the lead
-  // carries those lines back to the configuration it returns to (src/lead/sessions.ts).
+  // No sessionLog: Grok Build keeps each conversation in a store Radar can't read line by line, so a Grok Build lead
+  // neither resumes nor notices a limit mid-conversation. What was typed into it is a plain file, which the lead
+  // carries back to the configuration it returns to (src/lead/sessions.ts).
   typedLog: grokTyped,
 };

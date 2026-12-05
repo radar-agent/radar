@@ -1,7 +1,6 @@
 // Pushing to the forge the way a person pushes from their checkout: the repo's pre-push hook runs in a checkout of
 // the branch being pushed, finds the tools that checkout installed, and when it refuses, everything it printed is
-// kept. Before this, Radar pushed later PRs from the clone's own checkout (another branch entirely), and kept three
-// lines of stderr: "failed to push some refs".
+// kept.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,7 +56,7 @@ function ticketOn(branch: string, status = "review") {
 test("the pre-push hook runs in a checkout of the branch being pushed, with that checkout's tools", () => {
   hook();
   const t = ticketOn("radar/feature");
-  g(w.clone, "switch", "-q", "-c", "elsewhere"); // the clone's own checkout is on another branch, as my-app's was
+  g(w.clone, "switch", "-q", "-c", "elsewhere"); // the clone's own checkout is on another branch
   const r = withCheckout(w.pc, t.id, (s) => {
     install(s.path, true);
     return forgePush({ db: w.db, home: w.home }, s.path, ["origin", "refs/heads/radar/feature:refs/heads/radar/feature"], "radar/feature");
@@ -101,8 +100,8 @@ test("the pre-push hook runs without GIT_DIR, so git a test runs elsewhere stays
   hook();
   const t = ticketOn("radar/lineage");
   const r = withCheckout(w.pc, t.id, (s) => {
-    // A checker like my-app's lineage tests: it makes a temp repo of its own and writes its config. With GIT_DIR from
-    // the worktree's hook, that config went into the clone's own .git/config.
+    // A checker that makes a temp repo of its own and writes its config: with GIT_DIR from the worktree's hook, that
+    // config would go into the clone's own .git/config.
     mkdirSync(join(s.path, "node_modules", ".bin"), { recursive: true });
     writeFileSync(
       join(s.path, "node_modules", ".bin", "checker"),
@@ -209,7 +208,7 @@ test("a borrow records its process: in use while that process lives, and not an 
 test("a borrow left by a version before borrows recorded their process is given back once it's older than any push", () => {
   const t = ticketOn("radar/feature");
   const path = withCheckout(w.pc, t.id, (s) => s.path); // the repo's checkout, free again
-  // What such a version left: leased with no ticket and no process, and whatever the push's hook wrote.
+  // Leased with no ticket and no process, and whatever the push's hook wrote.
   const lease = (at: number) =>
     w.db.prepare("UPDATE slots SET state = 'leased', ticket = NULL, holder_pid = NULL, leased_at = ? WHERE path = ?").run(at, path);
   writeFileSync(join(path, "hook-output.txt"), "x\n");

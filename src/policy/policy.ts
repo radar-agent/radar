@@ -1,6 +1,5 @@
-// The policy engine: the one place that decides whether an agent's tool call may run. Every harness asks it through
-// `radar hook pre-tool` (Claude Code and Codex via their hooks, pi via its extension), so the rules are code, in one
-// place, whatever runs the agent. Deterministic: no model is asked.
+// The policy engine: decides whether an agent's tool call may run. Every harness asks it through `radar hook pre-tool`.
+// Deterministic: no model is asked.
 //
 // What it guards:
 //   - the checkout pool's invariants: no `git worktree add`, no `git clone`, no recursive deletes outside the checkout
@@ -196,9 +195,8 @@ const BASH_DENY: Rule[] = [
     test: git(String.raw`clone\b`),
     reason: "Radar's checkout pool owns checkouts: no `git clone` (ask the lead if you need another repo)",
   },
-  // A worker's commits go on its own branch, in its own checkout. Pointing git at another repository or work tree, or
-  // writing refs and commits by hand, gets around that: a worker whose commit failed once wrote straight onto main
-  // through the clone's .git (GIT_DIR=…, commit-tree, update-ref).
+  // A worker's commits go on its own branch, in its own checkout; pointing git elsewhere or writing refs by hand
+  // bypasses that.
   {
     test: /(^|[\s;&|(])(GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE|GIT_COMMON_DIR|GIT_OBJECT_DIRECTORY)=|\bgit\s+(-\S+\s+)*--(git-dir|work-tree)\b/,
     reason:
@@ -236,9 +234,8 @@ const BASH_DENY: Rule[] = [
     reason:
       "removing repos or checkouts, and connecting tools, registries, servers and webhooks (which take credentials), are the person's",
   },
-  // A broken invariant is Radar's own bug, and acknowledging one takes it off the person's Home page: an agent (the lead
-  // included) that could would be hiding its own mistakes from the one who has to see them. Flags may sit between the
-  // words (`radar --json eval -- ack`) and still run it; the code refuses an agent's actor too (src/evals/acks.ts).
+  // Acknowledging a broken invariant takes it off the person's Home page, so an agent doing it would hide Radar's own
+  // bugs. Matches flags between the words (`radar --json eval -- ack`); src/evals/acks.ts refuses an agent's actor too.
   {
     test: /\bradar(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+eval(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+ack\b/,
     reason:
@@ -268,9 +265,8 @@ const BASH_DENY: Rule[] = [
   },
 ];
 
-// GitHub through `gh`: reads only. A list of writes to refuse always missed one (a worker's `gh api graphql` mutation
-// moved refs on the real repo: gh sends any call with fields as a POST, and every GraphQL call is one), so this is the
-// other way round: the subcommands that only read, and `gh api` only when it reads.
+// GitHub through `gh`: reads only, as an allowlist of read subcommands, and `gh api` only when it reads (gh sends any
+// call with fields as a POST, and every GraphQL call is one).
 const GH_READS = new Set([
   "pr view",
   "pr list",
@@ -449,13 +445,10 @@ export function ghProblem(cmd: string): string | null {
 /** Commands that change Radar's settings: the config, a repo's, a service's, a workstream. */
 const SETTINGS_CMD =
   /\bradar\s+patch\s+(config|repos?|streams?)\b|\bradar\s+(create|delete)\s+streams?\b|\bradar\s+repo\s+set\b|\bradar\s+services?\s+set\b|\bradar\s+streams?\s+(new|create|set|rm|remove|hold|resume)\b|\bradar\s+roles?\s+(new|create|set|rm|remove|reset|restore)\b/;
-/** What stays the person's even for the lead: what a role may do (its tools, read-only), anything that runs a command on a machine (checkout steps, the install,
- *  a stdio MCP server, a registry's token command), points Radar at other code (a clone's path), or hands agents
- *  credentials or the environment (registries, git hosts, passed variables). A prompt-injected brief must never reach
- *  these. Marked `personOnly` in the settings catalog. And how far agents may act on their own: autonomy's ceiling
- *  (a stream's autonomy_max, config autonomyMax) and pins (docs/plans/driving.md). The lead sets a stream's level, at or
- *  below the ceiling; if it could raise the ceiling, the ceiling would bound nothing. (setAutonomy refuses the same to
- *  any agent in code, whatever the command looks like.) */
+/** Settings that stay the person's even for the lead (`personOnly` in the settings catalog): what a role may do,
+ *  anything that runs a command on a machine, points Radar at other code, or hands agents credentials or the
+ *  environment, plus autonomy's ceiling and pins (the lead sets a stream's level only at or below the ceiling).
+ *  setAutonomy refuses the same to any agent in code. */
 const PERSON_ONLY_CMD =
   /\bradar\s+roles?\s+(new|create|set)\b[^\n]*--(tools|read-only)\b|\bradar\s+repo\s+(step|services)\b|\bradar\s+machines?\s+set\b|\bradar\s+patch\s+machines?\b[^\n]*--repos\b|\bradar\s+(patch\s+repos?|repo\s+set)\b[^\n]*--(steps|install|path|lockfiles)\b|\bradar\s+patch\s+config\b[^\n]*--(registries|mcpServers|forges|agentEnvPass|agentGithubToken|hubUrl|hubPort|uiPort|hookPort|autonomyMax|autonomyPinned)\b|\bradar\s+(streams?\s+(new|create|set)|(patch|create)\s+streams?)\b[^\n]*--(autonomy[-_]max|pin|unpin|pinned)\b/;
 
@@ -471,7 +464,7 @@ export const AI_ATTRIBUTION =
 export type PolicyOpts = { attribution?: boolean };
 
 /** Your own setup in your home: what your shell, ssh, git, launchd and the agent tools run or trust. No agent changes
- *  these: one line in .zshrc or a LaunchAgent runs on its own later, outside every guardrail. */
+ *  these: they run later on their own, outside every guardrail. */
 const PERSONAL = [
   ".zshrc",
   ".zshenv",
@@ -559,8 +552,7 @@ function writeProblemGlob(raw: string, cwd: string, home: Home): string | null {
 export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): Decision {
   const deny = (reason: string): Decision => ({ allow: false, reason });
   // A harness that reads files through its shell (Codex has no separate read tool) may run read-only commands for a
-  // role whose tools only read: the shell stands in for read, grep and find. Claude Code and pi never offer a shell to
-  // such a role, so for them nothing changes.
+  // role whose tools only read: the shell stands in for read, grep and find.
   const shellReads =
     call.tool === "bash" &&
     !role.tools.includes("bash") &&
@@ -589,15 +581,14 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
     }
   }
 
-  // A service's MCP tools are granted per role (src/services: mcp.roles); today only the lead's.
+  // A service's MCP tools are granted per role (src/services: mcp.roles); only the lead's here.
   if (/^mcp__/.test(call.name) && role.name !== "lead")
     return deny(`the ${role.name} role doesn't use ${call.name.split("__")[1]}'s tools: the lead does, so ask it`);
 
   if (call.tool === "bash") {
     const raw = String(call.input.command ?? "");
-    // The rules judge what runs, not text being written: a note or brief that mentions `git push` isn't a push.
-    // What runs, however it's spelled (src/policy/shell.ts): `code` keeps quotes for reading words; `cmd` has none, for
-    // the rules that match text.
+    // The rules judge what runs, not text being written: a note that mentions `git push` isn't a push. `code` keeps
+    // quotes for reading words; `cmd` has none, for the rules that match text.
     const { code, flat: cmd } = normalizeCommand(withoutText(raw));
     for (const r of BASH_DENY) if (r.test.test(cmd)) return deny(r.reason);
     const gh = ghProblem(code);
@@ -617,9 +608,8 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
     for (const x of t.touches) {
       const why = writeProblemGlob(x.path, call.cwd, home);
       if (why) return deny(x.how === "delete" ? `no deleting there: ${why}` : why);
-      // A read-only role runs any command a worker may (the allowlist that used to stand here is off on purpose, see
-      // below), but what its shell writes is held to what its tools are: nothing, scratch in a temp dir aside.
-      // (Radar's home, its checkouts included, is never scratch, even when it sits in a temp dir.)
+      // A read-only role's shell writes only scratch in a temp dir. Radar's home, its checkouts included, is never
+      // scratch, even when it sits in a temp dir.
       if (role.readOnly && (within(canon(x.path), canon(home.root)) || !TEMP().some((d) => within(canon(x.path), canon(d)))))
         return deny(
           `the ${role.name} role is read-only: its shell writes only to a temp dir (\`${x.path}\` isn't in one); say what should change in your handoff`,
@@ -638,8 +628,7 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
       return deny(
         "no AI attribution in commits or PRs (Radar's attribution setting is off): drop the Co-Authored-By / Generated-with line and commit again",
       );
-    // Radar's settings (src/settings/catalog.ts): the lead changes them when the person's ask calls for it, in the
-    // person's own session; no other agent does.
+    // Radar's settings (src/settings/catalog.ts): the lead changes them for the person; no other agent does.
     if (PERSON_ONLY_CMD.test(cmd))
       return deny(
         "that setting runs commands on the machine, hands agents credentials or its network, says what a role may do (its tools), or bounds how far agents act on their own (autonomy's ceiling and pins), so only the person changes it (the Settings, Repos, Roles or Workstreams page): tell them what to set",
@@ -682,19 +671,8 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
       return deny(
         `the ${role.name} role doesn't change the branch it's on (no commits, merges, rebases, resets or branch switches): look, run and report; Radar discards what's left in the checkout`,
       );
-    // Off on purpose (the person's decision, 2026-12-01): a read-only role's shell used to run only commands on an
-    // allowlist (READ_ONLY). It blocked the work those roles exist for: a researcher couldn't `cd` into a repo, run
-    // `git -C <repo> log`, `git fetch`, or even `radar --help`, and spent its run probing which forms got through.
-    // Widening the list command by command is the hacky version of the same rule, so there is none: read-only roles
-    // run what any worker may. What still holds for them: everything in BASH_DENY (no push, no PR or outbound writes,
-    // no secrets, no pointing git at another repo), no Edit/Write tool, no history changes in the checkout they're in
-    // (GIT_CHANGES, above), and no shell writes outside a temp dir (the touches loop, above): a rule about what's
-    // written, not a list of commands. A role without a shell (Codex reading through one) still gets read-only
-    // commands only: that's `shellReads`, which decides whether it may use the shell at all.
-    // if (role.readOnly || shellReads) {
-    //   const why = readOnlyProblem(role, cmd);
-    //   if (why) return deny(why);
-    // }
+    // Read-only roles with a shell run any command a worker may; they are bound by what their shell writes (above),
+    // not by a command list. READ_ONLY applies only through `shellReads`.
   }
   return { allow: true };
 }
@@ -703,14 +681,9 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
 export const TYPED_MAX = 8000;
 
 /** Why `actor` may not type `text` into Radar's own tab from the web UI (src/lead/chat.ts), or null. Typing there is
- *  the person talking, with their authority, so:
- *   - only the person may: the UI's actor is `human:<you> via ui`; an agent never holds the UI's token, and if one ever
- *     reached this it would be speaking as the person;
- *   - only words: a first `/` or `!` turns the agents' input boxes into something else (a slash command that changes
- *     the session or its settings, a shell line that runs at once without a tool call, so without this policy's
- *     veto). Those stay things the person types in the tab themselves;
- *   - the text is the person's message, not keystrokes: control characters and escape sequences are taken out before
- *     this is asked (lead-chat's `cleanTyped`), so nothing typed can move the cursor, answer a prompt or press a key. */
+ *  the person talking, with their authority, so only the person may, and only words: a line starting `/` or `!` runs
+ *  a slash command or shell line without this policy's veto. Control characters are stripped before this is asked
+ *  (`cleanTyped`). */
 export function typedProblem(actor: string, text: string): string | null {
   if (!actor.startsWith("human:")) return "only you can talk to Radar from the web UI";
   const t = text.trim();

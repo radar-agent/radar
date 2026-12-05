@@ -1,5 +1,5 @@
 // Repos: the clones Radar works in, and how it works in each one. One row per repo in `repos`; the CLI and the UI
-// both go through these functions, so every rule below holds whichever one you use.
+// both go through these functions.
 //
 // Fields
 //   name           create-only. Slots, tickets and logs refer to it.
@@ -10,18 +10,14 @@
 //   install        argv run in a slot when its lockfile fingerprint changes; null for none.
 //   lockfiles      files whose contents make the fingerprint.
 //   steps          setup, up, health and down for each checkout (src/pool/steps.ts); {} for none.
-//   trunk_push     fast-forward-after-land (default) | ask | rewrite-with-lease: whether the lead (and a worker whose
-//                  ticket owns the trunk) may fast-forward a trunk to the remote without asking you, and whether the
-//                  lead may also rebase and force-push one with a lease (src/pool/trunk.ts).
+//   trunk_push     fast-forward-after-land (default) | ask | rewrite-with-lease (TRUNK_PUSH).
 //   fetch          fetch `base` from fetch_remote before starting each ticket.
 //   fetch_remote   remote to fetch from (must exist in the clone).
 //   push_remote    remote to push ticket branches to; null means Radar never pushes.
 //   push_on        never | review | done: when a ticket's branch is pushed (needs push_remote). Never forced.
 //   branch_prefix  prefix for new tickets' branches (`radar/`). Existing tickets keep their branch.
-//   land           pr | local: how its tickets' work lands by default (a ticket, its epic or its stream can say
-//                  otherwise; landing() below). local: never pushed, no PR; `radar land` puts it on the local base.
-//   land_by        lead (default) | person: who takes local work once its review passes (its stream can say
-//                  otherwise; landedBy() below). lead: assigned to the lead, who lands it; person: it waits in the inbox.
+//   land           pr | local: how its tickets' work lands by default (LANDS, landing()).
+//   land_by        lead (default) | person: who takes local work once its review passes (LAND_BY, landedBy()).
 
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -37,18 +33,17 @@ import { type Steps, validateSteps } from "./steps.ts";
 export const PUSH_ON = ["never", "review", "done"] as const;
 export type PushOn = (typeof PUSH_ON)[number];
 /** How a ticket's work lands: `pr`, pushed and opened as a pull request once its review passes; `local`, never pushed
- *  and no PR: it waits in review until `radar land` puts its commits on its base (a local trunk), and only the person
- *  pushes that, when everything is in. */
+ *  and no PR: it waits in review until `radar land` puts its commits on its base (a local trunk). */
 export const LANDS = ["pr", "local"] as const;
 export type Land = (typeof LANDS)[number];
-/** Who takes a local ticket once its review passes: `lead`, assigned to the lead (kept off the person's inbox), who
- *  lands it on its trunk; `person`, it waits in the person's inbox for them to land. Work that opens a PR is unaffected. */
+/** Who takes a local ticket once its review passes: `lead`, assigned to the lead, who lands it on its trunk;
+ *  `person`, it waits in the person's inbox. */
 export const LAND_BY = ["lead", "person"] as const;
 export type LandBy = (typeof LAND_BY)[number];
-/** fast-forward-after-land (the default): the lead, or a worker whose ticket owns the trunk, may fast-forward it to the
- *  remote after landing (a fast-forward only adds commits), and a rewrite needs the person's yes; ask: only the person
- *  pushes a trunk; rewrite-with-lease: that, and the lead may also rebase a trunk (rebase-onto-base, push-rebased,
- *  adopt) and force-push it with a lease without asking. A worker never rewrites, whatever it says. */
+/** Who may push a trunk without asking the person (src/pool/trunk.ts). fast-forward-after-land (default): the lead, or
+ *  a worker whose ticket owns the trunk, may fast-forward it after landing; a rewrite needs the person's yes. ask: only
+ *  the person pushes. rewrite-with-lease: the lead may also rebase a trunk and force-push it with a lease. A worker
+ *  never rewrites. */
 export const TRUNK_PUSH = ["ask", "fast-forward-after-land", "rewrite-with-lease"] as const;
 export type TrunkPush = (typeof TRUNK_PUSH)[number];
 
@@ -61,7 +56,6 @@ export type Repo = {
   lockfiles: string[];
   /** What readies a checkout beyond the install, and tears it down (src/pool/steps.ts). */
   steps: Steps;
-  /** Whether agents may fast-forward a trunk to the remote without asking (src/pool/trunk.ts). */
   trunk_push: TrunkPush;
   fetch: boolean;
   fetch_remote: string;
@@ -70,9 +64,7 @@ export type Repo = {
   branch_prefix: string;
   /** standard, or full for a GMP or validated system: every ticket in it runs at full risk (high effort at least). */
   risk: "standard" | "full";
-  /** How its tickets land unless a ticket, its epic or its stream says otherwise. */
   land: Land;
-  /** Who takes its local work once the review passes, unless its stream says otherwise. */
   land_by: LandBy;
   created_at: number;
   updated_at: number | null;
@@ -259,8 +251,7 @@ export function addRepo(c: PoolCtx, a: NewRepo): Repo {
 export type PushResult = { pushed: boolean; why: string };
 
 /** Pushes the ticket's branch to the repo's push_remote when its push_on policy covers `outcome`. Never forces: a
- * rejected push is reported, not overwritten. `push` does the pushing (the worker's pushes from a checkout of the
- * branch, so the repo's hooks run on its code); it throws with why when the push fails. */
+ * rejected push is reported, not overwritten. `push` does the pushing and throws with why when it fails. */
 export function pushTicketBranch(
   c: PoolCtx,
   ticket: { id: string; title: string; labels?: string[]; land?: string | null; repo: string | null; branch: string | null },

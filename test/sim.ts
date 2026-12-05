@@ -1,8 +1,6 @@
 // The incident simulator: a temp Radar (home, database, a repo with a checkout pool) driven through the real
 // conductor, PR follower, worker hand-back and lead commands, with GitHub, Herdr, the agent and the clock played by the
-// scenario. Workers open in panes through the real launcher (src/herdr/launcher.ts), on an in-memory Herdr. Replays in
-// test/incidents/ use it to re-run what went wrong in production, step by step, and then check the outcome they expect
-// plus every invariant (src/evals/invariants.ts).
+// scenario. Workers open in panes through the real launcher (src/herdr/launcher.ts), on an in-memory Herdr.
 
 import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -216,7 +214,6 @@ export class Sim {
     finish(wc, `agent:worker-${id}`, id, t.claim_epoch, "review", { handoff: "Done." });
   }
 
-  // ---- Radar's own sessions
   /** `radar lead` starts a conversation of Radar's on `route` (the first, a fallback or a switch): its note. */
   leadStarts(id: string, route: string) {
     const r = parseRoute(route);
@@ -231,7 +228,6 @@ export class Sim {
     return foldLead({ db: this.db, home: this.w.home, cfg: this.c.cfg }, { force: true, env: { ...process.env, ...env } });
   }
 
-  // ---- asks
   /** The running worker on `id` asks the person something (radar ask from its run), as the CLI does. */
   ask(id: string, question: string) {
     const t = this.get(id);
@@ -243,7 +239,6 @@ export class Sim {
     return answerAsk(this.db, "human:sim via ui", ask, { text });
   }
 
-  // ---- GitHub
   pr(n: number, o: Partial<PrSnap> = {}): PrSnap {
     const p = snap(n, o);
     this.gh.set(p);
@@ -256,7 +251,6 @@ export class Sim {
     return getPr(this.db, `acme/app#${n}`)?.ticket ?? null;
   }
 
-  // ---- the lead and the person
   rebrief(id: string, brief: string) {
     patchTicket(this.db, "agent:lead", id, { brief });
   }
@@ -286,7 +280,6 @@ export class Sim {
     return checkInvariants(this.db, 0, undefined, this.c.cfg);
   }
 
-  // ---- the lead's sessions (`radar lead`)
   private envBefore: Record<string, string | undefined> | null = null;
   /** The lead's sessions, driven the way `radar lead` drives them, with its tab (Herdr) and its harness processes
    *  faked: the harnesses count as installed (stand-ins on PATH, never run), and their files live in the sim's own

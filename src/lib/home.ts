@@ -13,7 +13,6 @@ import { excludeFromIndexing } from "./hygiene.ts";
 
 /** The app's root (this repo or the installed package). */
 export const APP_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-/** Defaults shipped with the app. */
 export const APP_DEFAULTS = join(APP_ROOT, "defaults");
 
 export type Home = {
@@ -46,7 +45,7 @@ export function homeAt(root: string, profile = "default"): Home {
     profile,
     db: join(root, "radar.db"),
     logs: join(root, "logs"),
-    // `.noindex` is the suffix Spotlight still honours on current macOS (`.metadata_never_index` files no longer are).
+    // Spotlight skips directories named `*.noindex`.
     pool: join(root, "pool.noindex"),
     context: join(root, "context"),
     trash: join(root, "trash.noindex"),
@@ -74,7 +73,7 @@ export function defaultHome(env: NodeJS.ProcessEnv = process.env): Home {
   return homeAt(base);
 }
 
-/** Creates the home's directories (idempotent) and keeps indexers out of the heavy ones. */
+/** Creates the home's directories and keeps indexers out of the heavy ones. */
 export function ensureHome(h: Home): Home {
   for (const d of [h.root, h.logs, h.pool, h.context, h.trash, h.sources, h.documents, h.skills, h.roles, h.prompts, h.styles, h.voices])
     mkdirSync(d, { recursive: true });

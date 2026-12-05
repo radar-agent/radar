@@ -366,10 +366,9 @@ export async function runNode(
   const proxy = await startProxy(conf, c.log);
   const running = new Map<string, { ticket: string; epoch: number; child: ChildProcess }>();
   const offers = (): NodeOffers => nodeOffers(discover());
-  // Someone at this machine can watch its runs: when Herdr is running here, each run gets a pane that follows its
-  // output. The run itself stays the daemon's (stopping, fencing, the start-up sweep). The pane is recorded, and closed
-  // by the pane sweep below once its run ended and the grace passed (src/herdr/panes.ts): never by a timer that would
-  // die with this daemon. Panes of runs an earlier daemon left (it stopped them) may close now.
+  // When Herdr is running here, each run gets a pane that follows its output; the run itself stays the daemon's. The
+  // pane is recorded, and closed by the pane sweep below once its run ended and the grace passed (src/herdr/panes.ts),
+  // not by a timer that would die with this daemon.
   const viewer =
     o.viewer !== undefined
       ? o.viewer

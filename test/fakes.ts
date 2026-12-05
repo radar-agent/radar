@@ -284,7 +284,6 @@ export class FakeHerdr implements HerdrIO {
     this.tabList = this.tabList.filter((t) => t.tab_id !== tabId);
   }
 
-  // ---- what happens outside Radar
   /** The person opens a tab of their own in the workspace, with one pane labelled `label`. */
   personOpens(workspace: string, tabLabel: string, label: string): PaneInfo {
     const ws = this.spaces.find((w) => w.label === workspace);

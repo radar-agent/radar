@@ -4,9 +4,7 @@ export const EFFORT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 /** The level of `levels` that stands in for `requested`: the requested one when it's there, else the nearest below it,
- *  else the lowest. How a run's effort is chosen (effortFor, src/harness/catalog.ts) and how a harness that takes
- *  fewer levels hears one it doesn't (effortArg, src/harness/kit.ts: Grok Build's high for xhigh and max, Claude Code's
- *  low for off and minimal). Null when `levels` is empty. */
+ *  else the lowest. Null when `levels` is empty. */
 export function nearestEffort(levels: readonly EffortLevel[], requested: EffortLevel): EffortLevel | null {
   const rank = (e: EffortLevel) => EFFORT_LEVELS.indexOf(e);
   if (levels.includes(requested)) return requested;

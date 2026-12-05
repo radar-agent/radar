@@ -1,6 +1,5 @@
 // Commitments: promises made somewhere (a meeting, a thread), with who owes them, by when, and the line they came
-// from. They're why meetings are worth reading at all: each one can come due, and the clock (src/conductor/clock.ts) wakes the
-// lead before it does, not after.
+// from. The clock (src/conductor/clock.ts) wakes the lead before each comes due.
 import { type Actor, type Db, event } from "../data/db.ts";
 import * as commitments from "../data/tables/commitments.ts";
 import { newId } from "../lib/ids.ts";

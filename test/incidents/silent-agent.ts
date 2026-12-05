@@ -29,10 +29,7 @@ async function runSilent(sim: Sim, id: string, o: { before?: () => void; ms?: nu
   }
 }
 
-// A worker's agent hung on a command that never returned: it printed nothing and made no tool call, while the worker
-// went on heart-beating, so the run never ended, its checkout stayed taken and its pane stayed open, for hours. Another
-// handed back for review and then sat at its prompt: only handback_pending was written, heartbeats went on, and it
-// was never reaped either.
+// A worker whose agent goes silent, hung or lingering after its hand-back, is stopped while its worker heartbeats.
 export default {
   id: "silent-agent",
   incident:

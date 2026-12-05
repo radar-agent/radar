@@ -1,8 +1,5 @@
-// Code on small models (src/conductor/small.ts, docs/plans/small-models.md). A local model's three code tickets cost
-// more frontier tokens in review and rescue than they saved: it ignored the scope it was given and invented a schema
-// key (three rounds and a step-back), ran 70 minutes and overbuilt a two-line fix, and committed on another PR's
-// branch. So a frontier model plans first, code checks run before any review, and the work moves to a frontier
-// model early.
+// Code on small models (src/conductor/small.ts): a frontier model plans first, code checks run before any review, and
+// the work moves to a frontier model early.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,8 +90,7 @@ test("moving a ticket off small models clears a pinned small model and keeps it 
   assert.equal(needsPlan(sim.c, after), false, "a ticket off small models isn't planned for one");
 });
 
-// ---- the code checks, on a real repo
-
+/** A real repo, for the code checks. */
 function repo(): { dir: string; git: (...a: string[]) => string; base: string } {
   const dir = mkdtempSync(join(tmpdir(), "radar-small-"));
   dirs.push(dir);

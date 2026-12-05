@@ -1,25 +1,17 @@
-// The harness kit: the parts most adapters share, so a new harness (src/harness/<name>/) is mostly a description of
-// itself, not code (src/harness/README.md says how to add one). What every harness gets from here:
-//   - The stream's reduction (StreamFold): a run's answer, usage, model and session, and whether it failed, from its
-//     event stream, the same way for a worker's tab and a one-shot run (headlessFromStream). The last turn decides: a
-//     failure the harness reports stands until a later turn completes.
-//   - Environments: the hook's (hookEnv: how its hooks reach radar, for which role and ticket), a run's (runEnv: the
-//     allowlist, its login's variables, then those), and a connection's (connectionKeyEnv: the vault's key on an API
-//     connection, your shell's withheld on a subscription).
+// The harness kit: the parts most adapters share (src/harness/README.md says how to add a harness).
+//   - The stream's reduction (StreamFold): a run's answer, usage, model and session, and whether it failed, the same
+//     way for a worker's tab and a one-shot run (headlessFromStream).
+//   - Environments: the hook's (hookEnv), a run's (runEnv), and a connection's (connectionKeyEnv: the vault's key on an
+//     API connection, the shell's withheld on a subscription).
 //   - Effort: a level the harness doesn't take reaches it as the nearest it does (effortArg).
-// Claude Code's ways are Radar's lingua franca, because the agent CLIs copy them:
+// Claude Code's conventions are Radar's common format, because the agent CLIs copy them:
 //   - Tool names. Radar's policy and the worker tab's transcript read Claude Code's names (Bash, Read, Edit…). A
-//     harness with its own names lists each one's Claude Code equivalent once (`ToolAliases`), and from that comes
-//     everything else: which of its tools a role gets (`harnessTools`), and its hook calls read back in Radar's terms.
-//   - Hooks. Claude Code's hook format (PreToolUse/PostToolUse/UserPromptSubmit/Stop, JSON in on stdin, a
-//     `hookSpecificOutput` or `decision: block` reply out) is followed by Codex and Grok Build. `claudeHooks()` speaks
-//     it, with the few ways they differ as options.
-//   - Headless runs. A harness that streams events for a worker's tab gets its one-shot runs from the same parser
-//     (`headlessFromStream`): one parser, not two.
-//   - Session logs. Claude Code and pi write a conversation as lines of `{type, message: {role, content}}`
-//     (chatMessage reads them for the lead's fallback; chatParts, with tool calls, for the web UI's Radar panel).
-//   - The input box. The agent TUIs draw a prompt line (`> `, `❯ `, `› `, sometimes inside a box's `│`) above their
-//     footer, submitted with Enter (promptBox: what's typed in it, for typing into the lead's tab).
+//     harness with its own names lists each one's Claude Code equivalent once (`ToolAliases`).
+//   - Hooks. Claude Code's hook format is followed by Codex and Grok Build; `claudeHooks()` speaks it, with the ways
+//     they differ as options.
+//   - Session logs. Claude Code and pi write a conversation as lines of `{type, message: {role, content}}` (chatMessage,
+//     chatParts).
+//   - The input box. The agent TUIs draw a prompt line above their footer, submitted with Enter (promptBox).
 
 import type { Db } from "../data/db.ts";
 import { type AgentEnvSpec, agentEnv } from "../lib/agent-env.ts";
@@ -43,8 +35,7 @@ import {
 } from "./harness.ts";
 
 /** What an agent's hooks need to reach radar: the command that runs it, and the role and ticket they speak for. Every
- *  start sets it (a tab, a headless run, the lead), whatever the harness: a command hook reads RADAR_ROLE and
- *  RADAR_TICKET, pi's extension also RADAR_HOOK_CMD. */
+ *  start sets it: a command hook reads RADAR_ROLE and RADAR_TICKET, pi's extension also RADAR_HOOK_CMD. */
 export const hookEnv = (role: string, ticket?: string | null): Record<string, string> => ({
   RADAR_HOOK_CMD: RADAR_CMD,
   RADAR_ROLE: role,
@@ -64,7 +55,7 @@ export const runEnv = (
 export const effortArg = (levels: readonly EffortLevel[], e: EffortLevel | null | undefined): EffortLevel | null =>
   e ? nearestEffort(levels, e) : null;
 
-/** What a connection's key needs in the agent's environment: each variable it travels in set to `key`, and each one your
+/** What a connection's key needs in the agent's environment: each variable it travels in set to `key`, and each one the
  *  shell may export that the harness would read instead set empty. No key (a subscription): only the withholding. */
 export function connectionKeyEnv(conn: KeyedConnection, key: string | null = null): Record<string, string> {
   const out: Record<string, string> = {};
@@ -73,8 +64,8 @@ export function connectionKeyEnv(conn: KeyedConnection, key: string | null = nul
   return out;
 }
 
-/** A connection's environment from its declaration: on an API key, the key from Radar's vault (refused when it isn't
- *  there, rather than starting on your shell's); on a subscription, keys your shell exports withheld. A connection the
+/** A connection's environment from its declaration: on an API key, the key from Radar's vault (throws when it isn't
+ *  there, rather than starting on the shell's); on a subscription, keys the shell exports withheld. A connection the
  *  harness doesn't declare needs nothing. */
 export function vaultConnectionEnv(
   c: { db: Db; home: Home },
@@ -180,10 +171,8 @@ export function claudeHooks(o: {
 }
 
 /** What a run's event stream comes to, one parsed line at a time: its answer (the latest `final`), usage (the latest
- *  totals), model and session, and whether it failed. The last turn decides: an `error` stands until a later event
- *  clears it with "" (a turn that completed after a retry: Codex's "Reconnecting... 1/5", pi's own retries), so a run
- *  that recovered isn't a failure, and one that failed after its last completed turn is. A worker's tab and a headless
- *  run read a stream through this, so the two never disagree. */
+ *  totals), model and session, and whether it failed. An `error` stands until a later event clears it with "" (a turn
+ *  that completed after a retry), so the last turn decides. */
 export class StreamFold {
   text = "";
   usage: Usage = { ...NO_USAGE };
@@ -212,9 +201,9 @@ export function foldStream(out: string, parse: StreamCommand["parse"], model: st
   return f;
 }
 
-/** A one-shot run from a harness's stream: runs its command to the end and reads every line with its own parser, so
- *  a harness writes one parser for both a worker's tab and a headless run. A run that exits non-zero without saying
- *  why in its stream fails with the end of its stderr (less its `quiet` lines), else of its stdout. */
+/** A one-shot run from a harness's stream: runs its command to the end and reads every line with its parser. A run
+ *  that exits non-zero without saying why in its stream fails with the end of its stderr (less its `quiet` lines),
+ *  else of its stdout. */
 export function headlessFromStream(
   stream: StreamCommand,
   o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number; model: string | null },
@@ -328,9 +317,8 @@ export function chatParts(l: Record<string, unknown>): SessionPart[] {
 }
 
 /** The input box as the agent TUIs draw it: the lowest prompt line on the screen (`> `, `❯ `, `› `, inside a box's
- *  `│` or not), read bottom up so the person's earlier messages, which Claude Code shows with the same `> ` above it,
- *  never read as a draft. A placeholder (`Try "…"`) is an empty box; a selection menu (`❯ 1. Yes`) reads as text, so
- *  nothing is typed into a question. Submitted with Enter. */
+ *  `│` or not), read bottom up so earlier messages shown with the same `> ` never read as a draft. A placeholder
+ *  (`Try "…"`) is an empty box; a selection menu (`❯ 1. Yes`) reads as text, so nothing is typed into a question. */
 export function promptBox(o: { submit?: string; placeholder?: RegExp; lines?: number } = {}): TuiSpec {
   const placeholder = o.placeholder ?? /^Try "/;
   return {

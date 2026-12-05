@@ -1,6 +1,5 @@
-// The guardrail against the ways round it an audit found before Radar was open-sourced: each was a command a worker could
-// run (or be talked into by a stranger's PR comment) that the policy engine allowed. Every one is refused here, for
-// every role that has a shell, and the everyday commands next to them still run.
+// Ways round the guardrail: commands a worker could run, or be talked into by a stranger's PR comment. Every one is
+// refused, for every role that has a shell, and the everyday commands next to them still run.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, symlinkSync } from "node:fs";

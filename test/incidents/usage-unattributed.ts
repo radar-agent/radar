@@ -12,7 +12,6 @@ import type { Incident, Sim } from "../sim.ts";
 const GROK = "grok/cursor/grok-4.7@high";
 const PI = "pi/openrouter/deepseek/deepseek-v4.1-flash";
 const CLAUDE = "claude/subscription/opus";
-// Invented ids: only the shapes are real.
 const WORKER_SESSION = "0a1b2c3d-0000-4000-8000-00000000a001";
 const LEAD_CLAUDE = "0a1b2c3d-0000-4000-8000-00000000b001";
 const LEAD_GROK = "0a1b2c3d-0000-4000-8000-00000000b002";

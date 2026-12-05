@@ -41,11 +41,7 @@ async function handBack(sim: Sim, id: string, handoff: string) {
   await api.finish({ ...end, quick });
 }
 
-// 2026-12-03, three code tickets pinned to a local model on a worker machine. The first ignored the scope the lead
-// set and invented a schema key; three review rounds and a step-back on frontier reviewers, then a frontier model
-// finished it in a new ticket. The second committed on another PR's branch and was rejected in review. The third ran
-// over an hour without a hand-back, then built an overbuilt shared parser for a two-line fix. More frontier tokens
-// went into reviewing and rescuing the three than a frontier model would have spent doing them.
+// Code tickets pinned to a small model are planned by a frontier model, checked by code, and moved early.
 export default {
   id: "small-model-rounds",
   incident:

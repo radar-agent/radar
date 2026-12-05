@@ -57,7 +57,7 @@ test("data table: composite keys, conditional writes, and no write without a fil
   assert.equal(slots.patch(db, { repo: "app", idx: 1 }, { broken_why: undefined }), 0, "undefined columns are left alone");
   assert.throws(() => slots.patchWhere(db, {}, { state: "free" }), /refusing to update every row/);
   assert.throws(() => slots.removeWhere(db, {}), /refusing to delete every row/);
-  // A key with a missing part matches no row, as `WHERE repo = ? AND idx = ?` bound to NULL did: never every row.
+  // A key with a missing part matches no row, never every row.
   assert.equal(slots.get(db, { repo: "app", idx: undefined as unknown as number }), undefined);
   assert.equal(slots.remove(db, { repo: "app", idx: undefined as unknown as number }), 0);
   assert.equal(tickets.patch(db, undefined as unknown as string, { title: "x" }), 0);

@@ -4,8 +4,8 @@
 //
 //   0 off    only the person queues the stream's work; what the lead files there is a proposal
 //   1 ask    the lead plans and queues; each batch it queued waits in the person's inbox for a yes (src/tasks/drive.ts)
-//   2 queue  the lead queues its own planned work: the default, and how Radar worked before levels
-//   3 plan, 4 drive: plan passes, and milestone to milestone. Not built yet: setting one is refused.
+//   2 queue  the lead queues its own planned work (the default)
+//   3 plan, 4 drive: plan passes, and milestone to milestone. Above BUILT: setting one is refused.
 //
 // Who sets what. The person sets the ceiling (a stream's autonomy_max, else config autonomyMax) and pins. The lead sets
 // the level for the task, at or below the ceiling, with a reason. A level the person set is a pin: the lead may lower
@@ -13,7 +13,7 @@
 // autonomyPinned (the default for every stream without its own). Every change is an `autonomy_set` event, one per field,
 // with the reason.
 //
-// What a level allows is enforced by code, not the lead's prompt: the conductor starts a ticket the lead queued only
+// What a level allows is enforced in code: the conductor starts a ticket the lead queued only
 // when its stream's level allows it (startBlock), the lead's filing into a stream at level 0 becomes a proposal
 // (leadQueueBlocked), and a held stream starts nothing.
 import { type Actor, type Db, event, tx } from "../data/db.ts";
@@ -26,7 +26,7 @@ import { GENERAL, getStream, type Stream, StreamError } from "./streams.ts";
 import { isLead } from "./tickets.ts";
 
 export const LEVELS = ["off", "ask", "queue", "plan", "drive"] as const;
-/** The highest level built today. */
+/** The highest level that may be set. */
 export const BUILT = 2;
 /** How long a hold may last with no --until before the lead hears it's still on. */
 export const HOLD_NOTE_MS = 7 * 86_400_000;
@@ -87,8 +87,8 @@ export function setAutonomy(c: { db: Db; home: Home; cfg: Config }, actor: Actor
   if (!general && !s) throw new StreamError(`no stream ${name} (radar stream)`);
   const label = general ? "General" : `stream ${name}`;
   const cur = autonomyOf(c.cfg, s);
-  // The lead counts as an agent here however its command is recorded (`human:<you> via lead` included): the ceiling and
-  // pins bound it, so it can't set them, even in the person's session.
+  // The lead counts as an agent however its command is recorded (`human:<user> via lead` included): it can't set the
+  // ceiling or pins that bound it.
   const lead = isLead(actor);
   const agent = actor.startsWith("agent:") || lead;
   if (agent && !lead)
@@ -125,7 +125,7 @@ export function setAutonomy(c: { db: Db; home: Home; cfg: Config }, actor: Actor
       if (pinned !== cur.pinned) patch.autonomyPinned = pinned;
       if (Object.keys(patch).length) {
         const next = patchConfig(c.home, patch).config;
-        // The caller's settings follow (DEFAULT_CONFIG, what loadConfig gives with no file, is shared: never changed).
+        // The caller's settings follow, except DEFAULT_CONFIG, which is shared and never mutated.
         if (c.cfg !== DEFAULT_CONFIG) Object.assign(c.cfg, next);
         else cfgNow = next;
       }
@@ -152,8 +152,6 @@ export function setAutonomy(c: { db: Db; home: Home; cfg: Config }, actor: Actor
     return after;
   });
 }
-
-// ------------------------------------------------------------------------------------------------------------ holds
 
 /** Holds a stream: it starts nothing until it's resumed. Holding again changes why and until, not since. */
 export function holdStream(db: Db, actor: Actor, name: string, o: { why: string; until?: number | null }): Stream {
@@ -202,8 +200,6 @@ export function holdText(s: Pick<Stream, "held_why" | "held_since" | "held_until
 /** A hold that has lasted past its --until, or a week with none: the lead hears once. */
 export const holdOverdue = (s: Pick<Stream, "held_since" | "held_until">, now = nowMs()): boolean =>
   s.held_since !== null && (s.held_until !== null ? now > s.held_until : now - s.held_since > HOLD_NOTE_MS);
-
-// ----------------------------------------------------------------------------------------- who may start what
 
 /** Who last put a ticket on the queue (filed it into todo, or moved it there), or null. */
 export function queuedBy(db: Db, id: string): { actor: string; seq: number; at: number } | null {

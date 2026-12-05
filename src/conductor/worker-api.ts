@@ -2,7 +2,7 @@
 // conductor, the vault and the forge), behind one interface. The run itself (the checkout, the agent, its output, the
 // stuck detector) happens wherever the code is; this is how it reports back.
 //
-//   LocalWorkerApi   a worker on the hub itself: today's functions, called directly
+//   LocalWorkerApi   a worker on the hub itself: the same functions, called directly
 //   RemoteWorkerApi  a worker on another machine (src/node/): the same calls over HTTP, through its node
 //
 // The run loop (runAgent in worker.ts) depends only on this. Every mutating call is fenced by the run's epoch: a run
@@ -172,7 +172,7 @@ export class LocalWorkerApi implements WorkerApi {
 
   async finish(e: RunEnd & { quick: boolean }): Promise<void> {
     // The hand-back (the review gate, the push) runs synchronously, so the run's heartbeat timer can't fire meanwhile:
-    // it renews the claim itself before each long step. Without this, a gate longer than the lease lost the ticket.
+    // it renews the claim itself before each long step.
     finishRun(this.c, this.ticket, this.epoch, e, (ms) => void beat(this.c, this.ticket, this.epoch, ms ?? this.c.cfg.leaseMs));
   }
 }

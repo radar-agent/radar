@@ -1,11 +1,8 @@
-// Linear, through Linear's own hosted MCP server (https://linear.app/docs/mcp): everything the person can do in Linear,
-// with the tools Linear maintains, instead of a client Radar would have to keep up. The lead gets it; workers don't.
+// Linear, through Linear's hosted MCP server (https://linear.app/docs/mcp). The lead gets it; workers don't.
 //
-// The credential stays Radar's: the server accepts a Linear API key as a bearer token, and Claude Code fetches that
-// header by running `radar mcp-auth linear` (its headersHelper) when it connects. The key never sits in a config file,
-// an argument or the agent's environment, and the policy engine refuses an agent running that command itself.
-// Every change the lead makes through it is an event (the hook sees every MCP call), so `radar events` shows what
-// Radar did in Linear and when.
+// The server accepts a Linear API key as a bearer token, which Claude Code fetches with `radar mcp-auth linear` (its
+// headersHelper), so the key never sits in a config file, an argument or the agent's environment. The policy engine
+// refuses an agent running that command itself.
 import type { Db } from "../data/db.ts";
 import { RADAR_CMD } from "../lib/self.ts";
 import { readSecret } from "../secrets/vault.ts";

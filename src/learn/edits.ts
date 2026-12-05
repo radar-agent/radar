@@ -1,4 +1,4 @@
-// Edits: the strongest signal of how you want things. Each one is what an agent produced and what you turned it into,
+// Edits: each one is what an agent produced and what you turned it into,
 // with where a lesson from it should apply (a repo, a voice, everything). They come from finishing a draft you edited,
 // from pasting an edit back (`radar voice tune`, `radar create edit`), and from your changes to a code ticket's branch
 // after its worker handed it back. The sleep pass mines them for candidate rules.
