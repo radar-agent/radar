@@ -140,7 +140,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
     const t = g.nodes.filter((n) => n.type !== "epic");
     const n = (f: (x: (typeof t)[number]) => boolean) => t.filter(f).length;
     const open = n((x) => x.tone !== "done" && x.tone !== "cancelled");
-    if (!s && !open) continue;
+    if (!s && !open && holdOf(cfg, null).held_since === null) continue;
     const d = streamDrive(db, cfg, s, now);
     streams.push({
       name,

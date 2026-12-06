@@ -245,6 +245,18 @@ export function tiedPr(db: Db, t: Pick<Ticket, "id" | "repo" | "branch" | "base"
   return hit ? (prs.get(db, hit.key) ?? null) : null;
 }
 
+/** Whether `t` is follow-through on a PR still open: the PR's own ticket (a shepherd round, or a review of a PR the
+ *  person was asked to review) or a step-back labelled with it. A stream hold stops these only when held with --all
+ *  (src/tasks/autonomy.ts startBlock). Work stacked on a PR's branch is new work, not follow-through. */
+export function prFollowThrough(db: Db, t: Pick<Ticket, "id" | "repo" | "branch" | "base" | "labels" | "role"> | null): PrRow | null {
+  if (!t) return null;
+  const own = prs.find(db, { ticket: t.id });
+  const row = own ?? (t.role === "stepback" ? tiedPr(db, t) : null);
+  if (row?.state !== "OPEN") return null;
+  if (own || t.labels.includes(`pr:${row.key}`)) return row;
+  return null;
+}
+
 /** Before a worker starts on `t`: whether the PR it's tied to is gone (merged or closed). The PR's state is read live
  *  from the forge (one request) when Radar has it as open. When it's gone, nothing starts and no attempt is spent: the
  *  PR is closed out, and `t` goes to the lead in the backlog to decide (`pr_gone_before_start`). A read that fails

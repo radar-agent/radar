@@ -1,5 +1,6 @@
 // `radar pr list [--off] [--all] [--stage S] [--review]`: every PR Radar follows, where it stands, whether it's
 // shepherded, and what each waits on, by stage (no GitHub call).
+import { heldWaiting, prHold } from "../../../prs/hold.ts";
 import { listPrs, PR_STAGES, type PrStage, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
 import { bool, flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
@@ -30,7 +31,7 @@ export default defineCommand({
       rows
         .map(
           ({ r, s, stage: st }) =>
-            `${r.key.padEnd(28)} ${st.padEnd(16)} ${r.shepherd ? "on " : "off"} ${r.kind === "review" ? "review " : "ours   "} ${s?.asked ? "your-review " : "            "}${(r.ticket ?? "").padEnd(10)} ${s ? s.waiting : "not read yet"}  ${r.title.slice(0, 60)}`,
+            `${r.key.padEnd(28)} ${st.padEnd(16)} ${r.shepherd ? "on " : "off"} ${r.kind === "review" ? "review " : "ours   "} ${s?.asked ? "your-review " : "            "}${(r.ticket ?? "").padEnd(10)} ${heldWaiting(prHold(c.db, c.cfg, r), s ? s.waiting : "not read yet")}  ${r.title.slice(0, 60)}`,
         )
         .join("\n"),
     );

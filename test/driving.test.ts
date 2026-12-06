@@ -72,7 +72,13 @@ test("invariant held-stream-starts-nothing catches a start during a hold", () =>
 test("General's hold: kept in config, read by another process, heard once when overdue, and caught by the invariant", async () => {
   const fix = sim.ticket("Fix the login bug").id;
   holdStream(ctx(PERSON), PERSON, "general", { why: "only ui for now", until: sim.now() + DAY });
-  assert.deepEqual(loadConfig(sim.w.home).generalHold, { why: "only ui for now", since: sim.now(), until: sim.now() + DAY });
+  assert.deepEqual(loadConfig(sim.w.home).generalHold, {
+    why: "only ui for now",
+    since: sim.now(),
+    until: sim.now() + DAY,
+    all: false,
+    by: PERSON,
+  });
   assert.equal(sim.c.cfg.generalHold?.why, "only ui for now", "the caller's settings follow");
   assert.deepEqual(await sim.run("3m"), [], "nothing in General starts");
   // The lead may queue a stream's work, not General's.

@@ -158,9 +158,10 @@ export type Config = {
   /** You set General's level (and the default's): the lead may lower it, not raise it, until you unpin it. Only you
    *  change it. */
   autonomyPinned: boolean;
-  /** General's hold (src/tasks/autonomy.ts): while set, nothing in General starts and the lead can't queue work there.
-   *  Set with `radar stream hold general --why "…"`, ended with `radar stream resume general`; null: not held. */
-  generalHold: { why: string; since: number; until: number | null } | null;
+  /** General's hold (src/tasks/autonomy.ts): while set, no new work in General starts and the lead can't queue work
+   *  there; rounds on open PRs still run unless `all`. Set with `radar stream hold general --why "…" [--all]`, ended
+   *  with `radar stream resume general`; null: not held. `by`: who held it. */
+  generalHold: { why: string; since: number; until: number | null; all?: boolean; by?: string | null } | null;
   /** Pull requests (needs the GitHub CLI, logged in). watch: the conductor follows Radar's own PRs (its branches in
    * your repos, and any you hand it with `radar pr adopt`) and PRs where your review is requested. off: it doesn't. */
   prWatch: "watch" | "off";
@@ -374,7 +375,9 @@ function validate(c: Config, where: string): Config {
     (typeof h !== "object" ||
       typeof h.why !== "string" ||
       !Number.isInteger(h.since) ||
-      (h.until !== null && h.until !== undefined && !Number.isInteger(h.until)))
+      (h.until !== null && h.until !== undefined && !Number.isInteger(h.until)) ||
+      (h.all !== undefined && typeof h.all !== "boolean") ||
+      (h.by !== undefined && h.by !== null && typeof h.by !== "string"))
   )
     throw new ConfigError(`${where}: generalHold is null or {why, since, until} (radar stream hold general --why "…")`);
   if (c.heartbeatMs * 2 > c.leaseMs) throw new ConfigError(`${where}: leaseMs must be at least twice heartbeatMs`);

@@ -14,6 +14,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { HoldBanner } from "@/components/HoldBanner";
 import { RadarPanel, STATE_LABEL, StateDot, useLead } from "@/components/RadarPanel";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/misc";
@@ -529,6 +530,7 @@ export function Home() {
           <Skeleton className="h-[60vh] rounded-xl" />
         ) : (
           <>
+            {h.streams.map((s) => (s.held ? <HoldBanner key={s.name} name={s.name} held={s.held} overdue={s.overdue} link /> : null))}
             <NeedsYou h={h} />
             {broken.length ? <BrokenList items={broken} onAck={acknowledge} acking={ack.isPending} /> : null}
             <RadarLine lead={lead.data} />

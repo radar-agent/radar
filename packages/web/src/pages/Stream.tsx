@@ -2,13 +2,14 @@
 // (Radar as captain, the members by role, the dependency graph), its agent network, the lanes of who did what with
 // whom, and where its tokens went. Any running ticket, wherever it shows, opens its worker panel (live stream and a
 // message box); a lane's event opens beside it too.
-import { ArrowRightIcon, FlagIcon, GaugeIcon, PauseIcon, TargetIcon, TriangleAlertIcon, WorkflowIcon } from "lucide-react";
+import { ArrowRightIcon, FlagIcon, GaugeIcon, TargetIcon, TriangleAlertIcon, WorkflowIcon } from "lucide-react";
 import { useCallback, useState } from "react";
 import { SidePanel } from "@/components/fleet/bits";
 import { AgentEvents, EventPanelBody } from "@/components/fleet/Items";
 import { Lanes } from "@/components/fleet/Lanes";
 import { Network, NetworkControls } from "@/components/fleet/Network";
 import { TeamView } from "@/components/fleet/Team";
+import { HoldBadge, HoldBanner, heldBy } from "@/components/HoldBanner";
 import { StreamInsights } from "@/components/InsightsLazy";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, PageHeader, Skeleton } from "@/components/ui/misc";
@@ -17,7 +18,7 @@ import { type StreamPage as Page, qs, type StreamSummary, type Tone, useApi } fr
 import { EV_LABEL, type Fleet, type LaneEvent } from "@/lib/fleet";
 import { since, toneVar } from "@/lib/graph";
 import { href } from "@/lib/router";
-import { cn } from "@/lib/utils";
+import { cn, when } from "@/lib/utils";
 
 export function Streams() {
   const s = useApi<StreamSummary[]>("/api/streams");
@@ -39,10 +40,20 @@ export function Streams() {
             >
               <div className="flex items-center gap-2">
                 <span className="font-heading text-heading">{x.name === "general" ? "General" : x.name}</span>
+                {x.held ? <HoldBadge held={x.held} /> : null}
                 {x.running ? <span className="size-2 animate-pulse rounded-full" style={{ background: toneVar("working") }} /> : null}
                 <ArrowRightIcon className="ml-auto size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
               </div>
               {x.title ? <div className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">{x.title}</div> : null}
+              {x.held ? (
+                <div className="mt-2 rounded-md border border-warning/60 bg-warning/10 px-2 py-1.5 text-xs">
+                  <div className="line-clamp-2 font-medium text-heading">{x.held.why || "held"}</div>
+                  <div className="mt-0.5 text-muted-foreground">
+                    by {heldBy(x.held.by)} · {x.held.until ? `until ${when(x.held.until)}` : "until resumed"} ·{" "}
+                    {x.held.all ? "everything" : "new work only"}
+                  </div>
+                </div>
+              ) : null}
               <div className="mt-3 flex gap-4 font-mono text-xs text-muted-foreground">
                 <span>
                   <span className="text-heading">{x.running}</span> running
@@ -88,19 +99,9 @@ const LEVEL_SAYS = [
 
 /** The header's driving facts: a hold, the goal and milestone, the autonomy level, and the latest news about it. */
 function DriveHeader({ d, name, now }: { d: Page["drive"]; name: string; now: number }) {
-  const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   return (
     <div className="mb-4 flex flex-col gap-2 text-sm">
-      {d.held ? (
-        <div className="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/5 px-3 py-2">
-          <PauseIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-          <span>
-            <span className="font-medium text-heading">Held</span> for {since(d.held.since, now)}
-            {d.held.why ? `: ${d.held.why}` : ""}.{d.held.until ? ` Until ${when(d.held.until)}.` : ""} It starts nothing until resumed (
-            <code>radar stream resume {name}</code>).
-          </span>
-        </div>
-      ) : null}
+      {d.held ? <HoldBanner name={name} held={d.held} /> : null}
       {d.goal || d.milestone ? (
         <div className="flex flex-col gap-1">
           {d.goal ? (

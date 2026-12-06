@@ -15,7 +15,8 @@
 //   goal, milestone, done_when   what it's for, the next checkable step, and how anyone can tell that step is met
 //               (docs/plans/driving.md); shown in the lead's briefing, and a milestone not met is a reason to be working
 //   autonomy, autonomy_max, pinned   how far Radar drives its work without asking (src/tasks/autonomy.ts)
-//   held_why, held_since, held_until   a hold: the stream starts nothing until it's resumed
+//   held_why, held_since, held_until, held_all, held_by   a hold: the stream starts no new work until it's resumed
+//                                       (held_all: nothing at all, rounds on its open PRs included)
 //
 // General is everything that matches no stream: maxWorkers minus the reserves, and in each repo the checkouts no
 // stream reserves. Reserves and General are this machine's workers; a worker machine's (its max_workers) take any
@@ -64,12 +65,19 @@ export type Stream = {
   held_why: string | null;
   held_since: number | null;
   held_until: number | null;
+  /** The hold stops everything, rounds on open PRs included; false: new work only. */
+  held_all: boolean;
+  /** Who held it (an actor). */
+  held_by: string | null;
   created_at: number;
   updated_at: number;
 };
 /** What `stream set` changes. Autonomy and holds have their own calls, with their own rules (src/tasks/autonomy.ts). */
 export type StreamInput = Partial<
-  Omit<Stream, "created_at" | "updated_at" | "autonomy" | "autonomy_max" | "pinned" | "held_why" | "held_since" | "held_until">
+  Omit<
+    Stream,
+    "created_at" | "updated_at" | "autonomy" | "autonomy_max" | "pinned" | "held_why" | "held_since" | "held_until" | "held_all" | "held_by"
+  >
 >;
 
 export class StreamError extends Error {
@@ -99,6 +107,8 @@ const fromRow = (r: streamsTable.StreamRow): Stream => ({
   held_why: r.held_why ?? null,
   held_since: r.held_since ?? null,
   held_until: r.held_until ?? null,
+  held_all: Boolean(r.held_all),
+  held_by: r.held_by ?? null,
   created_at: r.created_at,
   updated_at: r.updated_at,
 });
@@ -439,6 +449,8 @@ function normalise(name: string, i: StreamInput, base?: Stream): Stream {
     held_why: base?.held_why ?? null,
     held_since: base?.held_since ?? null,
     held_until: base?.held_until ?? null,
+    held_all: base?.held_all ?? false,
+    held_by: base?.held_by ?? null,
     created_at: base?.created_at ?? now,
     updated_at: now,
   };

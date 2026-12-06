@@ -38,6 +38,7 @@ import { commandVersion, prerequisites } from "../onboarding/onboarding.ts";
 import { capacity, slotOfTicket, slotsOf } from "../pool/pool.ts";
 import { credentialProblems } from "../pool/registries.ts";
 import { listRepos } from "../pool/repos.ts";
+import { prFollowThrough } from "../prs/closeout.ts";
 import { listPrs, PR_STAGES, prStage, prStatus, STAGE_WORDS } from "../prs/prs.ts";
 import { briefLesson } from "../review/learn.ts";
 import { listRoleInfo } from "../roles/edit.ts";
@@ -218,11 +219,13 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
     );
 
   // What starts next.
-  // Ready tickets in a held stream (General included) wait for the hold, not a worker.
+  // Ready tickets in a held stream (General included) wait for the hold, not a worker; follow-through on an open PR
+  // waits only for a hold with --all.
   const allStreams = listStreams(db);
   const isHeld = (t: Ticket) => {
     const n = streamOf(db, t, allStreams).stream;
-    return holdOf(cfg, n ? (allStreams.find((s) => s.name === n) ?? null) : null).held_since !== null;
+    const h = holdOf(cfg, n ? (allStreams.find((s) => s.name === n) ?? null) : null);
+    return h.held_since !== null && (h.held_all || prFollowThrough(db, t) === null);
   };
   const readyAll = readyTickets(db);
   const ready = readyAll.filter((t) => !isHeld(t));
@@ -446,13 +449,13 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
       general?.starved ? "STARVED: nothing ready or running; plan its next batch into todo, or hold it" : "",
     ].filter(Boolean);
     lines.push(
-      `- Workstreams:${desc.join("")}\n  - General (everything else)${gFlags.length ? ` [${gFlags.join("; ")}]` : ""}: ${g.ready} ready, ${g.running} running, ${general?.blocked ?? 0} blocked; ${general?.idleWorkers ?? 0} of ${cfg.maxWorkers} workers idle; autonomy ${autonomyLine(autonomyOf(cfg, null))}.\n  A ticket joins a stream by what it matches, or by hand with radar new … --stream <name>; radar stream shows them. Autonomy: 0 off (only the person queues; what you file is a proposal), 1 ask (what you queue waits for the person's yes), 2 queue (you queue your planned work). HELD: nothing in it starts and you don't queue there; work for later goes in backlog with --why, and the hold ends with radar stream resume <name>.`,
+      `- Workstreams:${desc.join("")}\n  - General (everything else)${gFlags.length ? ` [${gFlags.join("; ")}]` : ""}: ${g.ready} ready, ${g.running} running, ${general?.blocked ?? 0} blocked; ${general?.idleWorkers ?? 0} of ${cfg.maxWorkers} workers idle; autonomy ${autonomyLine(autonomyOf(cfg, null))}.\n  A ticket joins a stream by what it matches, or by hand with radar new … --stream <name>; radar stream shows them. Autonomy: 0 off (only the person queues; what you file is a proposal), 1 ask (what you queue waits for the person's yes), 2 queue (you queue your planned work). HELD: no new work in it starts and you don't queue there (rounds, reviews and step-backs on its open PRs still run, unless it's held with --all: everything); work for later goes in backlog with --why, and the hold ends with radar stream resume <name>.`,
     );
   } else {
     const a = autonomyOf(cfg, null);
     if (generalHold.held_since !== null)
       lines.push(
-        `- HELD: everything is ${holdText(generalHold)}. Nothing starts and you don't queue work; what's for later goes in backlog with --why, and the hold ends with radar stream resume general.`,
+        `- HELD: everything is ${holdText(generalHold)}. No new work starts${generalHold.held_all ? ", nor rounds on open PRs (held with --all)" : " (rounds on open PRs still run)"} and you don't queue work; what's for later goes in backlog with --why, and the hold ends with radar stream resume general.`,
       );
     if (a.effective !== 2 || a.pinned || a.max !== 3)
       lines.push(

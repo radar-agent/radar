@@ -34,6 +34,7 @@ import { MemoryError } from "../memory/notes.ts";
 import { index as indexSearch, unindex } from "../memory/search.ts";
 import { deleteSlot, type PoolCtx, PoolError, removeRepo, repairSlot, slotsOf, updateRepo } from "../pool/pool.ts";
 import { addRepo, findRepo, LAND_BY, LANDS, listRepos, PUSH_ON, type Repo, remotesOf, TRUNK_PUSH } from "../pool/repos.ts";
+import { heldWaiting, prHold } from "../prs/hold.ts";
 import { getPr, listPrs, PR_STAGES, PrError, type PrRow, prStage, prStatus, setShepherd, setShepherdOn } from "../prs/prs.ts";
 import { autonomyOf, holdText, LEVELS, leadQueueBlocked, queueHeld, setAutonomy } from "../tasks/autonomy.ts";
 import { contextPath, readContext, writeContext } from "../tasks/context.ts";
@@ -921,8 +922,9 @@ const config: Resource = {
 
 // ------------------------------------------------------------------------------------------------------------- prs
 
-const prView = (r: PrRow) => {
+const prView = (c: Pick<Ctx, "db" | "cfg">, r: PrRow) => {
   const s = prStatus(r);
+  const hold = prHold(c.db, c.cfg, r);
   return {
     id: r.key,
     key: r.key,
@@ -935,7 +937,8 @@ const prView = (r: PrRow) => {
     state: r.state,
     shepherd: Boolean(r.shepherd),
     shepherd_on: r.shepherd_on ? (JSON.parse(r.shepherd_on) as string[]) : null,
-    waiting: s ? s.waiting : "not read yet",
+    waiting: heldWaiting(hold, s ? s.waiting : "not read yet"),
+    hold,
     to_fix: s?.items.length ?? 0,
     unworked: s?.unworked?.length ?? 0,
     stage: s ? prStage(s.snap) : "other",
@@ -988,7 +991,19 @@ const pr: Resource = {
     title: { type: "string", access: "ro", doc: "" },
     url: { type: "string", access: "ro", doc: "" },
     state: { type: "string", access: "ro", doc: "OPEN, MERGED or CLOSED" },
-    waiting: { type: "string", access: "ro", virtual: true, doc: "what it waits on, as of Radar's last read" },
+    waiting: {
+      type: "string",
+      access: "ro",
+      virtual: true,
+      doc: "what it waits on, as of Radar's last read; a hold that stops its rounds is named first",
+    },
+    hold: {
+      type: "json",
+      access: "ro",
+      virtual: true,
+      nullable: true,
+      doc: "the hold on the stream its work is in: {stream, why, since, until, all, by, stops, line}; stops: held with --all, so its rounds don't start",
+    },
     to_fix: { type: "int", access: "ro", virtual: true, doc: "things a round would fix" },
     unworked: {
       type: "int",
@@ -1019,15 +1034,15 @@ const pr: Resource = {
         (r) =>
           (!f.kind || r.kind === f.kind) &&
           (!f.repo || r.repo === f.repo) &&
-          (!f.stage || prView(r).stage === f.stage) &&
-          (f.review_requested === undefined || prView(r).review_requested === /^(true|1|on)$/i.test(f.review_requested)) &&
+          (!f.stage || prView(c, r).stage === f.stage) &&
+          (f.review_requested === undefined || prView(c, r).review_requested === /^(true|1|on)$/i.test(f.review_requested)) &&
           (f.shepherd === undefined || Boolean(r.shepherd) === /^(true|1|on)$/i.test(f.shepherd)),
       )
-      .map(prView);
+      .map((r) => prView(c, r));
   },
   get(c, id) {
     const r = getPr(c.db, id);
-    return r ? prView(r) : null;
+    return r ? prView(c, r) : null;
   },
   patch(c, id, i) {
     if (Object.keys(i).some((k) => k !== "shepherd" && k !== "shepherd_on"))
@@ -1042,7 +1057,7 @@ const pr: Resource = {
       if (e instanceof PrError) throw new ResourceError(e.message);
       throw e;
     }
-    return prView(getPr(c.db, id) as PrRow);
+    return prView(c, getPr(c.db, id) as PrRow);
   },
 };
 
@@ -1230,11 +1245,17 @@ const stream: Resource = {
       access: "ro",
       virtual: true,
       nullable: true,
-      doc: "held since when, why and until when (radar stream hold|resume); a held stream starts nothing",
+      doc: "held since when, why and until when (radar stream hold|resume); a held stream starts no new work, and with --all nothing at all",
     },
     held_why: { type: "text", access: "ro", nullable: true, doc: "" },
     held_since: { type: "timestamp", access: "ro", nullable: true, doc: "" },
     held_until: { type: "timestamp", access: "ro", nullable: true, doc: "" },
+    held_all: {
+      type: "bool",
+      access: "ro",
+      doc: "the hold stops everything, rounds on its open PRs included (--all); false: new work only",
+    },
+    held_by: { type: "string", access: "ro", nullable: true, doc: "who held it" },
     warnings: {
       type: "list",
       access: "ro",

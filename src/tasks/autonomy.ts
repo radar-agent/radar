@@ -1,6 +1,7 @@
 // Autonomy and holds (docs/plans/driving.md): how far Radar drives a workstream's work without asking, one level per
-// stream (General included), within a ceiling only the person sets; and a hold, a state in which a stream starts
-// nothing.
+// stream (General included), within a ceiling only the person sets; and a hold, a state in which a stream starts no
+// new work. A hold stops follow-through on PRs already open (their rounds, reviews and step-backs) only when it's held
+// with --all (held_all).
 //
 //   0 off    only the person queues the stream's work; what the lead files there is a proposal
 //   1 ask    the lead plans and queues; each batch it queued waits in the person's inbox for a yes (src/tasks/drive.ts)
@@ -15,7 +16,7 @@
 //
 // What a level allows is enforced in code: the conductor starts a ticket the lead queued only
 // when its stream's level allows it (startBlock), the lead's filing into a stream at level 0 becomes a proposal
-// (leadQueueBlocked), and a held stream starts nothing and takes no work an agent queues (queueHeld). General can be
+// (leadQueueBlocked), and a held stream starts no new work and takes none an agent queues (queueHeld). General can be
 // held too: its hold is config's generalHold, a stream's is its held_* columns (holdOf reads either).
 import { type Actor, type Db, event, tx } from "../data/db.ts";
 import { approvedSince, lastQueued } from "../data/queries/tasks.ts";
@@ -155,14 +156,16 @@ export function setAutonomy(c: { db: Db; home: Home; cfg: Config }, actor: Actor
 }
 
 /** A hold's fields: a stream's own, or General's (config generalHold). held_since null: not held. */
-export type Hold = Pick<Stream, "held_why" | "held_since" | "held_until">;
-const NOT_HELD: Hold = { held_why: null, held_since: null, held_until: null };
+export type Hold = Pick<Stream, "held_why" | "held_since" | "held_until" | "held_all" | "held_by">;
+const NOT_HELD: Hold = { held_why: null, held_since: null, held_until: null, held_all: false, held_by: null };
 
 /** A stream's hold (null: General's). */
 export function holdOf(cfg: Pick<Config, "generalHold">, s: Stream | null): Hold {
-  if (s) return { held_why: s.held_why, held_since: s.held_since, held_until: s.held_until };
+  if (s) return { held_why: s.held_why, held_since: s.held_since, held_until: s.held_until, held_all: s.held_all, held_by: s.held_by };
   const g = cfg.generalHold;
-  return g ? { held_why: g.why, held_since: g.since, held_until: g.until ?? null } : NOT_HELD;
+  return g
+    ? { held_why: g.why, held_since: g.since, held_until: g.until ?? null, held_all: g.all === true, held_by: g.by ?? null }
+    : NOT_HELD;
 }
 
 /** What holding and resuming need: General's hold lives in config, so it needs the home and the caller's settings. */
@@ -177,9 +180,10 @@ function setGeneralHold(c: HoldCtx, hold: Config["generalHold"]): void {
   if (cfg && cfg !== DEFAULT_CONFIG) cfg.generalHold = next.generalHold;
 }
 
-/** Holds a stream (`general`: General): it starts nothing until it's resumed, and the lead can't queue work in it.
- *  Holding again changes why and until, not since. Returns the hold. */
-export function holdStream(c: HoldCtx, actor: Actor, name: string, o: { why: string; until?: number | null }): Hold {
+/** Holds a stream (`general`: General): it starts no new work until it's resumed, and the lead can't queue work in it.
+ *  Rounds, reviews and step-backs on its open PRs still start unless `all`. Holding again changes why, until and
+ *  scope, not since. Returns the hold. */
+export function holdStream(c: HoldCtx, actor: Actor, name: string, o: { why: string; until?: number | null; all?: boolean }): Hold {
   const db = "db" in c ? c.db : c;
   const general = name === GENERAL;
   if (actor.startsWith("agent:") && !isLead(actor))
@@ -191,15 +195,16 @@ export function holdStream(c: HoldCtx, actor: Actor, name: string, o: { why: str
   if (o.until !== undefined && o.until !== null && o.until <= now) throw new StreamError(`--until is in the past (${local(o.until)})`);
   const cur = general ? holdOf(currentCfg(c), null) : (s as Stream);
   const since = cur.held_since ?? now;
-  const hold: Hold = { held_why: o.why.trim(), held_since: since, held_until: o.until ?? null };
+  const hold: Hold = { held_why: o.why.trim(), held_since: since, held_until: o.until ?? null, held_all: o.all === true, held_by: actor };
   tx(db, () => {
-    if (general) setGeneralHold(c, { why: hold.held_why as string, since, until: hold.held_until });
-    else streams.patch(db, name, { ...hold, updated_at: now });
+    if (general) setGeneralHold(c, { why: hold.held_why as string, since, until: hold.held_until, all: hold.held_all, by: actor });
+    else streams.patch(db, name, { ...hold, held_all: hold.held_all ? 1 : 0, updated_at: now });
     event(db, actor, "stream_held", null, {
       name,
       why: hold.held_why,
       since,
       until: hold.held_until,
+      ...(hold.held_all ? { all: true } : {}),
       ...(cur.held_since !== null ? { again: true } : {}),
     });
   });
@@ -217,7 +222,7 @@ export function resumeStream(c: HoldCtx, actor: Actor, name: string): Hold {
   if (cur.held_since === null) throw new StreamError(`${general ? "General" : `stream ${name}`} isn't held`);
   tx(db, () => {
     if (general) setGeneralHold(c, null);
-    else streams.patch(db, name, { ...NOT_HELD, updated_at: nowMs() });
+    else streams.patch(db, name, { ...NOT_HELD, held_all: 0, updated_at: nowMs() });
     event(db, actor, "stream_resumed", null, { name, since: cur.held_since, why: cur.held_why });
   });
   return NOT_HELD;
@@ -229,10 +234,16 @@ function currentCfg(c: HoldCtx): Pick<Config, "generalHold"> {
   return "db" in c && c.cfg ? c.cfg : DEFAULT_CONFIG;
 }
 
-/** A hold, in words: "held since … (why), until …". */
-export function holdText(s: Pick<Stream, "held_why" | "held_since" | "held_until">): string {
+/** A hold, in words: "held since … (why), until …", and "everything" when it stops PR follow-through too. */
+export function holdText(s: Pick<Stream, "held_why" | "held_since" | "held_until"> & Partial<Pick<Stream, "held_all">>): string {
   if (s.held_since === null) return "";
-  return `held since ${local(s.held_since)}${s.held_why ? ` (${s.held_why})` : ""}${s.held_until ? `, until ${local(s.held_until)}` : ""}`;
+  return `held${s.held_all ? " (everything)" : ""} since ${local(s.held_since)}${s.held_why ? ` (${s.held_why})` : ""}${s.held_until ? `, until ${local(s.held_until)}` : ""}`;
+}
+
+/** A hold as a PR's waiting text: "held: stream x until 00:00 — why" (`name` null: General). */
+export function holdLine(name: string | null, h: Hold): string {
+  if (h.held_since === null) return "";
+  return `held: ${name ? `stream ${name}` : "General"} ${h.held_until ? `until ${local(h.held_until, "time")}` : "until resumed"}${h.held_why ? ` — ${h.held_why}` : ""}`;
 }
 
 /** A hold that has lasted past its --until, or a week with none: the lead hears once. */
@@ -249,11 +260,13 @@ export function queuedBy(db: Db, id: string): { actor: string; seq: number; at: 
 export const approved = (db: Db, id: string, after: number): boolean => approvedSince(db, id, after);
 
 /** Why the conductor may not start `t` now, by its stream's state (null: it may): the stream is held, or below level 2
- *  the lead queued it and the person hasn't said yes. Retries and Radar's own rounds start as the queuing allowed. */
-export function startBlock(db: Db, cfg: Cfg, s: Stream | null, t: { id: string }): string | null {
+ *  the lead queued it and the person hasn't said yes. Retries and Radar's own rounds start as the queuing allowed.
+ *  `followThrough`: `t` is a round, review or step-back on an open PR (src/prs/closeout.ts prFollowThrough), which a
+ *  hold stops only when it's held with --all. */
+export function startBlock(db: Db, cfg: Cfg, s: Stream | null, t: { id: string }, o: { followThrough?: boolean } = {}): string | null {
   const label = s ? `stream ${s.name}` : "General";
   const h = holdOf(cfg, s);
-  if (h.held_since !== null) return `${label} is ${holdText(h)}`;
+  if (h.held_since !== null && (h.held_all || !o.followThrough)) return `${label} is ${holdText(h)}`;
   const a = autonomyOf(cfg, s);
   if (a.effective >= 2) return null;
   const q = queuedBy(db, t.id);

@@ -3,7 +3,9 @@
 //   starved      a stream with nothing of its own ready or running for STARVED_MS, not held, with a reason to be
 //                working (workers it reserves, or a milestone not met). What its workers are doing doesn't count: a
 //                lending stream's idle reserve may be busy with General's work. General (no reserve, no milestone) is
-//                starved when it has nothing ready or running, isn't held, and this machine has a worker idle.
+//                starved when it has nothing ready or running, isn't held, and this machine has a worker idle. A stream
+//                whose open work all waits on the person (handed back for their review or merge, or asking them) isn't
+//                starved: there's nothing for Radar to start.
 //   dead chain   todo tickets blocked by a ticket that isn't moving: in backlog, or waiting on the person for a day.
 //   parked       planned work the lead filed that sits in backlog with no blocker and no reason, for over a day.
 //   hold over    a stream (General included) held past its --until, or for a week with none.
@@ -18,6 +20,7 @@
 // in the person's inbox, and a yes starts it (batch_approved).
 
 import { type Db, event } from "../data/db.ts";
+import { ticketsAskingPerson } from "../data/queries/asks.ts";
 import {
   batchDeclinedSince,
   closedSince,
@@ -42,6 +45,7 @@ import type { Config } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { type Autonomy, approved, autonomyOf, type Hold, holdOf, holdOverdue, holdText, queuedBy } from "./autonomy.ts";
+import { isProposal } from "./proposals.ts";
 import { GENERAL, listStreams, type Stream, streamOf } from "./streams.ts";
 import { isLead, readyTickets } from "./tickets.ts";
 
@@ -79,6 +83,7 @@ type Open = {
   backlog_why: string | null;
   last_error: string | null;
   assignee: string | null;
+  outcome: string | null;
   s: string | null;
 };
 
@@ -102,6 +107,8 @@ export type StreamState = {
   reason: string | null;
   lent: boolean;
   idleWorkers: number;
+  /** It has open work, and all of it waits on the person: handed back for their review or merge, or asking them. */
+  onPerson: boolean;
   starved: boolean;
   /** What a starved report says it has to work with: a new key is a new state. */
   key: string;
@@ -127,6 +134,9 @@ export function streamStates(
   // Recently closed tickets count toward when a stream last had something going.
   const closed = closedSince(db, now - 86_400_000).map((r) => ({ id: r.id, s: streamOf(db, r, streams).stream }));
   const born = firstEventAt(db) ?? now;
+  const asking = new Set(ticketsAskingPerson(db));
+  // Handed back and not a proposal (the lead decides those): it's with the person, for their review or merge.
+  const withPerson = (t: Open) => asking.has(t.id) || (t.status === "review" && !isProposal({ status: t.status, outcome: t.outcome }));
   const states: StreamState[] = [];
   for (const s of [...streams, null]) {
     const name = s?.name ?? null;
@@ -156,7 +166,9 @@ export function streamStates(
         ? `${idleWorkers} idle worker(s)`
         : null;
     const hold = holdOf(cfg, s);
-    const starved = idleSince !== null && now - idleSince >= STARVED_MS && reason !== null && hold.held_since === null;
+    const work = mine.filter((t) => t.type !== "epic");
+    const onPerson = work.length > 0 && work.every(withPerson);
+    const starved = idleSince !== null && now - idleSince >= STARVED_MS && reason !== null && hold.held_since === null && !onPerson;
     states.push({
       name: name ?? GENERAL,
       stream: s,
@@ -171,6 +183,7 @@ export function streamStates(
       reason,
       lent,
       idleWorkers,
+      onPerson,
       starved,
       // Where the news goes is part of it: after a change of level, whoever hears it now hears it once.
       key: JSON.stringify({

@@ -24,7 +24,7 @@ import { unlandedCommits } from "../pool/land.ts";
 import { findRepo, landing } from "../pool/repos.ts";
 import { leftovers } from "../prs/closeout.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
-import { REPEAT_MS, STARVED_MS } from "../tasks/drive.ts";
+import { REPEAT_MS, STARVED_MS, streamStates } from "../tasks/drive.ts";
 import { GENERAL, getStream, listStreams, streamOf } from "../tasks/streams.ts";
 import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets, stepBackTarget, waitsOnStepBack } from "../tasks/tickets.ts";
 
@@ -467,9 +467,9 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "held-stream-starts-nothing",
-    says: "No ticket in a held stream (General included) starts: between a stream's stream_held and its stream_resumed, the conductor claims none of its tickets.",
+    says: "No new work in a held stream (General included) starts: between a stream's stream_held and its stream_resumed, the conductor claims none of its tickets, except follow-through on an open PR (its own round or review, or a step-back labelled with it) when the hold isn't --all.",
     incident:
-      "2026-12-03: a stream's work waited on a gate ticket parked in backlog for three days; holds became a state of the stream (docs/plans/driving.md). 2026-12-05: General's work kept starting after the person said only three streams' work should run",
+      "2026-12-03: a stream's work waited on a gate ticket parked in backlog for three days; holds became a state of the stream (docs/plans/driving.md). 2026-12-05: General's work kept starting after the person said only three streams' work should run. 2026-12-07: a held stream's open PRs sat with conflicts for two days, their rounds stopped by a hold meant for new work",
     check(db, since) {
       const holds = events(db, ["stream_held", "stream_resumed"]);
       if (!holds.length) return [];
@@ -480,9 +480,16 @@ export const INVARIANTS: Invariant[] = [
         const stream = streamOf(db, t).stream ?? GENERAL;
         const last = holds.filter((h) => h.seq < e.seq && h.p.name === stream).at(-1);
         const label = stream === GENERAL ? "General" : `stream ${stream}`;
-        return last?.kind === "stream_held"
-          ? [v(this.id, e, `${e.ticket} started in ${label} while it was held (${String(last.p.why ?? "").slice(0, 80)})`)]
-          : [];
+        if (last?.kind !== "stream_held") return [];
+        const pr = prs.find(db, { ticket: t.id })?.key ?? (t.role === "stepback" ? t.labels.find((l) => l.startsWith("pr:")) : undefined);
+        if (pr && last.p.all !== true) return [];
+        return [
+          v(
+            this.id,
+            e,
+            `${e.ticket} started in ${label} while it was held${last.p.all ? " (everything)" : ""} (${String(last.p.why ?? "").slice(0, 80)})`,
+          ),
+        ];
       });
     },
   },
@@ -498,7 +505,7 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "starved-is-reported",
-    says: "A stream that isn't held, has a reason to be working (workers it reserves, or a milestone) and has had nothing of its own ready or running for its window is reported (a stream_starved event) within a tick of the window, or of the 30 minutes since its last report.",
+    says: "A stream that isn't held, has a reason to be working (workers it reserves, or a milestone), has open work that isn't all waiting on the person, and has had nothing of its own ready or running for its window is reported (a stream_starved event) within a tick of the window, or of the 30 minutes since its last report.",
     incident:
       "2026-12-03: three workers sat free all day while the catalog and ui streams had nothing going; nothing reported it, and the lead's news was all PR rounds",
     check(db) {
@@ -508,7 +515,13 @@ export const INVARIANTS: Invariant[] = [
       const ready = new Set(readyTickets(db, now).map((t) => t.id));
       const rows = q.openOrRecentTickets(db, now - 2 * 86_400_000).map((r) => ({ ...r, s: streamOf(db, r).stream }));
       const born = q.firstEventAt(db) ?? now;
+      const onPerson = new Set(
+        streamStates(db, DEFAULT_CONFIG, now)
+          .states.filter((st) => st.onPerson)
+          .map((st) => st.name),
+      );
       return streams.flatMap((s) => {
+        if (onPerson.has(s.name)) return [];
         const mine = rows.filter((r) => r.s === s.name);
         if (mine.some((r) => r.status === "in_progress" || ready.has(r.id))) return [];
         const ids = mine.map((r) => r.id);

@@ -804,6 +804,11 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE prs ADD COLUMN shepherd_on TEXT;
   ALTER TABLE prs ADD COLUMN base_build TEXT;
   `,
+  // 45: a hold's scope (1: everything, PR follow-through included; 0: new work only) and who held it.
+  `
+  ALTER TABLE streams ADD COLUMN held_all INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE streams ADD COLUMN held_by TEXT;
+  `,
 ];
 
 let hashed: number | undefined;

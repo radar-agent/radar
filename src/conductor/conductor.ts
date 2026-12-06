@@ -48,7 +48,7 @@ import {
 } from "../pool/pool.ts";
 import { findRepo } from "../pool/repos.ts";
 import { sweepCompose } from "../pool/steps.ts";
-import { prGoneBeforeStart } from "../prs/closeout.ts";
+import { prFollowThrough, prGoneBeforeStart } from "../prs/closeout.ts";
 import { loadRole } from "../roles/roles.ts";
 import { startBlock } from "../tasks/autonomy.ts";
 import { driveTick } from "../tasks/drive.ts";
@@ -343,10 +343,15 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   // Workstreams (src/tasks/streams.ts): the workers and checkouts each stream holds here, and General's. A worker
   // machine's workers aren't shared out: any ticket it can run may take one, up to its stream's cap.
   const ready = readyTickets(c.db, now);
-  // A held stream starts nothing, and below autonomy 2 what the lead queued waits for the person (src/tasks/autonomy.ts).
+  // A held stream starts no new work (follow-through on its open PRs too, when held with --all), and below autonomy 2
+  // what the lead queued waits for the person (src/tasks/autonomy.ts).
   const all = listStreams(c.db);
+  const readyById = new Map(ready.map((t) => [t.id, t]));
   const streams = new StreamRoom(c.db, c.cfg.maxWorkers, ready, all, away, {
-    skip: (s, t) => startBlock(c.db, c.cfg, s ? (all.find((x) => x.name === s) ?? null) : null, t),
+    skip: (s, t) =>
+      startBlock(c.db, c.cfg, s ? (all.find((x) => x.name === s) ?? null) : null, t, {
+        followThrough: prFollowThrough(c.db, readyById.get(t.id) ?? null) !== null,
+      }),
   });
   const waits = (t: Ticket, text: string) => {
     report.waiting.push(t.id);

@@ -388,3 +388,37 @@ test("the theme follows the uiStyle setting as it changes, no restart; Settings 
     live.close();
   }
 });
+
+test("holds show everywhere with who, since, until and scope, General's too; the person resumes one from the page", async () => {
+  const { holdStream } = await import("../src/tasks/autonomy.ts");
+  createStream(w.db, "human:me", 6, "invariant", { title: "Invariant eQMS", match: { titles: ["^eQMS"] } });
+  createTicket(w.db, "human:me", { title: "eQMS: audit trail export for the quarterly review, with every signature" });
+  const hc = { db: w.db, home: w.home, cfg: w.cfg };
+  const why = "the person: nothing new on eQMS until the validation run signs off, then the next wave in order";
+  holdStream(hc, "agent:lead", "invariant", { why, until: Date.now() + 86_400_000 });
+  holdStream(hc, "human:me", "general", { why: "only eQMS for now", all: true });
+
+  const streams = (await (await call("/api/streams")).json()) as any[];
+  const inv = streams.find((s) => s.name === "invariant");
+  assert.equal(inv.held.why, why);
+  assert.equal(inv.held.by, "agent:lead");
+  assert.equal(inv.held.all, false, "new work only by default");
+  assert.ok(inv.held.until > Date.now());
+  const gen = streams.find((s) => s.name === "general");
+  assert.deepEqual([gen.held.all, gen.held.by, gen.held.until], [true, "human:me", null], "General's hold: everything, until resumed");
+
+  const page: any = await (await call("/api/streams/invariant")).json();
+  assert.equal(page.drive.held.why, why);
+  const home: any = await (await call("/api/home")).json();
+  assert.deepEqual(
+    home.streams.filter((s: any) => s.held).map((s: any) => s.name),
+    ["invariant", "general"],
+    "Home shows General's hold though General has no open work",
+  );
+
+  const res = await call("/api/streams/resume", { method: "POST", body: JSON.stringify({ name: "invariant" }) });
+  assert.equal(res.status, 200);
+  const after = (await (await call("/api/streams")).json()) as any[];
+  assert.equal(after.find((s) => s.name === "invariant").held, null);
+  assert.equal((await call("/api/streams/resume", { method: "POST", body: JSON.stringify({ name: "invariant" }) })).status, 400);
+});

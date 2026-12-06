@@ -34,3 +34,11 @@ export const openAskWithRefPrefix = (db: Db, prefix: string): string | null =>
       "SELECT id FROM asks WHERE status = 'open' AND EXISTS (SELECT 1 FROM json_each(asks.context) WHERE substr(value, 1, length(?1)) = ?1) ORDER BY created_at LIMIT 1",
     ).get(prefix) as { id: string } | undefined
   )?.id ?? null;
+
+/** Tickets with an open ask the person is to answer. */
+export const ticketsAskingPerson = (db: Db): string[] =>
+  (
+    stmt(db, "SELECT DISTINCT ticket FROM asks WHERE status = 'open' AND for_whom = 'person' AND ticket IS NOT NULL").all() as {
+      ticket: string;
+    }[]
+  ).map((r) => r.ticket);

@@ -235,6 +235,7 @@ export type GraphNode = {
 export type GraphEdge = { src: string; dst: string; kind: "blocks" | "parent_of" };
 export type Graph = { scope: string; nodes: GraphNode[]; edges: GraphEdge[]; hiddenDone: number };
 export type StreamSummary = {
+  held: HeldView | null;
   name: string;
   title: string;
   reserve: number;
@@ -310,13 +311,16 @@ export type StreamPage = {
   }[];
   drive: StreamDrive;
 };
+/** A stream's hold (src/ui/work.ts heldView): until null is until resumed; all: everything stops, rounds on open PRs
+ *  included (else new work only); by: who held it. */
+export type HeldView = { why: string; since: number; until: number | null; all: boolean; by: string | null };
 /** Where a stream is going and how far Radar drives it (src/ui/work.ts streamDrive). */
 export type StreamDrive = {
   goal: string;
   milestone: string;
   done_when: string;
   autonomy: { level: number; name: string; ceiling: number; pinned: boolean };
-  held: { why: string; since: number; until: number | null } | null;
+  held: HeldView | null;
   starved: boolean;
   news: { kind: string; at: number; to: string; text: string } | null;
 };
