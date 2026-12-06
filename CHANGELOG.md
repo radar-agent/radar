@@ -19,12 +19,16 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 - The review gate's two reviewers are the first two models in the code-reviewer's routes that can run; the rest of the list are fallbacks, used when one is switched off, held or fails. Codex fills a place the list leaves open when it's set up.
 - A ticket's attempts count failed runs in a row: a run whose work went through the review gate starts the count over.
+- The inbox offers **land on** its base for reviewed work that lands locally, in place of "done without a PR".
 
 ### Fixed
 
 - Grok Build on a Cursor plan that's out of usage is read as a usage limit: its connection is held and the ticket loses no attempt.
 - A quick death (dead in seconds, nothing spent) right after another on the same connection costs its ticket no attempt, whatever the agent said, and quick deaths alone never park a ticket. Invariant `quick-deaths-never-park` watches it.
 - A reviewer whose connection hits a limit or cap mid-review can still review on another connection, and only a Codex model that reviewed keeps the Codex service out. A review by one reviewer alone says so in its `gate` event.
+- Accepting an `already-done` or `propose` proposal on work that lands locally no longer closes it with its commits unreviewed and off the trunk: it goes back for one hand-back through the review gate, then lands. The inbox's **done** on an old proposal decides it the same way. A new invariant, `local-done-is-landed`, flags a local ticket gone done with commits not on its base.
+- A ticket parked behind a review step-back goes back on the queue once the step-back is decided or closed by any path (accepted, rejected, done or cancelled), with the step-back's recommendation or the reason in its handoff; `radar proposal accept --brief` on a step-back rewrites its ticket's brief. Its review rounds count again from the step-back, so it isn't stepped back on at once. The lead's briefing lists tickets waiting on a step-back, and the invariant `stepback-decided-releases` flags one left waiting.
+- `radar trunk status` lists a ticket as waiting to land only when it has commits of its own.
 
 ## [0.1.1] - 2026-12-04
 

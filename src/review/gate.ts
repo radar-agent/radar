@@ -220,8 +220,13 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
   const used = raw.map((r) => r.source);
   if (!blocking.length) return record(c, t, head, { status: "pass", head, blocking, advisory, reviewers: used }, found);
 
-  const blockedBefore = reviewRuns.count(c.db, { ticket: t.id, status: "blocked" });
-  const back = blocking.find((f) => findings.exists(c.db, { ticket: t.id, fingerprint: f.fingerprint, outcome: "fixed" }));
+  // Rounds count from the last step-back: once it's decided, the ticket gets its rounds again.
+  const runs = reviewRuns.list(c.db, { ticket: t.id });
+  const since = Math.max(0, ...runs.filter((r) => r.status === "stepback").map((r) => r.at));
+  const blockedBefore = runs.filter((r) => r.status === "blocked" && r.at > since).length;
+  const back = blocking.find((f) =>
+    findings.list(c.db, { ticket: t.id, fingerprint: f.fingerprint, outcome: "fixed" }).some((x) => x.created_at >= since),
+  );
   if (blockedBefore >= 2 || back) {
     const why = back
       ? `a blocking finding came back where a round fixed it (${back.file}:${back.line}: ${back.summary})`

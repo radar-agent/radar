@@ -274,7 +274,33 @@ function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?:
     backlogWhy: to === "backlog" ? o.reason?.trim() || null : null,
   });
   event(db, actor, "status", id, { from: t.status, to, reason: o.reason });
+  if (closing && t.role === "stepback") releaseStepBackTarget(db, actor, t, to, o.reason);
   return mustGet(db, id);
+}
+
+/** The ticket a review step-back is about (its `ticket:<id>` label, src/review/gate.ts), or null. */
+export function stepBackTarget(t: Pick<Ticket, "role" | "labels">): string | null {
+  if (t.role !== "stepback") return null;
+  return t.labels.find((l) => l.startsWith("ticket:"))?.slice(7) || null;
+}
+
+/** Whether `t` is parked in backlog waiting on the step-back `stepback` (the gate parks it so: src/conductor/worker.ts). */
+export const waitsOnStepBack = (t: Pick<Ticket, "status" | "backlog_why">, stepback: string) =>
+  t.status === "backlog" && (t.backlog_why ?? "").includes(`step-back ${stepback}`);
+
+/** A step-back that closes, by any path (a proposal decided, the inbox, a plain status change), is its decision: the
+ *  target it parked goes back on the queue, with the step-back's handoff when it's done, the reason when cancelled. */
+function releaseStepBackTarget(db: Db, actor: Actor, s: Ticket, to: Status, reason?: string): void {
+  const id = stepBackTarget(s);
+  const t = id ? getTicket(db, id) : null;
+  if (!t || !waitsOnStepBack(t, s.id)) return;
+  const note =
+    to === "done"
+      ? `## Step-back ${s.id} decided${reason ? ` (${reason})` : ""}\n${s.handoff.trim() || "(it left no handoff)"}`
+      : `## Step-back ${s.id} ${to}${reason ? `: ${reason}` : ""}\nCarry on from the last review's findings.`;
+  tickets.patch(db, t.id, { handoff: [t.handoff.trim(), note].filter(Boolean).join("\n\n"), updated_at: nowMs() });
+  event(db, actor, "stepback_decided", t.id, { stepback: s.id, to });
+  setStatusIn(db, canQueue(actor) ? actor : "radar", t.id, "todo", { reason: `step-back ${s.id} ${to === "done" ? "decided" : to}` });
 }
 
 /** The fields a patch may change. Everything else is either set by the system (claims, attempts, timestamps) or

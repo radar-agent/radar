@@ -18,11 +18,12 @@ import { ADAPTERS } from "../harness/registry.ts";
 import { CLEAN_OUTCOMES, dueAt, type Graces, OVERDUE_SLACK_MS } from "../herdr/panes.ts";
 import { DEFAULT_CONFIG } from "../lib/config.ts";
 import { local, nowMs } from "../lib/time.ts";
+import { unlandedCommits } from "../pool/land.ts";
 import { findRepo, landing } from "../pool/repos.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
 import { REPEAT_MS, STARVED_MS } from "../tasks/drive.ts";
 import { getStream, listStreams, streamOf } from "../tasks/streams.ts";
-import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets } from "../tasks/tickets.ts";
+import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets, stepBackTarget, waitsOnStepBack } from "../tasks/tickets.ts";
 
 /** The harnesses that keep a usage ledger: each adapter's harness says whether it can read one (`ledger`). */
 const ledgerHarnesses = () => ADAPTERS.filter((a) => typeof a.create(DEFAULT_CONFIG).ledger === "function").map((a) => a.name);
@@ -260,6 +261,37 @@ export const INVARIANTS: Invariant[] = [
             `${t.id} ${e.kind === "pushed" ? `was pushed (${e.p.branch})` : `opened ${e.p.pr}`} though it lands locally (${l.from})`,
           ),
         ];
+      });
+    },
+  },
+  {
+    id: "local-done-is-landed",
+    says: "Work that lands locally is done only once it landed: a ticket that went done never strands commits of its own off its base.",
+    incident: "2026-12: accepting an already-done proposal on a local-trunk ticket closed it, its commits neither reviewed nor landed",
+    check(db, since) {
+      return events(db, ["status", "released"], since).flatMap((e) => {
+        if (e.p.to !== "done" || !e.ticket) return [];
+        const t = getTicket(db, e.ticket);
+        if (t?.status !== "done") return [];
+        const left = unlandedCommits(db, t);
+        return left.length
+          ? [v(this.id, e, `${t.id} went done with ${left.length} commit(s) of its own not on ${t.base ?? "its base"} (it lands locally)`)]
+          : [];
+      });
+    },
+  },
+  {
+    id: "stepback-decided-releases",
+    says: "A review step-back that's closed (accepted, rejected, done or cancelled) puts the ticket it parked back on the queue.",
+    incident: "2026-12: a ticket parked behind its review step-back stayed in backlog after the step-back was decided",
+    check(db, since) {
+      return events(db, ["status"], since).flatMap((e) => {
+        if ((e.p.to !== "done" && e.p.to !== "cancelled") || !e.ticket) return [];
+        const s = getTicket(db, e.ticket);
+        const target = s ? stepBackTarget(s) : null;
+        const t = target ? getTicket(db, target) : null;
+        if (!s || (s.status !== "done" && s.status !== "cancelled") || !t || !waitsOnStepBack(t, s.id)) return [];
+        return [v(this.id, e, `${s.id} was ${s.status}, but ${t.id} still waits in backlog on it`)];
       });
     },
   },

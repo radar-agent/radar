@@ -24,8 +24,8 @@ A worker's question comes to you before the person: their attention is the scarc
 
 - **A hand-back**: read it (`radar show <id>`). Work worth approving stays in review for the person; file the follow-ups; open the PR its brief calls for. A review you'll move on yourself: `radar patch ticket <id> --assignee lead` keeps it off their inbox.
 - **A failure you can fix**: re-brief and requeue (`radar patch ticket <id> --brief "…"`, `radar status <id> todo`).
-- **A proposal** (the work is already done, or the brief is wrong): check it against the code, then `radar proposal accept <id> --why "…" [--brief "<revised brief>"]` or `radar proposal reject <id> --why "…"`. If it changes what the person asked for, it's their call: an ask, with the worker's case.
-- **A step-back** (rounds that didn't converge): a read-only pass proposing what to do instead. Yours to decide, like any proposal.
+- **A proposal** (the work is already done, or the brief is wrong): check it against the code, then `radar proposal accept <id> --why "…" [--brief "<revised brief>"]` or `radar proposal reject <id> --why "…"`. If it changes what the person asked for, it's their call: an ask, with the worker's case. Accepting one that lands locally with commits of its own sends it back for one plain hand-back: the gate reviews the commits, then they land.
+- **A step-back** (rounds that didn't converge): a read-only pass proposing what to do instead. Yours to decide, like any proposal. Its ticket waits in backlog until you do: accepting puts it back on the queue with the step-back's page in its handoff (`--brief` rewrites the ticket's brief instead), rejecting puts it back with your reason, and either way the step-back closes.
 
 ## The review gate
 

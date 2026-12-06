@@ -289,6 +289,20 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
         )}${toDecide.length > 8 ? "\n  - …" : ""}\n  Check each against the code, then \`radar proposal accept|reject <id> --why "…"\`.`,
     );
   }
+  // Review step-backs park their target (no last_error, so not "parked after failing"); deciding one requeues it.
+  const behind = listTickets(db, { status: ["backlog"] }).flatMap((x) => {
+    const s = /step-back (\S+)/.exec(x.backlog_why ?? "")?.[1];
+    return s ? [{ x, s }] : [];
+  });
+  if (behind.length)
+    lines.push(
+      `- Parked behind a review step-back: ${behind.length}: ${behind
+        .slice(0, 8)
+        .map(({ x, s }) => `${x.id} "${x.title.slice(0, 50)}" waits on ${s}`)
+        .join(
+          "; ",
+        )}${behind.length > 8 ? "; …" : ""}. Each goes back on the queue once its step-back is decided (accepted, rejected, or closed).`,
+    );
   const followups = listTickets(db, { status: ["backlog"] }).filter((x) => x.labels.includes("proposed"));
   if (followups.length)
     lines.push(

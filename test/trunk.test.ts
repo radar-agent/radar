@@ -79,6 +79,21 @@ test("a trunk is made from the base, takes landed work (a done ticket's too, onc
   assert.equal(s.vsBase.ahead, 2);
 });
 
+test("waiting to land: finished tickets with commits of their own, not a branch with nothing on it", () => {
+  createTrunk(person(), "ui-trunk", "clone");
+  const real = finished("Account menu", "menu.txt");
+  const empty = createTicket(w.db, "human:me", { title: "Nothing to change", repo: "clone", base: "ui-trunk", land: "local" });
+  const { epoch } = claim(w.db, "conductor", empty.id, `worker-${empty.id}`, w.cfg.leaseMs);
+  lease(w.pc, empty.id, { deps: false });
+  releaseSlot(w.pc, empty.id);
+  release(w.db, `agent:worker-${empty.id}`, empty.id, epoch, { to: "review" }, policy);
+  assert.ok(getTicket(w.db, empty.id)?.branch, "it has a branch");
+  assert.deepEqual(
+    trunkStatus(person(), "ui-trunk").waiting.map((x) => x.ticket),
+    [real],
+  );
+});
+
 test("an old branch with no live ticket lands with land-branch", () => {
   createTrunk(person(), "ui-trunk", "clone");
   g(w.clone, "switch", "-qc", "restored", "main");
