@@ -306,9 +306,8 @@ export const MIGRATIONS: string[] = [
   `
   CREATE TABLE cursors (name TEXT PRIMARY KEY, seq INTEGER NOT NULL);
   `,
-  // 9: pull requests Radar looks after: its own and handed-over ones (kind 'ours'), and ones someone asked the person
-  // to review ('review'). One ticket per PR; pr_items remembers what's been handled and how many rounds each finding
-  // has survived, so nothing is answered twice and nothing loops forever.
+  // 9: pull requests Radar looks after (kind 'ours' or 'review'), and pr_items: what's been handled on each and how
+  // many rounds each finding has survived.
   `
   CREATE TABLE prs (
     key        TEXT PRIMARY KEY,          -- owner/name#number
@@ -341,8 +340,7 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (pr, item)
   );
   `,
-  // 10: what Radar knows about each secret in its vault: never the value (that's in the keychain, a 0600 file, or a
-  // secret manager), only what's safe to show and when it was last used.
+  // 10: metadata for each secret in the vault; never the value.
   `
   CREATE TABLE secrets (
     name         TEXT PRIMARY KEY,
@@ -354,9 +352,8 @@ export const MIGRATIONS: string[] = [
     last_used_at INTEGER
   );
   `,
-  // 11: meetings and what came out of them. A source remembers its content's hash (ingesting the same file twice is
-  // harmless) and whether its extraction pass has run. Commitments are promises made somewhere (a meeting, a thread):
-  // who owes what, by when, and the line where it was said, so the clock can fire before a deadline instead of after.
+  // 11: a source's content hash and whether its extraction ran; commitments: who owes what, by when, and where it was
+  // said.
   `
   ALTER TABLE sources ADD COLUMN hash TEXT;
   ALTER TABLE sources ADD COLUMN extracted_at INTEGER;
@@ -379,7 +376,7 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX commitments_open ON commitments(status, due_at);
   `,
-  // 12: the services Radar connects to (Google first): whether each works, as whom, and when it last did.
+  // 12: the services Radar connects to: whether each works, as whom, and when it last did.
   `
   CREATE TABLE services (
     id             TEXT PRIMARY KEY,
@@ -391,7 +388,7 @@ export const MIGRATIONS: string[] = [
     updated_at     INTEGER NOT NULL
   );
   `,
-  // 13: each service's own schedule, the person's choice: {days, from, to, everyMins}.
+  // 13: each service's schedule: {days, from, to, everyMins}.
   `
   ALTER TABLE services ADD COLUMN settings TEXT NOT NULL DEFAULT '{}';
   `,
@@ -420,13 +417,12 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX tool_calls_run ON tool_calls(ticket, epoch, seq);
   `,
-  // 17: what makes two findings "the same one again": a check's name, a file region, a reviewer. The step-back
-  // triggers (src/prs/stepback.ts) count by it, not by the exact item, which changes with every commit.
+  // 17: a finding's fingerprint (a check's name, a file region, a reviewer), which the step-back triggers
+  // (src/prs/stepback.ts) count by.
   `
   ALTER TABLE pr_items ADD COLUMN fingerprint TEXT;
   `,
-  // 18: the gate (src/review/gate.ts): one row per head reviewed (never twice), and every finding with its verdict,
-  // whether it blocks, its fingerprint, the round it went back in, and what the worker did about it.
+  // 18: the review gate (src/review/gate.ts): one row per head reviewed, and every finding with its verdict and outcome.
   `
   CREATE TABLE review_runs (
     ticket   TEXT NOT NULL,
@@ -461,42 +457,36 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX findings_ticket ON findings(ticket, fingerprint);
   `,
-  // 19: a finding's class: a short, reusable name for the kind of mistake, so a class caught on several changes can
-  // become a rule (src/review/learn.ts).
+  // 19: a finding's class: a reusable name for the kind of mistake (src/review/learn.ts).
   `
   ALTER TABLE findings ADD COLUMN class TEXT;
   `,
-  // 20: lanes: checkouts a repo sets aside for tickets that match (a long stack of related work), and the lane each
-  // slot belongs to (null: the repo's general checkouts).
+  // 20: lanes: checkouts a repo sets aside for matching tickets, and each slot's lane (null: the repo's general ones).
   `
   ALTER TABLE repos ADD COLUMN lanes TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE slots ADD COLUMN lane TEXT;
   `,
-  // 21: a PR finding handed to a round that hasn't run yet. \`rounds\` counts only rounds a worker actually ran
-  // (src/prs/rounds.ts); queuing or refreshing a round marks its items pending and counts nothing.
+  // 21: a PR finding handed to a round that hasn't run yet. Queuing a round marks items pending; `rounds` counts only
+  // rounds that ran (src/prs/rounds.ts).
   `
   ALTER TABLE pr_items ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;
   `,
-  // 22: how work lands (src/pool/repos.ts landing): pr, pushed and opened as a pull request; local, never pushed, landed
-  // onto a local base by \`radar land\`. A ticket's null means its epic's, lane's or repo's.
+  // 22: how work lands (src/pool/repos.ts landing): 'pr' or 'local'. A ticket's null means its epic's, lane's or repo's.
   `
   ALTER TABLE tickets ADD COLUMN land TEXT;
   ALTER TABLE repos ADD COLUMN land TEXT NOT NULL DEFAULT 'pr';
   `,
-  // 23: a PR's shepherd switch: 1, Radar spends workers on it (rounds when it needs work, a review when yours is
-  // requested); 0, it's only read and shown. New PRs start at the prShepherd setting.
+  // 23: a PR's shepherd switch: 1, Radar spends workers on it; 0, it's only read and shown.
   `
   ALTER TABLE prs ADD COLUMN shepherd INTEGER NOT NULL DEFAULT 1;
   `,
-  // 24: routes (src/harness/routes.ts): the route a worker ran on and the account it counts against, and a ticket's
-  // own model (`harness:model`) when it names one.
+  // 24: a worker's route and the account it counts against, and a ticket's own model (`harness:model`).
   `
   ALTER TABLE workers ADD COLUMN route TEXT;
   ALTER TABLE workers ADD COLUMN account TEXT;
   ALTER TABLE tickets ADD COLUMN model TEXT;
   `,
-  // 25: machines (src/machines/machines.ts): where workers run. \`local\` is this one; worker machines (radar node)
-  // come later. A worker and a checkout belong to a machine.
+  // 25: machines (src/machines/machines.ts): where workers run; `local` is this one. Workers and checkouts belong to one.
   `
   CREATE TABLE machines (
     name        TEXT PRIMARY KEY,
@@ -516,8 +506,7 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE workers ADD COLUMN machine TEXT;
   ALTER TABLE slots ADD COLUMN machine TEXT NOT NULL DEFAULT 'local';
   `,
-  // 26: what each run used, by the four layers (src/harness/routes.ts): its configuration, the connection it counts
-  // against (spending caps and scorecards read it), and its effort.
+  // 26: each run's configuration, connection and effort (src/harness/routes.ts).
   `
   ALTER TABLE usage ADD COLUMN config TEXT;
   ALTER TABLE usage ADD COLUMN connection TEXT;
@@ -537,8 +526,8 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX worker_messages_pending ON worker_messages (ticket, delivered_at);
   `,
-  // 28: worker machines (src/node/): how a node proves who it is, the work handed to it, and each run's own token.
-  // Tokens are stored hashed. A request a node retries carries the same idempotency key and gets the same answer.
+  // 28: worker machines (src/node/): a node's token and offers, join codes, assignments, per-run tokens (tokens hashed),
+  // and answers to idempotent requests.
   `
   ALTER TABLE machines ADD COLUMN token_hash TEXT;
   ALTER TABLE machines ADD COLUMN last_seen INTEGER;
@@ -571,9 +560,8 @@ export const MIGRATIONS: string[] = [
     at       INTEGER NOT NULL
   );
   `,
-  // 29: worker machines, hardened (docs/plans/machines.md, section 0). A node's Radar version and why the hub refuses
-  // it work (a version mismatch); whether the lead last heard it was online; per-repo settings for that machine (its
-  // pool size); the machine a ticket last ran on (placement tries it first); and a run's spending limit.
+  // 29: a node's Radar version and why the hub refuses it work; whether the lead last heard it was online; per-repo
+  // settings per machine; the machine a ticket last ran on (placement tries it first); and a run's spending limit.
   `
   ALTER TABLE machines ADD COLUMN version TEXT;
   ALTER TABLE machines ADD COLUMN refused TEXT;
@@ -582,8 +570,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE tickets ADD COLUMN last_machine TEXT;
   ALTER TABLE assignments ADD COLUMN spend_limit REAL;
   `,
-  // 30: checkout setup (src/pool/steps.ts): a repo's setup, up, health and down steps; and which machines couldn't
-  // ready a repo's checkouts, until when (src/machines/health.ts).
+  // 30: a repo's setup, up, health and down steps (src/pool/steps.ts); and which machines couldn't ready a repo's
+  // checkouts, until when (src/machines/health.ts).
   `
   ALTER TABLE repos ADD COLUMN steps TEXT NOT NULL DEFAULT '{}';
   CREATE TABLE repo_health (
@@ -597,8 +585,8 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (machine, repo)
   );
   `,
-  // 31: trunks (src/pool/trunk.ts): local branches that collect landed work and go to the remote as one PR; when Radar
-  // may push one without asking (repos.trunk_push); and the trunk a ticket's worker may land onto and push (owns_trunk).
+  // 31: trunks (src/pool/trunk.ts): local branches that collect landed work and go to the remote as one PR;
+  // repos.trunk_push; tickets.owns_trunk.
   `
   CREATE TABLE trunks (
     repo       TEXT NOT NULL,
@@ -612,14 +600,12 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE repos ADD COLUMN trunk_push TEXT NOT NULL DEFAULT 'ask';
   ALTER TABLE tickets ADD COLUMN owns_trunk TEXT;
   `,
-  // 32: trunk_push defaults to fast-forward-after-land (a fast-forward only adds commits; rewrites still need the
-  // person). Repos still on the old column default move with it: nobody had chosen ask, it was only the default.
+  // 32: trunk_push defaults to fast-forward-after-land, and repos on 'ask' move to it.
   `
   UPDATE repos SET trunk_push = 'fast-forward-after-land' WHERE trunk_push = 'ask';
   `,
-  // 33: workstreams (src/tasks/streams.ts): named groups of work with workers and checkouts set aside. Each repo's
-  // lanes become streams holding the same checkouts (a lane's title regex its match, pr: false its land: local; two
-  // repos' lanes of one name, one stream); a slot's lane is its stream; a ticket may name its stream.
+  // 33: workstreams (src/tasks/streams.ts). Each repo's lanes become streams holding the same checkouts; a slot's lane
+  // becomes its stream; a ticket may name its stream.
   `
   CREATE TABLE streams (
     name       TEXT PRIMARY KEY,
@@ -647,8 +633,7 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE tickets ADD COLUMN stream TEXT;
   `,
   // 34: the usage ledger (src/usage/ledger.ts): each run's starting context by section, one row per model request and
-  // one per tool call. Numbers only, no text. Every row carries its tags as they were (usageTags), so a filter is a
-  // plain indexed WHERE and moving an epic later doesn't rewrite history.
+  // one per tool call. Numbers only, no text. Each row carries its tags as they were when written (usageTags).
   `
   CREATE TABLE run_context (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -685,8 +670,8 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX tool_runs_role ON tool_runs (role, at);
   ALTER TABLE usage ADD COLUMN session TEXT;
   `,
-  // 35: who takes local work once its review passes (land_by): the lead lands it on its trunk, or it waits in the
-  // person's inbox. A repo's says unless its stream's does (null: the repo's). And stale errors on requeued tickets.
+  // 35: land_by: who lands local work once its review passes (a stream's null: the repo's); clears stale errors on
+  // requeued tickets.
   `
   ALTER TABLE repos ADD COLUMN land_by TEXT NOT NULL DEFAULT 'lead';
   ALTER TABLE streams ADD COLUMN land_by TEXT;
@@ -694,9 +679,8 @@ export const MIGRATIONS: string[] = [
   -- ticket the release really parked has spent its attempts; one at 0 was requeued since.
   UPDATE tickets SET last_error = NULL WHERE status = 'backlog' AND attempts = 0 AND last_error IS NOT NULL;
   `,
-  // 36: asks go up a chain, worker → lead → person. And a ticket whose worker stopped to ask waits on the answer (outcome 'asked'), and goes back on the queue once
-  // its last ask is answered (src/inbox/asks.ts requeueAnswered). Leaving review, by any path, ends the wait. Tickets already
-  // waiting that way (handed back by an ask: their handoff starts with it) are marked, so they're picked up too.
+  // 36: asks go up a chain, worker → lead → person. A ticket whose worker stopped to ask waits in review with outcome
+  // 'asked' until its last ask is answered (src/inbox/asks.ts requeueAnswered); leaving review ends the wait.
   `
   CREATE TRIGGER tickets_asked_ends AFTER UPDATE OF status ON tickets WHEN NEW.outcome = 'asked' AND NEW.status <> 'review'
   BEGIN UPDATE tickets SET outcome = NULL WHERE id = NEW.id; END;
@@ -707,9 +691,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE asks ADD COLUMN escalated_at INTEGER;
   ALTER TABLE asks ADD COLUMN escalated_why TEXT;
   `,
-  // 37: driving work forward (docs/plans/driving.md). A stream's intent (goal, milestone, done_when), its autonomy
-  // (a level, the person's ceiling, and whether the person pinned the level), and a hold as a state of the stream, not a
-  // gate ticket. And the reason a ticket waits in backlog, which the lead must give when it files one there.
+  // 37: a stream's intent (goal, milestone, done_when), autonomy (level, the person's ceiling, pin) and hold; and why a
+  // ticket waits in backlog.
   `
   ALTER TABLE streams ADD COLUMN goal TEXT NOT NULL DEFAULT '';
   ALTER TABLE streams ADD COLUMN milestone TEXT NOT NULL DEFAULT '';
@@ -722,10 +705,9 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE streams ADD COLUMN held_until INTEGER;
   ALTER TABLE tickets ADD COLUMN backlog_why TEXT;
   `,
-  // 38: what each request's window held, by category (src/usage/categories.ts), estimated and scaled to its context
-  // exactly: c_* add up to `context`. o_reasoning and o_calls split its output (answers are the rest). Null: the harness
-  // couldn't say (a request from before, or a harness without a transcript to read). A tool call that loaded a skill
-  // names it. run_context rows for Radar's own session carry it (its runs have no ticket).
+  // 38: what each request's window held, by category (src/usage/categories.ts): c_* add up to `context`; o_reasoning
+  // and o_calls split its output (answers are the rest); null when the harness couldn't say. A tool call that loaded a
+  // skill names it; run_context rows carry Radar's own session.
   `
   ALTER TABLE requests ADD COLUMN c_system INTEGER;
   ALTER TABLE requests ADD COLUMN c_schemas INTEGER;
@@ -743,10 +725,8 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX run_context_session ON run_context (session) WHERE session IS NOT NULL;
   CREATE INDEX requests_session ON requests (session, parent_tool, at);
   `,
-  // 39: fleet health. Each machine's latest vitals (CPU, memory, disk, Docker's disk, load, uptime), one row per
-  // machine updated in place, with a short rolling window for sparklines (src/machines/vitals.ts); the Docker check
-  // writes its last reading here too. And each running agent's live context, read from its harness's stream while it
-  // runs: one row per running ticket, updated in place and deleted when the run is released (src/usage/live-context.ts).
+  // 39: each machine's latest vitals and Docker reading, one row per machine (src/machines/vitals.ts); and each running
+  // agent's live context, one row per running ticket, deleted on release (src/usage/live-context.ts).
   `
   CREATE TABLE machine_vitals (
     machine TEXT PRIMARY KEY,
@@ -765,12 +745,9 @@ export const MIGRATIONS: string[] = [
     model    TEXT
   );
   `,
-  // 40: every run reaches the usage ledger, and what Radar can't pin stays NULL (docs/plans/insights.md, "Unattributed").
-  // Each ledger row names its harness: before this only Claude Code wrote requests, so those rows are Claude's (a
-  // configuration's first part says so where one was recorded). A request's grain: one model request (the transcript),
-  // one turn (a harness that reports per turn, Grok Build), or one run's summary (a harness with no per-request report:
-  // its `usage` row's totals, linked by usage_id). Inbox one-shots run as the lead are kind 'oneshot', not Radar's
-  // session: a 'lead' row whose session no lead-session note names was one.
+  // 40: each ledger row names its harness (from its configuration, else Claude's). A request's grain: one model
+  // request, one turn, or one run's summary (its `usage` row's totals, linked by usage_id). A 'lead' row whose session
+  // no lead-session note names becomes kind 'oneshot'.
   `
   ALTER TABLE requests ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude';
   ALTER TABLE requests ADD COLUMN grain TEXT NOT NULL DEFAULT 'request';
@@ -789,9 +766,7 @@ export const MIGRATIONS: string[] = [
   UPDATE run_context SET kind = 'oneshot' WHERE kind = 'lead' AND (session IS NULL OR session NOT IN
     (SELECT json_extract(note, '$.id') FROM job_runs WHERE job = 'lead-session' AND json_valid(note)));
   `,
-  // 41: the Herdr panes Radar opened (src/herdr/panes.ts), recorded right after the split and before anything runs in
-  // them, so the conductor's sweep closes every one whose owner (a run, a job, a node's viewer) ended, and only those:
-  // its identity (workspace, tab, label, terminal) is checked first, and it's marked closed only once Herdr confirms.
+  // 41: the Herdr panes Radar opened (src/herdr/panes.ts), so the conductor's sweep can close each once its owner ended.
   `
   CREATE TABLE herdr_panes (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -815,13 +790,11 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX herdr_panes_open ON herdr_panes (opened_at) WHERE closed_at IS NULL;
   CREATE INDEX herdr_panes_run ON herdr_panes (ticket, epoch);
   `,
-  // 42: when a tool call's result came back (the post-tool hook), so the silence watchdog knows a call still in flight
-  // (a long build or test run) from an agent gone quiet (src/conductor/silence.ts). Null: no result yet.
+  // 42: when a tool call's result came back, for the silence watchdog (src/conductor/silence.ts). Null: no result yet.
   `
   ALTER TABLE tool_calls ADD COLUMN done_at INTEGER;
   `,
-  // 43: the process that borrowed a checkout for a moment outside a run (a push, opening a PR: src/pool/pool.ts), so
-  // a borrow whose process died before giving it back (a restart mid-push) is freed rather than held for good.
+  // 43: the process holding a checkout borrowed outside a run (src/pool/pool.ts), so one whose process died is freed.
   `
   ALTER TABLE slots ADD COLUMN holder_pid INTEGER;
   `,

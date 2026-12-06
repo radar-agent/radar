@@ -1,7 +1,6 @@
-// A demo Radar home for the docs' screenshots: a believable, busy week of one person's operation, built through Radar's
-// own functions (tickets, claims and releases, streams, autonomy, asks, rules and notes, the usage ledger, live
-// context, machines and their vitals, PRs read through the PR follower), so every page reads it the way it reads a
-// real home. Times are relative to now: run it just before taking screenshots.
+// A demo Radar home for the docs' screenshots: a busy week of one person's operation, built through Radar's own
+// functions, so every page reads it the way it reads a real home. Times are relative to now: run it just before
+// taking screenshots.
 //
 //   RADAR_HOME=<an empty scratch dir> node scripts/docs/demo-home.ts
 //
@@ -65,7 +64,6 @@ type Ledger = import("../../src/harness/harness.ts").Ledger;
 type PrSnap = import("../../src/forge/forge.ts").PrSnap;
 type Vitals = import("../../src/machines/vitals.ts").Vitals;
 
-// ---------------------------------------------------------------------------------------------- the clock and dice
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
@@ -85,7 +83,6 @@ const between = (lo: number, hi: number) => lo + (hi - lo) * rnd();
 const int = (lo: number, hi: number) => Math.round(between(lo, hi));
 const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)] as T;
 
-// ---------------------------------------------------------------------------------------------- the home
 at(ago(8 * DAY));
 const home = ensureHome(homeAt(ROOT));
 writeDefaultConfig(home);
@@ -214,7 +211,6 @@ createRule(db, PERSON, {
   source: "explicit_ruling",
 });
 
-// ---------------------------------------------------------------------------------------------- streams and epics
 at(ago(7 * DAY - 2 * HOUR));
 const epicCheckout = createTicket(db, PERSON, { title: "Checkout v2", type: "epic", status: "backlog", repo: "shop" });
 const epicSearch = createTicket(db, PERSON, { title: "Search revamp", type: "epic", status: "backlog", repo: "shop" });
@@ -236,7 +232,6 @@ createStream(db, PERSON, cfg.maxWorkers, "search", {
   milestone: "Facets live on the catalogue pages",
 });
 
-// ---------------------------------------------------------------------------------------------- machines
 const join_ = addMachine({ db, home, cfg }, PERSON, "mac-mini");
 redeemJoin(db, decodeJoin(join_.code).s);
 patchMachine(db, PERSON, "mac-mini", { max_workers: 3, labels: ["docker"], notes: "The mini in the office: always on." });
@@ -257,7 +252,6 @@ function minePoll(t: number) {
   );
 }
 
-// ---------------------------------------------------------------------------------------------- runs and the ledger
 const SECTIONS = (role: string) => [
   { name: "soul", tokens: int(900, 1100) },
   { name: "role", tokens: role === "coder" ? int(2600, 3200) : int(1500, 2400) },
@@ -545,7 +539,7 @@ function leadSession(start: number, minutes: number) {
   usageOf(l, R.opus, "lead", null, minutes * MIN);
 }
 
-// ---------------------------------------------------------------------------------------------- the week behind
+// The week behind.
 const gh = new FakeGitHub();
 const prc = {
   db,
@@ -815,8 +809,7 @@ const cancelled = createTicket(db, PERSON, { title: "Migrate analytics to a host
 at(dayAt(2, 8, 30));
 setStatus(db, PERSON, cancelled.id, "cancelled", { reason: "keeping analytics in-house for now" });
 
-// ---------------------------------------------------------------------------------------------- today
-// Checkout: Apple Pay is approved and green (yours to merge); the order summary's PR has a failing check, a round ran
+// Today. Checkout: Apple Pay is approved and green (yours to merge); the order summary's PR has a failing check, a round ran
 // and another is queued; the flag wiring runs now on this machine, declined payments on the mini; a chain waits.
 at(ago(9 * HOUR));
 const applePay = createTicket(db, LEAD, {
@@ -1228,7 +1221,6 @@ tell(db, LEAD, typo.id, "Keep the eval script's query set fixed so the recall nu
 at(ago(45 * MIN));
 driveTick({ db, cfg: loadConfig(home), log });
 
-// ---------------------------------------------------------------------------------------------- Radar's conversation
 // This morning's talk with Radar, as Claude Code writes its session log. It lives under <home>/claude: start the UI
 // with CLAUDE_CONFIG_DIR=<home>/claude for the Radar panel to read it (the person's own ~/.claude is never touched).
 {
@@ -1294,7 +1286,6 @@ driveTick({ db, cfg: loadConfig(home), log });
   );
 }
 
-// ---------------------------------------------------------------------------------------------- vitals
 // The mini's last hour, a sample a minute (its polls carry them), and this machine's too (the UI samples it live).
 const GB = 1e9;
 for (let i = 60; i >= 0; i--) {

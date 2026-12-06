@@ -1,5 +1,4 @@
-// Meetings in, commitments out. One pipeline, whichever way a meeting arrives (a file, the drop folder, the web UI,
-// later Google Drive and Notion):
+// Meetings in, commitments out. One pipeline, whichever way a meeting arrives (a file, the drop folder, the web UI):
 //   1. ingest: the file is read (any format in read.ts), stored as a source and indexed. Its content's hash makes a
 //      second copy a no-op. Fast, no model.
 //   2. extract: one JSON-only agent run (the ingester role) reads the numbered text and returns commitments,
@@ -263,9 +262,8 @@ export function dropsReady(home: Home, now = nowMs()): string[] {
     });
 }
 
-/** Ingests every ready file in the drop folder: each is stored as a source (and the original removed: it's moved, not
- * copied), or,
- * if it can't be read, moved to drop/failed with the reason logged. Returns the sources to read. */
+/** Ingests every ready file in the drop folder: each is stored as a source (and the original removed), or, if it
+ * can't be read, moved to drop/failed with the reason logged. Returns the sources to read. */
 export function takeDrops(c: IngestCtx): { stored: string[]; duplicates: string[]; failed: { file: string; why: string }[] } {
   const out = { stored: [] as string[], duplicates: [] as string[], failed: [] as { file: string; why: string }[] };
   for (const p of dropsReady(c.home)) {

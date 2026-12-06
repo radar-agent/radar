@@ -1,9 +1,9 @@
 // Ending a run from outside its loop: `finish` hands a claimed ticket back (saves and frees its checkout, releases the
 // claim, pushes the branch when the repo's push_on covers it), and `handBackClaimed` does it for someone other than the
 // run (the lead, the person, the web UI, `radar patch ticket --status`), asking a worker still running it to stop
-// first. The worker's own end of run (the review gate, the PR) is in src/conductor/worker.ts, which calls `finish`;
-// the conductor sweeps stops nobody answered (handOnUnansweredStops). Below both, so the records API
-// (src/resources/registry.ts) can hand a claimed ticket back without reaching up into the worker.
+// first. The worker's own end of run is in src/conductor/worker.ts, which calls `finish`; the conductor sweeps stops
+// nobody answered (handOnUnansweredStops). This sits below both, so the records API (src/resources/registry.ts) can
+// hand a claimed ticket back without importing up a layer.
 import type { Actor, Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
 import { inProgressClaims, lastSlotRelease, lastStopAskedAt, lastStopRequest } from "../data/queries/conductor.ts";
@@ -63,7 +63,7 @@ export const STOP_WAIT_MS = 45_000;
 /** Hands back a claimed ticket for someone other than its run (the lead, the person, the web UI). While a worker on
  * this machine still runs it, that run is asked to stop instead ("asked"): it stops its agent, saves what's
  * uncommitted as a WIP commit and hands the ticket on itself, so the checkout goes back to the pool only once nothing
- * writes to it. Freeing it under a running agent is how slot-3 broke (2026-11-30). Otherwise it's `finish`. */
+ * writes to it. Otherwise it's `finish`. */
 export function handBackClaimed(
   c: WorkerCtx,
   actor: Actor,

@@ -1,10 +1,6 @@
-// Every setting a person can change, described once for people: what it's called, what it does in plain words, when
-// you'd change it, and the things a person might ask for that it answers. The web UI's Settings and Repos pages draw
-// from this (everyday settings up front, the rest under Advanced, the explanation behind a "?"), `radar settings`
-// prints it, and the lead reads it to turn "stop opening PRs as ready" into the setting that does that.
-//
-// A test checks that every config key and every repo field has an entry here, so a new setting can't ship without
-// being explained.
+// Every setting a person can change, described for people: its name, what it does, when you'd change it, and what a
+// person might ask for that it answers. The web UI's Settings and Repos pages, `radar settings` and the lead all read
+// it. A test checks that every config key and repo field has an entry here.
 
 import { ADAPTERS } from "../harness/registry.ts";
 import { DEFAULT_CONFIG } from "../lib/config.ts";
@@ -26,7 +22,7 @@ export type Setting = {
   /** When you'd change it, and what to watch for. Shown behind the "?". */
   detail: string;
   kind: Kind;
-  /** For number: what the stored value is in (ms or the unit itself), and what it's shown in. */
+  /** For number: the unit it's shown in; `stored: "ms"` when the stored value is in ms. */
   unit?: Unit;
   stored?: "ms";
   min?: number;
@@ -34,9 +30,8 @@ export type Setting = {
   choices?: { value: string; label: string; detail: string }[];
   /** Everyday settings show up front; the rest sit under Advanced. */
   advanced?: boolean;
-  /** Only the person changes it, never the lead: it runs commands on a machine, points Radar at other code, hands
-   *  agents credentials or the network, or bounds how far agents act on their own (autonomy's ceiling and pins)
-   *  (src/policy/policy.ts PERSON_ONLY_CMD). */
+  /** Only the person changes it, never the lead: it runs commands, points Radar at other code, hands agents
+   *  credentials or the network, or bounds agents' autonomy. Must match src/policy/policy.ts PERSON_ONLY_CMD. */
   personOnly?: boolean;
   /** Where a `managed` setting is set. */
   managedAt?: { label: string; href?: string; cli?: string };
@@ -163,7 +158,7 @@ export const SETTINGS: Setting[] = [
       "Older setups chose one harness for everything. The Models page's lists per role replace this; it stays for setups that haven't set any.",
     choices: [
       { value: "auto", label: "Auto", detail: "pi when it's installed, then Claude Code." },
-      // Every harness Radar knows, from its adapter: a new one appears here with nothing to edit.
+      // One choice per harness adapter.
       ...ADAPTERS.map((a) => ({ value: a.name, label: a.label, detail: "" })),
     ],
     asks: ["use claude code for everything", "use pi"],
@@ -794,7 +789,7 @@ export const SETTINGS: Setting[] = [
     summary: "The colours and type this web UI wears. Light or dark is the switch in the header; this is the look.",
     detail:
       "Shows on the next refresh. Your own styles go in ~/.radar/styles as <name>.tokens.json (radar style list shows them all); `radar ui --style S` pins one for that run.",
-    // The installed styles are listed when the UI asks (src/ui/server.ts styleChoices); radar's own is always there.
+    // Installed styles are added when the UI asks (src/ui/server.ts styleChoices).
     choices: [{ value: "radar", label: "radar", detail: "built in" }],
     asks: ["change the look", "change the theme", "use my style", "colours"],
   },

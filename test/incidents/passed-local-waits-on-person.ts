@@ -13,9 +13,7 @@ import { patchTicket, setStatus } from "../../src/tasks/tickets.ts";
 import { g } from "../helpers.ts";
 import type { Incident, Sim } from "../sim.ts";
 
-// Names and words invented. A ui-stream ticket (land: local, onto a local trunk) passed review with one advisory
-// finding. It needed nothing from the person, yet it waited in their inbox: passed local work stayed unassigned in
-// review, so it was the person's by default, and they asked why it wasn't simply on the trunk.
+// Local work that passes review lands on its trunk without waiting in the person's inbox.
 const TRUNK = "radar/web-app--trunk";
 
 /** One coder run on `title` that commits and hands back, then the gate passes it with one advisory finding. */
@@ -84,8 +82,7 @@ export default {
     g(sim.w.clone, "branch", TRUNK, "main");
     const ctx = { db: sim.db, home: sim.w.home, cfg: sim.c.cfg, log: sim.c.log, actor: "human:sim" as const };
 
-    // By default it's the lead's to land, and Radar lands it at once: nobody has to remember (2026-12-02, the lead
-    // landing passed work by hand all afternoon). Off the inbox; the lead hears it's done.
+    // By default it's the lead's to land, and Radar lands it at once. Off the inbox; the lead hears it's done.
     const a = await passedLocal(sim, "Order history: gate the clear button");
     assert.equal(a.status, "done", "landed");
     assert.match(g(sim.w.clone, "log", "-1", "--format=%s", TRUNK), /gate the clear button on orders.clear/, "its commit is on the trunk");
@@ -110,7 +107,7 @@ export default {
     assert.ok(leadEvents(sim.db, 0).items.some((i) => i.text.includes(x.id) && /back to its worker to rebase/.test(i.text)));
     setStatus(sim.db, "human:sim", x.id, "cancelled");
 
-    // A stream that says the person lands its work: the inbox, as before.
+    // A stream that says the person lands its work: the inbox.
     createStream(sim.db, "human:sim", sim.c.cfg.maxWorkers, "ui", { match: { bases: [TRUNK] }, land_by: "person" });
     const b = await passedLocal(sim, "Order history: wrap long emails");
     assert.equal(b.assignee, null);

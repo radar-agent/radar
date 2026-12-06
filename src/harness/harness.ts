@@ -1,17 +1,13 @@
-// The harness abstraction: what Radar needs from an agent runtime, and nothing more. Every agent Radar runs (a worker
-// in a tab, a one-shot classifier, the reviewer, the sleep pass, the lead) goes through this interface, so Claude Code,
-// pi, Codex and Grok Build are interchangeable. How to add one: src/harness/README.md.
+// The harness abstraction: what Radar needs from an agent runtime. Every agent Radar runs goes through this interface.
+// How to add a harness: src/harness/README.md.
 //
 // What's shared, regardless of harness:
 //   - the context: Radar compiles the system prompt and first message itself (src/context/compile.ts);
 //   - the guardrails: every tool call goes through `radar hook pre-tool`, which normalizes the call and asks one policy
-//     function (src/policy/policy.ts). Claude Code, Codex and Grok Build reach it through a command hook
-//     (hookCommand), pi through an extension; none holds any rules of its own;
-//   - the tools: roles name abstract tools (read, write, edit, bash, grep, find, web, artifacts) and each harness maps
-//     them (a harness without one maps it to nothing);
-//   - usage: token counts and cost land in the `usage` table either way;
-//   - the parts in src/harness/kit.ts: the stream's reduction (the last turn decides), the hook and connection
-//     environments, effort levels, Claude Code's hook format, the session lines Claude Code and pi write.
+//     function (src/policy/policy.ts); no harness holds rules of its own;
+//   - the tools: roles name abstract tools and each harness maps them (a harness without one maps it to nothing);
+//   - usage: token counts and cost land in the `usage` table;
+//   - the parts in src/harness/kit.ts.
 import { spawnSync } from "node:child_process";
 import type { Db } from "../data/db.ts";
 import type { AgentEnvSpec } from "../lib/agent-env.ts";
@@ -117,13 +113,13 @@ export type InteractiveSpec = Omit<RunSpec, "timeoutMs"> & {
   scratchDir: string;
   /** What the worker's tab is called in its title (the ticket id and title). */
   label?: string;
-  /** A conversation to start under a chosen id, or to resume (with today's system prompt, settings and hooks). A
+  /** A conversation to start under a chosen id, or to resume (with the current system prompt, settings and hooks). A
    * harness that can't resume starts fresh. */
   session?: { id: string; resume: boolean };
 };
 
 /** A connection whose key is Radar's to give or to withhold (src/harness/kit.ts: connectionKeyEnv). On a subscription
- *  the harness's own login pays, and any key your shell exports that it would use instead is withheld; on an API key
+ *  the harness's own login pays, and any key the shell exports that it would use instead is withheld; on an API key
  *  the key comes from Radar's vault. */
 export type KeyedConnection = {
   id: string;
@@ -132,7 +128,7 @@ export type KeyedConnection = {
   secret?: string;
   /** The variables the key travels in (claude/api: ANTHROPIC_API_KEY; codex/api: CODEX_API_KEY and RADAR_CODEX_KEY). */
   keyVars?: string[];
-  /** Variables your shell may export that the harness would read instead: always set empty. */
+  /** Variables the shell may export that the harness would read instead: always set empty. */
   withhold?: string[];
 };
 
@@ -189,10 +185,9 @@ export type DownWords = {
 };
 
 /** What a harness can do, declared by its adapter. Radar decides by these, never by a harness's name:
- *  - veto: whether Radar's policy can stop a tool call before it runs. "hard": a hook the harness obeys (Claude Code's
- *    PreToolUse, pi's tool_call event, Codex's PreToolUse); "advisory": the agent asks only when it chooses to (ACP's
- *    permission requests); "none". A harness without a hard veto shows a warning wherever it's chosen for a role that
- *    changes files or runs commands; the choice stays yours.
+ *  - veto: whether Radar's policy can stop a tool call before it runs. "hard": a hook the harness obeys; "advisory":
+ *    the agent asks only when it chooses to (ACP's permission requests); "none". A harness without a hard veto shows a
+ *    warning wherever it's chosen for a role that changes files or runs commands.
  *  - steer: a message reaches a running agent between steps (radar tell).
  *  - effort: it takes an effort level.
  *  - cost: it reports what a run cost in dollars (otherwise tokens only, priced from the catalog when known).
@@ -200,7 +195,7 @@ export type DownWords = {
  *  - resume: an attended session (the lead) can pick its conversation back up from its session log (sessionLog, which
  *    must be declared, and must take Radar's session id).
  *  - background: the agent keeps commands running in the background (`radar events --wait`, when asked for).
- *  - mcp: it takes the MCP servers of services you connect (RunSpec.mcp); without it, the role runs without them, and
+ *  - mcp: it takes the MCP servers of connected services (RunSpec.mcp); without it, the role runs without them, and
  *    its switch says so (registry: harnessNotes). */
 export type Supports = {
   veto: "hard" | "advisory" | "none";
@@ -258,7 +253,7 @@ export type HarnessAdapter = {
   /** How to install it, for a harness that isn't. */
   install: string;
   supports: Supports;
-  /** What the docs site says about it (scripts/docs/generate.ts). support: "Tested in CI" only once the real-model CI
+  /** What the docs site says about it (scripts/docs/generate.ts). support: "Tested in CI" only when the real-model CI
    *  job has passed for it for a month (docs/plans/docs.md). */
   docs: { support: "Tested in CI" | "Maintained" | "Community"; blurb: string };
   /** Caveats worth showing beside its switch. */
@@ -281,18 +276,18 @@ export type HarnessAdapter = {
   modelInfo(r: Route): ModelInfo;
   /** What `--model` gets for a configuration (pi takes provider/model). */
   modelArg(r: Route): string | null;
-  /** Whether a connection lists so many models that you pick the ones to use (hosted catalogs). */
+  /** Whether a connection lists so many models that the person picks the ones to use (hosted catalogs). */
   pickByDefault(connection: string, custom: boolean): boolean;
-  /** The environment a connection needs (a key from Radar's vault; a key your shell exports, withheld). */
+  /** The environment a connection needs (a key from Radar's vault; a key the shell exports, withheld). */
   connectionEnv(c: { db: Db; home: Home }, r: Route): Record<string, string>;
   /** The vault secret a connection's key comes from, when it's the hub's to give (claude/api: ANTHROPIC_API_KEY); null
    *  when the machine that runs it must be set up itself (a subscription login, pi's own keys, a server it runs). A
    *  worker machine runs a connection the hub supplies without having it set up (src/machines/machines.ts). */
   hubSecret(connection: string): string | null;
-  /** The configuration the old single-harness setting meant, for a tier's model (empty: the harness's default). */
+  /** The configuration the single-harness `harness` setting means, for a tier's model (empty: the harness's default). */
   legacyRoute(model: string | null): Route;
   /** Whether the provider may train on what a configuration sends it (src/harness/data-use.ts). `custom`: its
-   *  connection is a server you run. Cheap: files and caches only. */
+   *  connection is a server the person runs. Must be cheap: files and caches only. */
   dataUse(r: Route, o: { custom: boolean }): DataUse;
   /** Where an attended session's conversation is written and how to read its lines: resuming the lead, and switching it
    *  when its connection stops mid-conversation (src/lead/fallback.ts). None: the lead neither resumes nor switches. */
@@ -327,16 +322,15 @@ export interface Harness {
    * something readable for the tab and, at the end, the usage. Exits when the work is done. */
   streamCommand(spec: InteractiveSpec): StreamCommand;
   /** The requests and tool calls of a finished session it ran in `cwd` (its id from the stream's `session`, or a
-   *  headless run's), for the usage ledger. A harness that can't say yet leaves it out. */
+   *  headless run's), for the usage ledger. A harness that can't say leaves it out. */
   ledger?(cwd: string, session: string, o?: LedgerOpts): Ledger | null;
 }
 
-/** One line of a harness's event stream, read by its adapter. `error`: why the harness says the run failed (a usage
- *  limit, an API error, a login problem), in its words; "" when a turn completed, which clears an earlier one (the
- *  last turn decides: StreamFold, src/harness/kit.ts). `usage`: the run's totals so far. `final`: its answer so far. */
-/** `context`: a main-thread model request's context at its start (input + cache read + cache write tokens, exact), with
- *  the request's id when the harness gives one (several events can carry the same request): a running agent's live
- *  context (src/usage/live-context.ts). Optional: a harness that can't say leaves it out. */
+/** One line of a harness's event stream, read by its adapter. `error`: why the harness says the run failed, in its
+ *  words; "" when a turn completed, which clears an earlier one (StreamFold, src/harness/kit.ts). `usage`: the run's
+ *  totals so far. `final`: its answer so far. `context`: a main-thread request's context at its start (input + cache
+ *  read + cache write tokens), with the request's id when the harness gives one (several events can carry the same
+ *  request), for a running agent's live context (src/usage/live-context.ts). */
 export type StreamEvent = {
   print?: string;
   usage?: Usage;

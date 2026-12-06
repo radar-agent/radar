@@ -6,10 +6,7 @@ import type { Incident, Sim } from "../sim.ts";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// The silence watchdog (silent-agent) stopped an agent that printed nothing and made no tool call for 20 minutes. But
-// an agent waiting on its own tool call is silent too: a test suite that takes 25 minutes, with no output until it
-// ends, would have been stopped at 20 as hung, its ticket failed, and the next attempt stopped the same way. A call in
-// flight (its pre-tool hook seen, its post-tool not yet) gets workerToolMinutes (90) instead, and the stop names it.
+// An agent waiting on a long tool call isn't stopped as silent: a call in flight gets workerToolMinutes instead.
 export default {
   id: "tool-in-flight",
   incident:

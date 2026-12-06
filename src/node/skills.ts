@@ -1,7 +1,6 @@
-// Skills for a run on a worker machine. The hub compiles the run's prompt, and its skills index names each skill by
-// the hub's own path (`…/defaults/skills/research/SKILL.md`), which doesn't exist on the worker machine: the agent
-// there reported "skill file not found" and worked without it. So the hub sends the role's skill folders with the
-// run (as it sends the role file), and the worker machine writes them into its own home and points the prompt there.
+// Skills for a run on a worker machine. The hub compiles the run's prompt, whose skills index names each skill by the
+// hub's own path, which doesn't exist on the worker machine. So the hub sends the role's skill folders with the run,
+// and the worker machine writes them into its own home and points the prompt there.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { roleSkills } from "../context/compile.ts";

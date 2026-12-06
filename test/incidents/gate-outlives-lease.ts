@@ -21,9 +21,7 @@ const finding = (n: number): Raw => ({
   failure_scenario: "a loan renews twice",
 });
 
-// Times invented. The coder handed back and exited seconds later; the gate's reviewer and verifiers ran in the worker
-// for longer than the 5-minute lease, and the conductor reaped the ticket ("lease expired: the worker stopped sending
-// heartbeats"). Its first run went the same way: exit, reaped five minutes later, verdict five minutes after that.
+// A review gate that runs longer than the lease after a hand-back keeps the claim: the ticket isn't reaped.
 export default {
   id: "gate-outlives-lease",
   incident:

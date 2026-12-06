@@ -1,17 +1,15 @@
-// Nothing internal goes out (docs/plans/trackers.md). Radar's ids (tickets `rd-…`, asks `ask-…`, review findings
-// `f-…`) mean something only inside Radar: to a team reading a PR, a branch or a commit they're noise, and they leak
-// how the work was run. So everything Radar sends to a forge is checked here, at the two places it all passes: the
-// forge router (PR titles and bodies, replies, comments, reviews, on every forge) and the push (a new branch's name,
-// and the messages of the commits it adds). The check refuses rather than rewrites: a sentence with its id cut out
-// stops making sense, so whoever wrote it says it again without one.
+// Radar's ids (tickets `rd-…`, asks `ask-…`, review findings `f-…`) never go out to a forge. Everything Radar sends is
+// checked here, at the two places it all passes: the forge router (PR titles and bodies, replies, comments, reviews)
+// and the push (a new branch's name, the messages of the commits it adds). The check refuses rather than rewrites: a
+// sentence with its id cut out stops making sense, so whoever wrote it says it again without one.
 
 import { type Db, event } from "../data/db.ts";
 import { outboundCheckStartedAt } from "../data/queries/forge.ts";
 import { run } from "../lib/run.ts";
 import { nowMs } from "../lib/time.ts";
 
-/** When this check began here (its first push, recorded once as an event): commits written before then go out as they
- *  are, so a trunk or a stack built up before it isn't stopped by history nobody can now cheaply rewrite. */
+/** When this check began here (recorded once as an event): commits authored before then go out as they are, so
+ *  existing history is never blocked. */
 export function checkedSince(db: Db): number {
   const recorded = () => outboundCheckStartedAt(db);
   const at = recorded();
@@ -24,7 +22,6 @@ export function checkedSince(db: Db): number {
 /** Radar's ids. A finding's id must have a digit, so an ordinary word (`f-string`) isn't one. */
 const INTERNAL = /\b(?:rd|ask)-[a-z0-9]{6}\b|\bf-(?=[a-z]*\d)[a-z0-9]{6}\b/g;
 
-/** Radar's ids in `text`, each once. */
 export function internalIds(text: string | null | undefined): string[] {
   return [...new Set((text ?? "").match(INTERNAL) ?? [])];
 }
@@ -45,11 +42,9 @@ export function outbound(parts: Record<string, string | null | undefined>): void
 
 const git = (cwd: string, ...args: string[]) => run("git", ["-C", cwd, ...args], { timeoutMs: 60_000 });
 
-/** What a push of `refspecs` from `cwd` to `remote` would send that carries Radar's ids: a branch it creates on the
- *  remote with one in its name, and new commits with one in their message. A commit whose change the remote's branch
- *  (or, for a new branch, the base it starts from) already has, by patch, isn't new: a rebase rewrites every commit,
- *  and the old ones that went out before this check keep what they say. Commits authored before `since` (when the
- *  check began: `checkedSince`) aren't judged either. */
+/** What a push of `refspecs` from `cwd` to `remote` would send that carries Radar's ids: a new branch with one in its
+ *  name, and new commits with one in their message. A commit whose patch the remote already has isn't new (a rebase
+ *  rewrites every commit). Commits authored before `since` (`checkedSince`) aren't judged. */
 export function pushLeaks(cwd: string, remote: string, refspecs: { src: string; dst: string }[], since = 0): string[] {
   const out: string[] = [];
   for (const { src, dst } of refspecs) {
@@ -72,7 +67,7 @@ export function pushLeaks(cwd: string, remote: string, refspecs: { src: string; 
       : new Set<string>();
     const fresh = notThere.filter((sha) => !rewritten.has(sha));
     for (const sha of fresh) {
-      // Written before the check existed (its author date, which a rebase or an amend keeps): goes out as it is.
+      // The author date, which a rebase or an amend keeps.
       if (since && Number(git(cwd, "log", "-1", "--format=%at", sha).stdout.trim()) * 1000 < since) continue;
       const msg = git(cwd, "log", "-1", "--format=%B", sha).stdout;
       const ids = internalIds(msg);

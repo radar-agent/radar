@@ -1,6 +1,6 @@
 // SQL fragments more than one adapter or query builds on. Only src/data/ uses them.
 
-/** SQL for the connection an agent exit counts against, reading older payloads too (`claude`, `pi:openrouter`, none). */
+/** SQL for the connection an agent exit counts against, also mapping the short forms `claude`, `pi:openrouter` and none. */
 export const ACCOUNT_SQL = `CASE COALESCE(json_extract(payload, '$.account'), 'claude')
   WHEN 'claude' THEN 'claude/subscription' WHEN 'pi' THEN 'pi/default'
   ELSE REPLACE(json_extract(payload, '$.account'), ':', '/') END`;

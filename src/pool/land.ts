@@ -1,12 +1,9 @@
-// Landing locally: a ticket whose work lands locally (land: local, src/pool/repos.ts landing) is never pushed and
-// opens no PR. Once its review passes it waits in review, and `radar land` puts its commits on its base: usually a
-// local trunk that collects a stack of work, which the person pushes (and opens one PR for) when it's all in.
+// Landing locally (land: local, src/pool/repos.ts landing): the ticket is never pushed and opens no PR. Once its
+// review passes it waits in review, and `radar land` puts its commits on its base, usually a local trunk.
 //
-// What lands is the ticket's own commits: those on its branch that are on neither the target nor the remote's default
-// branch, minus any already on the target as an equivalent patch. They're cherry-picked in order onto the target in a
-// throwaway worktree, so a branch cut from master lands on a trunk without dragging master's commits along, and a
-// conflict changes nothing: the target only moves when every commit applied. The target then moves by compare-and-swap
-// (or a fast-forward, in the worktree that has it checked out, which must be clean). Nothing is ever pushed.
+// The ticket's own commits (ticketCommits) are cherry-picked in order onto the target in a throwaway worktree, so a
+// conflict changes nothing. The target then moves by compare-and-swap, or by fast-forward in the worktree that has it
+// checked out (which must be clean). Nothing is pushed.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,9 +20,7 @@ export class LandError extends Error {
 export type Landed = { onto: string; commits: string[]; from: string; to: string };
 
 /** The remote branches whose commits are never a ticket's own: the repo's default branch, and `onto`'s remote copy.
- *  A branch cut from a trunk's remote copy holds what someone else pushed there; landing those by cherry-pick would
- *  copy them onto the local trunk, a rewrite of what the remote already has (test/trunk.test.ts, push-fast-forward:
- *  the copy matched the original only when git made it in the same second). */
+ *  Cherry-picking commits already on the remote would rewrite them on the local trunk. */
 export function remotesFor(repo: Pick<Repo, "fetch_remote" | "push_remote" | "base">, onto: string): string[] {
   return [
     ...new Set([`${repo.fetch_remote}/${repo.base}`, `${repo.fetch_remote}/${onto}`, `${repo.push_remote ?? repo.fetch_remote}/${onto}`]),
@@ -39,7 +34,7 @@ export function landTicket(db: Db, actor: Actor, id: string, o: { onto?: string;
   if (!t.repo || !t.branch) throw new LandError(`${id} has no branch in a repo: nothing to land`);
   if (t.status === "in_progress") throw new LandError(`${id} is being worked on: land it once it's handed back`);
   if (t.status === "cancelled") throw new LandError(`${id} is cancelled`);
-  // A done ticket can land too (finished, then closed before anyone landed it), but only once.
+  // A done ticket can land, but only once.
   if (t.status === "done" && events.exists(db, { kind: "landed", ticket: id }))
     throw new LandError(`${id} already landed (radar trunk status shows where)`);
   const repo = getRepo(db, t.repo);
@@ -83,14 +78,13 @@ export function landCommits(path: string, remotes: string[], branch: string, ont
   const wt = join(tmp, "wt");
   try {
     if (!g(["worktree", "add", "--quiet", "--detach", wt, from]).ok) throw new LandError(`couldn't make a worktree of ${onto}`);
-    // Cherry-picking writes commits, so git needs a committer: the person's, or Radar's on a machine with none set
-    // (a fresh worker machine, a CI runner), where git would otherwise refuse with "empty ident name".
+    // Cherry-picking needs a committer: the person's, or Radar's on a machine with none set.
     const ident = g(["var", "GIT_COMMITTER_IDENT"], wt).ok ? [] : ["-c", "user.name=Radar", "-c", "user.email=radar@localhost"];
     const pick = g([...ident, "-c", "core.hooksPath=/dev/null", "cherry-pick", "--allow-empty", ...commits], wt);
     if (!pick.ok) {
       const conflicts = g(["diff", "--name-only", "--diff-filter=U"], wt).stdout.trim().split("\n").filter(Boolean);
       g(["cherry-pick", "--abort"], wt);
-      // Only a conflict is the branch's to fix by rebasing; anything else (git itself failing) says what git said.
+      // Only a conflict is the branch's to fix by rebasing; any other failure reports what git said.
       if (!conflicts.length)
         throw new LandError(
           `couldn't put ${branch} on ${onto}: git said ${pick.stderr.trim().split("\n").slice(-2).join(" | ")}. Nothing changed.`,

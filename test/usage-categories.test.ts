@@ -1,9 +1,6 @@
 // What each request's window held, by category (src/usage/categories.ts), and Radar's own session in the ledger
-// (src/usage/lead.ts). The transcript is built here in Claude Code 2.1.332's shapes (the fields Radar reads, from a
-// read-only look at real transcripts): a prompt snapshot with the system prompt and the tool schemas, the task, the
-// repo's CLAUDE.md, a thinking block with the provider's thinking count, a skill's file read, a shell call, a hook's
-// news and an answer. It goes through the real fold (foldTranscript), recorder (recordLedger, recordLedgerSince) and
-// Insights (insights).
+// (src/usage/lead.ts). The transcript is built here in Claude Code 2.1.332's shapes (the fields Radar reads) and goes
+// through the real fold (foldTranscript), recorder (recordLedger, recordLedgerSince) and Insights (insights).
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -280,7 +277,7 @@ test("without a snapshot the harness's part is what the first window held beyond
   assert.equal(sumCats(b), 26_000);
 });
 
-// ------------------------------------------------------------------------------------------------- Radar's session
+/** Radar's own session: a Claude Code transcript under a temp CLAUDE_CONFIG_DIR. */
 function leadHome() {
   const cfgDir = join(w.dir, "claude-config");
   const env = { ...process.env, CLAUDE_CONFIG_DIR: cfgDir };

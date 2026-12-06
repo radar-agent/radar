@@ -1,6 +1,5 @@
 // Spending on the queue: which PRs Radar shepherds (a switch per PR, and for all at once), and who puts work on the
-// queue (the lead and the person; workers propose). The incident: a weekend's run opened 200+ PRs and filled the
-// queue with worker follow-ups, which took most of the spend, ahead of the core work.
+// queue (the lead and the person; workers propose).
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { situation } from "../src/context/situation.ts";
@@ -127,7 +126,7 @@ test("review requests and our own PRs start at their own settings: reviews draft
   syncPrs(a.c);
   assert.equal(getPr(w.db, "acme/app#1")?.shepherd, 0, "ours: only watched");
   assert.equal(getPr(w.db, "acme/app#7")?.shepherd, 1, "a review request: a review is drafted");
-  // An older config that only set prShepherd keeps what it chose for review requests too.
+  // A config that sets only prShepherd applies it to review requests too.
   writeFileSync(configPath(w.home), JSON.stringify({ prShepherd: "off" }));
   assert.equal(loadConfig(w.home).prReviews, "off");
   writeFileSync(configPath(w.home), JSON.stringify({ prShepherd: "off", prReviews: "draft" }));

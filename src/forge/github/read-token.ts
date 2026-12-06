@@ -1,10 +1,8 @@
-// What agents read GitHub with. `gh` keeps your login in the keychain, so without this any program an agent starts
-// (a test script, `node -e`) can spawn `gh api -X POST …` as you, out of the policy engine's sight: it reads shell
-// commands, not what a script does. With a read-only token in the vault (`agentGithubToken`, a fine-grained token),
-// an agent's `gh` uses it (GH_TOKEN wins over the keychain), and so does git over HTTPS to github.com (the helpers
-// before it are cleared for that host). Radar's own writes (`radar pr …`, pushes, the PR follower) run in Radar's
-// process with your login, never the agent's, and so does any `radar` command an agent runs (dropAgentGithub).
-// This guards against accidents, not intent: a process running as you can still reach your keychain login.
+// What agents read GitHub with. `gh` keeps your login in the keychain, so any program an agent starts could write to
+// GitHub as you, out of the policy engine's sight (it reads shell commands, not what a script does). With a read-only
+// token in the vault (`agentGithubToken`), an agent's `gh` uses it (GH_TOKEN wins over the keychain), and so does git
+// over HTTPS to github.com. Radar's own writes, and any `radar` command an agent runs (dropAgentGithub), use your
+// login. This guards against accidents, not intent: a process running as you can still reach your keychain login.
 
 import type { Db } from "../../data/db.ts";
 import type { Config } from "../../lib/config.ts";
@@ -25,8 +23,8 @@ const GIVEN = [
   AGENT_GITHUB,
 ];
 
-/** A `radar` command an agent runs (`radar pr close`, `radar pr reply`) acts with the person's login, as Radar always
- *  does: the read-only token is for what the agent runs itself. Called first thing in every `radar` command. */
+/** A `radar` command an agent runs acts with the person's login: the read-only token is for what the agent runs
+ *  itself. Called first thing in every `radar` command. */
 export function dropAgentGithub(env: NodeJS.ProcessEnv = process.env): void {
   if (env[AGENT_GITHUB] !== "1") return;
   for (const k of GIVEN) delete env[k];

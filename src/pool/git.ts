@@ -3,8 +3,7 @@
 import { realpathSync } from "node:fs";
 import { must, type RunResult, run } from "../lib/run.ts";
 
-// Read at each call, not once at load: a change to the environment after this module loaded (an identity set for a
-// run, a test's) must reach git too.
+// Read at each call: later changes to process.env (an identity set for a run) must reach git.
 const gitEnv = () => ({ ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" });
 const T = 120_000;
 

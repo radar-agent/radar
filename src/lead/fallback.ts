@@ -1,9 +1,6 @@
-// The lead keeps going when its connection stops: if its harness reports a usage limit or a lost login in the middle
-// of a conversation (read from the session log its adapter declares: Claude Code's, pi's and Codex's today), or as the
-// session exits, or the connection reaches a spending cap set to hold, `radar lead` ends that session and opens a new
-// one on the lead's next configuration, carrying over a summary of the conversation so far. The person sees a line
-// saying what happened. Workers on the same connection are held too: the stop is recorded like a worker's (an
-// agent_exit with the connection), so the conductor knows.
+// Reading the lead's session log (the one its harness adapter declares): where it is, what each line says, and whether
+// a failed model call says the agent is down. src/lead/sessions.ts uses these to move the lead to its next
+// configuration with a summary of the conversation so far.
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isAgentDown, isUsageLimit } from "../harness/down.ts";
@@ -11,8 +8,7 @@ import type { SessionMessage } from "../harness/harness.ts";
 import { ADAPTERS, adapterOf } from "../harness/registry.ts";
 
 /** Where a session's conversation is written, by its harness's adapter (sessionLog); null for a harness that declares
- *  none (the lead then can't notice a stop at all). `since`: when it started, for a harness that names its own
- *  session (Codex: the first log begun in `cwd` after it). */
+ *  none. `since`: when it started, for a harness that names its own session (the first log begun in `cwd` after it). */
 export function sessionFile(harness: string, cwd: string, id: string, env: NodeJS.ProcessEnv = process.env, since?: number): string | null {
   return adapterOf(harness)?.sessionLog?.file(cwd, { id, env, ...(since !== undefined ? { since } : {}) }) ?? null;
 }

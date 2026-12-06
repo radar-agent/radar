@@ -1,4 +1,4 @@
-// `radar land <id> [--onto B]`: the old name of `radar trunk land` (src/pool/trunk.ts).
+// `radar land <id> [--onto B]`: an alias of `radar trunk land` (src/pool/trunk.ts).
 import { defineCommand, runIn } from "../command.ts";
 import trunkLand from "./trunk/land.ts";
 

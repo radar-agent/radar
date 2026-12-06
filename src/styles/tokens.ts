@@ -105,7 +105,7 @@ export function toThemeCss(g: Group): string {
     const accent = c("accent") ?? text;
     const code = c("code-bg") ?? surface;
     const danger = c("danger") ?? "#e5484d";
-    // Optional roles a style may set apart; without them each falls back to the colour it shared before.
+    // Optional roles a style may set apart; without them each falls back to a base colour.
     const popover = c("popover") ?? surface;
     const accentBg = c("accent-bg") ?? `color-mix(in oklab, ${accent} 14%, ${surface})`;
     // Series colours for charts (color.chart.1…8), in order; a style without them gets none, and charts use the accent.

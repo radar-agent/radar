@@ -61,7 +61,6 @@ test("a shipped skill can't write outside the worker machine's skills folder", (
 });
 
 test("a role's skills go into its prompt in full while they're small, so a model that wouldn't open a file still has them", () => {
-  // box, 2026-12-02: a researcher on a local Qwen ran 13 minutes without opening the skill its prompt only listed.
   w = world();
   const research = skillsSection(w.home, { skills: ["research"] });
   assert.match(research, /### Skill: research[\s\S]*Every claim gets a source/, "the instructions themselves");

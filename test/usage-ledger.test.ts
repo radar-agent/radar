@@ -259,7 +259,7 @@ test("every run reaches the ledger: a run with no report is one summary row, a r
     ["request"],
     "the transcript replaced it",
   );
-  // A run recorded before this version (its usage row only): the catch-up adds it, once.
+  // A run with only its usage row: the catch-up adds it, once.
   insertUsage(w.db, {
     at: Date.UTC(2026, 10, 20),
     harness: "codex",

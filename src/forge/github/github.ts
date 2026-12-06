@@ -1,14 +1,9 @@
-// GitHub, through the GitHub CLI's login (`gh auth login`), spending as little of the rate limit as possible.
-//
-// Eight agents each polling their own PR would run out of GitHub's hourly budget. So here:
-//   - Each poll is ONE light GraphQL request: the viewer, the rate limit, both searches (your open PRs in Radar's
-//     repos, and PRs where your review is requested) and the tracked PRs that left them (merged or closed), each
-//     PR as a fingerprint (head commit, mergeability, review decision, overall check state, last update).
-//   - Only PRs whose fingerprint moved get the full read (checks, review threads, reviews), batched into one more
-//     request (a few, if many moved at once: one huge query makes GitHub time out). A quiet hour costs 60 small
-//     requests, about 1% of the budget.
-//   - Agents read the cached result (`radar pr show`), never GitHub, while they work.
-//   - Only actions (reply, resolve, comment, review, rerun) are requests of their own, one each.
+// GitHub, through the GitHub CLI's login (`gh auth login`), spending as little of the rate limit as possible:
+//   - A poll is a light read: the viewer, the rate limit, both searches (your open PRs in Radar's repos, and PRs
+//     asking for your review) and the followed PRs they didn't return, each PR as a fingerprint.
+//   - Only PRs whose fingerprint moved get the full read (checks, review threads, reviews), in small batches.
+//   - Agents read the cached result (`radar pr show`), never GitHub.
+//   - Each action (reply, resolve, comment, review, rerun) is one request.
 
 import { run } from "../../lib/run.ts";
 import { nowMs } from "../../lib/time.ts";
@@ -39,9 +34,8 @@ export {
   type ThreadComment,
 } from "../forge.ts";
 
-// The light fragment every poll reads, and the full one only PRs that changed get. Mergeability is neither: asking
-// GitHub for it on every PR the searches return (the person's own PRs and review requests, ~100) took the poll past
-// GitHub's ten-second limit, answered with a 502 or 504. It's read for the followed PRs alone (MERGE, in batches).
+// The light fragment every poll reads, and the full one only PRs that changed get. Mergeability is in neither: it is
+// slow for GitHub to compute, so it's read for the followed PRs alone (`mergeQuery`, in batches).
 const LIGHT = `fragment L on PullRequest {
   id number url title state isDraft updatedAt author { login }
   headRefName headRefOid headRepositoryOwner { login } baseRefName reviewDecision
@@ -65,10 +59,8 @@ const alias = (prs: PrRef[], frag: string) =>
     .map((t, i) => `t${i}: repository(owner: ${str(t.owner)}, name: ${str(t.name)}) { pullRequest(number: ${t.number}) { ...${frag} } }`)
     .join("\n  ");
 
-// Every read is paged or batched, because GitHub's gateway gives up on a query after ten seconds (a 502 or 504) and
-// the whole poll failed with it. The poll used to be one query: both searches and every PR Radar follows (60 and more),
-// each with its checks' overall state. Now the searches page by cursor, the followed PRs the searches didn't return
-// go in batches, and a batch the gateway drops is read again in halves (`inBatches`).
+// Every read is paged or batched, because GitHub's gateway gives up on a query after ten seconds (a 502 or 504). A
+// batch the gateway drops is read again in halves (`inBatches`).
 export const SEARCH_PAGE = 25;
 /** The most pages a search reads in one poll (SEARCH_PAGE × this PRs). */
 export const SEARCH_PAGES = 8;
@@ -94,14 +86,12 @@ ${LIGHT}`;
 /** The light read of PRs Radar follows that the searches didn't return (closed, merged, or not the person's). */
 export const trackedQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "L")}\n}\n${LIGHT}`;
 
-/** Mergeability for a few PRs. */
 export const mergeQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "M")}\n}\nfragment M on PullRequest { mergeable mergeStateStatus }`;
 
-/** Full reads for the PRs that changed, in one query. */
 export const detailQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "PR")}\n}\n${PR}`;
 
 /** GitHub didn't answer in time: its gateway's 502 or 504, a body cut off, or its own "timeout" error. Asking for less
- *  is what helps. */
+ *  helps. */
 const GATEWAY = /HTTP 50[234]|unexpected end of JSON|result of a timeout|timed out/i;
 export const isGateway = (e: unknown) => e instanceof GitHubError && GATEWAY.test(e.message);
 
@@ -129,7 +119,7 @@ type Node = Record<string, any>;
 const checkState = (n: Node): Check["state"] => {
   if (n.__typename === "StatusContext")
     return n.state === "SUCCESS" ? "pass" : n.state === "PENDING" || n.state === "EXPECTED" ? "pending" : "fail";
-  // A cancelled run is no result (checksOf): pending, never a failure that queues a round nor a pass.
+  // A cancelled run is no result (checksOf): pending, neither a failure nor a pass.
   if (n.status !== "COMPLETED" || n.conclusion === "CANCELLED") return "pending";
   return ["SUCCESS", "NEUTRAL"].includes(n.conclusion) ? "pass" : n.conclusion === "SKIPPED" ? "skipped" : "fail";
 };
@@ -143,10 +133,9 @@ const started = (n: Node): number => {
   }
 };
 
-/** The head commit's checks. GitHub cancels a run when a newer run of the same check replaces it (a workflow's
- *  concurrency group; a push and a pull_request event on one commit), and reported every one as failed, so each
- *  queued a round to fix nothing. A cancelled run is dropped when the head has a newer run of that check; when it's
- *  the only one, the check is pending: a required check someone cancelled by hand never makes a PR look green. */
+/** The head commit's checks. GitHub cancels a run when a newer run of the same check replaces it (a concurrency
+ *  group; a push and a pull_request event on one commit). A cancelled run is dropped when the head has a newer run of
+ *  that check; when it's the only one, the check is pending, so a check cancelled by hand never makes a PR green. */
 export function checksOf(contexts: Node[]): Check[] {
   const name = (n: Node): string => n.name ?? n.context;
   return contexts
@@ -222,18 +211,16 @@ export const GITHUB_CAPS: ForgeCaps = {
   reviewRequests: true,
 };
 
-/** `env` for a gh command whose output Radar reads: gh colours its JSON when forced to (CLICOLOR_FORCE, GH_FORCE_TTY,
- *  which some terminals and agent harnesses export), and coloured JSON doesn't parse. NO_COLOR alone isn't enough:
- *  CLICOLOR_FORCE=1 overrides it. */
+/** `env` for a gh command whose output Radar reads: gh colours its JSON when CLICOLOR_FORCE or GH_FORCE_TTY is set,
+ *  and coloured JSON doesn't parse. NO_COLOR alone isn't enough: CLICOLOR_FORCE=1 overrides it. */
 export function plainGh(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...env, NO_COLOR: "1", CLICOLOR_FORCE: "0" };
   delete out.GH_FORCE_TTY;
   return out;
 }
 
-/** GitHub through `gh api graphql`, with gh's own login: the default account for the host, or `user`'s (one of the
- *  accounts `gh auth login` added), whose token goes into that one command's environment and nowhere else. A host
- *  other than github.com is a GitHub Enterprise server gh is logged in to. */
+/** GitHub through `gh api graphql`, with gh's own login: the host's default account, or `user`'s, whose token goes
+ *  into each command's environment and nowhere else. A host other than github.com is a GitHub Enterprise server. */
 export class GhCli implements Forge {
   readonly kind = "github" as const;
   readonly host: string;
@@ -248,8 +235,7 @@ export class GhCli implements Forge {
     this.user = opts.user ?? null;
   }
 
-  /** The environment each gh command gets: plain output, its host, and the chosen account's token (refreshed by gh as
-   *  needed). */
+  /** The environment each gh command gets: plain output, its host, and the chosen account's token. */
   private env(): NodeJS.ProcessEnv {
     const env = plainGh();
     if (this.host === "github.com" && !this.user) return env;
@@ -266,13 +252,12 @@ export class GhCli implements Forge {
     return env;
   }
 
-  /** One GraphQL request through gh. Protected so a test can stand in for GitHub (test/github-paging.test.ts). */
+  /** One GraphQL request through gh. Protected so a test can stand in for GitHub. */
   protected graphql(query: string, vars: Record<string, string> = {}): Node {
     const args = ["api", "graphql", "-f", `query=${query}`, ...Object.entries(vars).flatMap(([k, v]) => ["-f", `${k}=${v}`])];
     const env = this.env();
     let r = run(this.bin, args, { timeoutMs: 60_000, env });
-    // GitHub's gateway sometimes drops a request (a 502 or 504, or a cut-off body gh can't parse). A read is safe to
-    // ask again once; a mutation isn't (it may have happened).
+    // GitHub's gateway sometimes drops a request. A read is safe to retry once; a mutation isn't (it may have happened).
     if (!r.ok && query.trimStart().startsWith("query") && /HTTP 50[234]|unexpected end of JSON/i.test(r.stderr))
       r = run(this.bin, args, { timeoutMs: 60_000, env });
     let body: Node = {};
@@ -283,7 +268,6 @@ export class GhCli implements Forge {
       const why = body.errors?.map((e: Node) => e.message).join("; ") || r.stderr.trim() || "no response";
       throw new GitHubError(/rate limit/i.test(why) ? `GitHub's rate limit is used up: ${why}` : `GitHub: ${why}`);
     }
-    // gh said it worked but printed nothing Radar can read: say so, rather than fail later on a missing field.
     if (!body.data) throw new GitHubError(`GitHub: gh printed no data Radar could read: ${JSON.stringify(r.stdout.slice(0, 120))}`);
     return body.data;
   }
@@ -319,7 +303,7 @@ export class GhCli implements Forge {
       }
       pages = next;
     }
-    // A followed PR the searches returned is already read; only the rest are asked for.
+    // Followed PRs the searches already returned aren't read again.
     const searched = new Map([...found.ours, ...found.asked].map((p) => [prKey(p), p]));
     const tracked = new Map<string, PrSnap>();
     const rest = q.tracked.filter((t) => {
@@ -372,13 +356,13 @@ export class GhCli implements Forge {
     prId: string,
     review: { event: "COMMENT" | "REQUEST_CHANGES" | "APPROVE"; body: string; comments: { path: string; line: number; body: string }[] },
   ): string {
-    // GitHub refuses the whole review ("Line could not be resolved") if one inline comment is on a line outside the
-    // PR's diff, so those go into the body. Without the diff (too large for GitHub to send), try them all inline, and
-    // if GitHub refuses, all in the body: a refused review was never created, so sending it again is safe.
+    // GitHub refuses the whole review ("Line could not be resolved") if one inline comment is outside the diff, so
+    // those go into the body. Without the diff (too large to send), try all inline, then all in the body: a refused
+    // review was never created, so sending it again is safe.
     const diff = review.comments.length ? this.prDiff(prId) : null;
     const r = diff === null ? review : fitToDiff(review, diff);
     const post = (x: typeof r) => {
-      // The inline comments go as a JSON variable (gh's -F would split them); build the literal safely instead.
+      // gh's -F would split a JSON variable, so the inline comments go in as an escaped literal.
       const threads = x.comments.map((c) => `{path: ${str(c.path)}, line: ${c.line}, body: ${str(c.body)}}`).join(", ");
       const d = this.graphql(
         `mutation($p: ID!, $b: String!) { addPullRequestReview(input: {pullRequestId: $p, event: ${x.event}, body: $b, threads: [${threads}]}) { pullRequestReview { url } } }`,

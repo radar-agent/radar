@@ -1,18 +1,14 @@
 // Filesystem hygiene: keep OS indexers out of directories full of generated files, check there is room before
-// making anything, and delete large trees slowly enough that the machine stays usable.
-//
-// Why: deleting tens of millions of dependency files while Spotlight and fseventsd index them can make a Mac
-// unusable, and in the worst case corrupt its disk.
+// making anything, and delete large trees slowly enough that the machine stays usable: deleting millions of files while
+// Spotlight and fseventsd index them can make a Mac unusable, or corrupt its disk.
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Logger } from "./log.ts";
 
-/** Keeps indexers and backups out of `dir`. Spotlight on current macOS honours a `.noindex` suffix on the directory
- * name (callers name the heavy directories that way: see home.ts) and hidden dot-directories; the
- * `.metadata_never_index` file dropped here only helps older systems. Time Machine gets a sticky exclusion
- * (`tmutil addexclusion`, which sets an xattr that moves with the directory). Best effort and idempotent; returns what
- * it did so callers can log it. */
+/** Keeps indexers and backups out of `dir`. Spotlight honours a `.noindex` suffix on the directory name (see home.ts)
+ * and hidden dot-directories; the `.metadata_never_index` file dropped here only helps older macOS. Time Machine gets
+ * a sticky exclusion (`tmutil addexclusion`). Best effort and idempotent. */
 export function excludeFromIndexing(dir: string): { spotlight: boolean; timeMachine: boolean } {
   const marker = join(dir, ".metadata_never_index");
   let spotlight = existsSync(marker);
@@ -25,7 +21,7 @@ export function excludeFromIndexing(dir: string): { spotlight: boolean; timeMach
     }
   }
   // tmutil can take seconds (or stall without Full Disk Access), so it's tried once per directory and the outcome
-  // remembered in a marker; RADAR_NO_TMUTIL=1 skips it (tests).
+  // kept in a marker; RADAR_NO_TMUTIL=1 skips it (tests).
   const tmMarker = join(dir, ".radar-tm");
   let timeMachine = existsSync(tmMarker) && readFileSync(tmMarker, "utf8").startsWith("ok");
   if (process.platform === "darwin" && !existsSync(tmMarker) && process.env.RADAR_NO_TMUTIL !== "1") {
@@ -45,11 +41,11 @@ export function diskSpace(path: string): DiskSpace {
   return { freeBytes: s.bavail * s.bsize, freeInodes: s.ffree, totalInodes: s.files };
 }
 
-/** The disk budget. `dockerMaxGB`/`dockerTargetGB`: Docker's own disk (images, containers, volumes, build cache, as
- *  `docker system df` reports them, in GB): past the max, Radar prunes build cache and dangling images until it's under
- *  the target. `dockerMinFreeGB`: under this free on Docker's disk, it prunes too, and no work starts in a checkout on
- *  this machine until there's room (src/pool/docker.ts). dockerMaxGB 0 turns all of Docker's off. In GB, not a share
- *  of the disk: Docker doesn't report its disk's size. Missing (older configs) means the defaults. */
+/** The disk budget. `dockerMaxGB`/`dockerTargetGB`: Docker's own disk use (`docker system df`, in GB): past the max,
+ *  Radar prunes build cache and dangling images until it's under the target. `dockerMinFreeGB`: under this free on
+ *  Docker's disk, it prunes too, and no work starts in a checkout here until there's room (src/pool/docker.ts).
+ *  dockerMaxGB 0 turns all of Docker's off. In GB, not a share: Docker doesn't report its disk's size. Missing means
+ *  the defaults. */
 export type Budget = {
   minFreeGiB: number;
   minFreeInodePct: number;

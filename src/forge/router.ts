@@ -1,12 +1,9 @@
 // One Forge in front of all of them: each repo's calls go to the forge its remote points at (src/forge/hosts.ts), and
-// a poll asks each forge only about its own repos, then merges what they say. The PR follower talks to this and never
-// learns which forge a PR is on.
+// a poll asks each forge only about its own repos, then merges what they say.
 //
 // Ids: a forge's own ids (a PR's, a thread's) go out with the forge's key in front (`git.home.lan@<id>`), so an action
-// on one comes back to the right forge. The default forge's default account (github.com, gh's login) keeps its ids as
-// they are, so PRs Radar already follows keep working.
-//
-// Which adapter serves a host is src/forge/registry.ts's to say; nothing here knows one forge from another.
+// on one comes back to the right forge. The default forge's default account keeps its ids bare, matching the ids
+// already stored for the PRs Radar follows.
 
 import type { Db } from "../data/db.ts";
 import type { Config } from "../lib/config.ts";
@@ -36,7 +33,7 @@ export class ForgeRouter implements Forge {
     this.refresh();
   }
 
-  // As one Forge, the router is its default one; each call goes to the forge it's for.
+  // As one Forge, the router reports its default one.
   get kind() {
     return this.fallback.forge.kind;
   }
@@ -122,7 +119,7 @@ export class ForgeRouter implements Forge {
       // The budget that matters is the tightest real one (GitHub's hourly points); a forge with none reports none.
       if (forgeAdapter(r.forge.kind).rateLimited && p.rate.remaining < out.rate.remaining) out.rate = p.rate;
       out.ours.push(...p.ours.map((s) => this.wrapSnap(r.key, s)));
-      // Review requests from someone else (each forge has its own idea of who you are).
+      // Each forge has its own viewer: drop review requests on PRs that viewer wrote.
       out.reviewRequests.push(...p.reviewRequests.filter((s) => s.author !== p.viewer).map((s) => this.wrapSnap(r.key, s)));
       for (const [k, s] of p.tracked) out.tracked.set(k, this.wrapSnap(r.key, s));
     }
@@ -188,7 +185,7 @@ export class ForgeRouter implements Forge {
     u.forge.readyPr(u.id);
   }
   editPr(prId: string, o: { title?: string; body?: string }): void {
-    // Only what's being rewritten: an old PR keeps whatever it already says until something rewrites it.
+    // Checks only the fields being rewritten.
     outbound({ "the PR's new title": o.title, "the PR's new body": o.body });
     const u = this.unwrap(prId);
     u.forge.editPr(u.id, o);
@@ -207,7 +204,6 @@ function tokenOf(c: { home: Home; db: Db }, entry: { secret?: string } | null, p
   return { value: t.value, why: t.why ?? undefined };
 }
 
-/** The adapter for one forge repo's host. */
 export function makeForge(c: { home: Home; db: Db }, r: ForgeRepo): Forge {
   const a = forgeAdapter(r.kind);
   if (!a.follows) return a.connect({ kind: r.kind, host: r.host });
@@ -223,8 +219,8 @@ export function makeForge(c: { home: Home; db: Db }, r: ForgeRepo): Forge {
   return a.connect({ kind: r.kind, host: r.host, url: r.entry?.url, user: r.entry?.user, token });
 }
 
-/** Whether Radar can reach a host with its entry, and as whom (`radar forge add` and `test`, the Git hosts page). A
- *  token pasted in (the Git hosts page) is tried before it's stored, so a wrong one never reaches the vault. */
+/** Whether Radar can reach a host with its entry, and as whom. A `pasted` token is tried before it's stored, so a wrong
+ *  one never reaches the vault. */
 export function testForge(
   c: { home: Home; db: Db },
   entry: ForgeHost,
@@ -255,7 +251,7 @@ export function entryToTest(forges: ForgeHost[], host: string, user?: string): F
   return pub ? { host: pub.host, kind: pub.kind, ...(user ? { user } : {}) } : null;
 }
 
-/** The forge Radar talks to for your repos: every connected host, each repo to its own. */
+/** The forge Radar talks to for your repos: each repo routed to its own host. */
 export function forgeFor(c: { db: Db; home: Home; cfg: Pick<Config, "forges"> }): ForgeRouter {
   const broken = new Map<string, Forge>();
   return new ForgeRouter(

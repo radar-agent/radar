@@ -80,7 +80,6 @@ export function leadSessionNotes(db: Db, since: number): string[] {
   );
 }
 
-// ------------------------------------------------------------------------------------------------- every run in the ledger
 export const RunTotals = Type.Object({
   id: Type.Integer(),
   at: Type.Integer(),
@@ -162,9 +161,8 @@ export function setSessionRoute(
   return n;
 }
 
-/** Where the ledger starts covering each source: the first run's start (its `usage` row's end less its time; every run
- *  reaches the ledger from it) and
- *  the first note of a session of Radar's (its sessions are folded from those). Null where there's none. */
+/** Where the ledger starts covering each source: the first run's start (its `usage` row's end less its time) and the
+ *  first note of one of Radar's sessions. Null where there's none. */
 export function ledgerSources(db: Db): { runs: number | null; lead: number | null } {
   const runs = (stmt(db, "SELECT MIN(at - COALESCE(ms, 0)) AS t FROM usage").get() as { t: number | null }).t;
   const lead = (stmt(db, "SELECT MIN(at) AS t FROM job_runs WHERE job = 'lead-session'").get() as { t: number | null }).t;

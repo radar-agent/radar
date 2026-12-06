@@ -33,11 +33,11 @@ export class AttendedError extends Error {
   override name = "AttendedError";
 }
 
-/** The configuration an attended role (the lead, the interviewer) starts on: its first route whose harness is installed,
- *  that's switched on and whose connection isn't held (src/harness/routes.ts), with its effort moved to a level the
- *  model has and you've left on (effortFor, as every other start does). `avoid`: a connection to pass over as if held
- *  (the lead's, when its session stopped answering: that holds no one else). */
 export type Attended = { h: Harness; model?: string | null; label: string; route: Route | null; effort?: EffortLevel | null };
+
+/** The configuration an attended role (the lead, the interviewer) starts on: its first route whose harness is installed,
+ *  that's switched on and whose connection isn't held, with its effort fitted by effortFor. `avoid`: a connection to
+ *  pass over as if held, for this session only. */
 export function attendedRoute(c: AttendedCtx, role: string, o: { avoid?: string } = {}): Attended {
   let tier: "frontier" | "small" = "frontier";
   try {
@@ -54,8 +54,8 @@ export function attendedRoute(c: AttendedCtx, role: string, o: { avoid?: string 
     held: (a) => (a === o.avoid || agentsFailing(c.db, nowMs(), a) || budgetHold(c.db, c.cfg, a) ? "held" : null),
     blocked,
   });
-  // Every connection held: the first that's installed and switched on still starts (you're here to talk); one that's
-  // switched off never does.
+  // Every connection held: the first that's installed and switched on still starts (the person is there to talk); one
+  // that's switched off never does.
   const route = p.route ?? r.routes.find((x) => installed(x.harness) && !blocked(x));
   if (!route) {
     if (!r.routes.some((x) => installed(x.harness)))
@@ -75,10 +75,9 @@ export function attendedRoute(c: AttendedCtx, role: string, o: { avoid?: string 
   };
 }
 
-/** What an attended session starts, built the way every other start builds it: the route's model, connection and
- *  effort; the connection's credentials (connectionEnv: a key from the vault for one on an API key, a key your shell
- *  exports withheld on a subscription); Radar's hook environment; the read-only GitHub token. Writes the session's
- *  scratch files and spawns nothing, so a test can read it. `from`: the environment to start from (yours). */
+/** What an attended session starts: the route's model, connection and effort, the connection's credentials
+ *  (connectionEnv), Radar's hook environment and the read-only GitHub token. Writes the session's scratch files and
+ *  spawns nothing. `from`: the environment to start from. */
 export function attendedCommand(
   c: AttendedCtx,
   role: string,

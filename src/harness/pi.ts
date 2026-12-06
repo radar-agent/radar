@@ -78,7 +78,7 @@ type PiMessage = {
 };
 
 /** A line of pi's stream that is itself a failure (pi's own, not a model call's): a top-level `{"type":"error"}`, or an
- *  `error` with no message. Its words, else null. One reading for a headless run and a worker's tab. */
+ *  `error` with no message. Its words, else null. */
 export function piLineError(ev: { type?: string; message?: unknown; error?: unknown }): string | null {
   if (ev.type !== "error" && !(ev.error && !ev.message)) return null;
   const e = ev.error ?? (typeof ev.message === "string" ? ev.message : null);
@@ -113,7 +113,6 @@ export function piParser(tx: Transcript): StreamCommand["parse"] {
     } catch {
       return { print: line };
     }
-    // pi's own failure (not a model call's); a later message that succeeds clears it.
     const failed = piLineError(ev);
     if (failed) return { print: `\x1b[31m✗ ${failed}\x1b[0m`, error: failed };
     if (ev.type === "tool_execution_start") return { print: tx.tool(ev.toolName ?? "?", ev.args ?? {}, ev.toolCallId) };
@@ -251,7 +250,7 @@ export const piAdapter: HarnessAdapter = {
   label: "pi",
   install: "npm i -g @earendil-works/pi-coding-agent, then pi auth login",
   docs: { support: "Maintained", blurb: "Any provider: OpenRouter, OpenAI, Google and more, or a model you run yourself." },
-  // No MCP servers from Radar's services yet: it starts with --no-mcp.
+  // It starts with --no-mcp, so no MCP servers from Radar's services.
   supports: { veto: "hard", steer: true, effort: true, cost: true, rateLimits: false, resume: false, background: false, mcp: false },
   notes: ["a provider key your shell exports reaches the agent's shell (pi has no scrub); keys saved through Radar or pi auth don't"],
   efforts: PI_EFFORTS,

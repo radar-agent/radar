@@ -18,7 +18,7 @@ Each one takes a credential or runs a command on your machine, so the policy eng
 | An MCP server, hosted or local | `radar mcp add` | its tools, to Radar |
 | Linear | `radar secret set LINEAR_API_KEY` | Linear's own MCP server, to Radar |
 | Google Drive and Calendar | `radar connect google` | your meeting notes, read into Radar's memory |
-| Codex | `radar services set codex --auth …` | the [review gate](/docs/automation/review-gate)'s second reviewer |
+| Codex | `radar services set codex --auth …` | a [review gate](/docs/automation/review-gate) reviewer when the code-reviewer's list leaves a place open |
 | A private package registry | `radar registry add` | its token, to the installs in your checkouts |
 
 The web UI's **Services** page shows the same list, with each service's switches and schedule.
@@ -200,7 +200,7 @@ When Codex is installed and signed in, the review gate asks it to review each ch
 ```sh
 radar services set codex --auth chatgpt   # your ChatGPT plan only (auto: the plan, else an API key)
 radar services set codex --auth key       # OPENAI_API_KEY from the vault
-radar services set codex --auth off       # Claude reviews alone
+radar services set codex --auth off       # Codex never fills an open reviewer place
 ```
 
 [The review gate](/docs/automation/review-gate) covers what it does, and [Hosted models](/docs/integrations/hosted-models#keep-your-code-away-from-models-that-train-on-it) when the privacy switch rules it out.

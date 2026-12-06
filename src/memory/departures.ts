@@ -1,7 +1,5 @@
-// Breaking a rule on purpose, with reason. Rules serve the person's interests; an agent that can tell when following
-// one would make things worse, does the better thing, and says so is worth more than one that obeys blindly. Each
-// departure is recorded (which rule, why, on which ticket), the lead hears about it, and a rule that keeps being
-// departed from is flagged: it probably needs rewording, or an exception written into it.
+// Breaking a rule on purpose, with reason. Each departure is recorded (which rule, why, on which ticket), the lead
+// hears about it, and a rule that keeps being departed from is flagged for rewording.
 import { type Actor, type Db, event } from "../data/db.ts";
 import { type Departed, oftenDeparted as departedOften, ruleStanding } from "../data/queries/memory.ts";
 import { MemoryError } from "./notes.ts";

@@ -1,6 +1,5 @@
-// Incident replays: each file in test/incidents/ re-runs something that went wrong in production through the real
-// code, asserts what should have happened, and then checks every invariant (src/evals/invariants.ts). A new incident
-// gets a file here before its fix: it fails, then the fix makes it pass.
+// Incident replays: each file in test/incidents/ re-runs a failure through the real code, asserts what should
+// happen, and then checks every invariant (src/evals/invariants.ts).
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { test } from "node:test";

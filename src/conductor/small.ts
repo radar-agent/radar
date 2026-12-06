@@ -1,6 +1,5 @@
 // Work on small models (docs/plans/small-models.md). A small or local model is fine at bounded work and weak at
-// judgement: staying in scope, picking the simple fix, handing back. Each miss used to become rounds of review on a
-// frontier model, which cost more than the small model saved. So, for code on a small model:
+// judgement: staying in scope, picking the simple fix, handing back. So, for code on a small model:
 //
 //   1. A frontier model plans first: a read-only pass that writes the spec (the files, the change, the test, what's
 //      out of scope, how big it should be). The small model only carries it out.
@@ -42,8 +41,6 @@ export function isSmall(cfg: Pick<Config, "catalog">, route: Route | string): bo
 export function routeOfRun(db: Db, id: string, epoch: number): string | null {
   return workers.get(db, { ticket: id, epoch })?.route ?? null;
 }
-
-// ------------------------------------------------------------------------------------------------- the plan
 
 /** What a plan commits the change to, read from the planner's handoff (its `Files:` and `Lines:` lines). */
 export type Spec = { text: string; files: string[]; lines: number | null; from: string };
@@ -111,8 +108,6 @@ export function filePlan(db: Db, t: Ticket): string {
   return p.id;
 }
 
-// ------------------------------------------------------------------------------------------------- the checks
-
 const git = (cwd: string, ...args: string[]) => run("git", ["-C", cwd, ...args], { timeoutMs: 60_000 });
 
 const inScope = (file: string, allowed: string[]) =>
@@ -165,8 +160,6 @@ export function checkChange(cwd: string, t: Pick<Ticket, "branch">, base: string
     );
   return out;
 }
-
-// ------------------------------------------------------------------------------------------------- moving on
 
 /** Moves a ticket off small models: it never runs on one again, and the conductor picks the role's first frontier
  *  configuration that can run (falling through holds as usual). Returns the line for its handoff. */

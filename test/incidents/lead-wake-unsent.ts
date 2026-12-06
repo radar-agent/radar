@@ -12,11 +12,7 @@ const deliveries = (sim: Parameters<Incident["run"]>[0]) =>
     }[]
   ).map((r) => ({ actor: r.actor, ...(JSON.parse(r.payload) as { outcome: string; via: string; text: string; retried?: boolean }) }));
 
-// The shape of what happened (ids and words invented): short wakes (one update) reached the lead; every wake that
-// carried a dozen updates was logged as sent and never reached its conversation. The burst was taken as a paste and its
-// Enter lost; nothing checked the turn started, a line starting `[conductor]` didn't count as a draft, and the news was
-// marked delivered. Now the wake is one short line, the turn is confirmed (Enter once more if not), and only then is the
-// lead counted as woken; the news itself stays for `radar events` and the turn's end.
+// A wake whose Enter is lost is retried, and the lead counts as woken only once its turn has started.
 export default {
   id: "lead-wake-unsent",
   incident:
@@ -33,7 +29,7 @@ export default {
     assert.equal(leadEvents(sim.db, leadCursor(sim.db)).items.length, 13);
 
     sim.advance("40s");
-    tab.swallow = 1; // the Enter is lost, as it was
+    tab.swallow = 1; // the Enter is lost
     assert.equal(await waker.tick(sim.now()), null, "first look: the box has to hold still");
     sim.advance("5s");
     const text = await waker.tick(sim.now());

@@ -1,6 +1,4 @@
-// A run that ends cleanly without `radar done` goes to review with its last words as the handoff: a small model on a
-// worker machine wrote its `radar done` command in its reply instead of running it (twice), and its report
-// was only in its tab.
+// A run that ends cleanly without `radar done` goes to review with its last words as the handoff.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { finishRun, howTo } from "../src/conductor/worker.ts";

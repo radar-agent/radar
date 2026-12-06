@@ -128,11 +128,11 @@ test("a checkout's services go down when it's released", () => {
 });
 
 test("a released checkout's stacks go down whatever named them; others' don't, and a free checkout's go at start-up", () => {
-  addRepo(w.pc, { path: w.clone, pool_size: 2 }); // no down step, as my-app has none
+  addRepo(w.pc, { path: w.clone, pool_size: 2 }); // no down step
   const t = createTicket(w.db, "human:me", { title: "Smoke run", repo: "clone" });
   claim(w.db, "conductor", t.id, `worker-${t.id}`, w.cfg.leaseMs);
   const slot = lease(w.pc, t.id, { deps: false });
-  // The repo's own scripts named the stack for the ticket (`rd-<id>`), not COMPOSE_PROJECT_NAME; and the person's
+  // The repo's own scripts name the stack for the ticket (`rd-<id>`), not COMPOSE_PROJECT_NAME; and the person's
   // own stack, from their clone, runs too.
   writeFileSync(
     join(FAKE_DOCKER, "ls.json"),

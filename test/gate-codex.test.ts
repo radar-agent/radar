@@ -1,6 +1,5 @@
 // The review gate's second reviewer, Codex, starts like every other agent: only on a configuration the person's
-// switches allow (codex/subscription or codex/api), never past the privacy switch, a hold or a spending cap. Before
-// this it ran whenever Codex was installed and signed in, so a setup that looked local-only still sent diffs to OpenAI.
+// switches allow (codex/subscription or codex/api), never past the privacy switch, a hold or a spending cap.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +8,7 @@ import { recordUsage } from "../src/harness/index.ts";
 import type { Route } from "../src/harness/routes.ts";
 import type { Config } from "../src/lib/config.ts";
 import { consoleLogger } from "../src/lib/log.ts";
-import { codexBlocked, codexReview } from "../src/review/gate.ts";
+import { codexBlocked, codexReview, reviewTwice } from "../src/review/gate.ts";
 import { setSecret } from "../src/secrets/vault.ts";
 import { CODEX_KEY, codexService, LEGACY_CODEX_KEY } from "../src/services/codex.ts";
 import { setOption } from "../src/services/service.ts";
@@ -226,4 +225,79 @@ test("a failure that isn't the agent being down holds nothing; a turn that recov
 
 test("the gate's Codex key is the same vault name the codex/api connection uses", () => {
   assert.equal(CODEX_KEY, "OPENAI_API_KEY");
+});
+
+/** A fake claude on PATH: answers `text` and records each run's --model. */
+function fakeClaude(text: string): { models: () => string[] } {
+  const bin = join(w.dir, "fakebin");
+  const log = join(w.dir, "claude-models");
+  mkdirSync(bin, { recursive: true });
+  const reply = JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: text,
+    usage: { input_tokens: 1, output_tokens: 1 },
+  });
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh\nprev=\nfor a in "$@"; do if [ "$prev" = --model ]; then printf '%s\\n' "$a" >> '${log}'; fi; prev="$a"; done\ncat >/dev/null\nprintf '%s\\n' '${reply.replace(/'/g, "'\\''")}'\n`,
+  );
+  chmodSync(join(bin, "claude"), 0o755);
+  return { models: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []) };
+}
+
+const SPEND_CAP = "You hit your spend cap set in your workspace. Increase your spend cap to continue.";
+const capped = () => fakeCodex(['{"type":"turn.started"}', `{"type":"turn.failed","error":{"message":${JSON.stringify(SPEND_CAP)}}}`]);
+const review = (routes: string[]) =>
+  reviewTwice({ db: w.db, home: w.home, cfg: { ...w.cfg, routes: { "code-reviewer": routes } }, log }, w.clone, "Review this.");
+
+test("the first two routes that can run review; a failed or held one gives its place to the next model", () => {
+  const codex = capped();
+  const claude = fakeClaude(FINDING);
+  try {
+    const list = [
+      "claude/subscription/sonnet",
+      "codex/subscription/gpt-5",
+      "claude/subscription/sonnet@high",
+      "claude/subscription/opus",
+      "claude/subscription/haiku",
+    ];
+    const out = review(list);
+    assert.deepEqual(
+      out.map((r) => r.source),
+      ["claude/subscription/sonnet", "claude/subscription/opus"],
+      "codex fails, sonnet@high is sonnet's model, opus is next",
+    );
+    assert.deepEqual(claude.models(), ["sonnet", "opus"]);
+    const c = { db: w.db, home: w.home, cfg: w.cfg, log };
+    assert.match(codexBlocked(c, sub) ?? "", /codex\/subscription is held \(You hit your spend cap/);
+    assert.deepEqual(
+      review(list).map((r) => r.source),
+      ["claude/subscription/sonnet", "claude/subscription/opus"],
+      "a held route doesn't run",
+    );
+    assert.deepEqual(claude.models(), ["sonnet", "opus", "sonnet", "opus"]);
+  } finally {
+    codex.restore();
+  }
+});
+
+test("the Codex service takes a place the routes leave open, unless it's turned off", () => {
+  const codex = fakeCodex(answered(FINDING));
+  const claude = fakeClaude(FINDING);
+  try {
+    assert.deepEqual(
+      review(["claude/subscription/sonnet", "claude/subscription/sonnet@high"]).map((r) => r.source),
+      ["claude/subscription/sonnet", "codex"],
+    );
+    setOption(w.db, "human:me", codexService, "auth", "off");
+    assert.deepEqual(
+      review(["claude/subscription/sonnet"]).map((r) => r.source),
+      ["claude/subscription/sonnet"],
+    );
+    assert.deepEqual(claude.models(), ["sonnet", "sonnet"]);
+  } finally {
+    codex.restore();
+  }
 });

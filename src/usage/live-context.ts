@@ -1,10 +1,8 @@
-// A running agent's live context. The usage ledger is folded from the harness's transcript when a run ends, so until
-// then a running agent showed no context at all. The worker already reads its harness's stream as the agent works
-// (src/conductor/worker.ts); each model request there says what it was sent: input, cache read and cache write tokens,
-// which are exact at the request's start (only output is unreliable mid-stream, so it isn't used). LiveTracker keeps the latest
-// of those; the worker sends it at most every few seconds (WorkerApi.live), and the hub keeps one row per running
-// ticket in live_context, updated in place, fenced by the run's epoch, and deleted when the run is released
-// (tickets.ts release). The fleet and team views read it (src/ui/fleet.ts).
+// A running agent's live context, before the usage ledger folds its transcript at the run's end. The worker reads its
+// harness's stream (src/conductor/worker.ts); each model request there carries input, cache read and cache write
+// tokens, exact at the request's start (output is unreliable mid-stream, so it isn't used). LiveTracker keeps the
+// latest; the worker sends it at most every few seconds (WorkerApi.live), and the hub keeps one row per running ticket
+// in live_context, fenced by the run's epoch and deleted when the run is released. The fleet and team views read it.
 import type { Db } from "../data/db.ts";
 import { liveRuns } from "../data/queries/conductor.ts";
 import * as liveContext from "../data/tables/live-context.ts";

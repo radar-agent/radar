@@ -98,7 +98,7 @@ test("a run on a worker machine reads its repo's private registry through the hu
     const door = "http://127.0.0.1:5555/s3cret";
     const as = { "x-radar-run": run, "x-radar-door": door };
 
-    // Metadata: forwarded with the hub's token; its tarball URL now comes back through the node's door.
+    // Metadata: forwarded with the hub's token; its tarball URL comes back through the node's door.
     const meta = await get(conf, `/registry/${encodeURIComponent(host)}/@acme%2fwidgets`, as);
     assert.equal(meta.status, 200);
     assert.equal(

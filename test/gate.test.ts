@@ -228,8 +228,7 @@ test("the secret scan judges what the change adds; a matching line it didn't wri
   );
 });
 
-// The brief's scope note sat past its first 1200 characters, and reviewers got only those; a finding the worker filed
-// elsewhere in round 1 blocked again in rounds 2 and 3, and the ticket stepped back. (Paths and words invented.)
+// A finding a worker files elsewhere, raised again by reviewers in later rounds.
 const skill: Raw = {
   file: ".claude/skills/release-notes/SKILL.md",
   line: 42,

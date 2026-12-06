@@ -3,14 +3,14 @@
 // A stream has:
 //   name, title
 //   match       which tickets are in it, by any of: epics (and everything under them), base branches (a trunk), repos,
-//               title regexes (what lanes had). A `stream:<name>` label (or the old `lane:<name>`) always matches.
+//               title regexes. A `stream:<name>` or `lane:<name>` label always matches.
 //   reserve     workers only its tickets may use; they sit idle when it has nothing ready, unless it lends
 //   checkouts   {repo: n}: checkouts in a repo only its tickets may lease
 //   lend        when it has nothing ready, its idle reserve (workers and checkouts) may run other work; a borrowed
 //               worker finishes its run, and the reserve comes back when it ends
 //   cap         the most workers it may use at once, on every machine, reserve included (null: no cap)
 //   priority    when streams compete for General's workers, the higher starts first; and the first match wins in it
-//   land        pr | local: how its tickets land unless the ticket or its epic says (what a lane's pr: false was)
+//   land        pr | local: how its tickets land unless the ticket or its epic says
 //   land_by     lead | person: who takes its local work once the review passes (null: the repo's)
 //   goal, milestone, done_when   what it's for, the next checkable step, and how anyone can tell that step is met
 //               (docs/plans/driving.md); shown in the lead's briefing, and a milestone not met is a reason to be working
@@ -19,11 +19,11 @@
 //
 // General is everything that matches no stream: maxWorkers minus the reserves, and in each repo the checkouts no
 // stream reserves. Reserves and General are this machine's workers; a worker machine's (its max_workers) take any
-// ticket it can run, whatever its stream, up to the stream's cap. Which stream a ticket is in is resolved when it's read (streamOf), never stored: a stream created
-// or changed applies to every ticket at once. A ticket's own `stream` column is only an explicit choice.
+// ticket it can run, whatever its stream, up to the stream's cap. Which stream a ticket is in is resolved when it's
+// read (streamOf), never stored; a ticket's own `stream` column is only an explicit choice.
 //
-// This module reads the repos table through the data layer rather than importing repos.ts: repos.ts imports the pool,
-// which imports this.
+// This module reads the repos table through the data layer, not repos.ts: repos.ts imports the pool, which imports
+// this.
 import { type Db, event, tx } from "../data/db.ts";
 import {
   busyStreamTickets,
@@ -67,8 +67,7 @@ export type Stream = {
   created_at: number;
   updated_at: number;
 };
-/** What `stream set` changes. Autonomy and holds have their own calls (src/tasks/autonomy.ts): who may change them is
- *  a rule of its own, and each change is an event of its own. */
+/** What `stream set` changes. Autonomy and holds have their own calls, with their own rules (src/tasks/autonomy.ts). */
 export type StreamInput = Partial<
   Omit<Stream, "created_at" | "updated_at" | "autonomy" | "autonomy_max" | "pinned" | "held_why" | "held_since" | "held_until">
 >;
@@ -251,8 +250,8 @@ export class StreamRoom {
       this.running.set(s, (this.running.get(s) ?? 0) + 1);
       if (!away.has(t.id)) this.here.set(s, (this.here.get(s) ?? 0) + 1);
     }
-    // A ticket its stream may not start (held, or waiting on the person's yes: src/tasks/autonomy.ts) isn't ready for
-    // sharing out workers: a held stream that lends lends its idle reserve.
+    // A ticket its stream may not start (held, or waiting on the person's yes) doesn't count as ready, so a held stream
+    // that lends lends its idle reserve.
     for (const t of ready) {
       const s = this.streamOf(t);
       const why = o.skip?.(s, t) ?? null;

@@ -1,12 +1,10 @@
-// Webhooks from your git hosts: a hint to read sooner. When a PR changes (a review, a comment, a check, a push), the host
-// tells Radar and the PR follower reads at once instead of at its next minute. Polling stays the source of truth: a
-// webhook that never arrives, or arrives twice, changes nothing but timing.
+// Webhooks from your git hosts: a hint to read PRs now instead of at the next poll. Polling stays the source of truth:
+// a webhook that never arrives, or arrives twice, changes nothing but timing.
 //
-// The conductor listens on hookPort (plain HTTP, every interface; 0 turns it off), only while some host has a webhook
-// set up (`radar forge hook <host>`). Every delivery must carry the host's signature: Forgejo's and Gitea's
-// X-Forgejo-Signature / X-Gitea-Signature, GitHub's X-Hub-Signature-256 (HMAC-SHA256 of the body with the secret), or
-// GitLab's X-Gitlab-Token (the secret itself). Anything else is refused. Plain HTTP because a host on your network
-// can't be told to trust the hub's own certificate; the signature, not the channel, is what's checked.
+// The conductor listens on hookPort (plain HTTP, every interface; 0 turns it off) only while some host has a webhook
+// set up. Every delivery must carry the host's signature: X-Forgejo-Signature / X-Gitea-Signature or GitHub's
+// X-Hub-Signature-256 (HMAC-SHA256 of the body), or GitLab's X-Gitlab-Token (the secret itself). Plain HTTP because a
+// host on your network can't be told to trust the hub's own certificate; the signature is what's checked.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { Db } from "../data/db.ts";
@@ -18,7 +16,6 @@ import { type ForgeHost, normalForgeHost } from "./hosts.ts";
 
 export const newHookSecret = () => randomBytes(24).toString("hex");
 
-/** Whether a delivery's signature matches the secret. */
 export function signed(headers: IncomingMessage["headers"], body: Buffer, secret: string): boolean {
   const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
   const hex = createHmac("sha256", secret).update(body).digest("hex");

@@ -1,15 +1,14 @@
-// The checkout pool: a fixed number of reusable worktrees ("slots") per repo. This is the part that keeps Radar from
-// filling a disk.
+// The checkout pool: a fixed number of reusable worktrees ("slots") per repo, so Radar never fills a disk.
 //
 // Invariants (each has a test in test/pool.test.ts):
 //   1. A repo never has more slots than its pool_size. A slot is created only when every existing slot is busy and
 //      the repo is under its size; otherwise a lease waits (PoolFull), it never makes another copy.
 //   2. The lease is recorded in the database before anything touches the disk, and every failure after that hands
-//      the slot back (free, or broken with the reason). Nothing is ever orphaned: a borrow outside a run records its
-//      process, and one whose process died is given back by the conductor (reclaimBorrowed).
+//      the slot back (free, or broken with the reason). A borrow outside a run records its process, and one whose
+//      process died is given back by the conductor (reclaimBorrowed).
 //   3. A ticket's branch is fixed at its first claim (`radar/<id>`) and never renamed: a retry reuses its branch.
 //   4. Dependencies are installed only when the slot's lockfile fingerprint changes; ignored files (node_modules,
-//      build caches, target/) survive from task to task because 99% of them are the same.
+//      build caches, target/) survive from task to task.
 //   5. Releasing a slot never deletes work: anything uncommitted becomes a WIP commit on the ticket's branch, and the
 //      slot detaches from the branch so it's free for the next ticket.
 //   6. Slots are deleted only by an explicit `shrink`: renamed into trash (instant, same volume), then removed in the
@@ -85,19 +84,19 @@ export function slotOfTicket(db: Db, ticket: string): Slot | null {
 
 const slotPath = (home: Home, repo: string, idx: number) => join(home.pool, repo, `slot-${idx}`);
 
-/** The environment a worker in `slot` runs with: who it is, where it is, and the docker project and port block that
- * belong to the slot (so containers and volumes are reused per slot, never made per task). */
-/** The compose projects of the checkouts that are leased now: the start-up sweep leaves these alone. */
 /** The paths of checkouts no one holds: services started from them belong to no one. */
 export function freeCheckouts(db: Db): string[] {
   return slots.list(db, { state: "free" }).map((r) => r.path);
 }
 
+/** The compose projects of the checkouts that are leased now: the start-up sweep leaves these alone. */
 export function heldComposeProjects(db: Db): Set<string> {
   const rows = slots.poolSlotsNotFree(db);
   return new Set(rows.map((s) => slotEnv(s, "").COMPOSE_PROJECT_NAME as string));
 }
 
+/** The environment a worker in `slot` runs with. The docker project and port block belong to the slot, so containers
+ * and volumes are reused per slot, never made per task. */
 export function slotEnv(slot: Slot, ticket: string): Record<string, string> {
   return {
     RADAR_TICKET: ticket,
@@ -109,14 +108,11 @@ export function slotEnv(slot: Slot, ticket: string): Record<string, string> {
   };
 }
 
-/** Takes a slot for the ticket's claim and gets it onto the ticket's branch with dependencies current. Throws PoolFull
- * when every slot is busy; any other failure leaves the slot free (or broken, with why) and rethrows. */
 /** Which groups of a repo's checkouts a ticket may lease from, in order: its stream's, when it reserves some there,
- *  then General's. The conductor passes its own list (adding a lending stream's). */
+ *  then General's (null). The conductor passes its own list (adding a lending stream's). */
 export type Groups = (string | null)[];
 
-/** A free checkout in a group other than `group` that has more checkouts than its share, if any (the streams changed
- *  after its slots were made, or a stream was removed). */
+/** A free checkout, most recently used, in a group other than `group` that holds more checkouts than its share. */
 function spare(every: Slot[], shares: Map<string | null, number>, group: string | null): Slot | undefined {
   const groups = new Map<string | null, Slot[]>();
   for (const s of every) groups.set(s.stream ?? null, [...(groups.get(s.stream ?? null) ?? []), s]);
@@ -126,16 +122,17 @@ function spare(every: Slot[], shares: Map<string | null, number>, group: string 
     .sort((a, b) => (b.last_used_at ?? 0) - (a.last_used_at ?? 0))[0];
 }
 
+/** Takes a slot for the ticket's claim and gets it onto the ticket's branch with dependencies current. Throws PoolFull
+ * when every slot is busy; any other failure leaves the slot free (or broken, with why) and rethrows. */
 export function lease(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups } = {}): Slot {
   const t = mustGet(c.db, ticketId);
   if (t.status !== "in_progress" || !t.claimed_by) throw new PoolError(`${ticketId} isn't claimed`);
   return take(c, ticketId, o);
 }
 
-/** A checkout of a ticket's branch for a moment, outside a run: opening or pushing its PR after the run handed it
- *  back. The slot the ticket holds, if it holds one; otherwise a free one borrowed (the warmest), brought onto the
- *  branch with dependencies current, and given back after: anything the moment left (a hook that rewrote a file) is
- *  dropped, never committed. So a repo's hooks run in a checkout of the branch they're about, with its packages. */
+/** A checkout of a ticket's branch for a moment outside a run (opening or pushing its PR). The slot the ticket holds,
+ *  if any; otherwise the warmest free one, brought onto the branch with dependencies current and given back clean:
+ *  anything left behind (a hook that rewrote a file) is dropped, never committed. */
 export function withCheckout<T>(c: PoolCtx, ticketId: string, fn: (slot: Slot) => T): T {
   const held = slotOfTicket(c.db, ticketId);
   if (held) return fn(held);
@@ -151,9 +148,9 @@ export function withCheckout<T>(c: PoolCtx, ticketId: string, fn: (slot: Slot) =
   }
 }
 
-/** A checkout of `commit` (detached) for a moment, outside any ticket: a free one of the repo's, warm and with its
- *  dependencies brought up to date, so a push from it runs the repo's pre-push hook with the repo's own tools. Given
- *  back clean. Throws when every checkout is busy (a trunk push waits for one rather than make another). */
+/** A free checkout of the repo, detached at `commit` with dependencies current, for a moment outside any ticket (so a
+ *  push runs the repo's pre-push hook with its own tools). Given back clean. Throws PoolFull when every checkout is
+ *  busy: it never makes another. */
 export function withCommitCheckout<T>(c: PoolCtx, repoName: string, commit: string, fn: (slot: Slot) => T): T {
   const repo = getRepo(c.db, repoName);
   // A repo with no checkouts yet has no installed tools anywhere: a throwaway worktree of the commit is as good.
@@ -237,12 +234,11 @@ function giveBack(c: PoolCtx, ticketId: string | null, slot: Slot, o: { kind?: s
   }
 }
 
-/** How old a borrow from before borrows recorded their process (leased, no ticket, no holder) must be to count as
- *  abandoned: longer than any push's pre-push hook takes. */
+/** How old a borrow with no recorded process (leased, no ticket, no holder) must be to count as abandoned: longer than
+ *  any push's pre-push hook takes. */
 export const LEGACY_BORROW_MS = 60 * 60_000;
 
-/** Checkouts borrowed for a moment (a push, opening a PR) whose process died before giving them back: a restart
- *  during a push's pre-push hook skips its `finally`, and the checkout stays leased with nothing in it. */
+/** Checkouts borrowed for a moment (a push, opening a PR) whose process died before giving them back. */
 export function abandonedBorrows(db: Db, repo?: string, now = nowMs()): Slot[] {
   return slotsOf(db, repo).filter(
     (s) =>
@@ -251,12 +247,12 @@ export function abandonedBorrows(db: Db, repo?: string, now = nowMs()): Slot[] {
   );
 }
 
-/** Gives back every abandoned borrow (above) as its process would have: clean, nothing committed. The conductor runs
- *  this each tick and `radar doctor --fix` on demand. Returns the checkouts freed. */
+/** Gives back every abandoned borrow clean, nothing committed. Run by the conductor each tick and by
+ *  `radar doctor --fix`. Returns the checkouts freed. */
 export function reclaimBorrowed(c: PoolCtx, repo?: string, now = nowMs()): Slot[] {
   const out: Slot[] = [];
   for (const s of abandonedBorrows(c.db, repo, now)) {
-    // Still the same lease? (Its process may have given it back, and another taken it, since the read.)
+    // Skip it if the lease changed since the read.
     const cur = slots.get(c.db, { repo: s.repo, idx: s.idx });
     if (cur?.state !== "leased" || cur.holder_pid !== s.holder_pid || cur.leased_at !== s.leased_at) continue;
     giveBack(c, s.ticket, s, { kind: "slot_reclaimed", extra: { pid: s.holder_pid, leased_at: s.leased_at } });
@@ -287,7 +283,7 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
   if (space) throw new PoolError(`not leasing a slot: ${space}`);
 
   // Pick (or reserve) a slot and record the lease in one transaction. Each group (a stream's checkouts, or General's,
-  // null) has its share of the pool (src/tasks/streams.ts); the ticket tries the groups it may use, in order.
+  // null) has its share of the pool (src/tasks/streams.ts); the ticket tries its groups in order.
   const shares = checkoutShares(c.db, repo.name, repo.pool_size);
   const own = streamOf(c.db, t).stream;
   const groups: Groups = o.groups ?? [...(own && shares.has(own) ? [own] : []), null];
@@ -305,8 +301,7 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
       if (free) {
         slots.patch(c.db, { repo: repo.name, idx: free.idx }, { state: "leased", ticket: ticketId, leased_at: now, holder_pid });
       } else if (taken) {
-        // The repo is at its size but another group holds more than its share (the streams changed after its slots
-        // were made): take over that group's free checkout, the most recently used.
+        // The repo is at its size but another group holds more than its share: take over its free checkout.
         slots.patch(
           c.db,
           { repo: repo.name, idx: taken.idx },
@@ -339,7 +334,7 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
     }
     const s = slotOfTicket(c.db, ticketId) as Slot;
     const group = s.stream ?? null;
-    // `lent`: the checkout is another stream's, lent while it had nothing ready (invariant stream-reserve-respected).
+    // `lent`: the checkout is another stream's (invariant stream-reserve-respected reads it).
     event(c.db, c.actor, "slot_leased", ticketId, {
       slot: `${s.repo}/slot-${s.idx}`,
       group,
@@ -388,7 +383,7 @@ function handBack(c: PoolCtx, log: Logger, slot: Slot, why: string): void {
  *  on it locally) or was never pushed. The hub uses the same choice for a worker on another machine
  *  (src/node/assign.ts). */
 export function startRef(repo: Repo, base: string, log: Logger): string {
-  // A base that's a local branch never pushed (a ticket stacked on another ticket's unpushed work) has nothing to fetch.
+  // A local branch never pushed (a ticket stacked on another's unpushed work) has nothing to fetch.
   const localOnly = refExists(repo.path, `refs/heads/${base}`) && !refExists(repo.path, `refs/remotes/${repo.fetch_remote}/${base}`);
   if (repo.fetch && localOnly) log.info("git.base_local", `${base} isn't pushed; starting from the local branch`);
   else if (repo.fetch) {
@@ -397,8 +392,7 @@ export function startRef(repo: Repo, base: string, log: Logger): string {
     if (!f.ok) log.warn("git.fetch_failed", `fetch ${repo.fetch_remote} ${base} failed, using what's local: ${f.stderr.trim()}`);
   }
   const remoteBase = `${repo.fetch_remote}/${base}`;
-  // A local branch that has everything its remote copy has, and more, is ahead: work landed on it locally (a trunk
-  // that \`radar land\` puts tickets on). New work starts from it, or it would miss what's already landed.
+  // A local branch ahead of its remote copy has work landed on it locally (`radar land`): new work starts from it.
   const ahead =
     refExists(repo.path, `refs/heads/${base}`) &&
     refExists(repo.path, remoteBase) &&
@@ -427,7 +421,7 @@ function prepare(c: PoolCtx, log: Logger, repo: Repo, slot: Slot, branch: string
   if (refExists(slot.path, `refs/heads/${branch}`)) {
     gitMust(slot.path, ["switch", "--quiet", branch]);
     log.info("git.resume", `resumed existing branch ${branch}`);
-    // Someone else may have pushed to it (a PR branch): catch up when that loses nothing local.
+    // Fast-forward to what others pushed (a PR branch) when that loses nothing local.
     const upstream = `${repo.fetch_remote}/${branch}`;
     if (
       repo.fetch &&
@@ -444,7 +438,7 @@ function prepare(c: PoolCtx, log: Logger, repo: Repo, slot: Slot, branch: string
 }
 
 /** Brings the ticket's slot's dependencies up to date (a no-op when its lockfiles haven't changed). Workers run this
- * in their own tab, so the install's output is visible and the conductor never waits on it. */
+ * in their own tab, so the conductor never waits on an install. */
 export function ensureDeps(c: PoolCtx, ticketId: string): void {
   const slot = slotOfTicket(c.db, ticketId);
   if (!slot) return;
@@ -452,8 +446,8 @@ export function ensureDeps(c: PoolCtx, ticketId: string): void {
   syncDeps(c, c.log.with({ task: ticketId, repo: slot.repo, slot: `slot-${slot.idx}` }), repo, slot);
 }
 
-/** How many more tickets the repo can take right now without creating a slot past its pool size; within the groups
- *  given (src/pool/pool.ts Groups) when `groups` is. */
+/** How many more tickets the repo can take now without creating a slot past its pool size; within `groups` when
+ *  given. */
 export function capacity(db: Db, repoName: string, groups?: Groups): number {
   const repo = getRepo(db, repoName);
   const slots = slotsOf(db, repoName);
@@ -464,10 +458,8 @@ export function capacity(db: Db, repoName: string, groups?: Groups): number {
   for (const g of new Set(groups)) {
     const mine = slots.filter((s) => (s.stream ?? null) === g);
     const freeMine = mine.filter((s) => s.state === "free").length;
-    // Its free checkouts, plus ones it may still create (within its share, and within the repo's), plus free ones
-    // lease() may take over from a group holding more than its share (slots made before the streams changed). Without
-    // that last part a new reservation in a full pool counted no room, and its tickets never started (2026-11-30, the
-    // ui lane).
+    // Its free checkouts, plus ones it may still create (within its share and the repo's), plus free ones lease() may
+    // take over from a group holding more than its share. Must match take().
     const room = Math.max(0, (shares.get(g) ?? 0) - mine.length);
     const create = Math.min(room, Math.max(0, repo.pool_size - slots.length));
     const others = new Map<string | null, Slot[]>();
@@ -579,17 +571,15 @@ export function releaseSlot(c: PoolCtx, ticketId: string): { slot: Slot | null; 
       log.info("git.wip", `saved ${dirty.length} uncommitted change(s) as ${wip} on ${branch}`);
     }
     gitMust(slot.path, ["switch", "--detach", "--quiet"]);
-    // The checkout's services go down with it (its down step); a failure is the sweep's, never the release's.
+    // The checkout's services go down with it; a teardown failure is left to the sweep, never fails the release.
     const steps = getRepo(c.db, slot.repo).steps;
     if (steps.down) teardown(steps, slot.path, stepEnv(slot.path, slotEnv(slot, ticketId)), log);
-    // And whatever else the run started from this checkout, under any name.
     stopStacksIn(slot.path, log);
     tx(c.db, () => {
       slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "free", ticket: null, leased_at: null, last_used_at: nowMs() });
       event(c.db, c.actor, "slot_released", ticketId, { slot: `${slot.repo}/slot-${slot.idx}`, wip });
     });
     log.info("pool.release", `slot free${wip ? ` (work saved as ${wip})` : ""}`);
-    // Docker's disk, now the stack is down: over budget, a detached prune brings it back (src/pool/docker.ts).
     dockerBudgetSoon(c);
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
@@ -602,9 +592,9 @@ export function releaseSlot(c: PoolCtx, ticketId: string): { slot: Slot | null; 
 /** Where `repairSlot(…, { save: true })` keeps what a broken slot held: a commit off its HEAD, on no branch. */
 export const slotSalvageRef = (repo: string, idx: number, at: number) => `refs/radar/salvage/slot-${repo}-${idx}/${at}`;
 
-/** Marks a broken slot free again once it's a clean worktree of its repo. With `save`, a slot left with uncommitted
- * changes is made clean first, without losing them: everything in it (new files too, ignored ones aside) is committed
- * off its HEAD to a salvage ref, moving no branch, and only then is the checkout reset. Returns the ref, if one was made. */
+/** Marks a broken slot free again once it's a clean worktree of its repo. With `save`, uncommitted changes (new files
+ * too, ignored ones aside) are first committed off HEAD to a salvage ref, moving no branch, then the checkout is reset.
+ * Returns the ref, if one was made. */
 export function repairSlot(c: PoolCtx, repo: string, idx: number, o: { save?: boolean } = {}): Slot & { saved?: string } {
   const s = slotsOf(c.db, repo).find((x) => x.idx === idx);
   if (!s) throw new PoolError(`no slot ${repo}/slot-${idx}`);
@@ -631,7 +621,7 @@ export function repairSlot(c: PoolCtx, repo: string, idx: number, o: { save?: bo
       ["cherry-pick", "--abort"],
     ])
       git(s.path, abort);
-    // A throwaway index, so the checkout's own (and any branch) is untouched until the work is safe on its ref.
+    // A throwaway index, so the checkout's own index and branches are untouched until the work is safe on its ref.
     const index = join(gitMust(s.path, ["rev-parse", "--absolute-git-dir"]), "radar-salvage-index");
     const env = { GIT_INDEX_FILE: index };
     try {
@@ -723,7 +713,7 @@ export type RepoHealth = {
   prunable: string[];
   /** Slots in the database whose directory is missing. */
   missing: number[];
-  /** Leases whose ticket isn't in progress any more (a borrow for one, by a live process, is in use: not these). */
+  /** Run leases whose ticket isn't in progress any more (borrows are not counted here). */
   orphaned: number[];
   /** Checkouts borrowed by a process that died before giving them back (abandonedBorrows). */
   abandoned: number[];
@@ -755,8 +745,6 @@ export function health(c: PoolCtx, repo: Repo): RepoHealth {
   };
 }
 
-// Changing or forgetting a repo changes its pool: a smaller pool_size trashes free slots above it, and a repo removed
-// trashes them all (shrink, above).
 const COLUMNS: (keyof RepoPatch)[] = [
   "path",
   "pool_size",
@@ -797,10 +785,9 @@ export function updateRepo(c: PoolCtx, name: string, patch: RepoPatch): { repo: 
   }
   const changed = COLUMNS.filter((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]));
   if (!changed.length) return { repo: old, trashed: [] };
-  // Lowering the pool size: free slots above it go to trash; a leased one refuses the whole patch.
+  // Lowering the pool size trashes free slots above it; a leased one refuses the whole patch.
   const trashed = next.pool_size < old.pool_size ? shrink(c, name, next.pool_size) : [];
   tx(c.db, () => {
-    // JSON columns (install, lockfiles, steps) are serialised by the adapter.
     const set = Object.fromEntries(changed.map((k) => [k, k === "fetch" ? (next[k] ? 1 : 0) : next[k]])) as repos.RepoPatch;
     repos.patch(c.db, name, { ...set, updated_at: nowMs() });
     event(c.db, c.actor, "repo_updated", null, {

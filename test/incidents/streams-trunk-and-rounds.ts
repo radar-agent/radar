@@ -6,8 +6,7 @@ import type { Incident } from "../sim.ts";
 
 const TRUNK = "radar/catalog--trunk";
 
-// A ticket on the catalog trunk is in the catalog stream with no label; so is the shepherd round on the trunk's PR (#113),
-// which the conductor files with no epic or label (queueRound) and would otherwise land in General.
+// A ticket on the catalog trunk, and the shepherd round on the trunk's PR, are in the catalog stream without a label.
 export default {
   id: "streams-trunk-and-rounds",
   incident:

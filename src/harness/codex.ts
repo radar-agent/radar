@@ -1,20 +1,18 @@
-// Codex (OpenAI's coding agent) as a harness: your ChatGPT plan (codex/subscription), an OpenAI API key
-// (codex/api), or OpenRouter (codex/openrouter). Radar's guardrails ride on Codex's hooks, passed on the command line
-// (-c hooks.…), so nothing in your own ~/.codex is changed:
-//   - PreToolUse: every shell command and every file patch goes to `radar hook pre-tool --harness codex`, which denies
-//     with Codex's own format. A patch is checked once per file it touches.
+// Codex (OpenAI's coding agent) as a harness: a ChatGPT plan (codex/subscription), an OpenAI API key (codex/api), or
+// OpenRouter (codex/openrouter). Radar's guardrails ride on Codex's hooks, passed on the command line (-c hooks.…), so
+// nothing in the person's ~/.codex is changed:
+//   - PreToolUse: every shell command and every file patch goes to `radar hook pre-tool --harness codex`. A patch is
+//     checked once per file it touches.
 //   - PostToolUse: a message for a running worker (radar tell) arrives after its next tool call.
-//   - UserPromptSubmit: the lead's briefing rides on your message.
-//   - Stop: what came in during the lead's turn is handed to it as the turn ends, so it never goes idle with it unread.
-// Codex's sandbox: read-only for roles that change nothing, a second wall behind the hook. Roles that change code run
-// without it, like Claude Code and pi: its workspace-write mode keeps every .git read-only, so a worker can't commit in
-// its checkout (one that tried wrote to main through the clone instead, which the policy now refuses). Codex documents
-// its hooks as "a useful guardrail, not a complete enforcement boundary": hosted tools (its web search) aren't hooked,
-// so Radar turns web search off unless a role uses the web, and a hook that times out lets the call run.
-// Your Codex config: headless runs skip it (--ignore-user-config). The interactive app (the lead) rejects that flag
-// and reads it, so what would change where the work goes is pinned on the command line: the model provider, and each
-// of your own MCP servers switched off by name (the rest still applies there, e.g. your default model when Radar names
-// none). Auth comes from CODEX_HOME (your login) either way.
+//   - UserPromptSubmit: the lead's briefing rides on the person's message.
+//   - Stop: news that came in during the lead's turn is handed to it as the turn ends.
+// Codex's sandbox is read-only for roles that change nothing. Roles that change code run without it: its
+// workspace-write mode keeps every .git read-only, so a worker couldn't commit in its checkout. Codex's hosted tools
+// (its web search) aren't hooked, so web search is off unless a role uses the web; a hook that times out lets the call
+// run.
+// The person's Codex config: headless runs skip it (--ignore-user-config). The interactive app rejects that flag and
+// reads it, so the model provider is pinned on the command line and each of the person's MCP servers is switched off by
+// name. Auth comes from CODEX_HOME either way.
 import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -45,9 +43,8 @@ import { claudeHooks, effortArg, foldStream, headlessFromStream, hubSecretOf, pr
 import { type ConnectionStatus, type Offer, piModelInfo } from "./offers.ts";
 import { Transcript } from "./transcript.ts";
 
-/** Codex's login: CODEX_HOME (where its ChatGPT login lives) and the key variables a connection sets. (Not
- *  OPENAI_BASE_URL: codex-cli 0.172 ignores it, `codex exec` included; a base URL is a provider's, set on the command
- *  line: model_providers.) */
+/** Codex's login: CODEX_HOME (where its ChatGPT login lives) and the key variables a connection sets. Not
+ *  OPENAI_BASE_URL, which Codex ignores; a base URL is set on the command line (model_providers). */
 export const CODEX_ENV: AgentEnvSpec = { auth: /^(CODEX_HOME|CODEX_API_KEY|OPENAI_API_KEY)$/ };
 /** Codex's effort levels (model_reasoning_effort); a model may have fewer. Its "ultra" (with delegation) isn't used. */
 export const CODEX_EFFORTS: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
@@ -55,9 +52,8 @@ export const CODEX_EFFORTS: EffortLevel[] = ["low", "medium", "high", "xhigh", "
 /** The variable a third-party provider's key travels in: Codex reads it (env_key) and keeps it out of the agent's shell. */
 const KEY_VAR = "RADAR_CODEX_KEY";
 /** Its connections, where each one's key comes from (Radar's vault) and the variables it travels in. On the plan, any
- *  key your shell exports is withheld. On an OpenAI key: CODEX_API_KEY for `codex exec`, and KEY_VAR for the
- *  interactive app's provider (OPENAI_KEYED), which reads no key from its environment. On OpenRouter: KEY_VAR, for
- *  Radar's provider. */
+ *  key the shell exports is withheld. On an OpenAI key: CODEX_API_KEY for `codex exec`, and KEY_VAR for the
+ *  interactive app's provider (OPENAI_KEYED). On OpenRouter: KEY_VAR, for Radar's provider. */
 const CONNECTIONS: (KeyedConnection & { name: string; auth: ConnectionStatus["auth"]; provider?: { base_url: string } })[] = [
   { id: "subscription", name: "ChatGPT plan", auth: "subscription", withhold: ["CODEX_API_KEY", "OPENAI_API_KEY"] },
   {
@@ -78,9 +74,8 @@ const CONNECTIONS: (KeyedConnection & { name: string; auth: ConnectionStatus["au
     provider: { base_url: "https://openrouter.ai/api/v1" },
   },
 ];
-/** An OpenAI key in the interactive app: it reads no key from its environment (CODEX_API_KEY is `codex exec`'s alone;
- *  OPENAI_API_KEY only pre-fills its sign-in screen), only its own login, so a codex/api lead would run on your ChatGPT
- *  plan. A provider of Radar's, pointed at OpenAI with the key in KEY_VAR, makes it the key (codex-cli 0.172). */
+/** A provider pointed at OpenAI with the key in KEY_VAR, for the interactive app: it reads no key from its environment
+ *  (CODEX_API_KEY is `codex exec`'s alone; OPENAI_API_KEY only pre-fills its sign-in screen), only its own login. */
 const OPENAI_KEYED = { id: "openai-api", base_url: "https://api.openai.com/v1" };
 
 /** A TOML value for a -c override. JSON strings are TOML basic strings. */
@@ -181,7 +176,6 @@ export function codexParser(tx: Transcript, cost: { input: number; output: numbe
       if (it.type === "web_search") return { print: tx.tool("websearch", { query: it.query ?? "" }) };
       return null;
     }
-    // A completed turn clears an error before it (a retry that recovered): the last turn's outcome decides.
     if (ev.type === "turn.completed") {
       if (ev.usage) addUsage(usage, ev.usage);
       usage.costUsd = price(usage, cost);
@@ -203,9 +197,8 @@ export function parseCodexEvents(jsonl: string): { text: string; usage: Usage; e
 }
 
 /** Where Codex writes a conversation: $CODEX_HOME/sessions/<yyyy>/<mm>/<dd>/rollout-<local time>-<thread id>.jsonl,
- *  its first line the session's meta (when it began, in which cwd). Verified with codex-cli 0.172 (a signed-out
- *  `codex exec` with a temp CODEX_HOME); `--ephemeral` runs write none. The interactive app takes no session id of
- *  Radar's, so the lead's log is the first one begun in `cwd` since it started. */
+ *  its first line the session's meta (when it began, in which cwd); `--ephemeral` runs write none. The interactive app
+ *  takes no session id, so the lead's log is the first one begun in `cwd` since `since`. */
 export function codexSessionFile(cwd: string, o: { since?: number; env?: NodeJS.ProcessEnv } = {}): string | null {
   const root = join(o.env?.CODEX_HOME || join(homedir(), ".codex"), "sessions");
   if (o.since === undefined || !existsSync(root)) return null;
@@ -214,7 +207,7 @@ export function codexSessionFile(cwd: string, o: { since?: number; env?: NodeJS.
   try {
     cwds.add(realpathSync(cwd));
   } catch {}
-  // Its folders are dated by the machine's clock; the UTC date too, in case Radar's clock and Codex's read zones apart.
+  // Its folders are dated by the machine's clock; the UTC date is searched too, in case the two read zones apart.
   const pad = (n: number) => String(n).padStart(2, "0");
   const days = new Set<string>();
   for (let t = Math.max(since, nowMs() - 31 * 86_400_000) - 86_400_000; t <= nowMs() + 86_400_000; t += 86_400_000)
@@ -270,9 +263,8 @@ type RolloutPayload = {
 };
 
 /** A message in a Codex rollout: a `response_item` message from the person or the model, or a turn that ended in a
- *  failed model call (`event_msg` task_complete with an error, "unexpected status 401 Unauthorized…", as codex-cli
- *  0.172 writes it). Codex's own context rides as user messages too (the environment, AGENTS.md): only what the person
- *  typed (content kind user.text) is theirs. */
+ *  failed model call (`event_msg` task_complete with an error). Codex's own context rides as user messages too (the
+ *  environment, AGENTS.md): only content kind user.text is the person's. */
 export function codexMessage(l: Record<string, unknown>): SessionMessage | null {
   const p = (l.payload ?? null) as RolloutPayload | null;
   if (!p || typeof p !== "object") return null;
@@ -333,8 +325,8 @@ export class CodexHarness implements Harness {
   readonly name = "codex" as const;
   private readonly cfg: Config;
   private readonly listMcp: McpLister;
-  /** `listMcp`: how your own MCP servers are listed for the interactive app (listOwnMcp runs `codex mcp list`); tests
-   *  pass their own, so building a command never starts the real CLI. */
+  /** `listMcp`: how the person's own MCP servers are listed for the interactive app; tests pass their own, so building
+   *  a command never starts the real CLI. */
   constructor(cfg: Config, o: { listMcp?: McpLister } = {}) {
     this.cfg = cfg;
     this.listMcp = o.listMcp ?? listOwnMcp;
@@ -353,18 +345,17 @@ export class CodexHarness implements Harness {
     const writes = spec.tools.some((t: Tool) => t === "write" || t === "edit" || t === "bash");
     const model = specModel(this.cfg, "codex", spec);
     const conn = CONNECTIONS.find((c) => c.id === (spec.connection ?? "subscription"));
-    // OpenAI's own provider for the plan and for a key in `codex exec`; Radar's for a third party, and for a key in the
-    // interactive app (OPENAI_KEYED).
+    // OpenAI's own provider for the plan and for a key in `codex exec`; Radar's for a third party and for a key in the
+    // interactive app.
     const keyed = conn?.provider
       ? { id: conn.id, base_url: conn.provider.base_url }
       : interactive && conn?.id === "api"
         ? OPENAI_KEYED
         : null;
     const effort = effortArg(CODEX_EFFORTS, spec.effort);
-    // A service's MCP servers, in Codex's shape: a URL, or a command with its arguments and environment. A hosted
-    // server that signs in with a header from Radar's vault (headersHelper) is left out: Codex has no helper to fetch
-    // it, and its only other ways (a static header, an environment variable) would put the secret on the command line
-    // or in the agent's environment. OAuth servers work (codex mcp login <name>, once); local servers start as usual.
+    // A service's MCP servers, in Codex's shape. A server that signs in with a header from Radar's vault (headersHelper)
+    // is left out: Codex has no helper to fetch it, and its other ways would put the secret on the command line or in
+    // the agent's environment.
     const mcp = Object.fromEntries(
       Object.entries(spec.mcp ?? {})
         .filter(([, s]) => !s.headersHelper)
@@ -429,10 +420,9 @@ export class CodexHarness implements Harness {
     return this.exec(spec, spec.label ?? spec.role);
   }
 
-  /** The interactive app, as close to `codex exec`'s isolation as it allows: it rejects --ignore-user-config, so the provider is pinned
-   *  (common) and your own MCP servers are switched off one by one (ownMcpOff). --no-daemon: the session runs in this
-   *  process, with the environment Radar gave it (the role and ticket its hooks read, the connection's key), never in
-   *  a shared background server started with another environment. */
+  /** The interactive app, as close to `codex exec`'s isolation as it allows: the provider is pinned (common) and the
+   *  person's MCP servers are switched off one by one (ownMcpOff). --no-daemon keeps the session in this process, with
+   *  the environment Radar gave it, never in a shared background server started with another environment. */
   interactiveCommand(spec: InteractiveSpec): string[] {
     writeFileSync(join(spec.scratchDir, `${spec.role}.system.md`), spec.system);
     return [
@@ -445,10 +435,10 @@ export class CodexHarness implements Harness {
   }
 }
 
-/** Lists your own MCP servers' names, or null when it can't. */
+/** Lists the person's own MCP servers' names, or null when it can't. */
 export type McpLister = (cwd: string) => unknown[] | null;
 
-/** Your own MCP servers, as Codex resolves them (`codex mcp list --json`: your config.toml and a trusted project's). */
+/** The person's own MCP servers, as Codex resolves them (their config.toml and a trusted project's). */
 export const listOwnMcp: McpLister = (cwd) => {
   const r = run("codex", ["mcp", "list", "--json"], { cwd, timeoutMs: 20_000, input: "" });
   try {
@@ -459,9 +449,8 @@ export const listOwnMcp: McpLister = (cwd) => {
   }
 };
 
-/** Your own MCP servers, each switched off by name, except one Radar passes itself. An `mcp_servers` table on the
- *  command line merges into yours rather than replacing it, so this is the only way to leave them out when the config
- *  is read (codex-cli 0.172). If Codex can't list them, none is switched off. */
+/** The person's own MCP servers, each switched off by name, except one Radar passes itself. An `mcp_servers` table on
+ *  the command line merges into theirs rather than replacing it. If Codex can't list them, none is switched off. */
 export function ownMcpOff(cwd: string, radar: string[], list: McpLister = listOwnMcp): string[] {
   const names = list(cwd) ?? [];
   // Codex's server names are letters, digits, - and _: anything else can't be named in a -c key path.
@@ -509,9 +498,8 @@ export const codexAdapter: HarnessAdapter = {
     "Codex reports tokens, not dollars: OpenRouter runs are priced from the catalog, ChatGPT-plan runs count as free",
   ],
   efforts: CODEX_EFFORTS,
-  // codex-cli 0.172's own words: "You've hit your usage limit. … or try again at 9:41 PM." (a later day: "Try again at
-  // Dec 4th, 2026 9:41 PM", the machine's clock); "Your access token could not be refreshed … Please log out and sign
-  // in again."
+  // "You've hit your usage limit. … or try again at 9:41 PM." (a later day: "Try again at Dec 4th, 2026 9:41 PM", the
+  // machine's clock); "Your access token could not be refreshed … Please log out and sign in again."
   down: {
     limit: /you've hit your usage limit/i,
     login: /access token could not be refreshed|sign in again/i,
@@ -591,24 +579,19 @@ export const codexAdapter: HarnessAdapter = {
     return { custom: false, efforts: m?.efforts ?? CODEX_EFFORTS, cost: null, context: m?.context ?? null };
   },
   modelArg: (r) => r.model,
-  // A ChatGPT plan's setting decides; the API's terms don't train; on OpenRouter, your account's privacy setting does
-  // (Codex can't send OpenRouter's per-request routing).
+  // On OpenRouter the account's privacy setting decides: Codex can't send OpenRouter's per-request routing.
   dataUse(r) {
     if (r.connection === "api") return { trains: "no", ...TERMS.openaiApi };
     if (r.connection === "openrouter") return openRouterDataUse(r.model, false);
     return { trains: "setting", ...TERMS.chatgptPlan };
   },
-  // OpenRouter lists hundreds of models: you pick (radar models add codex/openrouter <model>).
+  // OpenRouter lists hundreds of models, so the person picks.
   pickByDefault: (connection) => connection === "openrouter",
   hubSecret: (connection) => hubSecretOf(CONNECTIONS, connection),
   connectionEnv: (c, r) => vaultConnectionEnv(c, "codex", CONNECTIONS, r.connection ?? "subscription"),
   legacyRoute: (model) => ({ harness: "codex", connection: model ? "subscription" : null, model: model || null, effort: null }),
-  // Its rollouts: found by when the lead started (it takes no session id of Radar's), so the lead switches when a turn
-  // fails on a limit or a lost login; it can't resume one (resume: false).
   sessionLog: { file: (cwd, o) => codexSessionFile(cwd, o), message: codexMessage, parts: codexParts },
-  // Claude Code's hook format, which Codex follows; a prompt's addition goes in hookSpecificOutput. A patch is
-  // checked once per file it touches.
-  // Its input box: `› ` above the footer; Enter sends it.
+  // Codex follows Claude Code's hook format; a prompt's addition goes in hookSpecificOutput.
   tui: promptBox(),
   hook: claudeHooks({
     prompt: "context",

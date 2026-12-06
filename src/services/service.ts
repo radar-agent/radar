@@ -1,10 +1,9 @@
-// Services: what Radar connects to, each described once (docs/plans/services.md). This is the lean framework the plan
-// calls for: a service declares the secrets it needs, how to check it works, and the sources the conductor polls.
-// Grants, subscriptions and write actions come with the first service that writes (Slack).
+// Services: what Radar connects to. A service declares the secrets it needs, how to check it works, and the sources the
+// conductor polls.
 //
 // A source polls in batches on its own schedule and hands what it finds to Radar's pipelines (meetings go to ingest),
-// keeping its place in its last successful run (job_runs). Polls run inside the conductor's loop but are short, network-only, and
-// spaced by `everyMs`; anything slow (reading a meeting with a model) happens in a tab, never here.
+// keeping its place in its last successful run (job_runs). Polls run inside the conductor's loop, so they must be short
+// and network-only; anything slow (reading a meeting with a model) happens in a tab.
 import { type Db, event } from "../data/db.ts";
 import { lastJobRunAt, lastOkJobNote, serviceFoundSince } from "../data/queries/services.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
@@ -41,8 +40,8 @@ export type Service = {
   /** A cheap call proving the credentials work: who it's connected as, or why not. */
   check: (c: ServiceCtx) => Promise<{ ok: boolean; account?: string | null; why?: string }>;
   sources: Source[];
-  /** A hosted MCP server the service's tools come from, given to the roles named (src/harness: --mcp-config). The
-   * server's config is Claude Code's; any credential comes from a headersHelper, never the config itself. */
+  /** An MCP server the service's tools come from, given to the roles named, in Claude Code's config format. Any
+   * credential comes from a headersHelper, never the config itself. */
   mcp?: { name: string; roles: string[]; server: (db: Db) => Record<string, unknown> | null };
 };
 
@@ -57,8 +56,8 @@ export type ServiceRow = {
   updated_at: number;
 };
 
-/** When a service is read: weekdays (ISO, 1 = Monday), local hours [from, to), and how often. Each service has its
- * own; one it hasn't been given falls back to the config's serviceHours and the source's own frequency. */
+/** When a service is read: weekdays (ISO, 1 = Monday), local hours [from, to), and how often. Unset fields fall back to
+ * the config's serviceHours and the sources' own frequency. */
 export type Schedule = { days: number[]; from: number; to: number; everyMins: number };
 
 export function scheduleOf(db: Db, cfg: Pick<Config, "serviceHours">, s: Pick<Service, "id" | "sources">): Schedule {
@@ -183,7 +182,7 @@ export async function pollServices(
       const key = cursorKey(s, src);
       const lastAt = lastJobRunAt(c.db, key);
       if (!o.force && lastAt && now - lastAt < sched.everyMins * 60_000) continue;
-      // The cursor is kept as text in job_runs' note (cursors holds numbers); the last successful run's note is it.
+      // The cursor is the last successful run's job_runs note.
       const prev = lastOkJobNote(c.db, key);
       try {
         const r = await src.poll(c, prev?.note ? (JSON.parse(prev.note) as { cursor: string | null }).cursor : null, now);

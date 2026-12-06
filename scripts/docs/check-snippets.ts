@@ -8,8 +8,8 @@
 //   - every ```json config block is a config.json Radar accepts (loaded and validated by loadConfig);
 //   - every link to /docs/reference/config#<anchor> names a setting;
 //   - every <HarnessTabs> has a <Harness name="…"> for each harness Radar has (the site's build refuses one that
-//     doesn't, so a new harness fails here first, not only in the docs deploy).
-// Until the command table exists (docs/plans/docs.md, product work 3), flags other than these aren't checked.
+//     doesn't).
+// Flags other than these aren't checked.
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";

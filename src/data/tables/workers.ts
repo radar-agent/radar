@@ -46,9 +46,8 @@ export function end(db: Db, ticket: string, epoch: number, outcome: string, now:
   );
 }
 
-/** Ended runs whose tab or pane is still open, past their grace, that no recorded pane covers (runs from before panes
- *  were recorded: src/herdr/panes.ts sweeps the rest): `doneBefore` for a run whose outcome is one of `clean`,
- *  `failedBefore` for the rest. */
+/** Ended runs whose tab or pane is still open past their grace and that no recorded pane covers (src/herdr/panes.ts
+ *  sweeps those): `doneBefore` for a run whose outcome is one of `clean`, `failedBefore` for the rest. */
 export function endedWithOpenTabs(
   db: Db,
   doneBefore: number,

@@ -9,8 +9,8 @@
 //                            the agent can cite which it applied; surfaced now because preferences left in history are
 //                            followed poorly
 //   skills                   their instructions, in full while they're small (SKILL_INLINE_TOKENS); past that, an
-//                            index of names and descriptions whose bodies are read on demand. A small local model
-//                            hardly ever opens a file it's only told about (box, 2026-12-02: no skill read in a run)
+//                            index of names and descriptions whose bodies are read on demand (small models rarely
+//                            open a file they're only told about)
 //   task                     the ticket: brief, acceptance, last handoff, pointer to its context file
 //   memory                   the top search hits for the task's words (notes, beliefs, journal, sources)
 //   extra                    whatever the caller adds (a voice card and examples for the writer)

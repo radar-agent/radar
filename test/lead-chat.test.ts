@@ -174,7 +174,6 @@ test("only the person's words are typed: no slash commands or shell lines, no ke
   assert.deepEqual(states(), [], "a refused message isn't recorded");
 });
 
-// ------------------------------------------------------------------------------------------------- the fold
 const fixture = () =>
   readFileSync(FIXTURE, "utf8")
     .trim()
@@ -258,7 +257,6 @@ test("Codex's rollouts fold the same way: messages, function calls and their out
   );
 });
 
-// ------------------------------------------------------------------------------------------------- the API
 let ui: { url: string; close: () => void };
 let base: string;
 let cookie: string;

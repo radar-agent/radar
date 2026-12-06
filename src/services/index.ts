@@ -1,5 +1,4 @@
-// Every service Radar knows: the built-in ones (a module here each), and the MCP servers the person connected
-// (config's mcpServers, src/services/custom.ts), which need no change to Radar.
+// Every service Radar knows: the built-in ones and the person's MCP servers (config's mcpServers).
 import type { Config } from "../lib/config.ts";
 import { codexService } from "./codex.ts";
 import { customServices } from "./custom.ts";

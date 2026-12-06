@@ -1,5 +1,4 @@
-// What every pool and repo operation is given, and the error it throws for a request the pool refuses (src/pool/pool.ts,
-// src/pool/repos.ts).
+// What every pool and repo operation is given, and the error it throws for a request the pool refuses.
 import type { Actor, Db } from "../data/db.ts";
 import type { Home } from "../lib/home.ts";
 import type { Budget } from "../lib/hygiene.ts";

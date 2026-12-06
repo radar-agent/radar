@@ -1,6 +1,5 @@
 // A review whose inline comment is on a line outside the PR's diff: GitHub refuses the whole review ("Line could not
-// be resolved"). Seen posting a drafted review from the inbox: one of three comments was six lines past the file's last
-// hunk, and the person's "Post it as written" did nothing but log an error.
+// be resolved").
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +14,7 @@ import { getPr, submitReview, syncPrs } from "../src/prs/prs.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
 import { type World, world } from "./helpers.ts";
 
-// The shape of the real PR's diff: the guard file's last hunk ends at line 330, the service's first covers 1–61.
+// A PR's diff: the guard file's last hunk ends at line 330, the service's first covers 1–61.
 const DIFF = `diff --git a/src/guard.ts b/src/guard.ts
 index 1..2 100644
 --- a/src/guard.ts

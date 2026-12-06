@@ -15,10 +15,7 @@ const switches = (sim: Parameters<Incident["run"]>[0]) =>
     sim.db.prepare("SELECT at, payload FROM events WHERE kind = 'lead_switched' ORDER BY seq").all() as { at: number; payload: string }[]
   ).map((r) => ({ at: r.at, ...(JSON.parse(r.payload) as { from: string; to: string; why: string }) }));
 
-// The shape of what happened (times and words invented): Claude's limit held claude/subscription until its reset; the
-// lead moved to Grok Build a few minutes in; nothing happened at the reset, and the person restarted the lead by hand
-// over half an hour later. Now it looks every five minutes, proves the limit gone with a check of its own, waits for a
-// quiet moment (never while the person has text in the box), and goes back into the conversation it had.
+// A lead on its fallback goes back once a check proves the limit gone, at a quiet moment, into the conversation it had.
 export default {
   id: "lead-stays-on-fallback",
   incident:

@@ -1,8 +1,6 @@
-// The secret scan everything outbound passes before any model sees it. A hit stops the run and names the
-// file and rule, never the matched text; nothing is redacted-and-continued. The rules are the
-// high-confidence ones from gitleaks' default set (provider token formats with fixed prefixes, and
-// private-key blocks), plus a generic assignment rule gated on entropy so `password = "changeme"` in a
-// test doesn't stop every run but a real 32-character random value does.
+// The secret scan everything outbound passes before any model sees it. A hit stops the run and names the file and
+// rule, never the matched text. The rules are the high-confidence ones from gitleaks' default set, plus generic
+// assignment rules gated on entropy so `password = "changeme"` in a test doesn't trip them but a random value does.
 
 export type Rule = { id: string; re: RegExp; entropy?: number };
 
@@ -35,8 +33,8 @@ export const RULES: Rule[] = [
     entropy: 3.5,
   },
   {
-    // The same, unquoted, as a whole YAML/INI/shell line (`api_key: …`, `export TOKEN=…`). Anchored to
-    // the line and without dots in the value, so `token = process.env.TOKEN` in code doesn't trip it.
+    // Unquoted, as a whole YAML/INI/shell line. Anchored to the line and without dots in the value, so
+    // `token = process.env.TOKEN` in code doesn't trip it.
     id: "generic-secret-assignment-unquoted",
     re: /^[ \t]*(?:export[ \t]+)?[A-Za-z0-9_.-]*(?:api[_-]?key|secret|token|passw(?:or)?d|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*[ \t]*[:=][ \t]*([A-Za-z0-9+/=_~-]{16,})[ \t]*$/im,
     entropy: 3.5,
@@ -68,9 +66,9 @@ export function scanText(text: string): string[] {
   return hits;
 }
 
-/** A diff split for the scan: what it adds (scanned without the leading `+`, so line-anchored rules see the line as
- *  written), and the diff to send with any unchanged or removed line that trips a rule withheld. Those aren't the
- *  change's doing, so they don't stop the run, but they don't leave either. */
+/** A diff split for the scan: the rule hits in what it adds (without the leading `+`, so line-anchored rules see the
+ *  line as written), and the diff to send with any unchanged or removed line that trips a rule withheld. Those don't
+ *  stop the run, since the change didn't add them, but they aren't sent. */
 export function scanDiff(
   diff: string,
   extra: (text: string) => string[] = () => [],

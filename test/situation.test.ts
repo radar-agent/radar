@@ -302,7 +302,7 @@ test("the lead starts with a debrief of every control it has over the queue and 
   ])
     assert.ok(text.includes(cmd), `the lead's debrief names ${cmd}`);
   // With room to spare: over budget, the compiler trims the lead's memory first, and a real home's state is longer than
-  // this empty one's. A debrief that grew to fill the budget left the lead starting with no memory at all.
+  // this empty one's.
   const budget = (await import("../src/roles/roles.ts")).loadRole(w.home, "lead").budget;
   assert.ok(r.tokens <= budget - 2000, `within the lead's budget, with room for its memory and state (${r.tokens} of ${budget})`);
 });

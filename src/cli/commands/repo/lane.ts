@@ -1,5 +1,4 @@
-// `radar repo lane`: an old spelling. Lanes became workstreams (2026-12): a stream holds checkouts in any repo, and
-// workers too.
+// `radar repo lane`: points to `radar stream`.
 import { UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 

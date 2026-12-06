@@ -5,8 +5,7 @@ import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../db.ts";
 import { Nullable } from "../table.ts";
 
-/** The key a field Radar couldn't pin (NULL) groups and filters by: Insights and `radar usage` show it as Unattributed.
- *  `(none)`, its old name, still filters the same. */
+/** The key a field Radar couldn't pin (NULL) groups and filters by, shown as Unattributed. `(none)` filters the same. */
 export const UNATTRIBUTED = "(unattributed)";
 export const isUnattributed = (v: string) => v === UNATTRIBUTED || v === "(none)";
 /** A row's stream: its own, General for a ticket's run no stream matches, Unattributed (NULL) with no ticket. */

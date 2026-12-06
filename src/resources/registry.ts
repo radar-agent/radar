@@ -1,6 +1,6 @@
 // The resource registry: every kind of record Radar keeps, described once, with the same create / read / patch /
-// delete operations whether they're called from the CLI (`radar get|create|patch|delete`) or, later, the web UI's
-// API. Each resource declares its fields and, per field, who may set it:
+// delete operations whether they're called from the CLI (`radar get|create|patch|delete`) or the web UI's API. Each
+// resource declares its fields and, per field, who may set it:
 //   rw      create and patch
 //   create  only when creating (identity: a repo's name, a relation's ends)
 //   ro      Radar sets it (claims, attempts, timestamps, computed views); shown, never written directly
@@ -1267,7 +1267,7 @@ export function operations(r: Resource): Record<"list" | "get" | "create" | "pat
   return { list: true, get: true, create: op("create"), patch: op("patch"), delete: op("delete") };
 }
 
-/** Runs one operation with validated input. The single entry point for the CLI and the (future) HTTP API. */
+/** Runs one operation with validated input. The single entry point for the CLI and the HTTP API. */
 export function perform(
   c: Ctx,
   name: string,

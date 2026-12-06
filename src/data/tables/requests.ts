@@ -48,7 +48,7 @@ export const RequestRow = Type.Object({
   usage_id: Nullable(Type.Integer()),
 });
 export type RequestRow = Static<typeof RequestRow>;
-/** The harness is always named: every row comes from one (migration 40). */
+/** The harness is always named: every row comes from one. */
 export type RequestInsert = InsertOf<RequestRow, "at" | "seq" | "harness">;
 export type RequestPatch = Partial<Omit<RequestRow, "id">>;
 
@@ -73,7 +73,7 @@ export type Grain = (typeof GRAINS)[number];
 /** The categories a request's window is split into (src/usage/categories.ts), in this order everywhere. */
 export const CATEGORIES = ["system", "schemas", "injected", "skills", "user", "tools", "reasoning", "answers"] as const;
 export type Category = (typeof CATEGORIES)[number];
-/** The request columns that hold them (migration 38): c_* what the window held, summing to `context`. */
+/** The request columns that hold them: what the window held, summing to `context`. */
 export const CAT_COL: Record<Category, string> = {
   system: "c_system",
   schemas: "c_schemas",

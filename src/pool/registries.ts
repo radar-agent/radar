@@ -1,17 +1,14 @@
 // Package registry credentials for installs, without tokens on disk.
 //
-// A repo's own .npmrc says which registries it installs from (`@scope:registry=https://npm.pkg.github.com`) and, by
-// convention, never carries credentials: those come from each developer's machine. On Radar's machine that's:
-//   - `radar registry add <host> --token-command "gh auth token"` (or --token-env VAR): Radar runs the command when
-//     it installs and when a worker starts, and passes the token as `npm_config_//<host>/:_authToken`, which npm
-//     and pnpm (11 and 12) both read. Only the command is stored; the token lives in the process environment.
-//   - <home>/npmrc, if you create one: used instead of ~/.npmrc for everything Radar runs (NPM_CONFIG_USERCONFIG).
-//   - otherwise ~/.npmrc, as for any developer.
-// `radar now` checks each repo's registries against these before anything runs, so a missing credential shows up
-// as a problem to fix instead of a half-finished install.
+// A repo's .npmrc names the registries it installs from; credentials come from Radar's machine, in this order:
+//   - `radar registry add <host>` (--token-command, --token-env or --secret): the token is fetched when an install or
+//     worker starts and passed as `npm_config_//<host>/:_authToken`. Only the command or name is stored.
+//   - <home>/npmrc, if present: used instead of ~/.npmrc for everything Radar runs (NPM_CONFIG_USERCONFIG).
+//   - otherwise ~/.npmrc.
+// `radar now` reports a repo registry with no credential (credentialProblems).
 //
-// On a worker machine there are no credentials at all: its installs go through the hub, which adds its own
-// (src/node/registry-proxy.ts). nodeRegistryEnv points each private scope at the node's door, with the run's token.
+// A worker machine holds no credentials: its installs go through the hub (src/node/registry-proxy.ts), and
+// nodeRegistryEnv points each private scope at the node's door with the run's token.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -143,9 +140,8 @@ export function credentialProblems(
 export const isAuthFailure = (text: string) =>
   /\b(E?40[13])\b|Unauthorized|Forbidden|ERR_PNPM_FETCH_40[13]|authentication required|no authorization header/i.test(text);
 
-/** On a worker machine: the environment that sends an install's private registries through the hub. Each scope (and
- *  a default registry) the repo's .npmrc names goes to the door's /registry/<host>/, with the run's token as its
- *  credential. Public registries are left alone. */
+/** On a worker machine: the environment that sends each private registry the repo's .npmrc names (scoped or default)
+ *  to the door's /registry/<host>/, with the run's token as its credential. */
 export function nodeRegistryEnv(repoPath: string, door: string, runToken: string): Record<string, string> {
   const entries = npmrcEntries(repoPath);
   if (!entries.length) return {};

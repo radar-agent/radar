@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import type { Incident } from "../sim.ts";
 
-// Radar's workers kept only a bare pane id, and Herdr hands ids out again after it restarts: closing "the worker's pane"
-// by id could close a pane the person had opened since. The sweep closes only panes Radar recorded, after checking that
-// Herdr's pane with that id is still the one it opened (workspace, tab, label).
+// After Herdr restarts and reuses pane ids, the sweep closes only the panes Radar opened, never the person's.
 export default {
   id: "pane-not-ours",
   incident:

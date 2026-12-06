@@ -1,4 +1,4 @@
-// Picking a harness, and running a role through it with the usage recorded. Everything else in Radar calls these.
+// Picking a harness, and running a role through it with the usage recorded.
 
 import { type CompileOpts, compile } from "../context/compile.ts";
 import { type Db, event } from "../data/db.ts";
@@ -43,10 +43,9 @@ export function pickHarness(cfg: Config, override?: HarnessName): Harness {
 
 export type AgentCtx = { db: Db; home: Home; cfg: Config; log: Logger; harness?: Harness };
 
-/** Records what a run cost (the `usage` row holds and spending caps read), and, when nothing else put the run in the
- *  usage ledger (a harness with no per-request report, or one whose report couldn't be read), its summary row there:
- *  every run reaches the ledger (src/usage/ledger.ts recordRunSummary). Record the run's own requests first.
- *  `epoch`/`tags`: the run's claim and tags, when the caller has them (else they're worked out from the row). */
+/** Records what a run cost (the `usage` row holds and spending caps read), plus a summary row in the usage ledger when
+ *  nothing else put the run there. Record the run's own requests first. `epoch`/`tags`: the run's claim and tags, when
+ *  the caller has them (else they're worked out from the row). */
 export function recordUsage(
   db: Db,
   h: string,
@@ -83,7 +82,7 @@ export function recordUsage(
 }
 
 /** What a connection needs in the agent's environment, by its harness's adapter: a key from Radar's vault for a
- *  connection on an API key; on a subscription, any key your shell exports withheld so it can't be used instead. */
+ *  connection on an API key; on a subscription, any key the shell exports withheld so it can't be used instead. */
 export function connectionEnv(c: { db: Db; home: Home }, r: Route): Record<string, string> {
   const a = adapterOf(r.harness);
   if (!a) return {};
@@ -94,8 +93,8 @@ export function connectionEnv(c: { db: Db; home: Home }, r: Route): Record<strin
   }
 }
 
-/** Why a configuration may not start an agent now, as for any start: a layer switched off (your switches, the privacy
- *  switch: layerOff), or its connection held (a usage limit, a lost login, a spending cap). Null when it may. */
+/** Why a configuration may not start an agent now: a layer switched off (layerOff), or its connection held (a usage
+ *  limit, a lost login, a spending cap). Null when it may. */
 export function routeBlocked(c: Pick<AgentCtx, "db" | "cfg">, r: Route): string | null {
   const info = modelInfo(r);
   const off = layerOff(c.cfg, r, { custom: info.custom, supported: info.efforts });
@@ -105,14 +104,13 @@ export function routeBlocked(c: Pick<AgentCtx, "db" | "cfg">, r: Route): string 
   return held ? `${account} is held (${held.why})` : null;
 }
 
-/** Compiles a role's context and runs it headless once: the path every one-shot (reviewer, sleep pass, voice
- * analysis, writer, the gate's second reviewer) takes, so each records its usage, its starting context, its requests,
- * and a stop because the agent is down, the same way. Returns the result; failures are reported, not thrown, so callers
- * decide.
- *  - route: run on this configuration rather than the role's routes (the gate's Codex: the one its sign-in fixes); it
- *    still starts only when routeBlocked says it may, else the result fails with why, nothing run.
+/** Compiles a role's context and runs it headless once: the path every one-shot agent takes, so each records its
+ * usage, its starting context, its requests, and a stop because the agent is down, the same way. Failures are
+ * returned, not thrown.
+ *  - route: run on this configuration rather than the role's routes; it still starts only when routeBlocked allows,
+ *    else the result fails with why.
  *  - tools: fewer tools than the role's (a reviewer that only reads).
- *  - connectionEnv: the connection's environment, when its key comes from somewhere else than connectionEnv reads it. */
+ *  - connectionEnv: the connection's environment, when its key comes from somewhere connectionEnv doesn't read. */
 export function runRole(
   c: AgentCtx,
   o: CompileOpts & {
@@ -143,10 +141,9 @@ export function runRole(
         ranOn: routeText(o.route),
       };
   }
-  // A harness given by the caller (tests) runs as is. Otherwise the role's routes in order: a route whose account is
-  // held, or whose run says the agent is down (a usage limit, a lost login), falls through to the next. A ticket's
-  // own configuration is its worker's, never a reviewer's or a verifier's: a ticket pinned to a local model on a
-  // worker machine once sent its code reviewer looking for that model on the hub, and its review never ran.
+  // A harness given by the caller (tests) runs as is. Otherwise the role's routes in order: a route whose connection
+  // is held, or whose run says the agent is down, falls through to the next. A ticket's own configuration is its
+  // worker's, never applied to a one-shot role.
   const tries: { h: Harness; model?: string | null; label: string; route?: Route; effort?: EffortLevel | null }[] = c.harness
     ? [{ h: c.harness, label: c.harness.name }]
     : o.route
@@ -200,8 +197,7 @@ export function runRole(
         ...(t.route ? (o.connectionEnv ?? connectionEnv(c, t.route)) : {}),
       },
     });
-    // The usage ledger: its starting context by section, then its requests and tool calls from the transcript, then
-    // what it cost (with a summary row in the ledger when there was no transcript to read).
+    // The usage ledger: starting context by section, then requests and tool calls from the transcript, then the cost.
     const id = o.ticket?.id ?? null;
     const epoch = o.ticket ? o.ticket.claim_epoch : null;
     let tags: Tags | undefined;
@@ -239,9 +235,8 @@ export function runRole(
       `${ctx.role.name} failed on ${t.label}: ${r.error ?? "unknown"}${isAgentDown(r.error) && i + 1 < tries.length ? `; trying ${tries[i + 1]?.label}` : ""}`,
       { ms: r.ms },
     );
-    // The agent itself is down (a usage limit, a lost login): its connection is held for everyone, as when a worker
-    // stops so, with the agent stop holds are read from (agentsFailing). A one-shot isn't a run of the ticket (nothing
-    // was claimed), so the stop names no ticket and costs none an attempt; the ticket it was for rides in the payload.
+    // Agent down: record the agent_exit holds are read from, so the connection is held for everyone. A one-shot isn't
+    // a run, so the event names no ticket and costs none an attempt; the ticket it was for rides in the payload.
     if (t.route && isAgentDown(r.error)) {
       try {
         event(c.db, `agent:${ctx.role.name}`, "agent_exit", null, {

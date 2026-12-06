@@ -30,9 +30,8 @@ async function load(env: Record<string, string | undefined>) {
   return { on, sent, steered };
 }
 
-/** A radar that answers every hook with `reply`. */
-/** Answers like radar does, after reading the call it's given: one that exits unread can close the pipe before the
- *  guard has written it (EPIPE), which the guard rightly refuses. */
+/** A radar that answers every hook with `reply`, after reading the call it's given: one that exits unread can close
+ *  the pipe before the guard has written it (EPIPE), which the guard refuses. */
 const fakeRadar = (reply: object) => `cat >/dev/null; printf '%s' '${JSON.stringify(reply)}'; true`;
 const until = async (f: () => boolean) => {
   for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 20));

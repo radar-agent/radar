@@ -1,21 +1,19 @@
-// The config sections other folders interpret, in the shape config.json must have: lib/config.ts checks a file
-// against these when it loads, so they can't live above it. A configuration (`harness/connection/model@effort`, read
-// by src/harness/routes.ts), the catalog (switches and spending caps, src/harness/catalog.ts) and a forge host
-// (src/forge/hosts.ts). Each of those modules re-exports what it owns from here; only the shapes and checks are here.
+// The shapes and checks of config sections that higher folders interpret: a configuration
+// (`harness/connection/model@effort`, src/harness/routes.ts), the catalog (src/harness/catalog.ts) and a forge host
+// (src/forge/hosts.ts). They live here because lib/config.ts checks them on load; each owner re-exports its own.
 import type { HarnessName } from "./config.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "./effort.ts";
 
-// --------------------------------------------------------------------------------------------- configurations
 export type Route = { harness: HarnessName; connection: string | null; model: string | null; effort: EffortLevel | null };
 
 export class RouteError extends Error {
   override name = "RouteError";
 }
 
-/** Parses a configuration, in today's form or an older one. */
+/** Parses a configuration: `harness/connection/model@effort`, or a short form. */
 export function parseRoute(s: string): Route {
   const text = s.trim();
-  // Older forms: claude:opus, pi:provider/model, claude, pi.
+  // Short forms: claude:opus, pi:provider/model, claude, pi.
   const old = /^(claude|pi)(?::(.+))?$/.exec(text);
   if (old) {
     const rest = old[2]?.trim() || null;
@@ -50,7 +48,6 @@ export function validateRoutes(routes: unknown): void {
   }
 }
 
-// --------------------------------------------------------------------------------------------- the catalog
 export type Budget = { window: "day" | "week" | "month"; usd: number; action: "warn" | "hold" };
 /** `checked`: the person has checked this connection doesn't train on what it's sent (their account's setting is off,
  *  or they've read its terms), so a "setting" or "unknown" answer counts as "no". */
@@ -103,11 +100,10 @@ export function validateCatalog(c: unknown): void {
   }
 }
 
-// --------------------------------------------------------------------------------------------- forge hosts
 export const FORGE_KINDS = ["github", "forgejo", "gitea", "gitlab"] as const;
 export type ForgeKind = (typeof FORGE_KINDS)[number];
 
-/** A host you connected (config `forges`). */
+/** A connected host (config `forges`). */
 export type ForgeHost = {
   host: string;
   kind: ForgeKind;
@@ -123,8 +119,7 @@ export type ForgeHost = {
   hook?: string;
 };
 
-/** What's wrong with a forge entry's shape, or null. What its adapter needs too (a token, an account) is checked where
- *  the adapters are (src/forge/hosts.ts, forgeProblem). The kinds are the adapters' (test/forge-contract.test.ts). */
+/** What's wrong with a forge entry's shape, or null. What its adapter needs is checked in src/forge/hosts.ts. */
 export function forgeProblem(f: unknown): string | null {
   const x = f as ForgeHost;
   if (!x || typeof x !== "object") return "each is {host, kind, …}";

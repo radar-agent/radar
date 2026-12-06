@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import type { Incident } from "../sim.ts";
 
-// A worker handed back cleanly; when its grace ran out Herdr was busy and didn't answer the close in time. The tidy
-// step logged it as "already gone" and marked the pane closed, so nothing ever tried again and the pane sat in the
-// workers tab until `radar stop`.
+// A pane close Herdr doesn't answer in time is tried again by a later sweep, not marked closed.
 export default {
   id: "pane-close-fails",
   incident:

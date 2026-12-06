@@ -1,11 +1,9 @@
 // Pull requests Radar looks after. Code, not an agent, watches them: each conductor tick runs syncPrs at most every
-// prPollMs, which reads GitHub (one light request; full reads only for PRs that changed, batched) and turns what it
+// prPollMs, which reads GitHub (one light request; batched full reads only for PRs that changed) and turns what it
 // finds into tickets:
-//   - Radar's own PRs (its branches in your repos) and ones you hand it (`radar pr adopt`): one ticket per PR, role
-//     "shepherd". When the PR needs work (failing checks, a conflict, unresolved review threads, changes
-//     requested), the ticket is (re)queued with a brief listing exactly what; the worker fixes, pushes, replies and
-//     hands back; the next read decides whether another round is needed. A finding that survives two rounds goes to
-//     the person as an ask instead of looping. Merged or closed: the ticket closes.
+//   - Radar's own PRs and ones handed to it (`radar pr adopt`): one ticket per PR, role "shepherd", (re)queued with
+//     a brief listing what needs work. A finding that survives two rounds goes to the person as an ask. Merged or
+//     closed: the ticket closes.
 //   - PRs where the person's review is requested: a "pr-reviewer" ticket per new head commit. The review is posted,
 //     or kept as a draft for the person to post from their inbox (config postReviews).
 // Workers act on GitHub only through `radar pr …`, which checks in code that the PR is their ticket's own.
@@ -53,7 +51,7 @@ export { PrError, postDraft, type ReviewDraft } from "./review-draft.ts";
 export type PrRow = prs.PrRow;
 export type Item = { key: string; kind: "conflict" | "behind" | "check" | "thread" | "review"; text: string; fp?: string };
 /** `asked`: the forge listed it as asking for the person's review at the last read (a request to them by name; GitHub
- *  drops it once they review). Absent on a read stored before it was kept. */
+ *  drops it once they review). Absent on older stored reads. */
 export type PrStatus = { snap: PrSnap; items: Item[]; settled: boolean; waiting: string; readAt: number; asked?: boolean };
 
 export const getPr = (db: Db, key: string): PrRow | null => prs.get(db, key) ?? null;
@@ -133,8 +131,7 @@ export function workItems(p: PrSnap & { rollup?: string | null; moreChecks?: boo
     if (t.isResolved || t.isOutdated || !opener || !counts(opener) || !last || last.author === viewer) continue;
     const where = t.path ? `${t.path}${t.line ? `:${t.line}` : ""}` : "the PR";
     const convo = last !== opener ? ` (latest from ${last.author}: ${clip(last.body, 400)})` : "";
-    // The thread is the finding: a new comment on it after a round is that finding coming back. (A 20-line band of the
-    // file merged distinct threads near each other, so each counted as the other coming back.)
+    // The thread (by id) is the finding: a new comment on it after a round is that finding coming back.
     items.push({
       key: `thread:${t.id}:${last.id}`,
       fp: `thread:${t.id}`,
@@ -294,7 +291,7 @@ export function syncPrs(c: PrCtx): SyncReport {
     if (row && repo && !seen.has(key)) seen.set(key, { snap: p, kind: row.kind, repo });
   }
   report.read = seen.size;
-  // Mergeability for the open ones only (the poll leaves it out: it's what made the poll time out).
+  // Mergeability for the open ones only, asked apart from the poll (it makes the poll slow enough to time out).
   const merge = c.gh.mergeability([...seen.values()].filter((s) => s.snap.state === "OPEN").map((s) => ref(s.snap)));
   for (const [key, s] of seen) Object.assign(s.snap, merge.get(key) ?? {});
 
@@ -305,7 +302,7 @@ export function syncPrs(c: PrCtx): SyncReport {
     const fp = fingerprint(s.snap);
     // A new PR's switch: ours (opened or adopted) by prShepherd; one asking for your review by prReviews.
     const shepherd = s.kind === "review" ? c.cfg.prReviews !== "off" : c.cfg.prShepherd !== "off";
-    // A read stored without mergeability (before mergeability-dropped was fixed) is read again, once, in full.
+    // A stored read without mergeability is read again, once, in full.
     const stored = getPr(c.db, prKey(s.snap));
     const unmerged = !!stored && prStatus(stored)?.snap.mergeable === undefined;
     if ((upsert(c.db, s.snap, s.kind, s.repo.name, fp, shepherd).changed || unmerged) && s.snap.state === "OPEN") changed.push(ref(s.snap));
@@ -320,13 +317,11 @@ export function syncPrs(c: PrCtx): SyncReport {
       closePr(c, actor, row, s.snap.state, wasOpen.get(key) ?? false, report);
       continue;
     }
-    // The full read carries no mergeability on GitHub (it's asked apart, above): the poll's goes with it, or a conflict
-    // queued no round and a green PR never settled (test/incidents/mergeability-dropped.ts).
+    // The full read carries no mergeability on GitHub: the one asked apart, above, goes with it.
     const read = full.find((f) => prKey(f) === key);
     const snap = read && { ...read, ...merge.get(key) };
     if (!snap) {
-      // Unchanged since the last read: nothing new to decide, but it was read now. Without this, `radar pr show`'s
-      // "read at" was the last change, and an hour with no news looked like Radar's reads had frozen.
+      // Unchanged since the last read: nothing to decide, but "read at" moves.
       prs.touchReadAt(c.db, key, nowMs());
       continue;
     }
@@ -334,8 +329,8 @@ export function syncPrs(c: PrCtx): SyncReport {
     if (s.kind === "review") reviewRound(c, actor, row, snap, s.repo, report);
     else shepherdRound(c, actor, row, snap, poll.viewer, s.repo, report);
   }
-  // Whether each asks for the person's review now: the forge's own list, so each forge answers for its own login. A
-  // request going (they reviewed it) needn't move anything else, so it's kept here and not only on a full read.
+  // Whether each asks for the person's review now, from the forge's own list. Updated on every read, since a request
+  // going away changes nothing else a full read would catch.
   const asked = new Set(poll.reviewRequests.map((p) => prKey(p)));
   for (const key of seen.keys()) {
     const row = getPr(c.db, key);
@@ -643,8 +638,7 @@ export function needPowers(cfg: Config, want: "push" | "reply"): void {
 }
 
 /** What a ticket's own work is counted past, as `git rev-list --not` arguments: everything on the remote, and its base
- *  branch as it stands here when there is one. A trunk that lands locally and was never pushed isn't the ticket's
- *  work, and counting it made the review gate read a whole trunk as one ticket's change. */
+ *  branch as it stands here when there is one, so a local, unpushed trunk isn't counted as the ticket's work. */
 export function settledRefs(cwd: string, remote: string, base: string): string[] {
   const local = run("git", ["-C", cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${base}^{commit}`], { timeoutMs: 60_000 }).ok;
   return [`--remotes=${remote}`, ...(local ? [`refs/heads/${base}`] : [])];
@@ -688,9 +682,6 @@ function noWip(cwd: string, notOn: string, ref: string): void {
     );
 }
 
-/** Opens a pull request for a ticket's branch: checks there's committed work, pushes the branch, and opens the PR
- * (or finds the one already open for it). Radar then follows it like its other PRs: a shepherd round whenever it
- * needs work, the person told when it's ready. Never approves or merges. */
 /** Work that lands locally (land: local on the ticket, its epic, its stream or the repo) is never pushed and opens no PR. */
 function noPrLane(db: Db, repo: Repo, t: Ticket): void {
   const l = landing(db, repo, t);
@@ -705,11 +696,9 @@ export const PUSH_TIMEOUT_MS = 30 * 60_000;
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
-/** A hooks folder holding only a pre-push that runs the repo's own without GIT_DIR. Checkouts are worktrees, and git
- *  hands a worktree's hooks GIT_DIR (the person's main checkout's .git/worktrees/<slot>), so anything a pre-push test
- *  runs git in, even a temp repo of its own, wrote into the person's .git. A push from the person's own
- *  clone gets no GIT_DIR; this makes Radar's the same. Git still gives the hook its arguments and refs on stdin.
- *  The caller removes the folder (a fresh temp dir, never anything else). */
+/** A hooks folder holding only a pre-push that runs the repo's own without GIT_DIR. Git hands a worktree's hooks
+ *  GIT_DIR (the person's .git/worktrees/<slot>), so any git a hook runs, even in a temp repo, would write into the
+ *  person's .git. The caller removes the folder (a fresh temp dir). */
 function hookWithoutGitDir(hook: string, env: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "radar-hooks-"));
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -753,9 +742,9 @@ export function forgePush(
   const slot = slotAt(c.db, cwd);
   const bin = join(cwd, "node_modules", ".bin");
   const fromSlot = slot ? slotEnv(slot, slot.ticket ?? "") : {};
-  // git itself runs with Radar's environment and PATH (it may need credentials to push; a git or ssh the checkout
-  // planted in node_modules/.bin must never be the one that runs). The repo's hook is code from the branch, so it gets
-  // what an agent gets (src/lib/agent-env.ts), its slot's variables, and the checkout's tools first on PATH.
+  // git runs with Radar's environment and PATH (credentials to push; never a git or ssh from node_modules/.bin). The
+  // repo's hook is code from the branch, so it gets an agent's environment (src/lib/agent-env.ts), its slot's
+  // variables, and the checkout's tools first on PATH.
   const env = { ...process.env, ...fromSlot, GIT_TERMINAL_PROMPT: "0" };
   const hookEnv = agentEnv("custom", { ...fromSlot, GIT_TERMINAL_PROMPT: "0" }, { pass: c.cfg?.agentEnvPass });
   if (existsSync(bin)) hookEnv.PATH = `${bin}${delimiter}${hookEnv.PATH ?? ""}`;
@@ -817,6 +806,8 @@ export function stackedBody(db: Db, repo: string | null, base: string, body: str
   return `Stacked on #${parent.number}: review and merge that first.\n\n${body}`;
 }
 
+/** Opens a pull request for a ticket's branch: checks there's committed work, pushes the branch, and opens the PR
+ * (or finds the one already open for it). Radar then follows it like its other PRs. Never approves or merges. */
 export function createPr(
   c: { db: Db; cfg: Config; gh: Forge; home?: Home; slugOf?: (r: Repo) => string | null },
   actor: Actor,
@@ -913,7 +904,6 @@ export function openTicketPr(
   return { ...r, below };
 }
 
-/** Closes a PR without merging, saying why on it first. Only the person's setting allows it (prPowers push-reply). */
 /** Changing a PR (pushing, editing, replying, resolving, rerunning, closing) is only for PRs Radar works on: its own and
  * ones handed to it. A PR it was asked to review isn't one: the reviewer says everything in its review. */
 export function ownPr(row: PrRow): void {
@@ -923,6 +913,7 @@ export function ownPr(row: PrRow): void {
     );
 }
 
+/** Closes a PR without merging, saying why on it first. Only the person's setting allows it (prPowers push-reply). */
 export function closePrNow(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, why: string): void {
   ownPr(row);
   needPowers(c.cfg, "reply");
@@ -1113,9 +1104,8 @@ export function dropPr(db: Db, key: string): void {
 }
 
 /** `radar pr sync --dry-run`: every decision made for real against a throwaway copy of the database, so nothing is filed
- *  or changed, and the real one is never locked while GitHub answers (a rolled-back transaction held the write lock
- *  for seconds, and the conductor's tick failed with "database is locked"). Returns what the sync did there, and each
- *  open PR as it left it, with its ticket. */
+ *  or changed and the real one is never locked while GitHub answers. Returns what the sync did there, and each open PR
+ *  as it left it, with its ticket. */
 export function dryRunSync(c: PrCtx): {
   report: SyncReport;
   prs: { row: PrRow; ticket: { id: string; title: string; status: string } | undefined }[];

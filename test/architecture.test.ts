@@ -1,16 +1,11 @@
-// Architecture rules, checked on the source. Each rule says what it guards and why; a new rule is one more entry in
-// RULES. Today:
-//   - all SQL lives in src/data/ (docs/ARCHITECTURE.md, "Data layer"), and src/data/ depends on nothing in src/ but
-//     src/lib/, so the same adapters can serve the hub's database, a worker machine's copy, or another engine;
-//   - src/ is layered (docs/ARCHITECTURE.md, "Layers"): every folder is in one layer of LAYERS, and a module imports
-//     only its own layer or lower;
-//   - the import graph has no cycles, so every module can be loaded, read and tested on top of what it imports.
+// Architecture rules, checked on the source (one entry each in RULES):
+//   - all SQL lives in src/data/, and src/data/ imports nothing in src/ but src/lib/;
+//   - src/ is layered: every folder is in one layer of LAYERS, and a module imports only its own layer or lower;
+//   - the import graph has no cycles.
 //
 // The import graph is the one Node loads: `import … from` and `export … from` with a relative specifier, a bare
-// `import "…"`, and `await import("…")` with a literal one. `import type` and `export type` are erased before the code
-// runs, so they're no edge; `import { type A }` is one (Node still loads the module, as `import {} from`). A dynamic
-// import counts like a static one: deferring a load (a CLI command that loads a heavy module only when it runs) is
-// fine, hiding a cycle or a reach up a layer behind one is not.
+// `import "…"`, and `await import("…")` with a literal one. `import type` and `export type` are no edge;
+// `import { type A }` is one. A dynamic import counts like a static one.
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -62,8 +57,6 @@ const perFile = (applies: (path: string) => boolean, check: (s: Source) => Viola
 
 const inData = (p: string) => p.startsWith("src/data/");
 
-// ------------------------------------------------------------------------------------------------- imports
-
 /** One import of a module in src/ (or, for a file outside src/, any relative one). `to` is the imported file, from the
  *  repo's root; `typeOnly`: `import type` or `export type`, which Node never loads. */
 type Import = { from: string; to: string; line: number; text: string; typeOnly: boolean; dynamic: boolean };
@@ -104,11 +97,7 @@ const imports = new Map(sources.map((s) => [s.path, importsOf(s)]));
 /** The edges Node loads: every import but the type-only ones. */
 const runtime = (path: string) => (imports.get(path) ?? []).filter((i) => !i.typeOnly);
 
-// ------------------------------------------------------------------------------------------------- layers
-
-// Lowest first. A module may import its own layer or a lower one, never a higher one. Where a folder sits is decided by
-// what it is, not by what it happens to import today: when a module needs something from above, the shared piece moves
-// down, the module splits along its seam, or the caller passes the higher piece in.
+// Lowest first. A module may import its own layer or a lower one, never a higher one.
 const LAYERS: { name: string; why: string; folders: string[] }[] = [
   {
     name: "lib",
@@ -173,8 +162,6 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
 const folderOf = (path: string) => path.split("/")[1] ?? "";
 const layerOf = new Map(LAYERS.flatMap((l, i) => l.folders.map((f) => [f, i] as const)));
 const layerName = (i: number) => LAYERS[i]?.name ?? "?";
-
-// ------------------------------------------------------------------------------------------------- cycles
 
 /** The runtime import graph's strongly connected components with more than one module (or a module importing itself). */
 function cyclicComponents(): string[][] {
@@ -241,12 +228,8 @@ function cyclePaths(component: string[]): string[] {
   return [...found];
 }
 
-// ------------------------------------------------------------------------------------------------- rules
-
-// SQL as it's written in this codebase: upper-case keywords in their statement shapes. Upper case and the shape (a
-// table name after UPDATE, FROM after SELECT) keep prose out: "Update the ticket" or "select from the list" don't match.
-// `.prepare(` is node:sqlite's only way to run a statement with parameters; `db.exec(` its way to run raw SQL (a regex's
-// `.exec(` is not flagged: only a database handle's).
+// SQL as it's written in this codebase: upper-case keywords in their statement shapes, so prose doesn't match.
+// `.prepare(` and `db.exec(` are node:sqlite's ways to run a statement (a regex's `.exec(` is not flagged).
 const SQL: RegExp[] = [
   /\.prepare\(/,
   /\bdb\.exec\(/,

@@ -1,10 +1,7 @@
 // What every table adapter (src/data/tables/<table>.ts) is built from: a TypeBox row contract and plain CRUD over it.
-//
-// A table's row schema names every column (test/data-contract.test.ts holds it to `PRAGMA table_info`), with JSON
-// columns typed as what they hold: the adapter parses them on read and serialises them on write, so a service never
-// sees the text. Nothing here validates at runtime: the schemas give the types, and the contract test keeps them
-// true. The CRUD is deliberately dumb: equality filters (an array is IN, null is IS NULL), a key, a patch. Anything
-// with an expression in it is a named function in the table's own module, its SQL verbatim, or a query module.
+// A row schema names every column (test/data-contract.test.ts holds it to `PRAGMA table_info`); JSON columns are typed
+// as what they hold, parsed on read and serialised on write. Nothing validates at runtime. Anything beyond equality
+// filters, a key and a patch is a named function in the table's module or a query module.
 
 import type { SQLInputValue, StatementResultingChanges } from "node:sqlite";
 import { type Static, type TObject, type TSchema, Type } from "typebox";

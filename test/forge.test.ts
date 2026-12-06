@@ -1,5 +1,5 @@
 // The forge interface (src/forge/): which forge a repo's PRs are on, Forgejo's review comments as threads, and the router
-// that sends each repo's calls to its own forge. The Forgejo adapter itself was checked live against Forgejo 17.
+// that sends each repo's calls to its own forge.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Forge, type PollResult, type PrRef, type PrSnap, prKey, RESOLVED_MARK } from "../src/forge/forge.ts";

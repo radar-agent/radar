@@ -1,4 +1,4 @@
-// `radar pr push-rebased` (and `radar pr push`, its old name): after rebasing onto the base, force-push with a lease on
+// `radar pr push-rebased` (alias `radar pr push`): after rebasing onto the base, force-push with a lease on
 // what Radar last read. `radar pr push-fast-forward` pushes new commits on top, never rewriting.
 
 import { slotOfTicket } from "../../../pool/pool.ts";

@@ -1,9 +1,6 @@
 // Roles: what kind of agent a job gets. A role is a small markdown file (defaults/roles/<name>.md, overridable in your
-// home) whose frontmatter describes it (description: what it's for, what it's best at and its limits, which the lead
-// reads to assign work), whether the lead may put it
-// on a ticket (kind: worker) or Radar runs it itself (system), which tools it may use, which model tier runs it, which
-// rule domains apply to it, which skills it can see and how big its starting context may be; its body is the role's
-// prompt, kept short. Creating and editing them: src/roles/edit.ts.
+// home) whose frontmatter describes it (see Role) and whose body is the role's prompt. Creating and editing them:
+// src/roles/edit.ts.
 
 import { TOOLS, type Tool } from "../harness/harness.ts";
 import type { Tier } from "../lib/config.ts";
@@ -48,8 +45,8 @@ export class RoleError extends Error {
 const list = (v: unknown): string[] =>
   Array.isArray(v) ? v.map(String) : typeof v === "string" && v ? v.split(",").map((s) => s.trim()) : [];
 
-/** The role's description. A file from before the two were one field may still have a `use_for` line: it's read as
- * the rest of the description, and the next edit of the role writes them as one (src/roles/edit.ts). */
+/** The role's description. A `use_for` line is read as the rest of the description, and the next edit of the role
+ * writes them as one (src/roles/edit.ts). */
 export const describe = (data: Record<string, unknown>): string =>
   [data.description, data.use_for]
     .map((v) => String(v ?? "").trim())

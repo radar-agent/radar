@@ -16,13 +16,12 @@ export const advanceClock = (ms: number) => {
 
 import { execFileSync } from "node:child_process";
 
-/** The local time zone, e.g. America/Denver. */
+/** Node's local time zone name, e.g. America/Denver. */
 export const zone = (): string => Temporal.Now.timeZoneId();
 
 // Node's time-zone data and the system's can disagree about a zone's offset (a DST rule change one side has and the
-// other hasn't: in November 2026 Node's 2026e data put a North American zone at -06:00 while macOS said -07:00).
-// Times people read should match the clock on their screen, so when the two differ right now, local times use the
-// system's offset.
+// other hasn't). Times people read should match the clock on their screen, so when the two differ right now, local
+// times use the system's offset.
 let sysOffset: { at: number; min: number | null } | null = null;
 /** The system clock's UTC offset in minutes (from `date +%z`), checked at most every ten minutes; null if unknown. */
 export function systemOffsetMin(now = nowMs()): number | null {
@@ -40,15 +39,14 @@ export const setSystemOffset = (min: number | null | undefined) =>
   void (sysOffset = min === undefined ? null : { at: Number.POSITIVE_INFINITY, min });
 
 let configured: string | null = null;
-/** Your time zone as set in Radar's config (`timeZone`: an IANA name like America/Vancouver, or an offset like
- *  -07:00), for when the system clock's zone is wrong. Throws on a zone Temporal doesn't know. */
+/** Sets the zone from config `timeZone` (an IANA name or an offset like -07:00). Throws on a zone Temporal doesn't
+ *  know. */
 export function setTimeZone(z: string | null | undefined): void {
   if (z) Temporal.Now.zonedDateTimeISO(z); // validates
   configured = z || null;
 }
 
-/** The zone local times are read and written in: the one in Radar's config if set; else the named zone, or the
- *  system's fixed offset when Node's data disagree with it right now. */
+/** The zone local times are read and written in: the configured one if set, else `systemZone`. */
 export function localZone(now = nowMs()): string {
   return configured ?? systemZone(now);
 }
@@ -73,7 +71,7 @@ export const iso = (ms: number = nowMs()): string => instant(ms).toString({ smal
 /** Milliseconds in a duration: `durationMs({ days: 90 })`. Days are 24 hours here (no calendar arithmetic). */
 export const durationMs = (d: Temporal.DurationLike | string): number => Temporal.Duration.from(d).total({ unit: "milliseconds" });
 
-/** An instant in your time zone, for people to read. */
+/** An instant in the local zone, for people to read. */
 export function local(ms: number, what: "datetime" | "date" | "time" = "datetime"): string {
   const z = instant(ms).toZonedDateTimeISO(localZone());
   if (what === "date") return z.toPlainDate().toString();

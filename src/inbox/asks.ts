@@ -9,8 +9,7 @@
 // review to post), are yours from the start. The lead answers only its own; yours are only yours.
 // The answer goes where the question came from: appended to the ticket's handoff, so the next worker starts with your
 // decision. A ticket whose worker stopped to ask (outcome "asked") goes back on the queue by itself once its last ask is
-// answered or withdrawn: nothing waits on someone remembering to requeue it (2026-12-02: a ticket sat 3½ hours with
-// both answers in). Any other ticket stays where it is: what runs is the lead's call, and the lead hears the answer.
+// answered or withdrawn. Any other ticket stays where it is: what runs is the lead's call, and the lead hears the answer.
 
 import { type Actor, type Db, event, tx } from "../data/db.ts";
 import { askedTicketsAnswered } from "../data/queries/asks.ts";

@@ -1,6 +1,5 @@
-// Nothing internal goes out (src/forge/outbound.ts, docs/plans/trackers.md). Radar's ids (rd-…, ask-…, f-…) reached
-// PR titles and bodies, a trunk's PR body, branch names and commit messages; an instruction to leave them out leaked
-// now and then. Everything sent to a forge is now checked where it all passes: the forge router and the push.
+// Nothing internal goes out (src/forge/outbound.ts): Radar's ids (rd-…, ask-…, f-…) are kept out of PR titles and
+// bodies, branch names and commit messages, checked where everything sent to a forge passes: the forge router and the push.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -87,8 +86,7 @@ test("a PR stacked on another open PR says so by number", () => {
   assert.equal(stackedBody(w.db, null, "main", "What changed."), "What changed.");
 });
 
-// ---- pushes, on real repos: a remote, and a clone of it
-
+/** A real remote, and a clone of it. */
 function repos() {
   const remote = mkdtempSync(join(tmpdir(), "radar-out-remote-"));
   const dir = mkdtempSync(join(tmpdir(), "radar-out-clone-"));

@@ -1,6 +1,6 @@
-// `radar` with no arguments: bring up Radar's Herdr workspace (a `radar` tab to talk with it, a `conductor` tab and a `logs` tab, each a plain
-// foreground process you can watch, stop with Ctrl-C and restart), then attach to Herdr. No launchd, no daemons:
-// `radar stop` closes the workspace and nothing of Radar is running.
+// `radar` with no arguments: bring up Radar's Herdr workspace (a `radar` tab to talk with it, a `conductor` tab and a
+// `logs` tab, each a plain foreground process), then attach to Herdr. `radar stop` closes the workspace and nothing of
+// Radar is left running.
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -88,16 +88,16 @@ export async function startSession(o: SessionOpts): Promise<number> {
   return spawnSync(herdrBin(), [], { stdio: "inherit" }).status ?? 0;
 }
 
-/** `radar stop`: stops what Radar started and nothing else. Closes the conductor first (so nothing new starts), then
- * the workers' tabs, then puts their work away (uncommitted work becomes a WIP commit on its branch, the checkout goes
- * back to the pool, the ticket back to todo without counting a failed attempt), then Radar's own tabs. Tabs you opened
- * yourself in the workspace, and the workspace, stay. `server` also stops Herdr, which ends every workspace. */
 /** The Herdr tab this process runs in, if any. */
 function currentTab(): string | null {
   const cur = spawnSync(herdrBin(), ["pane", "current"], { encoding: "utf8", timeout: 5_000 }).stdout ?? "";
   return /"tab_id"\s*:\s*"([^"]+)"/.exec(cur)?.[1] ?? null;
 }
 
+/** `radar stop`: stops what Radar started and nothing else. Closes the conductor first (so nothing new starts), then
+ * the workers' tabs, then puts their work away (uncommitted work becomes a WIP commit on its branch, the checkout goes
+ * back to the pool, the ticket back to todo without counting a failed attempt), then Radar's own tabs. Tabs you opened
+ * yourself in the workspace, and the workspace, stay. `server` also stops Herdr, which ends every workspace. */
 export async function stopSession(
   o: {
     db: Db;

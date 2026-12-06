@@ -1,8 +1,7 @@
 // Typing into the lead's tab. Every line Radar's code sends into the lead's pane goes through one function,
 // deliverToLead: the conductor's wakes (src/lead/wake.ts), the first message of each lead session and the carry-over
-// after a switch (src/lead/sessions.ts), and the person's messages from the web UI (src/lead/chat.ts). It exists
-// because typing into an agent's TUI fails quietly: a long burst was taken as a paste and its Enter swallowed, the text
-// sat unsent in the input box, and the news it carried was marked delivered anyway (2026-12-04).
+// after a switch (src/lead/sessions.ts), and the person's messages from the web UI (src/lead/chat.ts). Typing into an
+// agent's TUI fails quietly (a swallowed Enter leaves the text unsent), so every delivery is confirmed.
 //
 // What it does, on each look at the tab (one per caller's tick):
 //   - waits while the lead works, or its tab waits on an answer only the person gives there (blocked), or Herdr can't
@@ -18,9 +17,8 @@
 //     read its input box (`tui`), never its name;
 //   - it confirms the turn started (the agent goes to working, or the line shows above an empty box), presses the
 //     submit key once more if not, and only then calls it delivered;
-//   - each delivery is an event, `lead_message` with its outcome (delivered, deferred, failed), so a failure is in the
-//     event log, not only in a process's log. Waiting isn't recorded.
-// Two processes can type into the tab (the conductor, `radar lead`, the web UI): a short lock row keeps them from
+//   - each delivery is an event, `lead_message` with its outcome (delivered, deferred, failed). Waiting isn't recorded.
+// Several processes type into the tab (the conductor, `radar lead`, the web UI): a short lock row keeps them from
 // typing at once.
 
 import { type Db, event } from "../data/db.ts";

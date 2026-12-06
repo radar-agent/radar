@@ -6,8 +6,7 @@
 //     better one that's usable again, with proof the limit is gone (a `limit_lifted` since the stop, or a limit check
 //     of its own that goes through: the lead is never the probe). At a quiet moment (its tab idle, the screen still for
 //     LEAD_QUIET_MS, nothing typed in the input box) it goes back, into the conversation it had there, carrying what
-//     happened meanwhile (2026-12-04: a lead stayed on its fallback for over half an hour after the reset, until the
-//     person restarted it by hand);
+//     happened meanwhile;
 //   - when it stops answering, whatever its harness says or doesn't: a message reached it (src/lead/pulse.ts) and for
 //     LEAD_STALL_MS since it has called no tool, ended no turn, and its tab has sat quiet. Where its harness has a limit
 //     check, one that doesn't go through proves the connection down; one that does means it's only slow, and it stays.
@@ -67,7 +66,7 @@ async function leadSession(c: AttendedCtx, harness: string): Promise<string | nu
   for (const r of jobRuns.list(c.db, { job: "lead-session" }, { order: [["at", "desc"]], limit: 50 })) {
     try {
       const n = JSON.parse(r.note as string) as { id?: string; harness?: string };
-      // Before the harness was recorded, every conversation was Claude Code's.
+      // A note with no harness is Claude Code's.
       if ((n.harness ?? "claude") === harness && n.id) {
         id = n.id;
         break;
@@ -95,9 +94,9 @@ async function leadSession(c: AttendedCtx, harness: string): Promise<string | nu
   return file && nowMs() - statSync(file).mtimeMs < 7 * 86_400_000 ? id : null;
 }
 
-/** Talk with Radar. It picks up the last conversation (with today's instructions and briefing) unless that's over a
- * week old or you ask for a fresh one, or the one named. Only a harness whose adapter supports resuming can (Claude
- * Code today); the others start fresh. Returns when you leave it. */
+/** Talk with Radar. It picks up the named conversation, or else the last one (with current instructions and
+ * briefing) unless that's over a week old or `fresh` is set. A harness that can't resume starts fresh. Returns when
+ * you leave it. */
 export async function talkWithLead(c: AttendedCtx, o: { fresh: boolean; resume?: string }): Promise<number> {
   const harness = attendedRoute(c, "lead").h.name;
   const resumes = resumable(harness);
@@ -119,10 +118,9 @@ export async function talkWithLead(c: AttendedCtx, o: { fresh: boolean; resume?:
   return code;
 }
 
-/** Records a conversation of Radar's as it starts or resumes, on every start (the first, a fallback, a switch), with
- *  what it runs on and the prompt Radar compiled for it: the `lead-session` note (its id, harness and configuration)
- *  that the conductor folds it into the usage ledger by (src/usage/lead.ts) and `radar lead` resumes the last of, and
- *  its starting context by section. The note goes first and alone, so a failed context write can't lose it. */
+/** Records a lead conversation on every start or resume: the `lead-session` note (id, harness, configuration), which
+ *  the usage ledger (src/usage/lead.ts) and leadSession read, then its starting context by section. The note is
+ *  written first and alone, so a failed context write can't lose it. */
 export function recordLeadStart(
   c: Pick<AttendedCtx, "db" | "log">,
   sess: { id: string; resume: boolean },
@@ -246,15 +244,13 @@ export class LeadSessions {
     // Typed into its tab once it's up; outside Herdr, the harness takes it as its opening prompt.
     const { argv, env, tokens, sections } = attendedCommand(this.ctx(), "lead", picked, { task: typed ? "" : text, session: sess });
     const route = picked.route ? routeText(picked.route) : null;
-    // Each conversation Radar starts or resumes, with what it runs on and the prompt Radar compiled for it: the
-    // conductor folds it into the usage ledger as it goes (src/usage/lead.ts), and `radar lead` resumes the last one.
     recordLeadStart(this.c, sess, { harness: h, route: picked.route ?? null, sections });
     this.c.log.info(
       "lead.start",
       `lead session on ${picked.label} (${tokens} tokens of starting context), ${sess.resume ? "resuming" : "new"} conversation ${sess.id}`,
     );
     const since = nowMs();
-    // Which harness and conversation this is, for the web UI's Radar panel to read (src/lead/chat.ts leadSession).
+    // Read by the web UI's Radar panel (src/lead/chat.ts leadSession).
     jobRuns.insert(this.c.db, {
       job: "lead-started",
       at: since,
@@ -303,14 +299,12 @@ export class LeadSessions {
     let why =
       downIn(live.tail.read(), live.picked.h.name) ??
       (live.picked.route ? (budgetHold(this.c.db, this.ctx().cfg, accountOf(live.picked.route))?.why ?? null) : null);
-    // Whatever its harness writes (or doesn't) when a limit stops it: once its connection is held at a limit or a lost
-    // login (a worker on it said so, on any harness), the lead moves at its next quiet moment, never mid-turn or over
-    // the person's draft. Holds belong to the connection, so this works for every adapter, whatever its words.
+    // Once its connection is held at a limit or a lost login, whatever its harness says, the lead moves at its next
+    // quiet moment, never mid-turn or over the person's draft.
     if (!why && live.picked.route && this.deps.io) {
       const held = agentsFailing(this.c.db, now, accountOf(live.picked.route));
       if (held && held.kind !== "crash" && (await this.quiet(live, now))) why = held.why;
     }
-    // Whatever anyone's words: it has stopped answering.
     let stalled = false;
     if (!why) {
       why = await this.stalled(live, now);
@@ -361,13 +355,12 @@ export class LeadSessions {
       this.open(stop.to, undefined, { from: live.picked, why: RETURN_WHY, carry, back: true });
       return null;
     }
-    // A harness that quits on a limit or a lost login (rather than saying so and waiting) still switches: its log is
-    // read once more as the session ends.
+    // A harness that quits on a limit or a lost login still switches: its log is read once more as the session ends.
     const down = stop?.kind === "down" ? stop.why : downIn(live.tail.read(), live.picked.h.name);
     if (!down) return live.code ?? 0;
     this.deps.sane?.();
     const picked = live.picked;
-    // Held for everyone: workers on the same connection stop starting too.
+    // Holds the connection for workers too.
     if (picked.route)
       event(this.c.db, "agent:lead", "agent_exit", null, {
         code: 1,
@@ -413,7 +406,7 @@ export class LeadSessions {
     }
     if (!best.route || best.label === cur.label) return null;
     const acct = accountOf(best.route);
-    // Every connection held: attendedRoute still names one (you're there to talk). That's no way back.
+    // attendedRoute names a configuration even when every connection is held; a held one is no way back.
     if (agentsFailing(this.c.db, now, acct) || budgetHold(this.c.db, ctx.cfg, acct)) return null;
     let tier: "frontier" | "small" = "frontier";
     try {
@@ -456,8 +449,8 @@ export class LeadSessions {
         if (acct) {
           const p = this.deps.checkLimit(acct);
           if (!p) {
-            // A harness with no limit check: the hold's end is all there is to go on. One that stopped answering
-            // held nothing (its silence named no reset), so it gets LIMIT_HOLD_MS before the lead tries it again.
+            // A harness with no limit check goes by the hold's end; one that stalled named no reset, so it waits
+            // LIMIT_HOLD_MS.
             if (adapterOf(best.h.name)?.limitCheck) return;
             const last = lastAgentExit(this.c.db, acct);
             if (last?.payload.stalled === true && now - last.at < LIMIT_HOLD_MS) return;
@@ -593,9 +586,8 @@ function switchText(to: Attended, s: Switched): string {
   return [head, s.carry].filter(Boolean).join("\n\n");
 }
 
-/** The lead's conversation, kept going across its configurations (LeadSessions), with production's processes: the
- *  harness in this terminal, Herdr for its tab (when `radar lead` runs in one), the conductor's limit check. Returns
- *  when you leave it. */
+/** LeadSessions with production's processes: the harness in this terminal, Herdr for its tab (when there is one),
+ *  the conductor's limit check. Returns when you leave it. */
 async function runLeadSessions(c: AttendedCtx, first?: Session): Promise<number> {
   const pane = herdrRunning() ? HerdrWakeIO.currentPane() : null;
   const s = new LeadSessions(c, {

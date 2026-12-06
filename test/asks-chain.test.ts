@@ -49,7 +49,7 @@ test("leaving review by any path ends the wait, so a later hand-back isn't reque
 
 test("the conductor's sweep picks up a ticket whose answers are in but wasn't requeued", () => {
   const { t, ask } = waiting();
-  // Answered from somewhere that didn't requeue (an older Radar, a direct write): the sweep still finds it.
+  // Answered by a path that didn't requeue: the sweep still finds it.
   w.db.prepare("UPDATE asks SET status = 'answered', answer = 'A' WHERE id = ?").run(ask.id);
   assert.deepEqual(requeueAnswered(w.db, "conductor"), [t.id]);
   assert.equal(getTicket(w.db, t.id)?.status, "todo");
@@ -80,8 +80,6 @@ test("migration 36 marks tickets already waiting on an ask, and only those", () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-// ---- the chain: worker → lead → person
 
 test("a worker's ask is the lead's first; the lead's own, and Radar's, are the person's", () => {
   const t = createTicket(w.db, "human:t", { title: "Some work", status: "todo" });

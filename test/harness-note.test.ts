@@ -1,5 +1,5 @@
-// Claude Code refuses its Edit and Write tools under .claude/ whatever Radar allows (a worker's one-line
-// skill fix was refused twice, then filed): an agent that changes files on it is told, with the way around it.
+// Claude Code refuses its Edit and Write tools under .claude/ whatever Radar allows: an agent that changes files
+// on it is told, with the way around it.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { startInfo } from "../src/conductor/worker-api.ts";

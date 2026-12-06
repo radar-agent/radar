@@ -7,18 +7,17 @@
 //   effort      how hard it thinks: low…max on Claude Code, off…max on pi (per model); empty: the ticket's effort
 //
 // Written `harness/connection/model@effort`: `claude/subscription/opus@high`, `pi/openrouter/deepseek/deepseek-v4-pro`.
-// The older forms still read: `claude:opus` is claude/subscription/opus, `pi:openrouter/x/y` is pi/openrouter/x/y, and
-// `claude` or `pi` alone is that harness's own default.
+// Also read: `claude:opus` is claude/subscription/opus, `pi:openrouter/x/y` is pi/openrouter/x/y, and `claude` or `pi`
+// alone is that harness's own default.
 //
 // Each layer can be switched off (src/harness/catalog.ts); a configuration runs only when all four are on. A usage limit
-// or a spending cap holds a connection: only the configurations on it, so work falls through to a role's next one.
+// or a spending cap holds a connection, so work falls through to a role's next configuration.
 import type { Config, HarnessName, Tier } from "../lib/config.ts";
 import { parseRoute, type Route, RouteError, validateRoutes } from "../lib/config-sections.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../lib/effort.ts";
 import { modelFor } from "./harness.ts";
 import { adapter, harnessLabel } from "./registry.ts";
 
-// A configuration's grammar is checked when config.json loads, so it lives with the config (src/lib/config-sections.ts).
 export { EFFORT_LEVELS, type EffortLevel, parseRoute, type Route, RouteError, validateRoutes };
 
 export function routeText(r: Route): string {
@@ -32,14 +31,14 @@ export const accountOf = (r: Pick<Route, "harness" | "connection">) => `${r.harn
 export const modelKey = (r: Route) => `${r.harness}/${r.connection ?? "default"}/${r.model ?? "default"}`;
 export { harnessModel } from "./registry.ts";
 
-/** The legacy single-harness setting as a configuration: what ran before routes existed. `auto` is pi when installed. */
+/** The single-harness `harness` setting as a configuration. `auto` is pi when installed. */
 export function legacyRoute(cfg: Config, tier: Tier, available: (h: HarnessName) => boolean): Route {
   const harness: HarnessName = cfg.harness === "auto" ? (available("pi") ? "pi" : "claude") : cfg.harness;
   return adapter(harness).legacyRoute(modelFor(cfg, harness, tier));
 }
 
 /** A role's configurations, best first: the ticket's own when it names one, then the role's list, then `*`'s, else
- *  the legacy setting. `from` says which. */
+ *  the `harness` setting. `from` says which. */
 export function routesFor(
   cfg: Config,
   role: string,

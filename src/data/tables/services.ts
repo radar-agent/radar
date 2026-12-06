@@ -1,7 +1,6 @@
 // The `services` table. The services Radar connects to, whether each works, and its schedule (src/services/).
 // Row contract and CRUD (src/data/table.ts); single-table operations with their own SQL go below them.
-// `settings` (JSON: the service's schedule and options) stays text: src/services/service.ts reads an empty one as {},
-// and its rows are handed on whole (checkService), so it parses where it reads.
+// `settings` stays text: src/services/service.ts parses it where it reads, an empty one as {}.
 
 import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../db.ts";

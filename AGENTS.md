@@ -91,6 +91,10 @@ The simulator drives the same functions production uses (`tick`, `syncPrs`, `rec
   The checklist for adding one is in `src/harness/README.md`, and `test/harness-contract.test.ts` checks every adapter against this list.
 - Spend real money only on purpose: model tests run against `RADAR_HOME=<scratch dir>` and a cheap model, and never write the person's `~/.pi` or `~/.radar` (set `PI_CODING_AGENT_DIR` to a temp dir, as `test/ui.test.ts` does).
 
+## Writing comments
+
+A comment says what the code can't: what a symbol does when its name leaves it ambiguous, a contract or invariant another module relies on, or why non-obvious code is deliberate, stated as a present-tense fact. Write for a reader long after this change: no history ("before", "used to", "once", dates, incident stories), no restating the code, no defending your choices. The story of a change goes in its commit, PR and `CHANGELOG.md`; an incident goes in its replay and its invariant. Keep each to one to three lines.
+
 ## Writing Markdown
 
 Don't hard-wrap prose. Write each paragraph, list item and blockquote as one line, and let the reader's screen wrap it: a line break inside a paragraph shows as a break in some views (GitHub comments, editors, terminals). Code blocks and tables keep their lines.

@@ -131,14 +131,10 @@ export type NewTicket = {
   parent?: string | null;
   /** The ticket whose work turned this one up. */
   discoveredFrom?: string | null;
-  /** Why it waits in backlog. The lead must give one to file there (src/tasks/tickets.ts createTicket). */
+  /** Why it waits in backlog. The lead must give one to file there. */
   backlogWhy?: string | null;
 };
 
-/** Who may put work on the queue (create a ticket in todo, or move one there): the person (at the keyboard, in the UI,
- *  or confirmed through the lead), the lead, and Radar itself (its PR rounds, step-backs and retries). Other agents,
- *  workers above all, propose: what they file lands in the backlog, labelled `proposed` and assigned to the lead, who
- *  weighs it against what matters most and queues it or not. Unchecked follow-ups were most of a weekend's spend. */
 /** A ticket's `model` is a route; a bad one is refused when it's set, not when a worker would start. */
 function checkModel(m: string): void {
   try {
@@ -148,15 +144,16 @@ function checkModel(m: string): void {
   }
 }
 
+/** Who may put work on the queue (create a ticket in todo, or move one there): the person, the lead, and Radar itself
+ *  (its PR rounds, step-backs and retries). Other agents propose: what they file lands in the backlog, labelled
+ *  `proposed` and assigned to the lead, who queues it or not. */
 export const canQueue = (actor: Actor) => !actor.startsWith("agent:") || actor === "agent:lead";
 export const PROPOSED = "proposed";
-/** The lead, however its command is recorded: `agent:lead`, or `human:<you> via lead` (src/cli/context.ts actorOf: the lead's
- *  session is attended). The rules that bound the lead's own planning (backlog needs a reason, autonomy) read both. */
+/** The lead, however its command is recorded: `agent:lead`, or `human:<user> via lead` (src/cli/context.ts actorOf). */
 export const isLead = (actor: string) => actor === "agent:lead" || / via lead$/.test(actor);
 
-/** The lead's planned work goes to todo, chained with blockers where order matters, and runs on its own: backlog,
- *  where nothing starts, needs a reason (docs/plans/driving.md). On 2026-12-03 the lead's planned chains sat in backlog
- *  next to proposals, parked with no reason, while workers idled; the convention lived in a prompt, and prompts drift. */
+/** The lead's planned work goes to todo, chained with blockers where order matters; backlog, where nothing starts,
+ *  needs a reason (docs/plans/driving.md). Enforced here, not only in the lead's prompt. */
 export const LEAD_BACKLOG_NEEDS_WHY =
   'a ticket you file goes to todo (order it with --blocked-by; it starts once its blockers are done). Backlog is for work that waits on something: say what with --backlog --why "…"';
 
@@ -256,10 +253,10 @@ function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?:
       `only the lead or the person puts work on the queue: say in your handoff why ${id} should run, and the lead decides`,
     );
   const closing = to === "done" || to === "cancelled";
-  // Unparking is a fresh start: attempts from zero, and the old error goes too (it stays in the events), or a ticket
-  // shelved later to backlog reads as parked after failing (the inbox and the lead's "parked" both key on it).
+  // Unparking is a fresh start: attempts from zero and the last error cleared (it stays in the events), since the
+  // inbox and the lead's "parked" key on it.
   const unpark = t.status === "backlog" && to === "todo";
-  // A proposed follow-up the lead or the person queues is theirs no longer to decide: it runs like any other ticket.
+  // A queued proposal runs like any other ticket.
   if (to === "todo" && t.labels.includes(PROPOSED))
     tickets.unpropose(
       db,
@@ -353,7 +350,7 @@ export function patchTicket(db: Db, actor: Actor, id: string, patch: TicketPatch
       if (JSON.stringify(old) !== JSON.stringify(v)) changes[k] = [old, v];
     }
     if (Object.keys(changes).length) {
-      // The adapter serialises acceptance and labels; a field given as undefined is set NULL, as it always was.
+      // A field given as undefined is set NULL.
       const set: Record<string, unknown> = {};
       for (const k of Object.keys(changes)) {
         const v = (fields as Record<string, unknown>)[k];
@@ -438,10 +435,9 @@ const FILLER = new Set([
   "its",
 ]);
 
-/** A new ticket's branch: a few words of its title (`radar/hoist-acme-forms`), so a person reading the forge can
- *  tell what it is, and no internal id (docs/plans/trackers.md: Radar's ids stay inside Radar). Radar finds a ticket
- *  by the branch it stored, never by parsing the name. A name already taken (`taken`: another ticket's, or a branch
- *  in the repo or on its remote) gets `-2`, `-3`. A title with no usable words: `radar/change`. */
+/** A new ticket's branch: a few words of its title (`radar/hoist-acme-forms`), with no internal id (Radar's ids stay
+ *  inside Radar: docs/plans/trackers.md). Radar finds a ticket by the branch it stored, never by parsing the name. A
+ *  name already `taken` gets `-2`, `-3`. A title with no usable words: `radar/change`. */
 export function branchName(prefix: string, title: string, taken: (name: string) => boolean = () => false): string {
   const words = title
     .toLowerCase()
@@ -469,8 +465,7 @@ function branchTaken(db: Db, repoPath: string | null, name: string): boolean {
 }
 
 /** Leases ticket `id` to `worker` until now + `leaseMs`, if it's ready. Atomic: two claimants can't both win. Sets the
- * ticket's branch the first time (`branchName`); it never changes after that, so a retry reuses its own branch, and a
- * ticket that already has one (every ticket claimed before names had words) keeps it. */
+ * ticket's branch the first time (`branchName`); it never changes after that, so a retry reuses its own branch. */
 export function claim(db: Db, actor: Actor, id: string, worker: string, leaseMs: number, now = nowMs()): Claim {
   return tx(db, () => {
     const t = mustGet(db, id);
@@ -516,8 +511,7 @@ export type RetryPolicy = { maxAttempts: number; retryBaseMs: number };
 export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 3, retryBaseMs: 30_000 };
 
 /** Ends a claim. A failed attempt (`todo` with an error) is retried after a doubling delay (`defer_until`); after
- * `maxAttempts` the ticket parks in `backlog` with the error, so nothing retries it until a human looks. (The old
- * conductor retried a failing start every minute, forever, making a new checkout each time.) */
+ * `maxAttempts` the ticket parks in `backlog` with the error, so nothing retries it until someone looks. */
 export function release(
   db: Db,
   actor: Actor,
@@ -531,7 +525,7 @@ export function release(
     const t = mustGet(db, id);
     fence(t, epoch);
     const error = out.to === "todo" ? out.error : undefined;
-    // The agent couldn't run at all (a usage limit): not the ticket's attempt. The conductor's hold does the waiting.
+    // Agent down costs the ticket no attempt; the conductor's hold does the waiting.
     const agentDown = out.to === "todo" && out.agentDown === true;
     const failed = Boolean(error) && !agentDown;
     const attempts = failed ? t.attempts + 1 : out.to === "todo" ? t.attempts : 0;

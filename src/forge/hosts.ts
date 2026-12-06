@@ -1,13 +1,12 @@
-// Which forge a repo's pull requests live on, worked out from its fetch remote the way git and ssh see it
-// (src/forge/remote.ts), and the hosts you've connected (`forges` in config, `radar forge add`):
+// Which forge a repo's pull requests live on, from its fetch remote as git and ssh see it (src/forge/remote.ts) and
+// the hosts you've connected (`forges` in config):
 //
-//   - A host you connected is the kind you said it is. A `token` adapter's entry names the token in Radar's vault,
-//     sent with each request and stored nowhere else; a `login` adapter's can pick one of its CLI's accounts
-//     (`user`), for every repo there or only some owners' (`owners`): a work account for one organisation.
-//   - A host with no entry is a forge only when an adapter knows it unasked (github.com, or a GitHub Enterprise host
-//     the GitHub CLI is logged in to: src/forge/registry.ts, publicForge).
+//   - A connected host is the kind its entry says. A `token` adapter's entry names the token in Radar's vault; a
+//     `login` adapter's can pick one of its CLI's accounts (`user`), for every repo there or only some owners'
+//     (`owners`).
+//   - A host with no entry is a forge only when an adapter knows it unasked (`publicForge`).
 //
-// Nothing here talks to a forge; it only decides which adapter would.
+// Nothing here talks to a forge.
 
 import type { Config } from "../lib/config.ts";
 import { FORGE_KINDS, type ForgeHost, type ForgeKind, forgeProblem as shapeProblem } from "../lib/config-sections.ts";
@@ -17,8 +16,8 @@ import { parseRemote, remoteUrl, sshHostname } from "./remote.ts";
 
 export { FORGE_KINDS, type ForgeHost };
 
-/** What's wrong with a forge entry, or null: its shape (checked when config.json loads, src/lib/config-sections.ts),
- *  then what its adapter needs (a token's vault name; an account only where there's a CLI login to pick it from). */
+/** What's wrong with a forge entry, or null: its shape (src/lib/config-sections.ts), then what its adapter needs (a
+ *  token's vault name; an account only where there's a CLI login to pick it from). */
 export function forgeProblem(f: unknown): string | null {
   const shape = shapeProblem(f);
   if (shape) return shape;

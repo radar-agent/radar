@@ -91,8 +91,6 @@ test("over the max: dangling images first, and it stops once under the target", 
   assert.equal(Math.round(e.free_before / 1e9), 7);
 });
 
-// 2026-12-01: `--filter until=24h` and `--max-used-space` exited 0 and freed nothing, four times, while 13-19 GB was
-// reclaimable; a plain `docker builder prune -f` freed 19.2 GB.
 test("then all unused build cache, with no filter or size (the ones that freed nothing on Docker 29)", () => {
   const pruned = fakeDockerDisk(
     [

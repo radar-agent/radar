@@ -12,10 +12,7 @@ const firsts = (sim: Parameters<Incident["run"]>[0]) =>
     .map((r) => ({ actor: r.actor, ...(JSON.parse(r.payload) as { outcome: string; via: string; text: string; how?: string }) }))
     .filter((d) => d.via === "first");
 
-// A new lead session got no prompt (its task is empty on a normal start, and a resumed Claude Code session dropped
-// it), so the model couldn't take a turn until something landed in its input box: it sat waiting with work queued.
-// Every start now sends a short first message: typed into its tab when it runs in one, else as the harness's opening
-// prompt, a resumed conversation too.
+// Every lead session, new or resumed, gets a short first message so it takes a turn without waiting for input.
 export default {
   id: "lead-first-message",
   incident:

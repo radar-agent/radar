@@ -1,6 +1,5 @@
-// A worker testing behaviour against the real API sent GraphQL ref updates to GitHub with the person's login. The
-// policy engine now refuses gh writes in the shell, but a script an agent runs isn't a shell command, so agents read
-// GitHub with a read-only token from the vault instead of the login in the keychain (src/forge/github/read-token.ts).
+// Agents read GitHub with a read-only token from the vault, never the person's login in the keychain, so a script an
+// agent runs can't write to GitHub (src/forge/github/read-token.ts).
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { startInfo } from "../src/conductor/worker-api.ts";
@@ -62,7 +61,6 @@ test("a worker machine gets no GitHub token at all, and an empty setting turns i
 });
 
 test("a radar command an agent runs acts with the person's login, not the agent's read-only token", () => {
-  // The lead's `radar pr close` and a worker's `radar pr reply` inherited the token and their writes failed.
   setSecret(w, "human:me", "GH_READ_TOKEN", TOKEN);
   const env: NodeJS.ProcessEnv = { PATH: "/usr/bin", GH_HOST: "github.com", ...githubReadEnv(w) };
   dropAgentGithub(env);

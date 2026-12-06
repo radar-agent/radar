@@ -3,10 +3,7 @@ import * as herdrPanes from "../../src/data/tables/herdr-panes.ts";
 import * as jobRuns from "../../src/data/tables/job-runs.ts";
 import type { Incident } from "../sim.ts";
 
-// Herdr split the workers tab for a new worker, then `herdr pane run` failed (the new pane's shell never came up). The
-// conductor released the claim as a failed start, but no workers row was ever written, so nothing knew about the pane:
-// an empty shell in the workers tab until `radar stop`. The same day the scheduled sleep job failed, and its pane
-// (which closes itself only when the job succeeds) stayed too.
+// A pane whose launch or scheduled job failed is closed after its grace, not left open until `radar stop`.
 export default {
   id: "pane-orphan-launch",
   incident:

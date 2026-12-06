@@ -1,5 +1,5 @@
-// Connecting git hosts: what `radar forge` and the web UI's Git hosts page both do (src/forge/hosts.ts for the model).
-// Adding one checks its entry and its token, and connects to it, before anything is saved.
+// Connecting git hosts, for `radar forge` and the web UI's Git hosts page. Adding one checks its entry and its token,
+// and connects to it, before anything is saved.
 import type { Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
 import { type Config, patchConfig } from "../lib/config.ts";
@@ -18,8 +18,8 @@ export class ForgeSetupError extends Error {
   override name = "ForgeSetupError";
 }
 
-/** Connecting a host, its webhook and their secrets is the person's: an agent that could would hold the credential
- *  (a webhook's secret is printed when it's made). The policy refuses the commands too; this covers every other path. */
+/** Connecting a host, its webhook and their secrets is the person's: an agent that could would hold the credential.
+ *  The policy refuses the commands too; this covers every other path. */
 function personOnly(c: Ctx, what: string): void {
   if (c.actor.startsWith("agent:")) throw new ForgeSetupError(`${what} is the person's to do (ask them to run it)`);
 }
@@ -88,7 +88,7 @@ export function hookUrls(port: number, host: string): string[] {
 /** The vault name a host's token goes under when it's pasted in (the UI), unless one is given. */
 export const tokenName = (host: string) => `FORGE_TOKEN_${host.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`;
 
-/** Connects a host: checks the entry, stores a pasted token in the vault, connects (unless told not to), saves. */
+/** Checks the entry, stores a pasted token in the vault, connects (unless `test: false`), then saves. */
 export function addForge(
   c: Ctx,
   i: { host: string; kind: ForgeKind; url?: string; secret?: string; token?: string; user?: string; owners?: string[]; test?: boolean },

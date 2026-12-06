@@ -1,9 +1,7 @@
-// Whether Radar's own session is answering, read from what every harness does rather than from what any one of them
-// says. Each harness words a usage limit its own way, and the words change when it updates (2026-12-04: Claude Code
-// started pausing an interactive session at a limit with a new line instead of failing the call). What doesn't change:
-// a message reaches the session (its prompt hook, or Radar typing into its tab), and a session whose model works then
-// calls a tool or ends its turn, both through `radar hook`, which every adapter must wire. A message with neither
-// since is a session that stopped answering (src/lead/sessions.ts, `stalled`).
+// Whether Radar's own session is answering, read from what every harness does rather than from its wording: a message
+// reaches the session (its prompt hook, or Radar typing into its tab), and a working model then calls a tool or ends
+// its turn, both through `radar hook`. A message with neither since is a session that stopped answering
+// (src/lead/sessions.ts, `stalled`).
 
 import type { Db } from "../data/db.ts";
 import * as cursors from "../data/tables/cursors.ts";

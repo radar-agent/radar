@@ -4,11 +4,7 @@ import { inboxItems } from "../../src/inbox/inbox.ts";
 import { leadEvents } from "../../src/lead/wake.ts";
 import type { Incident } from "../sim.ts";
 
-// Titles, questions, answers and times invented. A worker asked two questions about how two checklist items should be
-// checked, which handed the ticket back to review to wait. The person answered both within a few hours. An answer
-// changed nothing but the handoff: queueing the ticket again was left to the lead, which missed the event in a busy
-// afternoon, and the inbox listed the ticket as the person's to review once no ask was open. It sat for hours more,
-// until the lead requeued it.
+// A ticket waiting on its worker's asks goes back on the queue as soon as the last one is answered.
 export default {
   id: "answered-ask-waits",
   incident:

@@ -1,12 +1,11 @@
-// MCP servers the person connects, without a change to Radar: Notion, an internal tool, anything that speaks MCP.
-// Each entry in config's mcpServers becomes a service like Linear's: on the Services page with its access switch, its
-// tools given to the roles it names, every change it makes recorded, and "read only" enforced by the hook.
+// MCP servers the person connects (config's mcpServers), each a service: an access switch, its tools given to the roles
+// it names, and "read only" enforced by the hook.
 //
 // How it signs in:
-//   - header: a secret from Radar's vault, sent as a header. Claude Code fetches it by running `radar mcp-auth <name>`
-//     (its headersHelper) when it connects, so the secret never sits in a config file, an argument or the agent's
-//     environment. A local server gets it as an environment variable through `radar mcp-run <name>`, which starts it.
-//   - oauth: the agent signs in itself (in Claude Code, /mcp in the lead's tab, once); Radar holds nothing.
+//   - header: a vault secret sent as a header. Claude Code fetches it with `radar mcp-auth <name>` (its headersHelper),
+//     so the secret never sits in a config file, an argument or the agent's environment. A local server gets it as an
+//     environment variable through `radar mcp-run <name>`, which starts it.
+//   - oauth: the agent signs in itself (in Claude Code, /mcp in the lead's tab); Radar holds nothing.
 //   - none.
 // The policy engine refuses an agent running mcp-auth or mcp-run itself.
 import type { Db } from "../data/db.ts";
@@ -59,7 +58,6 @@ export function mcpRunEnv(v: { db: Db; home: Home }, m: McpServerDef): Record<st
 export function serverConfig(m: McpServerDef): Record<string, unknown> {
   if (m.url) return { type: "http", url: m.url, ...(authOf(m) === "header" ? { headersHelper: `${RADAR_CMD} mcp-auth ${m.name}` } : {}) };
   const command = m.command as string[];
-  // A local server with a secret starts through Radar, which adds the secret to its environment and runs it.
   if (m.secret) return { type: "stdio", command: process.execPath, args: [BIN, "mcp-run", m.name] };
   return { type: "stdio", command: command[0], args: command.slice(1) };
 }

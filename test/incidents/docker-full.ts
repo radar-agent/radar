@@ -3,7 +3,7 @@ import { dockerBudget, dockerCheck } from "../../src/pool/docker.ts";
 import { fakeDockerDisk } from "../helpers.ts";
 import type { Incident } from "../sim.ts";
 
-// The disk Docker Desktop had (DiskSizeMiB 101420), and what it held at 15:19: 21 GB of images, 76 GB of build cache.
+// Docker Desktop's disk (DiskSizeMiB 101420), holding 21 GB of images and 76 GB of build cache.
 const DISK = 97;
 
 export default {

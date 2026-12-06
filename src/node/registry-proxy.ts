@@ -1,7 +1,6 @@
-// Private package registries for worker machines, without their credentials ever leaving the hub (docs/plans/machines.md,
-// "Private registries on a node"). A node's install talks to its own loopback door; the door sends the request to the
-// hub's /registry/<host>/…; the hub forwards it to https://<host>/… with the credential it already holds for that host
-// (radar registry), and streams the answer back.
+// Private package registries for worker machines, without their credentials ever leaving the hub. A node's install
+// talks to its own loopback door; the door sends the request to the hub's /registry/<host>/…; the hub forwards it to
+// https://<host>/… with the credential it holds for that host (radar registry), and streams the answer back.
 //
 //   - Who may: a run (its token, one ticket at one epoch on one machine), reading (GET and HEAD) only the registries
 //     its ticket's repo installs from (the hub clone's .npmrc). Its token dies with the run.
@@ -10,8 +9,6 @@
 //   - Tarballs are immutable: cached on the hub by URL, so every node after the first gets them from the hub. Metadata
 //     is never cached, so a new version shows at once.
 //   - A registry on the hub's own machine (localhost, 127.0.0.1) is reached over plain HTTP; any other over HTTPS.
-//
-// No second server (Verdaccio): a few dozen lines on the hub's existing HTTPS server.
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";

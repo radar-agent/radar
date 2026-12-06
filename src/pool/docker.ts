@@ -1,6 +1,5 @@
-// Docker's own disk, kept under a budget. Workers' stacks build images and fill Docker's build cache, and Docker's disk
-// (on Docker Desktop, a VM image with a fixed size) fills up long before the machine's does: on 2026-12-01 it ran out
-// and stopped every stack. Disk is a hard constraint (AGENTS.md), so:
+// Docker's own disk, kept under a budget. Docker's disk (on Docker Desktop, a fixed-size VM image) can fill long
+// before the machine's does, and disk is a hard constraint (AGENTS.md):
 //
 //   - past `budget.dockerMaxGB` used, or under `budget.dockerMinFreeGB` free, Radar prunes until Docker is under
 //     `budget.dockerTargetGB` with the floor free: dangling images (`<none>`) first, then all unused build cache;
@@ -9,17 +8,15 @@
 //
 // It never prunes tagged images, volumes or containers: those may be the person's own work, and volumes hold data.
 //
-// The prunes are plain `docker image prune -f` and `docker builder prune -f`, with no filter or size: on Docker 29
-// with the containerd image store, `--filter until=24h` and `--max-used-space` both exited 0 and freed nothing four
-// times running while 13–19 GB was reclaimable, and the disk filled (2026-12-01). Each step records what it freed.
+// The prunes take no filter or size: with the containerd image store, `--filter until=…` and `--max-used-space` free
+// nothing.
 //
-// Free space is read where it's true: `df` in a throwaway container (`--network none`, an image already here, never a
-// pull), whose root is on Docker's own disk. `docker system df` says what Docker uses, not what's left.
+// Free space is read with `df` in a throwaway container (`--network none`, an image already here, never a pull),
+// whose root is on Docker's own disk; `docker system df` says only what Docker uses.
 //
-// The check runs detached (`radar pool docker --prune`): a prune can take minutes, and the callers are the conductor,
-// the worker machine's daemon and checkout releases. It's started after a checkout's release, by the conductor's and
-// the worker machine's ticks (so a long run filling the disk is caught, not only its end), and when the floor stops
-// work. A cursor in the database keeps it to one check per machine every ten minutes.
+// The check runs detached (`radar pool docker --prune`), since a prune can take minutes. It starts after a checkout's
+// release, on the conductor's and the worker machine's ticks, and when the floor stops work; a cursor in the database
+// keeps it to one check per machine every ten minutes.
 import { spawn, spawnSync } from "node:child_process";
 import { type Actor, type Db, event } from "../data/db.ts";
 import { dockerOverSince } from "../data/queries/pool.ts";
@@ -128,8 +125,7 @@ export type Pruned = {
 } | null;
 
 /** Prunes when Docker is over its max or under its free floor, until it's under the target with the floor free.
- *  Every prune has -f: run unattended, Docker's confirmation prompt would wait forever. Returns null where Docker
- *  isn't there or the budget is off; `steps` is empty when there was nothing to do. */
+ *  Returns null where Docker isn't there or the budget is off; `steps` is empty when there was nothing to do. */
 export function dockerBudget(c: { db: Db; actor: Actor; log: Logger; budget?: Budget }): Pruned {
   const lim = dockerLimits(c.budget);
   if (!lim) return null;
@@ -139,7 +135,7 @@ export function dockerBudget(c: { db: Db; actor: Actor; log: Logger; budget?: Bu
   let use = before;
   let free = freeBefore;
   const low = () => free !== null && free < lim.floor;
-  // The reading, for this machine's vitals (the Machines page): never in the way of the check.
+  // Records the reading in this machine's vitals; a failure never stops the check.
   const note = () => {
     try {
       noteDocker(c.db, { used: use.total, free, max: lim.max, floor: lim.floor, at: nowMs() });
@@ -185,8 +181,7 @@ export function dockerBudget(c: { db: Db; actor: Actor; log: Logger; budget?: Bu
     target: lim.target,
     floor: lim.floor,
   });
-  // Still over or short: what's left is tagged images, volumes or cache they share, which Radar doesn't delete. The
-  // lead hears once a day, with the breakdown, so it can file the cleanup or tell the person.
+  // Still over or short: what's left is Radar's not to delete. The lead hears once a day, with the breakdown.
   const day = nowMs() - 24 * 3_600_000;
   if (over && !dockerOverSince(c.db, day))
     event(c.db, c.actor, "docker_over", null, { ...use, max: lim.max, free, floor: lim.floor, freed });
@@ -225,8 +220,7 @@ export function dockerRoom(c: { db: Db; home: Home; budget?: Budget }, now = now
   return why;
 }
 
-/** How the detached check starts, how free space is read (with `dockerRoom`'s last reading). Tests replace them: a
- *  real child outlives the test and recreates its temp home. */
+/** How the detached check starts and how free space is read, with `dockerRoom`'s last reading. Tests replace them. */
 export const dockerCheck = {
   start(home: Home): void {
     spawn(process.execPath, [BIN, "pool", "docker", "--prune"], {

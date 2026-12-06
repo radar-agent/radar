@@ -1,6 +1,5 @@
-// A worker's `radar pr create` failed with "Cannot read properties of undefined (reading 'repository')": its terminal
-// exported CLICOLOR_FORCE, so gh coloured the JSON it printed, Radar couldn't parse it, and read a field of nothing.
-// Now every gh command Radar reads gets plain output, and an answer it can't read is a GitHubError saying so.
+// Every gh command Radar reads gets plain output, whatever CLICOLOR_FORCE or GH_FORCE_TTY say, and an answer it can't
+// read is a GitHubError saying so.
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

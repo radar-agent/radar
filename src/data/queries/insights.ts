@@ -1,6 +1,6 @@
 // The Insights breakdown's reads (src/usage/insights.ts): the usage ledger (requests, tool_runs, run_context) and the
 // event log, folded by scope. A scope's WHERE is built here (insightWhere) and handed back opaque: the service passes it
-// to the reads below and never sees SQL. Every query is the one the Insights page always ran, verbatim.
+// to the reads below and never sees SQL.
 
 import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../db.ts";

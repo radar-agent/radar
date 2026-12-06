@@ -1,6 +1,5 @@
-// Machines: where workers run. Today that's this one, `local`: the conductor, the lead, the UI and the database live
-// here, and so do the workers. The plan (docs/plans/machines.md) adds worker machines that run `radar node` and connect
-// to this one; until then the table holds `local`, and what's here already shapes the work:
+// Machines: where workers run. `local` is this one, where the conductor, the lead, the UI and the database live; worker
+// machines run `radar node` and connect to it. What shapes the work:
 //   - max_workers caps how many workers run on the machine: this one is also held to maxWorkers; a worker machine's
 //     are its own, on top of this one's (empty: as many as maxWorkers);
 //   - enabled: off, nothing new starts on it;
@@ -47,7 +46,7 @@ export type Machine = {
   repos: Record<string, MachineRepo>;
 };
 
-/** What a machine sets for one repo. More (setup steps) comes with checkout setup (docs/plans/machines.md). */
+/** What a machine sets for one repo: its pool size and checkout steps there. */
 export type MachineRepo = { pool_size?: number; steps?: Partial<Record<StepName, Step>> };
 
 export type NodeConnection = { ready: boolean; why: string | null; custom: boolean; models?: string[] };

@@ -4,7 +4,7 @@ import type { Incident } from "../sim.ts";
 
 const LIMIT = "You've hit your 5-hour limit · resets 8:10pm (America/Los_Angeles)";
 
-// The limit was reset by hand at ~19:20; the hold waited for its hourly probe (19:58) and the stated reset (20:10).
+// A limit reset by hand lifts the hold at the next check, not at the hourly probe or the stated reset.
 export default {
   id: "limit-reset-by-hand",
   incident:
