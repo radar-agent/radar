@@ -17,7 +17,13 @@ Radar reads your git host once a minute ([`prPollMs`](/docs/reference/config#prp
 - **Ones you hand it**: `radar pr adopt <url>`, for a pull request on any branch, yours included.
 - **Ones that ask for your review**: it reads them, and drafts a review for you (below).
 
-[`prWatch`](/docs/reference/config#prwatch) `off` stops all of it: Radar opens pull requests but never reads them again. When one is merged or closed, its ticket closes too (done if merged, cancelled if closed).
+[`prWatch`](/docs/reference/config#prwatch) `off` stops all of it: Radar opens pull requests but never reads them again.
+
+## Merged or closed
+
+When a pull request is merged or closed, everything Radar holds open for it closes too: its own ticket and any ticket working its branch (done if it merged, cancelled if it closed), its step-backs and Radar's reviews of it (cancelled, saying why), and any question about it still in your inbox or Radar's (withdrawn). A worker still running finishes first. Follow-up work that a ticket turned up (related to it, or discovered from it) stays. Radar checks this on every read, so nothing is left behind even when a read of your git host fails half-way.
+
+Before a worker starts on anything tied to a pull request (a round, a step-back, a review, or work stacked on its branch), Radar asks your git host once whether the pull request is still open. If it was merged or closed in the meantime, no worker starts: the ticket goes to Radar's backlog for it to decide (cancel it, or re-brief it onto another base), and the attempt isn't counted. If the git host doesn't answer, the work starts anyway.
 
 ## Where each one stands
 
@@ -60,13 +66,14 @@ Two safeguards stop Radar spending rounds on the same thing:
 
 - **A finding that survives two rounds comes to you.** Your inbox asks what should happen: "Try once more" (pick it, adding any guidance, and that finding gets one more round) or "Leave it for me to handle" (recommended). An answer in your own words alone goes to Radar to act on (closing the PR, re-briefing it), not to another round. Until you answer, rounds leave it alone.
 - **A PR with nothing left beyond its base gets no rounds.** When a pull request's branch has no changes the base lacks (its fix landed on the base another way), no round can help: Radar stops queuing them and asks you once whether to close it.
+- **A round that finds nothing left to do ends the rounds.** When a round's worker reports the work is already done (say, another pull request merged the fix), Radar stops following the pull request (shepherding off) instead of queuing another round from what's still failing on it, and asks you once whether to close it.
 - **A step-back, when the rounds as a whole aren't converging.** Radar files one when a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer requests changes again), when the same check still fails after two rounds on it, or after three rounds. A step-back is a read-only look, in a fresh context, at the brief, every finding and what became of it, and the handoffs: what was tried, why it isn't converging, two or three ways forward with their cost, and a recommendation. It comes back as a proposal for Radar to decide. No more rounds go to the pull request until it's decided; then the count starts again.
 
 A round you or Radar queue by hand, with its own brief, is a deliberate choice, not Radar trying again: it doesn't count toward a step-back. Radar's later reads are added to its brief for reference, without replacing it.
 
 ## Shepherded or only read
 
-Each pull request has a switch. **Shepherded**, Radar spends workers on it: rounds of fixes, or a drafted review. **Off**, it's still read and shown, with what it's waiting on, but costs nothing: no rounds, step-backs, escalations or reviews, and a queued round goes back to the backlog.
+Each pull request has a switch. **Shepherded**, Radar spends workers on it: rounds of fixes, or a drafted review. **Off**, it isn't followed: it's still read and shown, marked "not followed" with what it's waiting on, but it costs nothing and Radar says nothing about it: no rounds, step-backs, escalations, questions or reviews, no "ready to merge" news, and no news when it merges. A queued round goes back to the backlog. Turn it back on with the same switch.
 
 ```sh
 radar pr shepherd off acme/app#123

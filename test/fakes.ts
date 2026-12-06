@@ -37,7 +37,9 @@ export class FakeGitHub implements Forge {
   readonly caps = GITHUB_CAPS;
   prs = new Map<string, PrSnap>();
   asked: PrSnap[] = [];
-  calls = { poll: 0, merge: 0, details: 0, reply: 0, resolve: 0, review: 0 };
+  calls = { poll: 0, merge: 0, details: 0, reply: 0, resolve: 0, review: 0, state: 0 };
+  /** Set: prState fails, as a network error would. */
+  stateFails = false;
   posted: unknown[] = [];
   set(p: PrSnap) {
     this.prs.set(prKey(p), p);
@@ -69,13 +71,24 @@ export class FakeGitHub implements Forge {
       ),
     );
   }
+  /** Full reads that fail (a gateway error) before any succeeds again. */
+  failDetails = 0;
   details(prs: PrRef[]) {
     this.calls.details++;
+    if (this.failDetails > 0) {
+      this.failDetails--;
+      throw new Error("GitHub: gh: HTTP 502");
+    }
     // Like GitHub's full read: no mergeability (it's asked separately, with `mergeability`).
     return prs
       .map((r) => this.prs.get(prKey(r)) ?? this.asked.find((a) => prKey(a) === prKey(r)))
       .filter((x): x is PrSnap => !!x)
       .map((p) => ({ ...p, mergeable: "UNKNOWN", mergeState: "UNKNOWN" }));
+  }
+  prState(r: PrRef) {
+    this.calls.state++;
+    if (this.stateFails) throw new Error("connect ETIMEDOUT");
+    return this.prs.get(prKey(r))?.state ?? this.asked.find((a) => prKey(a) === prKey(r))?.state ?? null;
   }
   reply(_id?: string, _body?: string) {
     this.calls.reply++;

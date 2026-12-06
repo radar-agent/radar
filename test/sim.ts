@@ -35,6 +35,7 @@ import { type World, world } from "./helpers.ts";
 export type RunEnd =
   | { done: true } // the worker handed back (radar done)
   | { propose: string } // a read-only pass handed back a proposal (radar done --outcome propose)
+  | { alreadyDone: string } // the worker found nothing left to do (radar done --outcome already-done)
   | { exit: number; why?: string; ms?: number; usd?: number }; // the agent process exited without handing back
 
 export class Sim {
@@ -78,6 +79,7 @@ export class Sim {
       launcher: this.launcher,
       workCommand: (id, e) => `radar work ${id} --epoch ${e}`,
       available: () => true,
+      gh: this.gh,
     };
     this.prc = { db: this.w.db, home: this.w.home, cfg, log, gh: this.gh, slugOf: () => "acme/app" };
   }
@@ -171,10 +173,11 @@ export class Sim {
     if ("done" in how) {
       recordExit(wc, id, { code: 0, ms: 600_000, usd: 1.2, why: "", ...acct });
       finish(wc, `agent:worker-${id}`, id, t.claim_epoch, "review", { handoff: "Done." });
-    } else if ("propose" in how) {
-      this.db.prepare("UPDATE tickets SET outcome = 'propose' WHERE id = ?").run(id);
+    } else if ("propose" in how || "alreadyDone" in how) {
+      const outcome = "propose" in how ? "propose" : "already-done";
+      this.db.prepare("UPDATE tickets SET outcome = ? WHERE id = ?").run(outcome, id);
       recordExit(wc, id, { code: 0, ms: 300_000, usd: 0.8, why: "", ...acct });
-      finish(wc, `agent:worker-${id}`, id, t.claim_epoch, "review", { handoff: how.propose });
+      finish(wc, `agent:worker-${id}`, id, t.claim_epoch, "review", { handoff: "propose" in how ? how.propose : how.alreadyDone });
     } else {
       const quick = recordExit(wc, id, { code: how.exit, ms: how.ms ?? 1_500, usd: how.usd ?? 0, why: how.why ?? "", ...acct });
       handBackExit(wc, id, t.claim_epoch, { code: how.exit, why: how.why ?? "", quick });

@@ -240,18 +240,20 @@ export function readyTickets(db: Db, now = nowMs(), o: { repo?: string } = {}): 
 /** Moves `id` to `to` along an allowed transition. Closing a parent with open children is refused. A claimed
  * (in_progress) ticket is refused: it holds a checkout, so it's handed back with release() (`radar done`), which
  * saves its work and frees the slot. Moving a parked ticket from backlog to todo resets its attempts. */
-export function setStatus(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string } = {}): Ticket {
+export function setStatus(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string; merged?: boolean } = {}): Ticket {
   return tx(db, () => setStatusIn(db, actor, id, to, o));
 }
 
-function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string } = {}): Ticket {
+/** `merged`: the ticket's work is merged (its PR merged), so it closes as done from backlog too. */
+function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string; merged?: boolean } = {}): Ticket {
   const t = mustGet(db, id);
   if (t.status === to) return t;
   if (t.status === "in_progress")
     throw new TicketError(`${id} is in progress (claimed by ${t.claimed_by}); hand it back with: radar done ${id} --status ${to}`);
   // An epic never leaves backlog to be worked, so it closes from there.
   const epicCloses = t.type === "epic" && t.status === "backlog" && to === "done";
-  if (!TRANSITIONS[t.status].includes(to) && !epicCloses)
+  const mergedCloses = o.merged === true && t.status === "backlog" && to === "done";
+  if (!TRANSITIONS[t.status].includes(to) && !epicCloses && !mergedCloses)
     throw new TicketError(`${id} can't go from ${t.status} to ${to} (allowed: ${TRANSITIONS[t.status].join(", ")})`);
   if (to === "done") {
     const open = openChildIds(db, id);

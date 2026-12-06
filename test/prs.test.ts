@@ -105,7 +105,7 @@ test("a PR that needs work gets one ticket with a brief of exactly what; an unch
   );
   assert.doesNotMatch(t?.brief ?? "", /T2/, "a thread whose last word is ours is waiting on the reviewer, not on us");
   assert.equal(getPr(w.db, "acme/app#2"), null);
-  assert.deepEqual(gh.calls, { poll: 1, merge: 1, details: 1, reply: 0, resolve: 0, review: 0 });
+  assert.deepEqual(gh.calls, { poll: 1, merge: 1, details: 1, reply: 0, resolve: 0, review: 0, state: 0 });
   syncPrs(c);
   assert.equal(gh.calls.poll, 2);
   assert.equal(gh.calls.merge, 2);

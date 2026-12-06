@@ -9,9 +9,11 @@
 import { type Db, event } from "../data/db.ts";
 import * as q from "../data/queries/invariants.ts";
 import { openPanes } from "../data/queries/panes.ts";
+import { closedPrKeys } from "../data/queries/prs.ts";
 import { releasesOf } from "../data/queries/tickets.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
+import * as prs from "../data/tables/prs.ts";
 import { isAgentDown, isUsageLimit, resetTime } from "../harness/down.ts";
 import { QUICK_CRASH_MS } from "../harness/holds.ts";
 import { ADAPTERS } from "../harness/registry.ts";
@@ -20,6 +22,7 @@ import { DEFAULT_CONFIG } from "../lib/config.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { unlandedCommits } from "../pool/land.ts";
 import { findRepo, landing } from "../pool/repos.ts";
+import { leftovers } from "../prs/closeout.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
 import { REPEAT_MS, STARVED_MS } from "../tasks/drive.ts";
 import { GENERAL, getStream, listStreams, streamOf } from "../tasks/streams.ts";
@@ -660,6 +663,26 @@ export const INVARIANTS: Invariant[] = [
       return q
         .repeatedAsks(db, since)
         .map((a) => v(this.id, { at: a.at, seq: 0 }, `${a.id} on ${a.ticket} repeats ${a.first}, which was still open`));
+    },
+  },
+  {
+    id: "merged-pr-leaves-nothing-open",
+    says: "A merged or closed PR leaves nothing open behind it: no ticket tied to it (its own, its step-backs and reviews, tickets on its branch) waits in backlog, todo or review, and no ask about it is open. Follow-ups (related to, or discovered from, its ticket) and tickets handed to the lead because the PR was gone before they started are left out; a run in progress finishes first.",
+    incident: "2026-12-06: a merged PR's shepherd ticket sat in backlog for two days, with no pr_closed ever recorded",
+    check(db, since) {
+      return closedPrKeys(db).flatMap((key) => {
+        const row = prs.get(db, key);
+        if (!row || row.updated_at < since) return [];
+        const left = leftovers(db, row);
+        const at = { at: row.updated_at, seq: 0 };
+        const was = row.state.toLowerCase();
+        return [
+          ...left.tickets
+            .filter((t) => t.status !== "in_progress")
+            .map((t) => v(this.id, at, `${key} was ${was} but ${t.id} (${t.role ?? "coder"}) is still ${t.status}`)),
+          ...left.asks.map((a) => v(this.id, at, `${key} was ${was} but the ask ${a} about it is still open`)),
+        ];
+      });
     },
   },
 ];

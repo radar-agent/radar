@@ -36,6 +36,7 @@ import {
   stuckBlockers,
   todoDownstream,
 } from "../data/queries/conductor.ts";
+import * as prs from "../data/tables/prs.ts";
 import { createAsk, listAsks } from "../inbox/asks.ts";
 import type { Config } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
@@ -246,6 +247,8 @@ export function driveTick(c: { db: Db; cfg: Config; log?: Logger }, now = nowMs(
   const candidates = stuckBlockers(db);
   for (const b of candidates) {
     if (b.status === "done" || b.status === "cancelled") continue;
+    // A PR Radar doesn't follow (shepherding off) is silent: its ticket holding others up isn't news.
+    if (prs.exists(db, { ticket: b.id, shepherd: 0 })) continue;
     const since = enteredStatusAt(db, b.id, b.status) ?? b.created_at;
     const asked = oldestPersonAsk(db, b.id);
     let state: string | null = null;

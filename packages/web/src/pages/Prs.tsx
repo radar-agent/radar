@@ -95,7 +95,7 @@ export function Prs() {
     <>
       <PageHeader
         title="Pull requests"
-        sub="Every open PR Radar follows. Shepherded ones get a worker whenever they need work (a failing check, a conflict, a review thread), or a drafted review when yours is requested. Switch one off and Radar only watches it: nothing is spent on it, and a round already queued goes back to the backlog."
+        sub="Every open PR Radar follows. Shepherded ones get a worker whenever they need work (a failing check, a conflict, a review thread), or a drafted review when yours is requested. Switch one off and Radar only watches it: nothing is spent on it, nothing about it is news, and a round already queued goes back to the backlog."
       >
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" disabled={bulk.isPending || on === scope.length} onClick={() => bulk.mutate({ on: true })}>

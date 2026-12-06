@@ -20,13 +20,19 @@ Each PR has a stage (`radar pr list --stage <s>`):
 
 ## Shepherding
 
-Each PR has a shepherd switch. On, a round runs whenever it needs work (a failing check, a conflict, a review thread), and a review is drafted when the person's is requested. Off, it's only read and shown: nothing is spent, and a queued round or step-back goes back to the backlog. Switch off when the budget is better spent elsewhere: `radar pr shepherd off <o/r#n>…` (or `--all [--repo R]`), and `on` later. New PRs start at `prShepherd` (Radar's own) and `prReviews` (review requests): the person's settings.
+Each PR has a shepherd switch. On, a round runs whenever it needs work (a failing check, a conflict, a review thread), and a review is drafted when the person's is requested. Off, it isn't followed: it's only read and shown, nothing is spent, a queued round or step-back goes back to the backlog, and you hear nothing about it (no ready-to-merge news, no asks, no news when it merges). Switch off when the budget is better spent elsewhere: `radar pr shepherd off <o/r#n>…` (or `--all [--repo R]`), and `on` later. New PRs start at `prShepherd` (Radar's own) and `prReviews` (review requests): the person's settings.
 
 ## Rounds and step-backs
 
 - A round is a run of the PR's own ticket on its branch, briefed with exactly what needs doing. A finding that survives two rounds goes to the person as an ask; only their "Try once more" buys another round, and an answer in their own words is yours to act on.
 - A PR with nothing left beyond its base (its changes landed there another way) gets no rounds: the person is asked once whether to close it. On their yes, close it: `radar pr close --pr <o/r#n> --why "…"`.
+- A round whose worker hands back `already-done` (the fix reached the base another way) ends the rounds: Radar turns shepherding off for the PR and asks the person once whether to close it. The round's ticket waits for your decision on the worker's case (`radar proposal accept|reject`).
 - Rounds that don't converge become a step-back: a read-only pass proposing what to do instead. Yours to decide.
+
+## Merged or closed
+
+- When a PR merges or closes, Radar closes what it held open for it: its ticket and tickets on its branch (done if merged, cancelled if closed), its step-backs and reviews, and asks about it. Follow-ups (related to, or discovered from, its ticket) stay; queue or cancel them yourself.
+- Before a worker starts on anything tied to a PR, Radar checks the PR is still open. If it merged or closed first, nothing starts and the ticket comes to you in the backlog, saying which PR and how: cancel it (`radar status <id> cancelled`), or re-brief it onto another base and queue it. Once you queue it again, it starts.
 - To act on one, or to give a round your own scope: `radar pr round <o/r#n> --brief "…"`. It uses the PR's ticket (filing one if needed); the follower's later reads are appended to your brief, never replacing it. A round you queue runs whether or not the PR is shepherded, and isn't counted toward a step-back.
 - Don't hand-edit a round's brief between the follower's `radar:round` marks: that part is rewritten at every read.
 

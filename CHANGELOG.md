@@ -8,6 +8,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 - `radar events --wait --kinds a,b` (or `--skip-kinds a,b`): only news of the kinds chosen ends the wait, so a PR settling doesn't wake a lead waiting for workers. What it shows is still all the news.
 - A pull request with nothing left beyond its base (its changes landed there another way) gets no more rounds or step-backs: Radar asks you once, per commit, whether to close it. Forges report how many files a PR changes (`changedFiles`) for it.
+- Before a worker starts on anything tied to a pull request (its round, a step-back, a review, work stacked on its branch), Radar asks the git host once whether the PR is still open. Merged or closed: nothing starts, no attempt is spent, and the ticket goes to Radar's backlog to decide, with news saying which PR. A git host that doesn't answer doesn't hold the work up. Forges answer it with one light request (`prState`).
 - General can be held: `radar stream hold general --why "…"` stops everything no workstream matches from starting, for when only some streams' work should run, and `radar stream resume general` ends it. The hold is kept in the config as `generalHold` and shows in `radar stream`, Radar's briefing and General's page.
 
 ### Changed
@@ -17,6 +18,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 - The review gate's two reviewers are the first two models in the code-reviewer's routes that can run; the rest of the list are fallbacks, used when one is switched off, held or fails. Codex fills a place the list leaves open when it's set up.
 - A ticket's attempts count failed runs in a row: a run whose work went through the review gate starts the count over.
 - The inbox offers **land on** its base for reviewed work that lands locally, in place of "done without a PR".
+- A pull request with shepherding off isn't followed: still read and shown ("not followed"), but no rounds, asks or news about it, not even that it's ready to merge or merged.
+- A PR round that ends `already-done` ends the rounds: Radar turns shepherding off for the PR and asks you once whether to close it, instead of queuing the next round from what's still failing on it.
 
 ### Fixed
 
@@ -28,6 +31,9 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 - A reviewer whose connection hits a limit or cap mid-review can still review on another connection, and only a Codex model that reviewed keeps the Codex service out. A review by one reviewer alone says so in its `gate` event.
 - Accepting an `already-done` or `propose` proposal on work that lands locally no longer closes it with its commits unreviewed and off the trunk: it goes back for one hand-back through the review gate, then lands. The inbox's **done** on an old proposal decides it the same way. A new invariant, `local-done-is-landed`, flags a local ticket gone done with commits not on its base.
 - A ticket parked behind a review step-back goes back on the queue once the step-back is decided or closed by any path (accepted, rejected, done or cancelled), with the step-back's recommendation or the reason in its handoff; `radar proposal accept --brief` on a step-back rewrites its ticket's brief. Its review rounds count again from the step-back, so it isn't stepped back on at once. The lead's briefing lists tickets waiting on a step-back, and the invariant `stepback-decided-releases` flags one left waiting.
+- A merged or closed pull request closes everything Radar held open for it, on every read, even when the read that saw it close failed half-way: its ticket and tickets on its branch (done if merged), its step-backs and reviews, and asks about it. Follow-ups stay. A new invariant, `merged-pr-leaves-nothing-open`, flags anything left.
+- `radar pr create` finding the PR already open no longer turns shepherding back on for it.
+- A PR whose mergeability isn't known yet waits on "the git host is still working out mergeability", on every git host.
 - `radar trunk status` lists a ticket as waiting to land only when it has commits of its own.
 - A worker no longer starts on an epic left in todo.
 - "N todo tickets are blocked by …" counts only the tickets that blocker still holds up, not those behind a done or cancelled ticket it once blocked.

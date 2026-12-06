@@ -183,8 +183,30 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
       });
     } else if (r.kind === "pr_settled") {
       items.push({ seq: r.seq, at: r.at, text: `${p.pr} is ${p.waiting} (${p.url})` });
-    } else if (r.kind === "pr_closed") {
-      items.push({ seq: r.seq, at: r.at, text: `${p.pr} was ${String(p.state).toLowerCase()}` });
+    } else if (r.kind === "pr_closed" && p.followed !== false) {
+      const closed = (p.closed as string[] | undefined) ?? [];
+      const withdrawn = (p.withdrawn as string[] | undefined) ?? [];
+      const also = [
+        closed.length ? `closed ${closed.join(", ")}` : "",
+        withdrawn.length ? `withdrew ${withdrawn.length === 1 ? "the ask" : "the asks"} ${withdrawn.join(", ")}` : "",
+      ].filter(Boolean);
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.pr} was ${String(p.state).toLowerCase()}${also.length ? `; Radar ${also.join(" and ")}` : ""}`,
+      });
+    } else if (r.kind === "pr_gone_before_start") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${r.ticket} ${quote(title(r.ticket))} didn't start: ${p.pr} was ${String(p.state).toLowerCase()} first. It's yours in the backlog: cancel it (radar status ${r.ticket} cancelled), or re-brief it and queue it if the work still matters`,
+      });
+    } else if (r.kind === "pr_nothing_left") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.pr}'s round (${r.ticket}) found nothing left to do: Radar stopped following it and asked the person whether to close it. Decide the worker's case: radar proposal accept|reject ${r.ticket} --why "…"`,
+      });
     } else if (r.kind === "pr_escalated") {
       items.push({ seq: r.seq, at: r.at, text: `${p.pr} still has ${p.item} after two rounds; it's in the person's inbox` });
     } else if (r.kind === "pr_review_drafted") {

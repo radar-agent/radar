@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { situation } from "../src/context/situation.ts";
 import { checkInvariants } from "../src/evals/invariants.ts";
+import { leadEvents } from "../src/lead/wake.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { decide } from "../src/policy/policy.ts";
 import { addRepo } from "../src/pool/pool.ts";
+import { prGoneBeforeStart } from "../src/prs/closeout.ts";
 import { getPr, setShepherd, syncPrs } from "../src/prs/prs.ts";
 import { perform } from "../src/resources/registry.ts";
 import { loadRole } from "../src/roles/roles.ts";
@@ -49,7 +51,7 @@ test("a PR switched off is read and shown but costs nothing; switched on, its ne
   gh.set(failing(1, "bbb222"));
   syncPrs(c);
   assert.equal(get(round).status, "backlog", "no round while it's off");
-  assert.match(JSON.parse(getPr(w.db, "acme/app#1")?.status ?? "{}").waiting, /not shepherded: 1 thing\(s\) to fix/);
+  assert.match(JSON.parse(getPr(w.db, "acme/app#1")?.status ?? "{}").waiting, /not followed: 1 thing\(s\) to fix/);
   assert.equal((w.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE role = 'stepback'").get() as { n: number }).n, 0);
 
   setShepherd(w.db, "human:me", true, { keys: ["acme/app#1"] });
@@ -131,4 +133,75 @@ test("review requests and our own PRs start at their own settings: reviews draft
   assert.equal(loadConfig(w.home).prReviews, "off");
   writeFileSync(configPath(w.home), JSON.stringify({ prShepherd: "off", prReviews: "draft" }));
   assert.equal(loadConfig(w.home).prReviews, "draft");
+});
+
+test("shepherding off is silent: a ready PR isn't announced, a stored off survives every read, and its merge isn't news", () => {
+  const { gh, c } = setup();
+  gh.set(snap(3));
+  syncPrs(c);
+  const settled = () => (w.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'pr_settled'").get() as { n: number }).n;
+  assert.equal(settled(), 1, "followed: green and waiting for a review is news");
+  setShepherd(w.db, "human:me", false, { keys: ["acme/app#3"] });
+  const from = (w.db.prepare("SELECT MAX(seq) AS s FROM events").get() as { s: number }).s;
+  gh.set(snap(3, { reviewDecision: "APPROVED", headSha: "bbb222", updatedAt: "2026-11-27T11:00:00Z" }));
+  syncPrs(c);
+  assert.equal(settled(), 1, "not followed: ready to merge isn't announced");
+  assert.equal(getPr(w.db, "acme/app#3")?.shepherd, 0, "a read doesn't switch it back on (prShepherd is on)");
+  assert.match(JSON.parse(getPr(w.db, "acme/app#3")?.status ?? "{}").waiting, /^not followed: approved and green/);
+  gh.set(snap(3, { state: "MERGED", headSha: "bbb222", updatedAt: "2026-11-27T12:00:00Z" }));
+  syncPrs(c);
+  const closed = w.db.prepare("SELECT payload FROM events WHERE kind = 'pr_closed'").get() as { payload: string };
+  assert.equal(JSON.parse(closed.payload).followed, false);
+  assert.deepEqual(
+    leadEvents(w.db, from).items.map((i) => i.text),
+    [],
+    "nothing about it reaches the lead",
+  );
+});
+
+test("before work tied to a PR starts: a closed PR's step-back doesn't start; a failed read starts the work anyway", () => {
+  const { gh, c } = setup();
+  gh.set(failing(4));
+  syncPrs(c);
+  const round = get(getPr(w.db, "acme/app#4")?.ticket as string);
+  const warned: string[] = [];
+  const log = { ...c.log, warn: (_e: string, m: string) => void warned.push(m) };
+  gh.stateFails = true;
+  assert.equal(prGoneBeforeStart({ db: w.db, gh, log }, "conductor", round), null, "a flaky API never stalls work");
+  assert.match(warned[0] ?? "", /couldn't read acme\/app#4's state before starting/);
+  gh.stateFails = false;
+  assert.equal(prGoneBeforeStart({ db: w.db, gh, log }, "conductor", round), null, "still open: it starts");
+
+  const back = createTicket(w.db, "conductor", {
+    title: "Step back",
+    repo: "clone",
+    role: "stepback",
+    labels: ["stepback", "pr:acme/app#4"],
+  });
+  gh.set(snap(4, { state: "CLOSED" }));
+  assert.deepEqual(prGoneBeforeStart({ db: w.db, gh, log }, "conductor", get(back.id)), { pr: "acme/app#4", state: "CLOSED" });
+  assert.equal(get(back.id).status, "backlog");
+  assert.equal(get(back.id).assignee, "lead");
+  assert.equal(get(round.id).status, "cancelled", "the close-out cancels the round on a closed PR");
+  assert.equal(get(round.id).close_reason, "acme/app#4 was closed");
+
+  // Queued again by the lead after that: its decision, so it starts.
+  setStatus(w.db, "agent:lead", back.id, "todo");
+  assert.equal(prGoneBeforeStart({ db: w.db, gh, log }, "conductor", get(back.id)), null);
+});
+
+test("merged-pr-leaves-nothing-open catches a merged PR whose ticket was left open", () => {
+  const { gh, c } = setup();
+  gh.set(failing(5));
+  syncPrs(c);
+  const round = getPr(w.db, "acme/app#5")?.ticket as string;
+  // A row marked merged by a path that ran no close-out.
+  w.db.prepare("UPDATE prs SET state = 'MERGED' WHERE key = 'acme/app#5'").run();
+  assert.deepEqual(
+    checkInvariants(w.db, 0, ["merged-pr-leaves-nothing-open"]).map((b) => b.what),
+    [`acme/app#5 was merged but ${round} (shepherd) is still todo`],
+  );
+  syncPrs(c);
+  assert.equal(get(round).status, "done");
+  assert.deepEqual(checkInvariants(w.db, 0, ["merged-pr-leaves-nothing-open"]), []);
 });

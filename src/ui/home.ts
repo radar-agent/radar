@@ -113,7 +113,8 @@ function usageSince(db: Db, since: number) {
 
 /** Why an open PR needs the person, or null when it doesn't (Radar is on it, or it waits on someone else). */
 function prNeed(kind: string, shepherd: boolean, s: NonNullable<ReturnType<typeof prStatus>>): string | null {
-  if (/^approved and green/.test(s.waiting)) return "approved and green: ready for you to merge";
+  const waiting = s.waiting.replace(/^not followed: /, "");
+  if (/^approved and green/.test(waiting)) return "approved and green: ready for you to merge";
   if (/^stepping back/.test(s.waiting)) return `${s.waiting}: Radar stopped sending rounds`;
   if (kind === "review")
     return s.waiting.startsWith("green") || s.settled ? "your review is requested" : `your review is requested (${s.waiting})`;

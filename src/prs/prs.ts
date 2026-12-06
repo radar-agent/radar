@@ -17,6 +17,7 @@ import {
   copyDatabase,
   lastRoundQueuedBy,
   lastSettled,
+  nothingLeftNoted,
   openTicketsInRepo,
   openTicketsWithBranch,
   parkedStepBacks,
@@ -45,6 +46,7 @@ import { landing, listRepos, type Repo } from "../pool/repos.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { createTicket, getTicket, patchTicket, setStatus } from "../tasks/tickets.ts";
+import { closeOutAll, closeOutPr } from "./closeout.ts";
 import { PrError, type ReviewDraft } from "./review-draft.ts";
 import { roundsRun } from "./rounds.ts";
 import { stepBack } from "./stepback.ts";
@@ -166,7 +168,7 @@ function waitingOn(p: PrSnap, before?: PrStatus | null): { settled: boolean; wai
   if (p.isDraft) return { settled: false, waiting: "a draft" };
   if (pending) return { settled: false, waiting: "checks still running" };
   if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha) return { settled: true, waiting: before.waiting };
-  if (p.mergeable !== "MERGEABLE") return { settled: false, waiting: "GitHub working out mergeability" };
+  if (p.mergeable !== "MERGEABLE") return { settled: false, waiting: "the git host is still working out mergeability" };
   if (p.reviewDecision === "APPROVED") return { settled: true, waiting: "approved and green: ready for you to merge" };
   if (p.reviewDecision === "CHANGES_REQUESTED") return { settled: false, waiting: "changes requested" };
   return { settled: true, waiting: "green and mergeable: waiting for a review" };
@@ -278,6 +280,9 @@ export function syncPrs(c: PrCtx): SyncReport {
     .map((r) => ({ r, slug: (c.slugOf ?? ((x: Repo) => forgeRepo(x, c.cfg)?.slug ?? null))(r) }))
     .filter((x): x is { r: Repo; slug: string } => !!x.slug);
   const bySlug = new Map(repos.map((x) => [x.slug.toLowerCase(), x.r]));
+  // What merged or closed PRs still hold open, and PRs a round found nothing left on: from the database alone, every read.
+  report.closed.push(...closeOutAll(c.db, actor));
+  nothingLeftSweep(c, actor);
   const open = listPrs(c.db, { open: true });
   if (!repos.length && !open.length) return report;
   const poll = c.gh.poll({ repos: repos.map((x) => x.slug), tracked: open.map(ref) });
@@ -304,8 +309,7 @@ export function syncPrs(c: PrCtx): SyncReport {
   const merge = c.gh.mergeability([...seen.values()].filter((s) => s.snap.state === "OPEN").map((s) => ref(s.snap)));
   for (const [key, s] of seen) Object.assign(s.snap, merge.get(key) ?? {});
 
-  // What each PR was before this read (to notice it closing), then full reads only for what moved.
-  const wasOpen = new Map([...seen.keys()].map((k) => [k, (getPr(c.db, k)?.state ?? "OPEN") === "OPEN"]));
+  // Full reads only for what moved.
   const changed: PrRef[] = [];
   for (const [, s] of seen) {
     const fp = fingerprint(s.snap);
@@ -323,7 +327,8 @@ export function syncPrs(c: PrCtx): SyncReport {
   for (const [key, s] of seen) {
     const row = getPr(c.db, key) as PrRow;
     if (s.snap.state !== "OPEN") {
-      closePr(c, actor, row, s.snap.state, wasOpen.get(key) ?? false, report);
+      const r = closeOutPr(c.db, actor, row);
+      if ((r.announced || r.closed.length) && !report.closed.includes(key)) report.closed.push(key);
       continue;
     }
     // The full read carries no mergeability on GitHub: the one asked apart, above, goes with it.
@@ -354,19 +359,18 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
   const all = workItems(snap, viewer);
   const items: Item[] = [];
   if (!row.shepherd) {
-    // Not shepherded: read and shown, nothing spent. No round, no step-back, no escalation to the person.
+    // Not followed: read and shown, nothing spent and nothing said. No round, no step-back, no ask, and no news to the
+    // lead (not even that it's ready to merge).
     const open = all.filter((i) => !["skipped", "escalated"].includes(done.get(i.key)?.disposition ?? ""));
-    const before = prStatus(row);
-    const { settled, waiting } = waitingOn(snap, before);
+    const { settled, waiting } = waitingOn(snap, prStatus(row));
     const status: PrStatus = {
       snap,
       items: open,
       settled: settled && !open.length,
-      waiting: open.length ? `not shepherded: ${open.length} thing(s) to fix` : waiting,
+      waiting: `not followed: ${open.length ? `${open.length} thing(s) to fix` : waiting}`,
       readAt: nowMs(),
     };
     prs.patch(c.db, row.key, { status: JSON.stringify(status) });
-    if (status.settled) announceSettled(c, actor, row, before, snap, waiting, report);
     return;
   }
   if (snap.changedFiles === 0) return emptyPr(c, actor, row, snap, all);
@@ -470,20 +474,49 @@ function emptyPr(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Item[]
   const t = row.ticket ? getTicket(c.db, row.ticket) : null;
   if (t?.status === "todo" && lastRoundQueuedBy(c.db, t.id) === null)
     setStatus(c.db, actor, t.id, "backlog", { reason: `${row.key} has nothing beyond ${snap.baseRef}: no round to run` });
-  const ref = `pr-close:${row.key}|${snap.headSha}`;
-  if (askWithRef(c.db, ref)) return;
-  createAsk(c.db, actor, {
-    question: `${row.key} has nothing left beyond ${snap.baseRef}: its changes are already there. Close it?`,
-    why: "Radar runs no rounds on a PR with no changes of its own",
+  if (
+    askToClose(c.db, actor, row, snap.headSha, {
+      question: `${row.key} has nothing left beyond ${snap.baseRef}: its changes are already there. Close it?`,
+      why: "Radar runs no rounds on a PR with no changes of its own",
+    })
+  )
+    event(c.db, actor, "pr_empty", row.ticket, { pr: row.key, head: snap.headSha });
+}
+
+/** Asks the person once per head (`pr-close:<key>|<head>`) whether to close a PR with nothing left to do. Returns
+ *  whether it asked (false: that head was asked about already). */
+function askToClose(db: Db, actor: Actor, row: PrRow, head: string | null, a: { question: string; why: string }): boolean {
+  const ref = `pr-close:${row.key}|${head ?? ""}`;
+  if (askWithRef(db, ref)) return false;
+  createAsk(db, actor, {
+    question: a.question,
+    why: a.why,
     options: [
       { choice: "Close it (Radar closes the PR and its ticket)", cost: "none" },
       { choice: "Keep it open: I'll look at it", cost: "none", risk: "it stays open, with no rounds" },
     ],
     recommend: 0,
-    context: [snap.url, ref],
+    context: [row.url, ref],
     ticket: row.ticket ?? undefined,
   });
-  event(c.db, actor, "pr_empty", row.ticket, { pr: row.key, head: snap.headSha });
+  return true;
+}
+
+/** A round that ended `already-done` says the PR has nothing left to do (its fix reached the base some other way): no
+ *  next round from the findings still open. Shepherding goes off for the PR, and the person is asked once whether to
+ *  close it. The round's ticket waits in review for the lead's decision on the worker's case, like any proposal. */
+function nothingLeftSweep(c: PrCtx, actor: Actor): void {
+  for (const row of listPrs(c.db, { open: true })) {
+    if (!row.shepherd || row.kind !== "ours" || !row.ticket) continue;
+    const t = getTicket(c.db, row.ticket);
+    if (t?.status !== "review" || t.outcome !== "already-done" || nothingLeftNoted(c.db, row.key, t.id)) continue;
+    setShepherd(c.db, actor, false, { keys: [row.key] });
+    askToClose(c.db, actor, row, row.head_sha, {
+      question: `${row.key}'s last round found nothing left to do (${clip(t.handoff || "see its ticket's handoff", 300)}). Close it?`,
+      why: "a round said the PR's work is already done, so Radar stopped following it rather than run another",
+    });
+    event(c.db, actor, "pr_nothing_left", t.id, { pr: row.key, head: row.head_sha ?? "" });
+  }
 }
 
 /** Tells the lead a settled PR has settled (`pr_settled`) when it wasn't settled on this head at the last read, and at
@@ -599,16 +632,6 @@ function reviewRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, repo: Rep
   tickets.patch(c.db, t.id, { branch: `${repo.branch_prefix}review-${snap.number}`, base: snap.headRef });
   prItems.insertOnce(c.db, row.key, key, nowMs());
   report.reviews.push(row.key);
-}
-
-function closePr(c: PrCtx, actor: Actor, row: PrRow, state: string, wasOpen: boolean, report: SyncReport) {
-  if (!wasOpen) return;
-  prs.patch(c.db, row.key, { state });
-  const t = row.ticket ? getTicket(c.db, row.ticket) : null;
-  if (t && ["backlog", "todo", "review"].includes(t.status))
-    setStatus(c.db, actor, t.id, state === "MERGED" ? "done" : "cancelled", { reason: `${row.key} was ${state.toLowerCase()}` });
-  event(c.db, actor, "pr_closed", row.ticket, { pr: row.key, state, url: row.url });
-  report.closed.push(row.key);
 }
 
 /** Runs syncPrs on its own schedule from the conductor's loop, backing off when GitHub's budget runs low. */
@@ -894,7 +917,10 @@ export function createPr(
     c.gh.openPr({ repositoryId: gh.id, base, head: branch, title, body: stackedBody(c.db, o.repo.name, base, o.body), draft: o.draft });
   const nodeId = "id" in pr ? (pr.id as string) : null;
   const ref = { owner, name, number: pr.number };
+  // Finding a PR already open for the branch doesn't switch following back on: a stored off stays off.
+  const known = getPr(c.db, prKey(ref));
   adoptPr(c.db, actor, ref, o.repo.name);
+  if (known?.kind === "ours" && known.state === "OPEN" && !known.shepherd) prs.patch(c.db, prKey(ref), { shepherd: 0 });
   prs.recordOpened(c.db, prKey(ref), { head_ref: branch, head_sha: head.stdout.trim(), url: pr.url, title, node_id: nodeId });
   event(c.db, actor, "pr_created", o.ticket.id, { pr: prKey(ref), url: pr.url, branch, base, draft: o.draft, existing: Boolean(gh.open) });
   return { key: prKey(ref), url: pr.url, created: !gh.open };
