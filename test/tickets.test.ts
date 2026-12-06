@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
+import { event } from "../src/data/db.ts";
+import { checkInvariants } from "../src/evals/invariants.ts";
 import {
   addNote,
   blockersOf,
@@ -140,6 +142,66 @@ describe("claims", () => {
       }
     }
     assert.equal(readyTickets(w.db, now + 10 ** 9).length, 0, "parked tickets never auto-retry");
+  });
+
+  test("failures that were all quick deaths never park the ticket; one real failure among them does", () => {
+    const policy = { maxAttempts: 3, retryBaseMs: 1000 };
+    const fail = (id: string, now: number, quick: boolean) => {
+      const c = claim(w.db, "t", id, "w", 60_000, now);
+      event(w.db, `agent:worker-${id}`, "agent_exit", id, { code: 1, ms: quick ? 3000 : 400_000, usd: quick ? 0 : 1, quick });
+      return release(w.db, "t", id, c.epoch, { to: "todo", error: "agent exited with code 1", quick }, policy, now);
+    };
+    const t = createTicket(w.db, "t", { title: "quick" });
+    let now = 1_000_000;
+    for (let i = 1; i <= 5; i++) {
+      const after = fail(t.id, now, true);
+      assert.equal(after.status, "todo", `quick death ${i} doesn't park`);
+      assert.ok(after.attempts <= 2);
+      now = (after.defer_until as number) + 1;
+    }
+    const u = createTicket(w.db, "t", { title: "mixed" });
+    now = 1_000_000;
+    let after = fail(u.id, now, false);
+    now = (after.defer_until as number) + 1;
+    after = fail(u.id, now, true);
+    now = (after.defer_until as number) + 1;
+    after = fail(u.id, now, true);
+    assert.equal(after.status, "backlog", "a real failure behind the count: the third attempt parks");
+  });
+
+  test("the quick-deaths-never-park invariant catches a ticket parked by quick deaths alone", () => {
+    const t = createTicket(w.db, "t", { title: "x" });
+    for (let i = 1; i <= 3; i++) {
+      event(w.db, `agent:worker-${t.id}`, "agent_exit", t.id, { code: 1, ms: 4000, usd: 0, quick: true });
+      event(w.db, "agent:worker", "released", t.id, {
+        epoch: i,
+        to: i < 3 ? "todo" : "backlog",
+        attempts: i,
+        parked: i === 3,
+        error: "agent exited with code 1",
+      });
+    }
+    assert.deepEqual(
+      checkInvariants(w.db, 0, ["quick-deaths-never-park"]).map((v) => v.invariant),
+      ["quick-deaths-never-park"],
+    );
+  });
+
+  test("a run that handed work back starts the attempt count over", () => {
+    const t = createTicket(w.db, "t", { title: "x" });
+    const policy = { maxAttempts: 3, retryBaseMs: 0 };
+    let c = claim(w.db, "t", t.id, "w", 60_000);
+    release(w.db, "t", t.id, c.epoch, { to: "todo", error: "boom" }, policy);
+    c = claim(w.db, "t", t.id, "w", 60_000, Date.now() + 1);
+    assert.equal(release(w.db, "t", t.id, c.epoch, { to: "todo", error: "boom" }, policy).attempts, 2);
+    c = claim(w.db, "t", t.id, "w", 60_000, Date.now() + 2);
+    assert.equal(release(w.db, "t", t.id, c.epoch, { to: "todo", handedBack: true }, policy).attempts, 0, "the gate sent it back");
+    c = claim(w.db, "t", t.id, "w", 60_000, Date.now() + 3);
+    assert.equal(release(w.db, "t", t.id, c.epoch, { to: "todo" }, policy).attempts, 0);
+    c = claim(w.db, "t", t.id, "w", 60_000, Date.now() + 4);
+    const after = release(w.db, "t", t.id, c.epoch, { to: "todo", error: "boom" }, policy);
+    assert.equal(after.attempts, 1);
+    assert.equal(after.status, "todo");
   });
 
   test("expired leases show up as stale", () => {

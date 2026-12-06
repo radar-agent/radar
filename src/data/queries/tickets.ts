@@ -94,3 +94,25 @@ export function eventsOf(db: Db, id: string | null, limit: number): StoredEvent[
       : stmt(db, "SELECT * FROM events ORDER BY seq DESC LIMIT ?").all(limit)
   ) as StoredEvent[];
 }
+
+export type Release = { seq: number; at: number; payload: Record<string, unknown>; quick: boolean | null };
+
+/** A ticket's releases up to event `seq` (every one, when null), newest first, at most `limit`: each one's payload,
+ *  and whether the agent exit just before it (since the release before) died quick, or null when there was none. */
+export function releasesOf(db: Db, id: string, seq: number | null, limit: number): Release[] {
+  return (
+    stmt(
+      db,
+      `SELECT r.seq, r.at, r.payload, (
+         SELECT json_extract(x.payload, '$.quick') FROM events x WHERE x.kind = 'agent_exit' AND x.ticket = r.ticket AND x.seq < r.seq
+           AND x.seq > COALESCE((SELECT MAX(p.seq) FROM events p WHERE p.kind = 'released' AND p.ticket = r.ticket AND p.seq < r.seq), 0)
+         ORDER BY x.seq DESC LIMIT 1) AS quick
+       FROM events r WHERE r.kind = 'released' AND r.ticket = ? AND r.seq <= ? ORDER BY r.seq DESC LIMIT ?`,
+    ).all(id, seq ?? Number.MAX_SAFE_INTEGER, limit) as { seq: number; at: number; payload: string; quick: number | null }[]
+  ).map((r) => ({
+    seq: r.seq,
+    at: r.at,
+    payload: JSON.parse(r.payload) as Record<string, unknown>,
+    quick: r.quick === null ? null : r.quick === 1,
+  }));
+}

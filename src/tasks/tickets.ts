@@ -14,7 +14,9 @@ import {
   listTicketRows,
   openChildIds,
   openSourcesOf,
+  type Release,
   readyTicketRows,
+  releasesOf,
   repoBranchInfo,
   eventsOf as storedEventsOf,
 } from "../data/queries/tickets.ts";
@@ -504,14 +506,32 @@ export type ReleaseOutcome =
   | { to: "review"; handoff?: string }
   | { to: "done"; handoff?: string }
   | { to: "cancelled"; handoff?: string }
-  /** The work stopped without finishing: back to todo, counted as an attempt. */
-  | { to: "todo"; handoff?: string; error?: string; agentDown?: boolean };
+  /** The work stopped: back to todo. With an error it's a failed attempt, unless the agent was down; `quick` says it
+   *  died within seconds having spent nothing. `handedBack`: the run handed work back (the review gate ran on it). */
+  | { to: "todo"; handoff?: string; error?: string; agentDown?: boolean; quick?: boolean; handedBack?: boolean };
 
 export type RetryPolicy = { maxAttempts: number; retryBaseMs: number };
 export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 3, retryBaseMs: 30_000 };
 
+/** Whether every failed attempt behind a ticket's count, back to its first, was a quick death: `releases` newest first
+ *  (releasesOf). Such failures say the agent wasn't working, not that the ticket can't be done. */
+export function quickFailuresOnly(releases: Release[]): boolean {
+  for (const r of releases) {
+    const p = r.payload as { error?: string; agentDown?: boolean; attempts?: number };
+    if (!p.error || p.agentDown) {
+      if (!p.attempts) return true;
+      continue;
+    }
+    if (!r.quick) return false;
+    if ((p.attempts ?? 0) <= 1) return true;
+  }
+  return true;
+}
+
 /** Ends a claim. A failed attempt (`todo` with an error) is retried after a doubling delay (`defer_until`); after
- * `maxAttempts` the ticket parks in `backlog` with the error, so nothing retries it until someone looks. */
+ * `maxAttempts` the ticket parks in `backlog` with the error, so nothing retries it until someone looks. Attempts count
+ * failed runs in a row: a run that handed work back starts the count over, and failures that were all quick deaths
+ * never park the ticket (the connection's hold does the waiting). */
 export function release(
   db: Db,
   actor: Actor,
@@ -528,12 +548,26 @@ export function release(
     // Agent down costs the ticket no attempt; the conductor's hold does the waiting.
     const agentDown = out.to === "todo" && out.agentDown === true;
     const failed = Boolean(error) && !agentDown;
-    const attempts = failed ? t.attempts + 1 : out.to === "todo" ? t.attempts : 0;
-    const parked = failed && attempts >= policy.maxAttempts;
+    const handedBack = out.to === "todo" && out.handedBack === true && !error;
+    const quick = failed && out.to === "todo" && out.quick === true;
+    const quickOnly = quick && (t.attempts === 0 || quickFailuresOnly(releasesOf(db, id, null, policy.maxAttempts * 4)));
+    const counted = failed ? t.attempts + 1 : out.to === "todo" && !handedBack ? t.attempts : 0;
+    const attempts = quickOnly ? Math.min(counted, Math.max(policy.maxAttempts - 1, 1)) : counted;
+    const parked = failed && attempts >= policy.maxAttempts && !quickOnly;
     const to: Status = parked ? "backlog" : out.to;
     const deferUntil = failed && !parked ? now + policy.retryBaseMs * 2 ** (attempts - 1) : null;
     tickets.releaseRow(db, id, { status: to, attempts, deferUntil, lastError: error ?? t.last_error, handoff: out.handoff ?? null, now });
-    event(db, actor, "released", id, { epoch, to, attempts, parked, error, retry_at: deferUntil, ...(agentDown ? { agentDown } : {}) });
+    event(db, actor, "released", id, {
+      epoch,
+      to,
+      attempts,
+      parked,
+      error,
+      retry_at: deferUntil,
+      ...(agentDown ? { agentDown } : {}),
+      ...(quick ? { quick } : {}),
+      ...(handedBack ? { handedBack } : {}),
+    });
     clearLive(db, id); // the run is over: its live context goes (src/usage/live-context.ts)
     if (!agentDown) roundRan(db, actor, id, now); // a run of a PR's ticket is a round on that PR
     return mustGet(db, id);

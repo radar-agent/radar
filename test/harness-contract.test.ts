@@ -172,7 +172,12 @@ const FIXTURES: Record<string, Fixture> = {
       '{"type":"usage","usage":{"input_tokens":10,"output_tokens":2,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}',
       '{"type":"end","stopReason":"end_turn","sessionId":"38f01147","usage":{"input_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":2,"reasoning_tokens":0,"total_tokens":12},"modelUsage":{"grok-4.6":{}}}',
     ],
-    down: { login: ["Not signed in. To authenticate without a browser, run:\n  grok login --device-code"] },
+    down: {
+      login: ["Not signed in. To authenticate without a browser, run:\n  grok login --device-code"],
+      limit: [
+        "Increase limits for faster responses: You're out of usage. Switch to Auto or Composer 2.5, or ask your admin to increase your limit to continue.",
+      ],
+    },
   },
 };
 

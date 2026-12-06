@@ -9,6 +9,7 @@
 import { type Db, event } from "../data/db.ts";
 import * as q from "../data/queries/invariants.ts";
 import { openPanes } from "../data/queries/panes.ts";
+import { releasesOf } from "../data/queries/tickets.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import { isAgentDown, isUsageLimit, resetTime } from "../harness/down.ts";
@@ -21,7 +22,7 @@ import { findRepo, landing } from "../pool/repos.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
 import { REPEAT_MS, STARVED_MS } from "../tasks/drive.ts";
 import { getStream, listStreams, streamOf } from "../tasks/streams.ts";
-import { canQueue, getTicket, isLead, readyTickets } from "../tasks/tickets.ts";
+import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets } from "../tasks/tickets.ts";
 
 /** The harnesses that keep a usage ledger: each adapter's harness says whether it can read one (`ledger`). */
 const ledgerHarnesses = () => ADAPTERS.filter((a) => typeof a.create(DEFAULT_CONFIG).ledger === "function").map((a) => a.name);
@@ -105,6 +106,23 @@ export const INVARIANTS: Invariant[] = [
             this.id,
             e,
             `${e.ticket} was charged attempt ${e.p.attempts}${e.p.parked ? " and parked" : ""} for the agent being down: ${err.slice(0, 120)}`,
+          ),
+        ];
+      });
+    },
+  },
+  {
+    id: "quick-deaths-never-park",
+    says: "A ticket is never parked when every failed attempt behind its count was a quick death (dead within seconds, nothing spent): that's the agent or its connection failing, which a hold waits out.",
+    incident: "2026-12-05: a fallback connection out of usage, in words nothing knew, died in 4s three times and parked the ticket",
+    check(db, since) {
+      return events(db, ["released"], since).flatMap((e) => {
+        if (!e.p.parked || !e.ticket || !quickFailuresOnly(releasesOf(db, e.ticket, e.seq, 20))) return [];
+        return [
+          v(
+            this.id,
+            e,
+            `${e.ticket} was parked after ${e.p.attempts} attempts that were all quick deaths: ${String(e.p.error).slice(0, 120)}`,
           ),
         ];
       });

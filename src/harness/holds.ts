@@ -26,6 +26,14 @@ export function probing(db: Db, now = nowMs(), account?: string): boolean {
   return !claimedAndGoing(db, (newest as { seq: number }).seq, now - QUICK_CRASH_MS, account);
 }
 
+/** Whether the newest agent exit on `account` and the one before it were both quick deaths, within two holds of each
+ *  other: the connection failing, whatever the words. Such a death is the connection's (its hold), not its ticket's
+ *  attempt; a lone quick death still costs one. Call after the newest exit is recorded. */
+export function quickAgain(db: Db, account: string): boolean {
+  const [newest, before] = agentExitsSince(db, 0, 2, account).map((r) => ({ at: r.at, quick: (r.payload as { quick?: boolean }).quick }));
+  return !!newest?.quick && !!before?.quick && newest.at - before.at < 2 * HOLD_MS;
+}
+
 /** Whether new workers should wait: a usage limit (until it resets), or the last CRASH_RUN agent exits all quick
  *  crashes with the newest recent. The person or the lead ends a hold early with `radar resume`. */
 export function agentsFailing(

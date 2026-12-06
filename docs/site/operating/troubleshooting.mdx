@@ -31,7 +31,7 @@ With more than one installed and none chosen, Radar picks pi, then Claude Code, 
 
 ### A ticket never starts
 
-`radar show <id>` says why: it may be blocked by another ticket, deferred after a failure, or parked in the backlog after three failures (the error is shown). `radar status <id> todo` queues it again.
+`radar show <id>` says why: it may be blocked by another ticket, deferred after a failure, or parked in the backlog after three failed runs in a row (the error is shown; agents that died within seconds, nothing spent, never park a ticket). `radar status <id> todo` queues it again.
 
 ### "all N slots are busy"
 

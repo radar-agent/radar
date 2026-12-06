@@ -18,6 +18,13 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 ### Changed
 
 - The review gate's two reviewers are the first two models in the code-reviewer's routes that can run; the rest of the list are fallbacks, used when one is switched off, held or fails. Codex fills a place the list leaves open when it's set up.
+- A ticket's attempts count failed runs in a row: a run whose work went through the review gate starts the count over.
+
+### Fixed
+
+- Grok Build on a Cursor plan that's out of usage is read as a usage limit: its connection is held and the ticket loses no attempt.
+- A quick death (dead in seconds, nothing spent) right after another on the same connection costs its ticket no attempt, whatever the agent said, and quick deaths alone never park a ticket. Invariant `quick-deaths-never-park` watches it.
+- A reviewer whose connection hits a limit or cap mid-review can still review on another connection, and only a Codex model that reviewed keeps the Codex service out. A review by one reviewer alone says so in its `gate` event.
 
 ## [0.1.1] - 2026-12-04
 
