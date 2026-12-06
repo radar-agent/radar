@@ -138,6 +138,9 @@ export type Config = {
   /** You set General's level (and the default's): the lead may lower it, not raise it, until you unpin it. Only you
    *  change it. */
   autonomyPinned: boolean;
+  /** General's hold (src/tasks/autonomy.ts): while set, nothing in General starts and the lead can't queue work there.
+   *  Set with `radar stream hold general --why "…"`, ended with `radar stream resume general`; null: not held. */
+  generalHold: { why: string; since: number; until: number | null } | null;
   /** Pull requests (needs the GitHub CLI, logged in). watch: the conductor follows Radar's own PRs (its branches in
    * your repos, and any you hand it with `radar pr adopt`) and PRs where your review is requested. off: it doesn't. */
   prWatch: "watch" | "off";
@@ -213,6 +216,7 @@ export const DEFAULT_CONFIG: Config = {
   autonomy: 2,
   autonomyMax: 3,
   autonomyPinned: false,
+  generalHold: null,
   prWatch: "watch",
   prPowers: "push-reply",
   prOpen: "ready",
@@ -338,6 +342,15 @@ function validate(c: Config, where: string): Config {
       `${where}: autonomy ${c.autonomy} isn't built yet (plan passes and drive come next): 0 (off), 1 (ask) or 2 (queue)`,
     );
   if (typeof c.autonomyPinned !== "boolean") throw new ConfigError(`${where}: autonomyPinned is true or false`);
+  const h = c.generalHold;
+  if (
+    h !== null &&
+    (typeof h !== "object" ||
+      typeof h.why !== "string" ||
+      !Number.isInteger(h.since) ||
+      (h.until !== null && h.until !== undefined && !Number.isInteger(h.until)))
+  )
+    throw new ConfigError(`${where}: generalHold is null or {why, since, until} (radar stream hold general --why "…")`);
   if (c.heartbeatMs * 2 > c.leaseMs) throw new ConfigError(`${where}: leaseMs must be at least twice heartbeatMs`);
   if (typeof c.selfVoice !== "string") throw new ConfigError(`${where}: selfVoice is a voice name ("" for none)`);
   if (typeof c.uiStyle !== "string" || !c.uiStyle) throw new ConfigError(`${where}: uiStyle is a style name`);

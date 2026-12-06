@@ -22,7 +22,7 @@ import { LOCAL, listMachines } from "../machines/machines.ts";
 import { allVitals, vitalAlerts } from "../machines/vitals.ts";
 import { listPrs, prStatus } from "../prs/prs.ts";
 import type { Ctx } from "../resources/registry.ts";
-import { holdOverdue } from "../tasks/autonomy.ts";
+import { holdOf, holdOverdue } from "../tasks/autonomy.ts";
 import { GENERAL, listStreams, streamOf } from "../tasks/streams.ts";
 import { type StreamDrive, streamDrive, workGraph } from "./work.ts";
 
@@ -156,7 +156,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
       queued: n((x) => x.tone === "queued"),
       cancelled: n((x) => x.tone === "cancelled"),
       held: d.held,
-      overdue: Boolean(s && holdOverdue(s, now)),
+      overdue: holdOverdue(holdOf(cfg, s), now),
       starved: d.starved,
       autonomy: d.autonomy,
       news: d.news,

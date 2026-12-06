@@ -148,8 +148,8 @@ Each stream also has an autonomy level, which decides whether Radar's batches st
 
 The conductor watches for work that has stalled, and says so (in plain code: no agent is woken to look):
 
-- **Starved**: a stream with workers reserved or a milestone has had nothing of its own ready or running for 10 minutes, and isn't held. What its lent workers are doing for General doesn't count. General is starved when it has nothing ready and a worker is idle. The news says what the stream has to work with: planned tickets in its backlog, proposals, blocked tickets, its milestone.
-- **Dead chain**: todo tickets wait on a blocker that isn't moving: in backlog, or waiting on you for over a day.
+- **Starved**: a stream with workers reserved or a milestone has had nothing of its own ready or running for 10 minutes, and isn't held. What its lent workers are doing for General doesn't count. General is starved when it has nothing ready or running, isn't held, and a worker is idle. The news says what the stream has to work with: planned tickets in its backlog, proposals, blocked tickets, its milestone.
+- **Dead chain**: todo tickets wait on a blocker that isn't moving: in backlog, or waiting on you for over a day. Only tickets it still holds up count: a chain through a done or cancelled ticket ends there.
 - **Parked planned work**: tickets Radar filed that have sat in backlog for a day with no blocker and no reason.
 - **A hold past its date.**
 

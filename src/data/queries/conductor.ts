@@ -399,12 +399,18 @@ export function oldestPersonAsk(db: Db, ticket: string): { id: string; created_a
   ).get(ticket) as { id: string; created_at: number } | undefined;
 }
 
-/** Todo tickets downstream of `id` along blocks edges, however far. */
+/** Todo tickets downstream of `id` along blocks edges, however far, through open tickets only: a done or cancelled
+ *  ticket blocks nothing, so what hangs off it isn't held up by `id`. */
 export function todoDownstream(db: Db, id: string): string[] {
   return (
     stmt(
       db,
-      `WITH RECURSIVE down(id) AS (SELECT dst FROM relations WHERE src = ? AND kind = 'blocks' UNION SELECT r.dst FROM relations r JOIN down d ON r.src = d.id WHERE r.kind = 'blocks')
+      `WITH RECURSIVE down(id) AS (
+         SELECT r.dst FROM relations r JOIN tickets t ON t.id = r.dst
+           WHERE r.src = ? AND r.kind = 'blocks' AND t.status NOT IN ('done','cancelled')
+         UNION
+         SELECT r.dst FROM relations r JOIN down d ON r.src = d.id JOIN tickets t ON t.id = r.dst
+           WHERE r.kind = 'blocks' AND t.status NOT IN ('done','cancelled'))
        SELECT t.id FROM down JOIN tickets t ON t.id = down.id WHERE t.status = 'todo'`,
     ).all(id) as { id: string }[]
   ).map((r) => r.id);

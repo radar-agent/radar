@@ -4,9 +4,9 @@
 import { nowMs } from "../../../lib/time.ts";
 import { slotsOf } from "../../../pool/pool.ts";
 import type { Record_ } from "../../../resources/registry.ts";
-import { autonomyLine, autonomyOf, holdText, parseLevel } from "../../../tasks/autonomy.ts";
+import { autonomyLine, autonomyOf, holdOf, holdText, parseLevel } from "../../../tasks/autonomy.ts";
 import { starvedText, streamStates } from "../../../tasks/drive.ts";
-import { listStreams, type Stream, type StreamMatch, streamCounts, streamWarnings } from "../../../tasks/streams.ts";
+import { GENERAL, listStreams, type Stream, type StreamMatch, streamCounts, streamWarnings } from "../../../tasks/streams.ts";
 import { readyTickets } from "../../../tasks/tickets.ts";
 import { type Args, bool, flag, flags, needInt, UsageError } from "../../args.ts";
 import type { Ctx } from "../../context.ts";
@@ -108,11 +108,13 @@ export function printStreams(c: Ctx, only?: string[]): number {
     );
     for (const w of streamWarnings(c.db, s, all)) lines.push(`  warning: ${w}`);
   }
-  if (!only) {
+  if (!only || only.includes(GENERAL)) {
     const g = count.get(null) ?? { running: 0, ready: 0, open: 0 };
     const reserved = all.reduce((k, s) => k + s.reserve, 0);
+    const h = holdOf(c.cfg, null);
     lines.push(
       `general  everything no stream matches`,
+      ...(h.held_since !== null ? [`  HELD: ${holdText(h)} (radar stream resume general)`] : []),
       `  autonomy: ${autonomyLine(autonomyOf(c.cfg, null))}`,
       `  workers: ${g.running} running · ${c.cfg.maxWorkers - reserved} of ${c.cfg.maxWorkers} (the rest reserved)`,
       `  tickets: ${g.open} open, ${g.ready} ready`,

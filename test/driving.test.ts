@@ -47,7 +47,8 @@ test("a held stream starts nothing and lends its reserve; resuming starts its wo
   assert.deepEqual(started, [general], "General's work starts; ui's doesn't");
   assert.equal(sim.get(a).status, "todo");
   assert.throws(() => holdStream(sim.db, "agent:worker-rd-1", "ui", { why: "x" }), /lead's or the person's/);
-  assert.throws(() => holdStream(sim.db, PERSON, "general", { why: "x" }), /General can't be held/);
+  assert.throws(() => holdStream(sim.db, PERSON, "general", { why: "x" }), /General's hold lives in config/);
+  assert.throws(() => holdStream(ctx(PERSON), "agent:worker-rd-1", "general", { why: "x" }), /lead's or the person's/);
   assert.throws(() => holdStream(sim.db, PERSON, "ui", { why: " " }), /--why/);
 
   sim.advance(2 * DAY + MIN);
@@ -66,6 +67,42 @@ test("invariant held-stream-starts-nothing catches a start during a hold", () =>
   holdStream(sim.db, LEAD_IN_SESSION, "ui", { why: "the person said wait" });
   sim.start(a);
   assert.equal(ids("held-stream-starts-nothing").length, 1);
+});
+
+test("General's hold: kept in config, read by another process, heard once when overdue, and caught by the invariant", async () => {
+  const fix = sim.ticket("Fix the login bug").id;
+  holdStream(ctx(PERSON), PERSON, "general", { why: "only ui for now", until: sim.now() + DAY });
+  assert.deepEqual(loadConfig(sim.w.home).generalHold, { why: "only ui for now", since: sim.now(), until: sim.now() + DAY });
+  assert.equal(sim.c.cfg.generalHold?.why, "only ui for now", "the caller's settings follow");
+  assert.deepEqual(await sim.run("3m"), [], "nothing in General starts");
+  // The lead may queue a stream's work, not General's.
+  assert.throws(() => perform(ctx(LEAD), "ticket", "create", { input: { title: "Fix the signup bug", repo: "clone" } }), /General is held/);
+  assert.ok(perform(ctx(LEAD), "ticket", "create", { input: { title: "UI: footer", repo: "clone" } }));
+  // The person may: their queuing is theirs, and it waits for the hold like the rest.
+  assert.ok(perform(ctx(PERSON), "ticket", "create", { input: { title: "Fix the signup bug", repo: "clone" } }));
+
+  sim.advance(DAY + MIN);
+  await sim.tick();
+  await sim.tick();
+  const overdue = kinds("stream_hold_overdue");
+  assert.equal(overdue.length, 1, "past its --until: heard once");
+  assert.match(String(overdue[0]?.text), /^General is held since .*past its --until.*radar stream resume general/);
+
+  sim.start(fix);
+  assert.equal(ids("held-stream-starts-nothing").length, 1, "a start in a held General is caught");
+  resumeStream(ctx(PERSON), PERSON, "general");
+  assert.equal(loadConfig(sim.w.home).generalHold, null);
+  assert.throws(() => resumeStream(ctx(PERSON), PERSON, "general"), /General isn't held/);
+});
+
+test("invariant epic-never-starts catches a claim of a ticket that is an epic", () => {
+  const t = sim.ticket("Reports").id;
+  sim.start(t);
+  sim.end(t, { done: true });
+  assert.deepEqual(ids("epic-never-starts"), []);
+  perform(ctx(PERSON), "ticket", "patch", { id: t, input: { status: "cancelled" } });
+  perform(ctx(PERSON), "ticket", "patch", { id: t, input: { type: "epic" } });
+  assert.equal(ids("epic-never-starts").length, 1);
 });
 
 test("autonomy 0: what the lead files is a proposal, it can't queue, and what it queued before waits", async () => {

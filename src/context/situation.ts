@@ -43,9 +43,9 @@ import { briefLesson } from "../review/learn.ts";
 import { listRoleInfo } from "../roles/edit.ts";
 import { codexProblem } from "../services/codex.ts";
 import { serviceProblems } from "../services/service.ts";
-import { autonomyLine, autonomyOf, holdText } from "../tasks/autonomy.ts";
+import { autonomyLine, autonomyOf, holdOf, holdText } from "../tasks/autonomy.ts";
 import { streamStates } from "../tasks/drive.ts";
-import { listStreams, streamCounts } from "../tasks/streams.ts";
+import { listStreams, streamCounts, streamOf } from "../tasks/streams.ts";
 import { listTickets, readyTickets, staleClaims, type Ticket } from "../tasks/tickets.ts";
 
 type Brief = Pick<Ticket, "id" | "title" | "priority">;
@@ -218,11 +218,19 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
     );
 
   // What starts next.
-  const ready = readyTickets(db);
+  // Ready tickets in a held stream (General included) wait for the hold, not a worker.
+  const allStreams = listStreams(db);
+  const isHeld = (t: Ticket) => {
+    const n = streamOf(db, t, allStreams).stream;
+    return holdOf(cfg, n ? (allStreams.find((s) => s.name === n) ?? null) : null).held_since !== null;
+  };
+  const readyAll = readyTickets(db);
+  const ready = readyAll.filter((t) => !isHeld(t));
+  const waitHold = readyAll.length - ready.length;
   const todo = count("todo");
   if (todo) {
     lines.push(
-      `- Queued: ${todo} in todo; ${ready.length} ready now, ${todo - ready.length} waiting on blockers or a retry.${ready.length ? ` Next to start: ${ready.slice(0, 4).map(tk).join("; ")}.` : ""}`,
+      `- Queued: ${todo} in todo; ${ready.length} ready now, ${waitHold ? `${waitHold} waiting on a hold, ` : ""}${todo - readyAll.length} waiting on blockers or a retry.${ready.length ? ` Next to start: ${ready.slice(0, 4).map(tk).join("; ")}.` : ""}`,
     );
     const full = listRepos(db)
       .filter((r) => ready.some((t) => t.repo === r.name) && capacity(db, r.name) <= 0)
@@ -402,6 +410,7 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
   const streams = listStreams(db);
   const { states } = streamStates(db, cfg);
   const general = states.find((x) => !x.stream);
+  const generalHold = holdOf(cfg, null);
   if (streams.length) {
     const count = streamCounts(db, new Set(readyTickets(db, nowMs()).map((t) => t.id)), streams);
     const each = (name: string | null) => count.get(name) ?? { open: 0, running: 0, ready: 0 };
@@ -426,17 +435,25 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
         `autonomy ${autonomyLine(autonomyOf(cfg, s))}`,
       ].filter(Boolean);
       const flagsOf = [
-        s.held_since !== null ? `HELD ${holdText(s)}` : "",
+        s.held_since !== null ? holdText(s).replace(/^held/, "HELD") : "",
         st?.starved ? "STARVED: nothing ready or running; plan its next batch into todo, or hold it" : "",
       ].filter(Boolean);
       return `\n  - ${s.name}${flagsOf.length ? ` [${flagsOf.join("; ")}]` : ""}: ${parts.join("; ")}. Matches ${m.length ? `${m.join(", ")}, ` : ""}label stream:${s.name}; reserves ${s.reserve} worker(s)${co ? ` and checkouts ${co}` : ""}${s.lend ? ", lends when idle" : ""}${s.cap !== null ? `, cap ${s.cap}` : ""}${s.land ? `, lands ${s.land}` : ""}`;
     });
     const g = each(null);
+    const gFlags = [
+      generalHold.held_since !== null ? holdText(generalHold).replace(/^held/, "HELD") : "",
+      general?.starved ? "STARVED: nothing ready or running; plan its next batch into todo, or hold it" : "",
+    ].filter(Boolean);
     lines.push(
-      `- Workstreams:${desc.join("")}\n  - General (everything else): ${g.ready} ready, ${g.running} running, ${general?.blocked ?? 0} blocked; ${general?.idleWorkers ?? 0} of ${cfg.maxWorkers} workers idle; autonomy ${autonomyLine(autonomyOf(cfg, null))}.\n  A ticket joins a stream by what it matches, or by hand with radar new … --stream <name>; radar stream shows them. Autonomy: 0 off (only the person queues; what you file is a proposal), 1 ask (what you queue waits for the person's yes), 2 queue (you queue your planned work).`,
+      `- Workstreams:${desc.join("")}\n  - General (everything else)${gFlags.length ? ` [${gFlags.join("; ")}]` : ""}: ${g.ready} ready, ${g.running} running, ${general?.blocked ?? 0} blocked; ${general?.idleWorkers ?? 0} of ${cfg.maxWorkers} workers idle; autonomy ${autonomyLine(autonomyOf(cfg, null))}.\n  A ticket joins a stream by what it matches, or by hand with radar new … --stream <name>; radar stream shows them. Autonomy: 0 off (only the person queues; what you file is a proposal), 1 ask (what you queue waits for the person's yes), 2 queue (you queue your planned work). HELD: nothing in it starts and you don't queue there; work for later goes in backlog with --why, and the hold ends with radar stream resume <name>.`,
     );
   } else {
     const a = autonomyOf(cfg, null);
+    if (generalHold.held_since !== null)
+      lines.push(
+        `- HELD: everything is ${holdText(generalHold)}. Nothing starts and you don't queue work; what's for later goes in backlog with --why, and the hold ends with radar stream resume general.`,
+      );
     if (a.effective !== 2 || a.pinned || a.max !== 3)
       lines.push(
         `- Autonomy: ${autonomyLine(a)} (0 off: only the person queues, what you file is a proposal; 1 ask: what you queue waits for the person's yes; 2 queue).`,

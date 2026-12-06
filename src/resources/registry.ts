@@ -35,7 +35,7 @@ import { index as indexSearch, unindex } from "../memory/search.ts";
 import { deleteSlot, type PoolCtx, PoolError, removeRepo, repairSlot, slotsOf, updateRepo } from "../pool/pool.ts";
 import { addRepo, findRepo, LAND_BY, LANDS, listRepos, PUSH_ON, type Repo, remotesOf, TRUNK_PUSH } from "../pool/repos.ts";
 import { getPr, listPrs, PR_STAGES, PrError, type PrRow, prStage, prStatus, setShepherd } from "../prs/prs.ts";
-import { autonomyOf, holdText, LEVELS, leadQueueBlocked, setAutonomy } from "../tasks/autonomy.ts";
+import { autonomyOf, holdText, LEVELS, leadQueueBlocked, queueHeld, setAutonomy } from "../tasks/autonomy.ts";
 import { contextPath, readContext, writeContext } from "../tasks/context.ts";
 import { FINISH_TO, type FinishTo, handBackClaimed } from "../tasks/finish.ts";
 import { EFFORTS, RISKS, setRisk } from "../tasks/risk.ts";
@@ -320,7 +320,8 @@ const ticket: Resource = {
     const acceptance = i.acceptance as { text: string }[] | string[] | undefined;
     // In a stream at autonomy 0 (off) only the person queues work: what the lead files there is a proposal, the
     // person's to queue (src/tasks/autonomy.ts).
-    let status = (i.status as "backlog" | "todo" | undefined) ?? "todo";
+    // An epic is a container: it's filed in backlog (src/tasks/tickets.ts).
+    let status = (i.status as "backlog" | "todo" | undefined) ?? (i.type === "epic" ? "backlog" : "todo");
     let labels = i.labels as string[] | undefined;
     let assignee = (i.assignee as string | null | undefined) ?? null;
     let backlogWhy = (i.backlog_why as string | null | undefined) ?? null;
@@ -334,6 +335,8 @@ const ticket: Resource = {
         stream: (i.stream as string | null) ?? null,
         parent: (i.parent as string | null) ?? null,
       }).stream;
+      const held = queueHeld(c.cfg, c.actor, name ? getStream(c.db, name) : null);
+      if (held) throw new ResourceError(held);
       const off = leadQueueBlocked(c.cfg, c.actor, name ? getStream(c.db, name) : null);
       if (off) {
         status = "backlog";
@@ -401,6 +404,8 @@ const ticket: Resource = {
     } else if (status !== undefined) rest.status = status;
     if (rest.status === "todo" && t.status !== "todo") {
       const name = streamOf(c.db, t).stream;
+      const held = queueHeld(c.cfg, c.actor, name ? getStream(c.db, name) : null);
+      if (held) throw new ResourceError(`${id}: ${held}`);
       if (leadQueueBlocked(c.cfg, c.actor, name ? getStream(c.db, name) : null))
         throw new ResourceError(
           `${name ? `stream ${name}` : "General"} is at autonomy 0 (off): only the person queues its work. Leave ${id} for them (it's on the stream's page), or ask them (radar ask)`,
@@ -868,6 +873,12 @@ const config: Resource = {
       type: "bool",
       access: "rw",
       doc: "General's level is yours: the lead may lower it, not raise it (setting the level yourself pins it). Only you change it",
+    },
+    generalHold: {
+      type: "json",
+      access: "ro",
+      nullable: true,
+      doc: 'General\'s hold, {why, since, until}: set with radar stream hold general --why "…", ended with radar stream resume general',
     },
   },
   list: (c) => [{ id: "config", ...loadConfig(c.home) }],

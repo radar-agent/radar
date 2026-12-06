@@ -192,8 +192,17 @@ catalog  Catalog wave 2
 
 - `--why` is required: it's shown wherever the hold is. `--until` is optional, and a date in the past is refused. Holding a held stream again changes why and until, not since when.
 - A held stream starts nothing. A run already going finishes. If the stream lends, its idle workers and checkouts go to other work meanwhile.
+- Radar can't queue work in a held stream: moving a ticket there into todo, or filing one into todo, is refused with the hold's reason. What should wait for the hold goes in backlog with a reason. You can still queue work there yourself; it starts once the hold ends.
 - The hold shows in `radar stream`, Radar's briefing (`radar now`) and the stream's page. When it lasts past `--until`, or a week without one, the home page shows it as overdue and the news goes where the stream's level says, once.
-- Radar may hold and resume streams too. General can't be held: put its tickets in backlog with a reason instead.
+- Radar may hold and resume streams too.
+
+General can be held the same way. When only some streams' work should run ("only the catalog and billing work for now"), hold General: nothing that no stream matches starts, and nothing asks Radar to plan General's next batch.
+
+```sh
+radar stream hold general --why "only catalog and billing this week"
+```
+
+General's hold is kept in the config as [`generalHold`](/docs/reference/config#generalhold); `radar stream hold general` and `radar stream resume general` are how it's set and ended.
 
 Resume it, and its ready tickets start again:
 

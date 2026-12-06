@@ -23,7 +23,7 @@ import {
 import * as slots from "../data/tables/slots.ts";
 import { type Config, DEFAULT_CONFIG } from "../lib/config.ts";
 import { nowMs } from "../lib/time.ts";
-import { autonomyOf, LEVELS } from "../tasks/autonomy.ts";
+import { autonomyOf, holdOf, LEVELS } from "../tasks/autonomy.ts";
 import { streamStates } from "../tasks/drive.ts";
 import { GENERAL, getStream, listStreams, type Stream, streamCounts, streamOf, streamWarnings } from "../tasks/streams.ts";
 import { isLead, readyTickets } from "../tasks/tickets.ts";
@@ -288,7 +288,7 @@ export type StreamDrive = {
 /** A stream's (null: General's) header facts for its page. */
 export function streamDrive(
   db: Db,
-  cfg: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned">,
+  cfg: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned" | "generalHold">,
   s: Stream | null,
   now = nowMs(),
 ): StreamDrive {
@@ -296,12 +296,13 @@ export function streamDrive(
   const st = streamStates(db, cfg, now).states.find((x) => (x.stream?.name ?? null) === (s?.name ?? null));
   const ev = streamNews(db, now - 86_400_000, GENERAL, s?.name ?? GENERAL);
   const p = ev ? (JSON.parse(ev.payload) as { to?: string; text?: string }) : null;
+  const h = holdOf(cfg, s);
   return {
     goal: s?.goal ?? "",
     milestone: s?.milestone ?? "",
     done_when: s?.done_when ?? "",
     autonomy: { level: a.effective, name: LEVELS[a.effective] ?? "", ceiling: a.max, pinned: a.pinned },
-    held: s && s.held_since !== null ? { why: s.held_why ?? "", since: s.held_since, until: s.held_until } : null,
+    held: h.held_since !== null ? { why: h.held_why ?? "", since: h.held_since, until: h.held_until } : null,
     starved: st?.starved ?? false,
     news: ev && p ? { kind: ev.kind, at: ev.at, to: p.to ?? "lead", text: p.text ?? "" } : null,
   };
@@ -311,7 +312,11 @@ export function streamDrive(
 export function streamPage(
   db: Db,
   name: string,
-  o: { doneDays?: number; now?: number; cfg?: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned"> } = {},
+  o: {
+    doneDays?: number;
+    now?: number;
+    cfg?: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned" | "generalHold">;
+  } = {},
 ): StreamPage {
   const s = name === GENERAL ? null : getStream(db, name);
   if (name !== GENERAL && !s) throw new ScopeError(`no stream ${name} (radar stream list)`);

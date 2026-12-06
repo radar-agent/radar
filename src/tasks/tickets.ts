@@ -159,10 +159,15 @@ export const isLead = (actor: string) => actor === "agent:lead" || / via lead$/.
 export const LEAD_BACKLOG_NEEDS_WHY =
   'a ticket you file goes to todo (order it with --blocked-by; it starts once its blockers are done). Backlog is for work that waits on something: say what with --backlog --why "…"';
 
+/** Why an epic can't be queued: it's a container, and its children are the work. */
+export const epicNotWork = (id: string) =>
+  `${id} is an epic: a container, not work, so it stays in backlog and never starts; queue its children instead (radar status <child> todo)`;
+
 export function createTicket(db: Db, actor: Actor, t: NewTicket): Ticket {
+  // An epic is a container, not work: it lives in backlog, whatever status it's filed with.
+  if (t.type === "epic") t = { ...t, status: "backlog" };
   if (!canQueue(actor) && (t.status ?? "todo") === "todo")
     t = { ...t, status: "backlog", labels: [...new Set([...(t.labels ?? []), PROPOSED])], assignee: t.assignee ?? "lead" };
-  // An epic is a container, not work: it lives in backlog.
   if (isLead(actor) && t.status === "backlog" && t.type !== "epic" && !t.backlogWhy?.trim()) throw new TicketError(LEAD_BACKLOG_NEEDS_WHY);
   if (!t.title.trim()) throw new TicketError("a ticket needs a title");
   const priority = t.priority ?? 2;
@@ -244,12 +249,15 @@ function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?:
   if (t.status === to) return t;
   if (t.status === "in_progress")
     throw new TicketError(`${id} is in progress (claimed by ${t.claimed_by}); hand it back with: radar done ${id} --status ${to}`);
-  if (!TRANSITIONS[t.status].includes(to))
+  // An epic never leaves backlog to be worked, so it closes from there.
+  const epicCloses = t.type === "epic" && t.status === "backlog" && to === "done";
+  if (!TRANSITIONS[t.status].includes(to) && !epicCloses)
     throw new TicketError(`${id} can't go from ${t.status} to ${to} (allowed: ${TRANSITIONS[t.status].join(", ")})`);
   if (to === "done") {
     const open = openChildIds(db, id);
     if (open.length) throw new TicketError(`${id} has open children: ${open.join(", ")}`);
   }
+  if (to === "todo" && t.type === "epic") throw new TicketError(epicNotWork(id));
   if (to === "todo" && !canQueue(actor))
     throw new TicketError(
       `only the lead or the person puts work on the queue: say in your handoff why ${id} should run, and the lead decides`,
@@ -354,6 +362,15 @@ export function patchTicket(db: Db, actor: Actor, id: string, patch: TicketPatch
     const { status, ...fields } = patch;
     if (fields.title !== undefined && !fields.title.trim()) throw new TicketError("title can't be empty");
     if (fields.type !== undefined && !TYPES.includes(fields.type)) throw new TicketError(`type is one of ${TYPES.join(", ")}`);
+    if (
+      fields.type === "epic" &&
+      t.type !== "epic" &&
+      (status ?? t.status) !== "backlog" &&
+      !["done", "cancelled"].includes(status ?? t.status)
+    )
+      throw new TicketError(
+        `an epic lives in backlog and never starts: move ${id} to backlog with it (--status backlog), or file its work as children`,
+      );
     if (fields.priority !== undefined && (!Number.isInteger(fields.priority) || fields.priority < 0 || fields.priority > 4))
       throw new TicketError("priority is 0..4");
     if (fields.model) checkModel(fields.model);

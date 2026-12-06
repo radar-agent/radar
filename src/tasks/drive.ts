@@ -3,10 +3,10 @@
 //   starved      a stream with nothing of its own ready or running for STARVED_MS, not held, with a reason to be
 //                working (workers it reserves, or a milestone not met). What its workers are doing doesn't count: a
 //                lending stream's idle reserve may be busy with General's work. General (no reserve, no milestone) is
-//                starved when it has nothing ready and this machine has a worker idle.
+//                starved when it has nothing ready or running, isn't held, and this machine has a worker idle.
 //   dead chain   todo tickets blocked by a ticket that isn't moving: in backlog, or waiting on the person for a day.
 //   parked       planned work the lead filed that sits in backlog with no blocker and no reason, for over a day.
-//   hold over    a stream held past its --until, or for a week with none.
+//   hold over    a stream (General included) held past its --until, or for a week with none.
 //
 // Where each goes is the stream's autonomy (src/tasks/autonomy.ts): 0 a line on its page only (the event, to: page);
 // 1 the person's inbox, as an ask whose answer acts (yes queues the gate, resumes the hold, starts the batch); 2 the
@@ -40,7 +40,7 @@ import { createAsk, listAsks } from "../inbox/asks.ts";
 import type { Config } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
-import { type Autonomy, approved, autonomyOf, holdOverdue, holdText, queuedBy } from "./autonomy.ts";
+import { type Autonomy, approved, autonomyOf, type Hold, holdOf, holdOverdue, holdText, queuedBy } from "./autonomy.ts";
 import { GENERAL, listStreams, type Stream, streamOf } from "./streams.ts";
 import { isLead, readyTickets } from "./tickets.ts";
 
@@ -86,6 +86,8 @@ export type StreamState = {
   name: string;
   stream: Stream | null;
   autonomy: Autonomy;
+  /** Its hold (General's from config); held_since null: not held. */
+  hold: Hold;
   running: number;
   ready: number;
   /** Todo tickets that aren't ready (blocked, or waiting on a retry). */
@@ -93,7 +95,7 @@ export type StreamState = {
   /** Backlog tickets that aren't proposals or parked after failing. */
   planned: number;
   proposals: number;
-  /** Nothing of its own ready (General: ready) or running since, or null while it has something. */
+  /** Nothing of its own ready or running since, or null while it has something. */
   idleSince: number | null;
   /** Why it should be working (its reserve, its milestone; General: an idle worker), or null. */
   reason: string | null;
@@ -107,7 +109,7 @@ export type StreamState = {
 /** Each stream's state now, General last. */
 export function streamStates(
   db: Db,
-  cfg: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned">,
+  cfg: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned" | "generalHold">,
   now = nowMs(),
 ): { states: StreamState[]; open: Open[] } {
   const streams = listStreams(db);
@@ -130,11 +132,11 @@ export function streamStates(
     const mine = open.filter((t) => t.s === name);
     const running = mine.filter((t) => t.status === "in_progress").length;
     const readyN = mine.filter((t) => ready.has(t.id)).length;
-    const blocked = mine.filter((t) => t.status === "todo" && !ready.has(t.id)).length;
+    const blocked = mine.filter((t) => t.status === "todo" && t.type !== "epic" && !ready.has(t.id)).length;
     const backlog = mine.filter((t) => t.status === "backlog" && !t.last_error && t.type !== "epic");
     const proposals = backlog.filter((t) => t.labels.includes("proposed")).length;
     const autonomy = autonomyOf(cfg, s);
-    const going = s ? readyN + running > 0 : readyN > 0;
+    const going = readyN + running > 0;
     let idleSince: number | null = null;
     if (!going) {
       const ids = [...mine.map((t) => t.id), ...closed.filter((t) => t.s === name).map((t) => t.id)];
@@ -152,12 +154,13 @@ export function streamStates(
       : idleWorkers > 0
         ? `${idleWorkers} idle worker(s)`
         : null;
-    const held = s?.held_since != null;
-    const starved = idleSince !== null && now - idleSince >= STARVED_MS && reason !== null && !held;
+    const hold = holdOf(cfg, s);
+    const starved = idleSince !== null && now - idleSince >= STARVED_MS && reason !== null && hold.held_since === null;
     states.push({
       name: name ?? GENERAL,
       stream: s,
       autonomy,
+      hold,
       running,
       ready: readyN,
       blocked,
@@ -187,7 +190,7 @@ export function starvedText(st: StreamState, cfg: Pick<Config, "maxWorkers">, no
   const idle = dur(now - (st.idleSince ?? now));
   const has = `backlog has ${plural(st.planned, "planned ticket")} and ${plural(st.proposals, "proposal")}${st.blocked ? `; ${plural(st.blocked, "todo ticket")}, none ready (blocked)` : ""}`;
   if (!s)
-    return `General: nothing ready for ${idle}, and ${st.idleWorkers} of this machine's ${cfg.maxWorkers} workers ${st.idleWorkers === 1 ? "is" : "are"} idle; ${has}`;
+    return `General: nothing ready or running for ${idle}, and ${st.idleWorkers} of this machine's ${cfg.maxWorkers} workers ${st.idleWorkers === 1 ? "is" : "are"} idle; ${has}`;
   return `stream ${s.name}: nothing ready or running for ${idle}${st.lent ? ` (its reserved worker${s.reserve === 1 ? " is" : "s are"} lent to General)` : ""}; ${has}${s.milestone ? `; milestone: ${s.milestone}` : ""}${s.goal ? ` (goal: ${s.goal})` : ""}`;
 }
 
@@ -263,7 +266,7 @@ export function driveTick(c: { db: Db; cfg: Config; log?: Logger }, now = nowMs(
     }
     const stream = [...count.entries()].sort((a, z) => z[1] - a[1])[0]?.[0] ?? GENERAL;
     const st = byName.get(stream);
-    if (st?.stream?.held_since) continue; // a held stream waits on purpose
+    if (st && st.hold.held_since !== null) continue; // a held stream waits on purpose
     const key = JSON.stringify({ state, from, n: down.length });
     const last = lastOf(db, "chain_dead", "blocker", b.id);
     if (last && (last.p.key === key || now - last.at < REPEAT_MS)) continue;
@@ -322,26 +325,28 @@ export function driveTick(c: { db: Db; cfg: Config; log?: Logger }, now = nowMs(
 
   // Holds past their date: heard once per hold.
   for (const st of states) {
-    const s = st.stream;
-    if (!s || s.held_since === null || !holdOverdue(s, now)) continue;
-    if (holdOverdueNoted(db, s.name, s.held_since)) continue;
-    const to = routeOf(st.autonomy.effective);
-    const what = `stream ${s.name} is ${holdText(s)}: ${s.held_until ? `past its --until (${local(s.held_until)})` : `over a week with no --until`}`;
-    const text = to === "lead" ? `${what}. Resume it (radar stream resume ${s.name}), or hold it again with a new --until and why` : what;
-    record("stream_hold_overdue", to, text, { stream: s.name, since: s.held_since, until: s.held_until, level: st.autonomy.effective });
+    const h = st.hold;
+    if (h.held_since === null || !holdOverdue(h, now)) continue;
+    if (holdOverdueNoted(db, st.name, h.held_since)) continue;
+    // General's hold is lifted by command only (its answer can't act on it): its news goes to the lead at level 1 too.
+    const to = st.stream ? routeOf(st.autonomy.effective) : st.autonomy.effective <= 0 ? "page" : "lead";
+    const label = st.stream ? `stream ${st.name}` : "General";
+    const what = `${label} is ${holdText(h)}: ${h.held_until ? `past its --until (${local(h.held_until)})` : `over a week with no --until`}`;
+    const text = to === "lead" ? `${what}. Resume it (radar stream resume ${st.name}), or hold it again with a new --until and why` : what;
+    record("stream_hold_overdue", to, text, { stream: st.name, since: h.held_since, until: h.held_until, level: st.autonomy.effective });
     if (to === "inbox")
       ask(
-        `drive-resume:${s.name}`,
+        `drive-resume:${st.name}`,
         `${what}. Resume it?`,
         "A held stream starts nothing.",
-        [{ choice: `Yes: resume ${s.name}` }, { choice: "No: keep it held" }],
+        [{ choice: `Yes: resume ${st.name}` }, { choice: "No: keep it held" }],
         null,
       );
   }
 
   // Level 1: the batch the lead queued in each stream waits for the person's yes, one ask per stream at a time.
   for (const st of states) {
-    if (st.autonomy.effective !== 1 || st.stream?.held_since) continue;
+    if (st.autonomy.effective !== 1 || st.hold.held_since !== null) continue;
     const ref = `stream-batch:${st.name}`;
     if (openAsk(db, ref)) continue;
     const waiting = open

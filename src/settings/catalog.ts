@@ -402,6 +402,19 @@ export const SETTINGS: Setting[] = [
     asks: ["stop the lead raising autonomy", "unpin autonomy"],
   },
   {
+    key: "generalHold",
+    scope: "config",
+    group: "work",
+    label: "Hold General",
+    kind: "managed",
+    advanced: true,
+    managedAt: { label: "radar stream hold general", cli: 'radar stream hold general --why "…"' },
+    summary: "While on, nothing outside a workstream starts, and the lead can't queue work there.",
+    detail:
+      "For when only some streams' work should run. radar stream resume general ends it; the lead hears once if it lasts past its --until, or a week.",
+    asks: ["only work on these streams", "pause everything else", "hold general", "stop other work"],
+  },
+  {
     key: "schedule",
     scope: "config",
     group: "you",

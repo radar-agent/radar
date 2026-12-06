@@ -22,7 +22,7 @@ import { unlandedCommits } from "../pool/land.ts";
 import { findRepo, landing } from "../pool/repos.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
 import { REPEAT_MS, STARVED_MS } from "../tasks/drive.ts";
-import { getStream, listStreams, streamOf } from "../tasks/streams.ts";
+import { GENERAL, getStream, listStreams, streamOf } from "../tasks/streams.ts";
 import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets, stepBackTarget, waitsOnStepBack } from "../tasks/tickets.ts";
 
 /** The harnesses that keep a usage ledger: each adapter's harness says whether it can read one (`ledger`). */
@@ -464,22 +464,33 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "held-stream-starts-nothing",
-    says: "No ticket in a held stream starts: between a stream's stream_held and its stream_resumed, the conductor claims none of its tickets.",
+    says: "No ticket in a held stream (General included) starts: between a stream's stream_held and its stream_resumed, the conductor claims none of its tickets.",
     incident:
-      "2026-12-03: a stream's work waited on a gate ticket parked in backlog for three days; holds became a state of the stream (docs/plans/driving.md)",
+      "2026-12-03: a stream's work waited on a gate ticket parked in backlog for three days; holds became a state of the stream (docs/plans/driving.md). 2026-12-05: General's work kept starting after the person said only three streams' work should run",
     check(db, since) {
       const holds = events(db, ["stream_held", "stream_resumed"]);
       if (!holds.length) return [];
       return events(db, ["claimed"], since).flatMap((e) => {
         if (e.actor !== "conductor" || !e.ticket) return [];
         const t = getTicket(db, e.ticket);
-        const stream = t ? streamOf(db, t).stream : null;
-        if (!stream) return [];
+        if (!t) return [];
+        const stream = streamOf(db, t).stream ?? GENERAL;
         const last = holds.filter((h) => h.seq < e.seq && h.p.name === stream).at(-1);
+        const label = stream === GENERAL ? "General" : `stream ${stream}`;
         return last?.kind === "stream_held"
-          ? [v(this.id, e, `${e.ticket} started in stream ${stream} while it was held (${String(last.p.why ?? "").slice(0, 80)})`)]
+          ? [v(this.id, e, `${e.ticket} started in ${label} while it was held (${String(last.p.why ?? "").slice(0, 80)})`)]
           : [];
       });
+    },
+  },
+  {
+    id: "epic-never-starts",
+    says: "An epic is a container, never work: no worker claims a ticket whose type is epic.",
+    incident: "2026-12-05: the lead filed an epic with no status; it sat in todo, and the conductor started a worker on it",
+    check(db, since) {
+      return events(db, ["claimed"], since).flatMap((e) =>
+        e.ticket && getTicket(db, e.ticket)?.type === "epic" ? [v(this.id, e, `${e.ticket} is an epic, and a worker claimed it`)] : [],
+      );
     },
   },
   {

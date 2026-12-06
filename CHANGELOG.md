@@ -8,27 +8,30 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 - `radar events --wait --kinds a,b` (or `--skip-kinds a,b`): only news of the kinds chosen ends the wait, so a PR settling doesn't wake a lead waiting for workers. What it shows is still all the news.
 - A pull request with nothing left beyond its base (its changes landed there another way) gets no more rounds or step-backs: Radar asks you once, per commit, whether to close it. Forges report how many files a PR changes (`changedFiles`) for it.
-
-### Fixed
-
-- Approved PRs are no longer announced "ready for you to merge" again after every push to their base: mergeability GitHub is still working out leaves a ready PR ready, and a PR is announced at most once per commit.
-- Answering a PR finding's "what should happen?" in your own words no longer buys it another round: only choosing "Try once more" does, and words alone go to Radar to act on.
-- An ask with the same question as one still open on the same ticket returns that ask instead of filing a second.
+- General can be held: `radar stream hold general --why "…"` stops everything no workstream matches from starting, for when only some streams' work should run, and `radar stream resume general` ends it. The hold is kept in the config as `generalHold` and shows in `radar stream`, Radar's briefing and General's page.
 
 ### Changed
 
+- Radar can't queue work in a held stream (General included): filing a ticket into todo there, or moving one to todo, is refused with the hold's reason and how it ends. Your own queuing still goes through and waits for the hold.
+- An epic is filed in backlog whatever status it's given, never starts, and closes from backlog once its children are done. Moving an epic to todo, or making a queued ticket an epic, is refused with what to queue instead (its children).
 - The review gate's two reviewers are the first two models in the code-reviewer's routes that can run; the rest of the list are fallbacks, used when one is switched off, held or fails. Codex fills a place the list leaves open when it's set up.
 - A ticket's attempts count failed runs in a row: a run whose work went through the review gate starts the count over.
 - The inbox offers **land on** its base for reviewed work that lands locally, in place of "done without a PR".
 
 ### Fixed
 
+- Approved PRs are no longer announced "ready for you to merge" again after every push to their base: mergeability GitHub is still working out leaves a ready PR ready, and a PR is announced at most once per commit.
+- Answering a PR finding's "what should happen?" in your own words no longer buys it another round: only choosing "Try once more" does, and words alone go to Radar to act on.
+- An ask with the same question as one still open on the same ticket returns that ask instead of filing a second.
 - Grok Build on a Cursor plan that's out of usage is read as a usage limit: its connection is held and the ticket loses no attempt.
 - A quick death (dead in seconds, nothing spent) right after another on the same connection costs its ticket no attempt, whatever the agent said, and quick deaths alone never park a ticket. Invariant `quick-deaths-never-park` watches it.
 - A reviewer whose connection hits a limit or cap mid-review can still review on another connection, and only a Codex model that reviewed keeps the Codex service out. A review by one reviewer alone says so in its `gate` event.
 - Accepting an `already-done` or `propose` proposal on work that lands locally no longer closes it with its commits unreviewed and off the trunk: it goes back for one hand-back through the review gate, then lands. The inbox's **done** on an old proposal decides it the same way. A new invariant, `local-done-is-landed`, flags a local ticket gone done with commits not on its base.
 - A ticket parked behind a review step-back goes back on the queue once the step-back is decided or closed by any path (accepted, rejected, done or cancelled), with the step-back's recommendation or the reason in its handoff; `radar proposal accept --brief` on a step-back rewrites its ticket's brief. Its review rounds count again from the step-back, so it isn't stepped back on at once. The lead's briefing lists tickets waiting on a step-back, and the invariant `stepback-decided-releases` flags one left waiting.
 - `radar trunk status` lists a ticket as waiting to land only when it has commits of its own.
+- A worker no longer starts on an epic left in todo.
+- "N todo tickets are blocked by …" counts only the tickets that blocker still holds up, not those behind a done or cancelled ticket it once blocked.
+- General isn't reported starved while it has work running, only when it has nothing ready or running.
 
 ## [0.1.1] - 2026-12-04
 

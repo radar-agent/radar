@@ -39,7 +39,8 @@ export function openSourcesOf(db: Db, id: string, kinds: readonly string[]): Tic
 /** A ready ticket's row, with how many open tickets it unblocks. */
 export type ReadyRow = TicketRow & { unblocks: number };
 
-/** Tickets ready to start, best first: priority, then how many open tickets each unblocks, then age. */
+/** Tickets ready to start, best first: priority, then how many open tickets each unblocks, then age. An epic is never
+ *  ready: it's a container, and its children are the work. */
 export function readyTicketRows(db: Db, now: number, repo: string | null): ReadyRow[] {
   const rows = stmt(
     db,
@@ -48,6 +49,7 @@ export function readyTicketRows(db: Db, now: number, repo: string | null): Ready
             WHERE r.src = t.id AND r.kind = 'blocks' AND d.${OPEN}) AS unblocks
        FROM tickets t
        WHERE t.status = 'todo'
+         AND t.type != 'epic'
          AND (t.defer_until IS NULL OR t.defer_until <= ?)
          AND (t.claimed_by IS NULL OR t.lease_expires_at < ?)
          AND (? IS NULL OR t.repo = ?)

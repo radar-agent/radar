@@ -6,11 +6,11 @@ import { printStreams } from "./shared.ts";
 
 export default defineCommand({
   name: "stream resume",
-  help: "radar stream resume <name>    end its hold",
+  help: "radar stream resume <name|general>    end its hold",
   context: { proc: "cli", console: "info" },
   run: (c, a) => {
     const id = need(a.pos[0], "stream name");
-    resumeStream(c.db, c.actor, id);
+    resumeStream(c, c.actor, id);
     return printStreams(c, [id]);
   },
 });
