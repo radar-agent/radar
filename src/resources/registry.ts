@@ -34,7 +34,7 @@ import { MemoryError } from "../memory/notes.ts";
 import { index as indexSearch, unindex } from "../memory/search.ts";
 import { deleteSlot, type PoolCtx, PoolError, removeRepo, repairSlot, slotsOf, updateRepo } from "../pool/pool.ts";
 import { addRepo, findRepo, LAND_BY, LANDS, listRepos, PUSH_ON, type Repo, remotesOf, TRUNK_PUSH } from "../pool/repos.ts";
-import { getPr, listPrs, PR_STAGES, PrError, type PrRow, prStage, prStatus, setShepherd } from "../prs/prs.ts";
+import { getPr, listPrs, PR_STAGES, PrError, type PrRow, prStage, prStatus, setShepherd, setShepherdOn } from "../prs/prs.ts";
 import { autonomyOf, holdText, LEVELS, leadQueueBlocked, queueHeld, setAutonomy } from "../tasks/autonomy.ts";
 import { contextPath, readContext, writeContext } from "../tasks/context.ts";
 import { FINISH_TO, type FinishTo, handBackClaimed } from "../tasks/finish.ts";
@@ -853,6 +853,11 @@ const config: Resource = {
       values: ["on", "off"],
       doc: "whether PRs Radar opens or adopts start shepherded (rounds when they need work) or only watched; review requests are prReviews; each PR has its own switch (radar pr shepherd on|off)",
     },
+    prShepherdOn: {
+      type: "list",
+      access: "rw",
+      doc: "what starts a round on a shepherded PR, one or more of: reviews (unresolved threads, requested changes), checks (failing CI), conflicts (merge conflicts, behind a base that must be up to date). Other findings are shown, and nothing is spent on them. Each PR may have its own list (radar pr shepherd on <pr> --on …)",
+    },
     prReviews: {
       type: "enum",
       access: "rw",
@@ -929,8 +934,10 @@ const prView = (r: PrRow) => {
     url: r.url,
     state: r.state,
     shepherd: Boolean(r.shepherd),
+    shepherd_on: r.shepherd_on ? (JSON.parse(r.shepherd_on) as string[]) : null,
     waiting: s ? s.waiting : "not read yet",
     to_fix: s?.items.length ?? 0,
+    unworked: s?.unworked?.length ?? 0,
     stage: s ? prStage(s.snap) : "other",
     review_requested: s?.asked ?? false,
     head_ref: r.head_ref,
@@ -962,7 +969,13 @@ const pr: Resource = {
     shepherd: {
       type: "bool",
       access: "rw",
-      doc: "true: Radar works on it (a round whenever it needs work, a review when yours is requested); false: it's only read and shown, and a queued round or step-back goes back to the backlog. New PRs start at the prShepherd setting",
+      doc: "true: Radar works on it (a round whenever it needs work, a review when yours is requested) until it's merged and the base build of its merge is green; false: it's only read and shown, a queued round or step-back goes back to the backlog, and its ticket closes when its work is handed back. New PRs start at the prShepherd setting",
+    },
+    shepherd_on: {
+      type: "list",
+      access: "rw",
+      nullable: true,
+      doc: "what starts a round on it: one or more of reviews, checks, conflicts; empty: the prShepherdOn setting. Findings of other kinds are shown, and nothing is spent on them",
     },
     kind: {
       type: "enum",
@@ -977,6 +990,12 @@ const pr: Resource = {
     state: { type: "string", access: "ro", doc: "OPEN, MERGED or CLOSED" },
     waiting: { type: "string", access: "ro", virtual: true, doc: "what it waits on, as of Radar's last read" },
     to_fix: { type: "int", access: "ro", virtual: true, doc: "things a round would fix" },
+    unworked: {
+      type: "int",
+      access: "ro",
+      virtual: true,
+      doc: "findings of kinds that don't start rounds on it (shepherd_on): shown, and nothing is spent on them",
+    },
     stage: {
       type: "enum",
       access: "ro",
@@ -1011,9 +1030,14 @@ const pr: Resource = {
     return r ? prView(r) : null;
   },
   patch(c, id, i) {
-    if (Object.keys(i).some((k) => k !== "shepherd")) throw new ResourceError("only shepherd changes on a PR (true or false)");
+    if (Object.keys(i).some((k) => k !== "shepherd" && k !== "shepherd_on"))
+      throw new ResourceError("only shepherd (true or false) and shepherd_on (reviews, checks, conflicts) change on a PR");
     try {
-      setShepherd(c.db, c.actor, Boolean(i.shepherd), { keys: [id] });
+      if ("shepherd_on" in i) {
+        const on = i.shepherd_on as string[] | null;
+        setShepherdOn(c.db, c.actor, on?.length ? on : null, { keys: [id] });
+      }
+      if ("shepherd" in i) setShepherd(c.db, c.actor, Boolean(i.shepherd), { keys: [id] });
     } catch (e) {
       if (e instanceof PrError) throw new ResourceError(e.message);
       throw e;

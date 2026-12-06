@@ -201,7 +201,8 @@ test("merged-pr-leaves-nothing-open catches a merged PR whose ticket was left op
     checkInvariants(w.db, 0, ["merged-pr-leaves-nothing-open"]).map((b) => b.what),
     [`acme/app#5 was merged but ${round} (shepherd) is still todo`],
   );
+  gh.set({ ...failing(5), state: "MERGED" });
   syncPrs(c);
-  assert.equal(get(round).status, "done");
+  assert.equal(get(round).status, "done", "closed once the base build of its merge is green");
   assert.deepEqual(checkInvariants(w.db, 0, ["merged-pr-leaves-nothing-open"]), []);
 });

@@ -32,6 +32,9 @@ export default defineCommand({
       "",
       "needs work:",
       ...(s.items.length ? s.items.map((i) => `  [${i.key}] ${i.text}`) : ["  nothing"]),
+      ...(s.unworked?.length
+        ? ["", "left to the person (rounds here don't start on these):", ...s.unworked.map((i) => `  [${i.key}] ${i.text}`)]
+        : []),
       "",
       "open review threads:",
       ...p.threads

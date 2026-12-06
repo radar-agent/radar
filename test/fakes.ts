@@ -1,6 +1,6 @@
 // Fakes shared by the tests and the incident replays: Forge as the PR follower sees it, and a pull request's snapshot;
 // the lead's tab as an agent's TUI, and the lead's harness process; and Herdr as Radar's launcher and pane sweep see it.
-import type { Forge, ForgeKind, PollResult, PrRef, PrSnap } from "../src/forge/forge.ts";
+import type { Forge, ForgeKind, MergeBuild, PollResult, PrRef, PrSnap } from "../src/forge/forge.ts";
 import { GITHUB_CAPS, prKey } from "../src/forge/github/github.ts";
 import { HerdrError, type HerdrIO, type PaneInfo, type TabInfo, type WorkspaceInfo } from "../src/herdr/client.ts";
 import type { LeadIO } from "../src/lead/deliver.ts";
@@ -37,7 +37,7 @@ export class FakeGitHub implements Forge {
   readonly caps = GITHUB_CAPS;
   prs = new Map<string, PrSnap>();
   asked: PrSnap[] = [];
-  calls = { poll: 0, merge: 0, details: 0, reply: 0, resolve: 0, review: 0, state: 0 };
+  calls = { poll: 0, merge: 0, details: 0, reply: 0, resolve: 0, review: 0, state: 0, build: 0 };
   /** Set: prState fails, as a network error would. */
   stateFails = false;
   posted: unknown[] = [];
@@ -89,6 +89,15 @@ export class FakeGitHub implements Forge {
     this.calls.state++;
     if (this.stateFails) throw new Error("connect ETIMEDOUT");
     return this.prs.get(prKey(r))?.state ?? this.asked.find((a) => prKey(a) === prKey(r))?.state ?? null;
+  }
+  /** The base build of each merged PR's merge commit, by prKey. Unset: a merged PR's build is green. */
+  builds = new Map<string, MergeBuild | null>();
+  mergeBuild(r: PrRef): MergeBuild | null {
+    this.calls.build++;
+    if (this.prs.get(prKey(r))?.state !== "MERGED") return null;
+    return this.builds.has(prKey(r))
+      ? (this.builds.get(prKey(r)) ?? null)
+      : { sha: `merge${r.number}`, checks: [{ name: "test", state: "pass", url: null }] };
   }
   reply(_id?: string, _body?: string) {
     this.calls.reply++;

@@ -5,6 +5,7 @@
 import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type ConductorCtx, tick } from "../src/conductor/conductor.ts";
+import { handBack } from "../src/conductor/handback.ts";
 import { checkLimit, resetLimitChecks } from "../src/conductor/limit-check.ts";
 import { askFromWorker, handBackExit, recordExit } from "../src/conductor/worker.ts";
 import { endedRun, LocalWorkerApi } from "../src/conductor/worker-api.ts";
@@ -182,6 +183,21 @@ export class Sim {
       const quick = recordExit(wc, id, { code: how.exit, ms: how.ms ?? 1_500, usd: how.usd ?? 0, why: how.why ?? "", ...acct });
       handBackExit(wc, id, t.claim_epoch, { code: how.exit, why: how.why ?? "", quick });
     }
+  }
+
+  /** The running worker on `id` hands back itself (`radar done` from its run): the real hand-back, checks and all. */
+  handBack(id: string, o: { handoff: string; outcome?: "already-done" | "propose" }) {
+    const t = this.get(id);
+    recordExit(this.wc, id, { code: 0, ms: 300_000, usd: 0.5, why: "" });
+    return handBack({ ...this.wc, actor: `agent:worker-${id}` }, id, {
+      to: "review",
+      handoff: o.handoff,
+      outcome: o.outcome ?? null,
+      own: true,
+      epoch: t.claim_epoch,
+      remote: null,
+      remoteFiles: [],
+    });
   }
 
   /** A running worker's run ends with its agent's report, as the worker sends it (src/conductor/worker.ts): the run's

@@ -666,6 +666,34 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
+    id: "already-done-not-rerun",
+    says: "A finding a PR round found already done is never handed to another round the follower queues (a new commit or a new comment is a new finding), unless the lead rejected that round's case; and no follower round is queued on a merged PR.",
+    incident:
+      "2026-12-05: a round said its PR's fix was already on main, and the follower queued round after round on the check still failing on the same commit",
+    check(db, since) {
+      const out: Violation[] = [];
+      const done = new Map<string, Set<string>>();
+      const merged = new Set<string>();
+      for (const e of events(db, ["pr_already_done", "proposal_decided", "pr_round_queued", "pr_closed"], 0)) {
+        const pr = String(e.p.pr ?? "");
+        if (e.kind === "pr_already_done") {
+          const s = done.get(pr) ?? new Set<string>();
+          for (const i of (e.p.items as string[] | undefined) ?? []) s.add(i);
+          done.set(pr, s);
+        } else if (e.kind === "proposal_decided" && e.p.accepted === false && e.p.outcome === "already-done" && e.ticket) {
+          const key = prs.find(db, { ticket: e.ticket })?.key;
+          if (key) done.delete(key);
+        } else if (e.kind === "pr_closed" && e.p.state === "MERGED") merged.add(pr);
+        else if (e.kind === "pr_round_queued" && !e.p.by && e.seq > 0 && e.at >= since) {
+          if (merged.has(pr)) out.push(v(this.id, e, `a round was queued on ${pr} after it merged`));
+          const again = ((e.p.items as string[] | undefined) ?? []).filter((i) => done.get(pr)?.has(i));
+          if (again.length) out.push(v(this.id, e, `${pr}'s round re-handed ${again.join(", ")}, which a round found already done`));
+        }
+      }
+      return out;
+    },
+  },
+  {
     id: "merged-pr-leaves-nothing-open",
     says: "A merged or closed PR leaves nothing open behind it: no ticket tied to it (its own, its step-backs and reviews, tickets on its branch) waits in backlog, todo or review, and no ask about it is open. Follow-ups (related to, or discovered from, its ticket) and tickets handed to the lead because the PR was gone before they started are left out; a run in progress finishes first.",
     incident: "2026-12-06: a merged PR's shepherd ticket sat in backlog for two days, with no pr_closed ever recorded",

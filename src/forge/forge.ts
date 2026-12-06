@@ -59,6 +59,8 @@ export type PollResult = {
   errors?: string[];
 };
 export type PrRef = { owner: string; name: string; number: number };
+/** A merged PR's commit on its base, and the checks reported on it so far (none yet: the build hasn't reported). */
+export type MergeBuild = { sha: string; checks: Check[] };
 
 /** What a forge can do. Callers branch on these, never on a forge's name. */
 export type ForgeCaps = {
@@ -90,6 +92,9 @@ export interface Forge {
   /** One PR's state as the forge has it now (one light request), or null when the forge has no such PR. What the
    *  conductor asks before starting work tied to a PR. */
   prState(pr: PrRef): PrSnap["state"] | null;
+  /** The build of a merged PR on its base: the commit the merge left there (a merge, squash or rebased commit) and
+   *  the checks on it (one light request). Null when the PR isn't merged, or the forge names no such commit. */
+  mergeBuild(pr: PrRef): MergeBuild | null;
   reply(threadId: string, body: string): void;
   resolve(threadId: string): void;
   comment(prId: string, body: string): void;

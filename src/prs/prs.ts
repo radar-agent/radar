@@ -2,8 +2,9 @@
 // prPollMs, which reads GitHub (one light request; batched full reads only for PRs that changed) and turns what it
 // finds into tickets:
 //   - Radar's own PRs and ones handed to it (`radar pr adopt`): one ticket per PR, role "shepherd", (re)queued with
-//     a brief listing what needs work. A finding that survives two rounds goes to the person as an ask. Merged or
-//     closed: the ticket closes.
+//     a brief listing what needs work, of the kinds that start rounds on it (prShepherdOn, or the PR's own list). A
+//     finding that survives two rounds goes to the person as an ask. Merged: the ticket waits on the base build of the
+//     merge commit (src/prs/closeout.ts). Closed: the ticket closes.
 //   - PRs where the person's review is requested: a "pr-reviewer" ticket per new head commit. The review is posted,
 //     or kept as a draft for the person to post from their inbox (config postReviews).
 // Workers act on GitHub only through `radar pr …`, which checks in code that the PR is their ticket's own.
@@ -12,12 +13,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type Actor, type Db, event, openDb } from "../data/db.ts";
-import { askWithRef } from "../data/queries/asks.ts";
 import {
+  alreadyDoneNoted,
   copyDatabase,
+  lastRoundItems,
   lastRoundQueuedBy,
   lastSettled,
-  nothingLeftNoted,
   openTicketsInRepo,
   openTicketsWithBranch,
   parkedStepBacks,
@@ -33,7 +34,7 @@ import { forgeRepo } from "../forge/hosts.ts";
 import { checkedSince, pushLeaks } from "../forge/outbound.ts";
 import { createAsk } from "../inbox/asks.ts";
 import { agentEnv } from "../lib/agent-env.ts";
-import type { Config } from "../lib/config.ts";
+import { type Config, ConfigError, type ShepherdTrigger, shepherdTriggers } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { redact } from "../lib/redact.ts";
@@ -46,18 +47,38 @@ import { landing, listRepos, type Repo } from "../pool/repos.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { createTicket, getTicket, patchTicket, setStatus } from "../tasks/tickets.ts";
-import { closeOutAll, closeOutPr } from "./closeout.ts";
+import { closeOutAll, closeOutPr, closeUnfollowedHandBack, followBaseBuilds } from "./closeout.ts";
 import { PrError, type ReviewDraft } from "./review-draft.ts";
 import { roundsRun } from "./rounds.ts";
 import { stepBack } from "./stepback.ts";
+import { askToClose, noteSuperseded, openCloseAsk, SUPERSEDED_BY } from "./superseded.ts";
 
 export { PrError, postDraft, type ReviewDraft } from "./review-draft.ts";
 
 export type PrRow = prs.PrRow;
 export type Item = { key: string; kind: "conflict" | "behind" | "check" | "thread" | "review"; text: string; fp?: string };
-/** `asked`: the forge listed it as asking for the person's review at the last read (a request to them by name; GitHub
- *  drops it once they review). Absent on older stored reads. */
-export type PrStatus = { snap: PrSnap; items: Item[]; settled: boolean; waiting: string; readAt: number; asked?: boolean };
+/** `items`: what a round would work on. `unworked`: open findings of kinds that don't start rounds on the PR (its
+ *  shepherd triggers), shown and never worked. `asked`: the forge listed it as asking for the person's review at the
+ *  last read (a request to them by name; GitHub drops it once they review). Absent on older stored reads. */
+export type PrStatus = {
+  snap: PrSnap;
+  items: Item[];
+  unworked?: Item[];
+  settled: boolean;
+  waiting: string;
+  readAt: number;
+  asked?: boolean;
+};
+
+/** The shepherd trigger (prShepherdOn) a finding's kind belongs to. */
+export const triggerOf = (kind: Item["kind"]): ShepherdTrigger =>
+  kind === "check" ? "checks" : kind === "thread" || kind === "review" ? "reviews" : "conflicts";
+/** What starts a round on the PR: its own list, or the prShepherdOn setting. */
+export const triggersOf = (row: Pick<PrRow, "shepherd_on">, cfg: Pick<Config, "prShepherdOn">): ShepherdTrigger[] =>
+  row.shepherd_on ? (JSON.parse(row.shepherd_on) as ShepherdTrigger[]) : cfg.prShepherdOn;
+/** Dispositions that take a finding out of rounds: decided not to change, sent to the person, or found already done
+ *  by a round (until the lead rejects that). */
+const SET_ASIDE = ["skipped", "escalated", "already-done"];
 
 export const getPr = (db: Db, key: string): PrRow | null => prs.get(db, key) ?? null;
 export const listPrs = (db: Db, o: { open?: boolean } = {}): PrRow[] =>
@@ -220,6 +241,8 @@ function brief(p: PrSnap, items: Item[], round: number): string {
     "",
     "`radar pr show` has the full PR as Radar last read it (it doesn't call GitHub). Push with `radar pr push`, answer",
     "threads with `radar pr reply`, and use `radar pr skip <key> --why` for anything you've decided not to change.",
+    `If this PR's change is already on \`${p.baseRef}\` (another PR or commit landed it), don't redo it: hand back with`,
+    '`radar done --outcome already-done --handoff "superseded by <PR number or commit sha>: <your evidence>"`.',
   ].join("\n");
 }
 
@@ -280,9 +303,10 @@ export function syncPrs(c: PrCtx): SyncReport {
     .map((r) => ({ r, slug: (c.slugOf ?? ((x: Repo) => forgeRepo(x, c.cfg)?.slug ?? null))(r) }))
     .filter((x): x is { r: Repo; slug: string } => !!x.slug);
   const bySlug = new Map(repos.map((x) => [x.slug.toLowerCase(), x.r]));
-  // What merged or closed PRs still hold open, and PRs a round found nothing left on: from the database alone, every read.
+  // What merged or closed PRs still hold open, and rounds that found nothing left to do: from the database alone, every
+  // read.
   report.closed.push(...closeOutAll(c.db, actor));
-  nothingLeftSweep(c, actor);
+  alreadyDoneSweep(c, actor);
   const open = listPrs(c.db, { open: true });
   if (!repos.length && !open.length) return report;
   const poll = c.gh.poll({ repos: repos.map((x) => x.slug), tracked: open.map(ref) });
@@ -351,6 +375,8 @@ export function syncPrs(c: PrCtx): SyncReport {
     const st = row && row.state === "OPEN" ? prStatus(row) : null;
     if (st && st.asked !== asked.has(key)) prs.patch(c.db, key, { status: JSON.stringify({ ...st, asked: asked.has(key) }) });
   }
+  // Merged PRs waiting on the base build of their merge commit.
+  followBaseBuilds(c, actor);
   return report;
 }
 
@@ -358,10 +384,10 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
   const done = handled(c.db, row.key);
   const all = workItems(snap, viewer);
   const items: Item[] = [];
+  const open = all.filter((i) => !SET_ASIDE.includes(done.get(i.key)?.disposition ?? ""));
   if (!row.shepherd) {
     // Not followed: read and shown, nothing spent and nothing said. No round, no step-back, no ask, and no news to the
     // lead (not even that it's ready to merge).
-    const open = all.filter((i) => !["skipped", "escalated"].includes(done.get(i.key)?.disposition ?? ""));
     const { settled, waiting } = waitingOn(snap, prStatus(row));
     const status: PrStatus = {
       snap,
@@ -374,9 +400,32 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
     return;
   }
   if (snap.changedFiles === 0) return emptyPr(c, actor, row, snap, all);
-  for (const i of all) {
+  // Findings of kinds that don't start rounds on this PR are shown, and nothing is spent on them.
+  const on = triggersOf(row, c.cfg);
+  const unworked = open.filter((i) => !on.includes(triggerOf(i.kind)));
+  const worked = open.filter((i) => on.includes(triggerOf(i.kind)));
+  const t0 = row.ticket ? getTicket(c.db, row.ticket) : null;
+  // Waiting on a decision: the person's on closing it (superseded, or nothing beyond its base), or the lead's on its
+  // last round's case (already-done, propose). No round, step-back or escalation until it's made; new findings wait
+  // for it too, and the next read after it decides on them.
+  const closeAsk = openCloseAsk(c.db, row.key);
+  const proposal = t0?.status === "review" && ["already-done", "propose"].includes(t0.outcome ?? "") ? t0 : null;
+  if (closeAsk || proposal) {
+    const status: PrStatus = {
+      snap,
+      items: worked,
+      unworked,
+      settled: false,
+      waiting: closeAsk
+        ? `waiting on you: close it? (${closeAsk})`
+        : `waiting on the lead's decision on ${proposal?.id}'s ${proposal?.outcome}`,
+      readAt: nowMs(),
+    };
+    prs.patch(c.db, row.key, { status: JSON.stringify(status) });
+    return;
+  }
+  for (const i of worked) {
     const h = done.get(i.key);
-    if (h?.disposition === "skipped" || h?.disposition === "escalated") continue;
     if ((h?.rounds ?? 0) >= 2) {
       // Two rounds didn't clear it: the person decides, instead of a third identical attempt.
       prItems.patch(c.db, { pr: row.key, item: i.key }, { disposition: "escalated", at: nowMs() });
@@ -401,16 +450,29 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
   const { settled, waiting } = waitingOn(snap, before);
   // Not converging: no more rounds of the same; a read-only step back decides what to do instead.
   const back = items.length ? stepBack(c.db, actor, row, snap, items, repo) : null;
+  const left = [...new Set(unworked.map((i) => triggerOf(i.kind)))];
   const status: PrStatus = {
     snap,
     items,
-    settled: settled && !items.length,
-    waiting: back ? `stepping back (${back})` : items.length ? `${items.length} thing(s) to fix` : waiting,
+    unworked,
+    settled: settled && !items.length && !unworked.length,
+    waiting: back
+      ? `stepping back (${back})`
+      : items.length
+        ? `${items.length} thing(s) to fix`
+        : unworked.length
+          ? `${unworked.length} thing(s) left to you: rounds here don't start on ${left.join(" or ")}`
+          : waiting,
     readAt: nowMs(),
   };
   prs.patch(c.db, row.key, { status: JSON.stringify(status) });
   if (back) return;
   if (!items.length) {
+    // A round the follower queued that no worker has run has nothing left to work on: back to the backlog.
+    if (t0?.status === "todo" && lastRoundQueuedBy(c.db, t0.id) === null && prItems.pendingItems(c.db, row.key).length) {
+      prItems.unpendExcept(c.db, row.key, []);
+      setStatus(c.db, actor, t0.id, "backlog", { reason: `${row.key} has nothing left for a round to work on` });
+    }
     if (status.settled) announceSettled(c, actor, row, before, snap, waiting, report);
     return;
   }
@@ -442,6 +504,8 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
   } else {
     const next = alreadyQueued ? refreshedBrief(t.brief, text) : marked(text);
     if (next !== t.brief) patchTicket(c.db, actor, t.id, { brief: next });
+    // A new round starts with no outcome: the last round's (a decided proposal's) isn't this one's.
+    if (t.outcome) tickets.patch(c.db, t.id, { outcome: null });
     if (t.status !== "todo") setStatus(c.db, actor, t.id, "todo", { reason: `${row.key} needs another round` });
   }
   // Handed to the round, pending until a worker runs it: only then does it count (src/prs/rounds.ts).
@@ -483,39 +547,21 @@ function emptyPr(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Item[]
     event(c.db, actor, "pr_empty", row.ticket, { pr: row.key, head: snap.headSha });
 }
 
-/** Asks the person once per head (`pr-close:<key>|<head>`) whether to close a PR with nothing left to do. Returns
- *  whether it asked (false: that head was asked about already). */
-function askToClose(db: Db, actor: Actor, row: PrRow, head: string | null, a: { question: string; why: string }): boolean {
-  const ref = `pr-close:${row.key}|${head ?? ""}`;
-  if (askWithRef(db, ref)) return false;
-  createAsk(db, actor, {
-    question: a.question,
-    why: a.why,
-    options: [
-      { choice: "Close it (Radar closes the PR and its ticket)", cost: "none" },
-      { choice: "Keep it open: I'll look at it", cost: "none", risk: "it stays open, with no rounds" },
-    ],
-    recommend: 0,
-    context: [row.url, ref],
-    ticket: row.ticket ?? undefined,
-  });
-  return true;
-}
-
-/** A round that ended `already-done` says the PR has nothing left to do (its fix reached the base some other way): no
- *  next round from the findings still open. Shepherding goes off for the PR, and the person is asked once whether to
- *  close it. The round's ticket waits in review for the lead's decision on the worker's case, like any proposal. */
-function nothingLeftSweep(c: PrCtx, actor: Actor): void {
+/** A round that ended `already-done` goes to the lead as a proposal (its ticket waits in review), and the findings it
+ *  was handed are set aside (`already-done`): no follower round works on them again, even once the lead accepts the
+ *  case; a new head or a new comment is a new finding. Rejecting the case puts them back (src/tasks/proposals.ts).
+ *  A handoff that says `superseded by <PR or commit>` asks the person once whether to close the PR. Shepherding stays
+ *  on throughout. */
+function alreadyDoneSweep(c: PrCtx, actor: Actor): void {
   for (const row of listPrs(c.db, { open: true })) {
     if (!row.shepherd || row.kind !== "ours" || !row.ticket) continue;
     const t = getTicket(c.db, row.ticket);
-    if (t?.status !== "review" || t.outcome !== "already-done" || nothingLeftNoted(c.db, row.key, t.id)) continue;
-    setShepherd(c.db, actor, false, { keys: [row.key] });
-    askToClose(c.db, actor, row, row.head_sha, {
-      question: `${row.key}'s last round found nothing left to do (${clip(t.handoff || "see its ticket's handoff", 300)}). Close it?`,
-      why: "a round said the PR's work is already done, so Radar stopped following it rather than run another",
-    });
-    event(c.db, actor, "pr_nothing_left", t.id, { pr: row.key, head: row.head_sha ?? "" });
+    if (t?.status !== "review" || t.outcome !== "already-done" || alreadyDoneNoted(c.db, row.key, t.id)) continue;
+    const items = lastRoundItems(c.db, t.id) ?? [];
+    for (const i of items) dispose(c.db, row.key, i, "already-done", `${t.id}: ${clip(t.handoff || "already done", 200)}`);
+    event(c.db, actor, "pr_already_done", t.id, { pr: row.key, head: row.head_sha ?? "", items });
+    const by = SUPERSEDED_BY.exec(t.handoff ?? "");
+    if (by) noteSuperseded(c.db, actor, row, { head: row.head_sha, how: "worker", by: by[1] ?? null, ticket: t.id });
   }
 }
 
@@ -1235,9 +1281,10 @@ export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Tick
 }
 
 /** Switches shepherding on or off for the given PRs (keys), or every open PR Radar follows (`all`). Off: a round or a
- *  review queued but not started goes back to the backlog (one already running finishes); nothing new is queued, and no
- *  step-back or escalation is filed. On: the next read decides afresh, as if the PR had just changed. A round the lead
- *  queues by hand (`radar pr round`) still runs either way. Returns the PRs that changed. */
+ *  review queued but not started goes back to the backlog (one already running finishes, and its ticket closes when it
+ *  hands back); a ticket whose work is handed back closes; nothing new is queued, and no step-back or escalation is
+ *  filed. On: the next read decides afresh, as if the PR had just changed. A round the lead queues by hand (`radar pr
+ *  round`) still runs either way. Returns the PRs that changed, and the tickets parked or closed. */
 export function setShepherd(
   db: Db,
   actor: Actor,
@@ -1265,6 +1312,8 @@ export function setShepherd(
       }
       // A parked review is drafted again when it's switched back on.
       if (r.kind === "review" && r.head_sha) prItems.remove(db, { pr: r.key, item: `reviewed:${r.head_sha}` });
+      // Its ticket's work already handed back: nothing more follows it.
+      if (r.ticket && closeUnfollowedHandBack(db, actor, r.ticket)) parked.push(r.ticket);
     } else {
       // A step-back parked when it was switched off runs again; its round or review is queued by the next read.
       const back = parkedStepBacks(db, r.key);
@@ -1274,4 +1323,38 @@ export function setShepherd(
     changed.push(r.key);
   }
   return { changed, parked };
+}
+
+/** Sets what starts a round on the given PRs (keys), or on every open PR Radar follows (`all`): some of reviews,
+ *  checks, conflicts, or null to follow the prShepherdOn setting. The next read decides afresh. Returns the PRs that
+ *  changed. */
+export function setShepherdOn(
+  db: Db,
+  actor: Actor,
+  on: string[] | null,
+  which: { keys?: string[]; all?: boolean; repo?: string },
+): { changed: string[] } {
+  let list: ShepherdTrigger[] | null = null;
+  try {
+    list = on ? shepherdTriggers(on, "what starts a round") : null;
+  } catch (e) {
+    if (e instanceof ConfigError) throw new PrError(e.message);
+    throw e;
+  }
+  const rows = which.all
+    ? listPrs(db, { open: true }).filter((r) => !which.repo || r.repo === which.repo)
+    : (which.keys ?? []).map((k) => {
+        const r = getPr(db, k);
+        if (!r) throw new PrError(`Radar doesn't follow ${k} (radar pr list)`);
+        return r;
+      });
+  const value = list ? JSON.stringify(list) : null;
+  const changed: string[] = [];
+  for (const r of rows) {
+    if (r.shepherd_on === value) continue;
+    prs.patch(db, r.key, { shepherd_on: value, fingerprint: null, updated_at: nowMs() });
+    event(db, actor, "pr_shepherd_on", r.ticket, { pr: r.key, on: list });
+    changed.push(r.key);
+  }
+  return { changed };
 }

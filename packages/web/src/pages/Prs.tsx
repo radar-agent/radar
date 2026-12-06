@@ -1,5 +1,6 @@
 import { ExternalLinkIcon, GitPullRequestIcon } from "lucide-react";
 import { useId, useState } from "react";
+import { Checks } from "@/components/Settings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, PageHeader, Skeleton } from "@/components/ui/misc";
@@ -18,15 +19,28 @@ export type Pr = {
   title: string;
   url: string;
   shepherd: boolean;
+  /** What starts a round on it; null: the prShepherdOn setting. */
+  shepherd_on: Trigger[] | null;
   waiting: string;
   to_fix: number;
+  unworked: number;
   draft: boolean | null;
   author: string | null;
   read_at: number | null;
   stage: Stage;
   review_requested: boolean;
 };
-type Config = { prShepherd: "on" | "off" };
+type Trigger = "reviews" | "checks" | "conflicts";
+type Config = { prShepherd: "on" | "off"; prShepherdOn?: Trigger[] };
+const TRIGGERS = {
+  key: "shepherd_on",
+  label: "What starts a round",
+  choices: [
+    { value: "reviews", label: "Reviews", detail: "" },
+    { value: "checks", label: "Checks", detail: "" },
+    { value: "conflicts", label: "Conflicts", detail: "" },
+  ],
+};
 
 /** Where a PR stands, as the server works it out from Radar's last read (prStage in src/prs/prs.ts), in its order. */
 type Stage = "ready" | "approved_blocked" | "feedback" | "needs_review" | "other";
@@ -65,6 +79,10 @@ export function Prs() {
   const one = useAction(
     (v: { id: string; on: boolean }) => api(R("pr", v.id), { method: "PATCH", body: { shepherd: v.on } }),
     (_r, v) => `${v.id}: shepherding ${v.on ? "on" : "off"}`,
+  );
+  const triggers = useAction(
+    (v: { id: string; on: string[] | null }) => api(R("pr", v.id), { method: "PATCH", body: { shepherd_on: v.on ?? [] } }),
+    (_r, v) => `${v.id}: rounds start on ${v.on ? v.on.join(", ") : "the default kinds"}`,
   );
   const bulk = useAction((v: { on: boolean }) =>
     api(`/api/prs/shepherd`, { method: "POST", body: { on: v.on, ...(repo ? { repo } : {}) } }),
@@ -217,8 +235,33 @@ export function Prs() {
                       ) : null}
                       {p.draft ? <Badge variant="outline">draft</Badge> : null}
                     </div>
+                    {p.kind === "ours" && p.shepherd ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>Rounds on</span>
+                        <Checks
+                          s={{ ...TRIGGERS, key: `${p.id}-on` }}
+                          value={p.shepherd_on ?? cfg.data?.prShepherdOn ?? ["reviews", "checks", "conflicts"]}
+                          busy={triggers.isPending && triggers.variables?.id === p.id}
+                          save={(on) => triggers.mutate({ id: p.id, on })}
+                        />
+                        {p.shepherd_on ? (
+                          <button
+                            type="button"
+                            className="underline-offset-2 hover:text-foreground hover:underline"
+                            onClick={() => triggers.mutate({ id: p.id, on: null })}
+                          >
+                            use the default
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </TD>
-                  <TD className={cn("text-sm", p.to_fix > 0 && p.shepherd && "text-warning")}>{p.waiting}</TD>
+                  <TD className={cn("text-sm", p.to_fix > 0 && p.shepherd && "text-warning")}>
+                    {p.waiting}
+                    {p.unworked > 0 && p.to_fix > 0 ? (
+                      <span className="block text-xs text-muted-foreground">and {p.unworked} left to you (no rounds on it)</span>
+                    ) : null}
+                  </TD>
                   <TD className="font-mono text-xs">
                     {p.ticket ? <a href={href("ticket", p.ticket)}>{p.ticket}</a> : <span className="text-muted-foreground">none</span>}
                   </TD>

@@ -240,12 +240,25 @@ export function readyTickets(db: Db, now = nowMs(), o: { repo?: string } = {}): 
 /** Moves `id` to `to` along an allowed transition. Closing a parent with open children is refused. A claimed
  * (in_progress) ticket is refused: it holds a checkout, so it's handed back with release() (`radar done`), which
  * saves its work and frees the slot. Moving a parked ticket from backlog to todo resets its attempts. */
-export function setStatus(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string; merged?: boolean } = {}): Ticket {
+export function setStatus(
+  db: Db,
+  actor: Actor,
+  id: string,
+  to: Status,
+  o: { reason?: string; merged?: boolean; toLead?: boolean } = {},
+): Ticket {
   return tx(db, () => setStatusIn(db, actor, id, to, o));
 }
 
-/** `merged`: the ticket's work is merged (its PR merged), so it closes as done from backlog too. */
-function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string; merged?: boolean } = {}): Ticket {
+/** `merged`: the ticket's work is merged (its PR merged), so it closes as done from backlog too. `toLead`: a ticket in
+ *  review goes to the backlog for the lead to decide (its merged PR's base build failed). */
+function setStatusIn(
+  db: Db,
+  actor: Actor,
+  id: string,
+  to: Status,
+  o: { reason?: string; merged?: boolean; toLead?: boolean } = {},
+): Ticket {
   const t = mustGet(db, id);
   if (t.status === to) return t;
   if (t.status === "in_progress")
@@ -253,7 +266,8 @@ function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?:
   // An epic never leaves backlog to be worked, so it closes from there.
   const epicCloses = t.type === "epic" && t.status === "backlog" && to === "done";
   const mergedCloses = o.merged === true && t.status === "backlog" && to === "done";
-  if (!TRANSITIONS[t.status].includes(to) && !epicCloses && !mergedCloses)
+  const leadDecides = o.toLead === true && t.status === "review" && to === "backlog";
+  if (!TRANSITIONS[t.status].includes(to) && !epicCloses && !mergedCloses && !leadDecides)
     throw new TicketError(`${id} can't go from ${t.status} to ${to} (allowed: ${TRANSITIONS[t.status].join(", ")})`);
   if (to === "done") {
     const open = openChildIds(db, id);

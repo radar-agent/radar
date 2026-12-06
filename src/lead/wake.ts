@@ -201,11 +201,23 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         at: r.at,
         text: `${r.ticket} ${quote(title(r.ticket))} didn't start: ${p.pr} was ${String(p.state).toLowerCase()} first. It's yours in the backlog: cancel it (radar status ${r.ticket} cancelled), or re-brief it and queue it if the work still matters`,
       });
-    } else if (r.kind === "pr_nothing_left") {
+    } else if (r.kind === "pr_superseded") {
       items.push({
         seq: r.seq,
         at: r.at,
-        text: `${p.pr}'s round (${r.ticket}) found nothing left to do: Radar stopped following it and asked the person whether to close it. Decide the worker's case: radar proposal accept|reject ${r.ticket} --why "…"`,
+        text: `${p.pr} looks superseded (${p.how === "worker" ? `its round says so${p.by ? `: by ${p.by}` : ""}` : "its head merged onto its base changes nothing"}): Radar asked the person whether to close it, and runs no rounds on it meanwhile${r.ticket ? `. Decide its round's case if it's waiting: radar proposal accept|reject ${r.ticket} --why "…"` : ""}`,
+      });
+    } else if (r.kind === "pr_base_build") {
+      const sha = String(p.sha ?? "").slice(0, 10) || "its merge commit";
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text:
+          p.result === "red"
+            ? `${p.pr} merged, and the build of ${sha} on ${p.base} failed (${((p.failing as string[] | undefined) ?? []).join(", ")}). ${r.ticket} is yours in the backlog: file a fix onto ${p.base} or revert, then cancel or close it`
+            : p.result === "green"
+              ? `${p.pr} merged, and the build of ${sha} on ${p.base} is green${r.ticket ? `: ${r.ticket} is done` : ""}`
+              : `${p.pr} merged, but the build of ${sha} on ${p.base} didn't pass or fail within a day; Radar stopped waiting${r.ticket ? ` and closed ${r.ticket}` : ""}`,
       });
     } else if (r.kind === "pr_escalated") {
       items.push({ seq: r.seq, at: r.at, text: `${p.pr} still has ${p.item} after two rounds; it's in the person's inbox` });

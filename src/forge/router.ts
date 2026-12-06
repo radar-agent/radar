@@ -11,7 +11,7 @@ import type { Home } from "../lib/home.ts";
 import { iso, nowMs } from "../lib/time.ts";
 import { listRepos } from "../pool/repos.ts";
 import { readSecret } from "../secrets/vault.ts";
-import { type Check, type Forge, ForgeError, type PollResult, type PrRef, type PrSnap, prKey } from "./forge.ts";
+import { type Check, type Forge, ForgeError, type MergeBuild, type PollResult, type PrRef, type PrSnap, prKey } from "./forge.ts";
 import { type ForgeHost, type ForgeRepo, forgeRepo, normalForgeHost } from "./hosts.ts";
 import { outbound } from "./outbound.ts";
 import { defaultForge, forgeAdapter, publicForge } from "./registry.ts";
@@ -161,6 +161,9 @@ export class ForgeRouter implements Forge {
   prState(pr: PrRef): PrSnap["state"] | null {
     return this.forRepo(pr.owner, pr.name).prState(pr);
   }
+  mergeBuild(pr: PrRef): MergeBuild | null {
+    return this.forRepo(pr.owner, pr.name).mergeBuild(pr);
+  }
   rerunFailed(pr: PrRef, failed: Check[]): string[] {
     return this.forRepo(pr.owner, pr.name).rerunFailed(pr, failed);
   }
@@ -288,6 +291,7 @@ function unreachable(r: { kind: ForgeRepo["kind"]; host: string }, why: string):
     mergeability: fail,
     details: fail,
     prState: fail,
+    mergeBuild: fail,
     reply: fail,
     resolve: fail,
     comment: fail,

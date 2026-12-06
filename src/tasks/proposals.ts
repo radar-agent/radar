@@ -7,6 +7,8 @@
 // either way, and closing it puts its parked target back on the queue (setStatus, src/tasks/tickets.ts).
 import { type Actor, type Db, event } from "../data/db.ts";
 import { proposalDecisions } from "../data/queries/tasks.ts";
+import * as prItems from "../data/tables/pr-items.ts";
+import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import { createEntry } from "../memory/journal.ts";
 import { unlandedCommits } from "../pool/land.ts";
@@ -97,6 +99,9 @@ export function rejectProposal(db: Db, actor: Actor, id: string, why: string): T
   }
   patchTicket(db, actor, id, { handoff: `${t.handoff}\n\nThe lead rejected this ${t.outcome}: ${why.trim()}`.trim() });
   tickets.patch(db, id, { outcome: null });
+  // A PR round's findings set aside as already done are work again (src/prs/prs.ts alreadyDoneSweep).
+  const pr = prs.keyOfOwnTicket(db, id);
+  if (pr && t.outcome === "already-done") prItems.undispose(db, pr, "already-done");
   setStatus(db, actor, id, "todo", { reason: "proposal rejected" });
   return getTicket(db, id) as Ticket;
 }

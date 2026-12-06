@@ -28,6 +28,10 @@ export const PrRow = Type.Object({
   updated_at: Type.Integer(),
   /** 1: Radar spends workers on it (shepherd rounds, or a review when yours is requested); 0: only read and shown. */
   shepherd: Type.Integer(),
+  /** JSON list of what starts a round on it (reviews, checks, conflicts); null: the prShepherdOn setting. */
+  shepherd_on: Nullable(Type.String()),
+  /** JSON: the base build of its merge commit as last read, once it merged while shepherded (src/prs/closeout.ts). */
+  base_build: Nullable(Type.String()),
 });
 export type PrRow = Static<typeof PrRow>;
 export type PrInsert = InsertOf<PrRow, "key" | "owner" | "name" | "number" | "kind" | "created_at" | "updated_at">;

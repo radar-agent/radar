@@ -7,8 +7,9 @@ import { DEFAULT_CONFIG } from "../lib/config.ts";
 
 export type Scope = "config" | "repo";
 /** How a value is shown and edited. A number's `unit` says how it's stored and shown (ms are shown as seconds,
- *  minutes or hours). `managed`: set on another page or command, linked rather than edited here. */
-export type Kind = "number" | "toggle" | "choice" | "text" | "list" | "command" | "json" | "managed";
+ *  minutes or hours). `checks`: a list of some of its `choices`, one checkbox each. `managed`: set on another page or
+ *  command, linked rather than edited here. */
+export type Kind = "number" | "toggle" | "choice" | "checks" | "text" | "list" | "command" | "json" | "managed";
 export type Unit = "count" | "seconds" | "minutes" | "hours" | "days" | "gb" | "percent" | "port";
 
 export type Setting = {
@@ -221,6 +222,22 @@ export const SETTINGS: Setting[] = [
       { value: "off", label: "Only watch", detail: "Shown and summarised; no workers spent." },
     ],
     asks: ["fix failing checks automatically", "stop working on prs", "just watch prs", "answer review comments"],
+  },
+  {
+    key: "prShepherdOn",
+    scope: "config",
+    group: "prs",
+    label: "What starts a round",
+    kind: "checks",
+    summary: "Which findings on a shepherded pull request start a round of fixes.",
+    detail:
+      "A finding of a kind left unchecked is still shown on the Pull requests page, and nothing is spent on it: no round, no step-back, no question to you. Each pull request can have its own; this is what the rest follow. Keep at least one: to spend nothing on a pull request, turn its shepherding off.",
+    choices: [
+      { value: "reviews", label: "Reviews", detail: "Unresolved review threads and requested changes." },
+      { value: "checks", label: "Checks", detail: "Failing CI checks." },
+      { value: "conflicts", label: "Conflicts", detail: "Merge conflicts with the base, and being behind a base that must be up to date." },
+    ],
+    asks: ["don't fix failing checks", "only answer review comments", "stop rebasing my prs", "ignore ci failures"],
   },
   {
     key: "prReviews",

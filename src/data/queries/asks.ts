@@ -25,3 +25,12 @@ export const openAskLike = (db: Db, ticket: string, question: string): { id: str
   stmt(db, "SELECT id FROM asks WHERE ticket = ? AND status = 'open' AND question = ? ORDER BY created_at LIMIT 1").get(ticket, question) as
     | { id: string }
     | undefined;
+
+/** The oldest open ask whose context has a reference starting with `prefix`, if any. */
+export const openAskWithRefPrefix = (db: Db, prefix: string): string | null =>
+  (
+    stmt(
+      db,
+      "SELECT id FROM asks WHERE status = 'open' AND EXISTS (SELECT 1 FROM json_each(asks.context) WHERE substr(value, 1, length(?1)) = ?1) ORDER BY created_at LIMIT 1",
+    ).get(prefix) as { id: string } | undefined
+  )?.id ?? null;

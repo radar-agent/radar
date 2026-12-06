@@ -13,6 +13,7 @@ import {
   type ForgeCaps,
   ForgeError,
   fitToDiff,
+  type MergeBuild,
   outOfDiff,
   type PollResult,
   type PrRef,
@@ -346,6 +347,17 @@ export class GhCli implements Forge {
     );
     const state = d.repository?.pullRequest?.state as string | undefined;
     return state === "OPEN" || state === "MERGED" || state === "CLOSED" ? state : null;
+  }
+
+  mergeBuild(pr: PrRef): MergeBuild | null {
+    const d = this.graphql(
+      `query($o: String!, $n: String!) { repository(owner: $o, name: $n) { pullRequest(number: ${Math.trunc(pr.number)}) { merged mergeCommit { oid statusCheckRollup { contexts(first: 50) { nodes {
+    __typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } }`,
+      { o: pr.owner, n: pr.name },
+    );
+    const p = d.repository?.pullRequest;
+    const sha = p?.merged ? (p.mergeCommit?.oid as string | undefined) : undefined;
+    return sha ? { sha, checks: checksOf(p.mergeCommit?.statusCheckRollup?.contexts?.nodes ?? []) } : null;
   }
 
   reply(threadId: string, body: string) {

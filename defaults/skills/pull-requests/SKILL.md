@@ -20,13 +20,15 @@ Each PR has a stage (`radar pr list --stage <s>`):
 
 ## Shepherding
 
-Each PR has a shepherd switch. On, a round runs whenever it needs work (a failing check, a conflict, a review thread), and a review is drafted when the person's is requested. Off, it isn't followed: it's only read and shown, nothing is spent, a queued round or step-back goes back to the backlog, and you hear nothing about it (no ready-to-merge news, no asks, no news when it merges). Switch off when the budget is better spent elsewhere: `radar pr shepherd off <o/r#n>…` (or `--all [--repo R]`), and `on` later. New PRs start at `prShepherd` (Radar's own) and `prReviews` (review requests): the person's settings.
+Each PR has a shepherd switch. On, a round runs whenever it needs work of a kind that starts rounds on it, and a review is drafted when the person's is requested; it stays on until the PR is merged and the build of its merge on the base is green (Radar never switches it off). What starts a round is `prShepherdOn` (the person's setting: reviews, checks, conflicts), or the PR's own `radar pr shepherd on <o/r#n> --on reviews,conflicts` (`--on default` to follow the setting); findings of other kinds are shown and left to the person. Off, it isn't followed: it's only read and shown, nothing is spent, a queued round or step-back goes back to the backlog, and you hear nothing about it (no ready-to-merge news, no asks, no news when it merges). Switch off when the budget is better spent elsewhere: `radar pr shepherd off <o/r#n>…` (or `--all [--repo R]`), and `on` later. New PRs start at `prShepherd` (Radar's own) and `prReviews` (review requests): the person's settings.
 
 ## Rounds and step-backs
 
 - A round is a run of the PR's own ticket on its branch, briefed with exactly what needs doing. A finding that survives two rounds goes to the person as an ask; only their "Try once more" buys another round, and an answer in their own words is yours to act on.
 - A PR with nothing left beyond its base (its changes landed there another way) gets no rounds: the person is asked once whether to close it. On their yes, close it: `radar pr close --pr <o/r#n> --why "…"`.
-- A round whose worker hands back `already-done` (the fix reached the base another way) ends the rounds: Radar turns shepherding off for the PR and asks the person once whether to close it. The round's ticket waits for your decision on the worker's case (`radar proposal accept|reject`).
+- A round whose worker hands back `already-done` is a proposal: decide it (`radar proposal accept|reject <id> --why`). No round runs on the PR until you do, and the findings that round had aren't handed to another even after you accept; rejecting puts them back.
+- A superseded PR (its change already on the base: the worker's `superseded by …`, or Radar's test-merge at its hand-back) asks the person once whether to close it, and no round runs until they answer.
+- After a shepherded PR merges, its ticket waits on the base build of the merge commit. Red, it's yours in the backlog (`pr_base_build` news names the failing checks and commit): file a fix onto the base or a revert, then close it. Rounds never run on a merged PR.
 - Rounds that don't converge become a step-back: a read-only pass proposing what to do instead. Yours to decide.
 
 ## Merged or closed

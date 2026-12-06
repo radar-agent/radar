@@ -50,7 +50,9 @@ Each read, Radar works out what on the pull request needs a worker:
 - **An unresolved review thread**, unless it's outdated or its latest comment is from your account (Radar's replies go out under it, so the thread then waits for the reviewer).
 - **Changes requested** in a review.
 
-Each of these is a **finding**. When there are any, Radar queues the pull request's own ticket (role `shepherd`, on the PR's branch), with a brief listing exactly what needs doing now. Its worker reproduces and fixes each failing check, rebases, fixes or answers each thread, pushes, and hands back; Radar's next read decides whether another round is needed. One round runs at a time: anything new while it runs waits for the next.
+Each of these is a **finding**, of one of three kinds: **reviews** (threads and requested changes), **checks**, and **conflicts** (with being behind). A round starts only on the kinds checked in [`prShepherdOn`](/docs/reference/config#prshepherdon) (all three by default; Settings, **Pull requests**), or a pull request's own choice (below). A finding of an unchecked kind is still shown, as left to you, and nothing is spent on it: no round, step-back or question.
+
+When there are any of the checked kinds, Radar queues the pull request's own ticket (role `shepherd`, on the PR's branch), with a brief listing exactly what needs doing now. Its worker reproduces and fixes each failing check, rebases, fixes or answers each thread, pushes, and hands back; Radar's next read decides whether another round is needed. One round runs at a time: anything new while it runs waits for the next.
 
 A **round** is a run of the PR's own ticket that ended. Queuing one, or refreshing the brief of one that hasn't run yet, isn't a round, and nothing counts it as one. A run that stopped because the agent was down (a usage limit, a lost login) isn't a round either.
 
@@ -66,21 +68,30 @@ Two safeguards stop Radar spending rounds on the same thing:
 
 - **A finding that survives two rounds comes to you.** Your inbox asks what should happen: "Try once more" (pick it, adding any guidance, and that finding gets one more round) or "Leave it for me to handle" (recommended). An answer in your own words alone goes to Radar to act on (closing the PR, re-briefing it), not to another round. Until you answer, rounds leave it alone.
 - **A PR with nothing left beyond its base gets no rounds.** When a pull request's branch has no changes the base lacks (its fix landed on the base another way), no round can help: Radar stops queuing them and asks you once whether to close it.
-- **A round that finds nothing left to do ends the rounds.** When a round's worker reports the work is already done (say, another pull request merged the fix), Radar stops following the pull request (shepherding off) instead of queuing another round from what's still failing on it, and asks you once whether to close it.
+- **A round that finds nothing left to do goes to Radar.** When a round's worker reports the work is already done, that's a proposal for Radar to decide, and no round runs on the pull request until it's decided. The findings that round had aren't handed to another round, even once Radar agrees: a new commit or a new comment is new work. Shepherding stays on.
+- **A superseded pull request asks you.** When another pull request or commit already put the change on the base, the worker says so (`superseded by #124`), or Radar finds it by test-merging the pull request onto its base in the worker's checkout: the merge changes nothing. Radar asks you once whether to close it, and runs no rounds on it until you answer.
 - **A step-back, when the rounds as a whole aren't converging.** Radar files one when a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer requests changes again), when the same check still fails after two rounds on it, or after three rounds. A step-back is a read-only look, in a fresh context, at the brief, every finding and what became of it, and the handoffs: what was tried, why it isn't converging, two or three ways forward with their cost, and a recommendation. It comes back as a proposal for Radar to decide. No more rounds go to the pull request until it's decided; then the count starts again.
 
 A round you or Radar queue by hand, with its own brief, is a deliberate choice, not Radar trying again: it doesn't count toward a step-back. Radar's later reads are added to its brief for reference, without replacing it.
 
 ## Shepherded or only read
 
-Each pull request has a switch. **Shepherded**, Radar spends workers on it: rounds of fixes, or a drafted review. **Off**, it isn't followed: it's still read and shown, marked "not followed" with what it's waiting on, but it costs nothing and Radar says nothing about it: no rounds, step-backs, escalations, questions or reviews, no "ready to merge" news, and no news when it merges. A queued round goes back to the backlog. Turn it back on with the same switch.
+Each pull request has a switch. **Shepherded**, Radar spends workers on it until it's merged and the build of its merge on the base is green: rounds of fixes, or a drafted review. Radar never turns it off by itself. **Off**, it isn't followed: it's still read and shown, marked "not followed" with what it's waiting on, but it costs nothing and Radar says nothing about it: no rounds, step-backs, escalations, questions or reviews, no "ready to merge" news, and no news when it merges. A queued round goes back to the backlog, and its ticket is done once its work is handed back. Turn it back on with the same switch.
+
+A shepherded pull request can also have its own choice of what starts a round, with `--on` (`default` goes back to the setting):
 
 ```sh
 radar pr shepherd off acme/app#123
 radar pr shepherd on --all --repo my-app
+radar pr shepherd on acme/app#124 --on reviews,conflicts
+radar pr shepherd on acme/app#124 --on default
 ```
 
-The web UI's **Pull requests** page has the same switch on each. New pull requests start at a setting for their kind: [`prShepherd`](/docs/reference/config#prshepherd) for the ones Radar opens or you hand it, [`prReviews`](/docs/reference/config#prreviews) for ones that ask for your review.
+The web UI's **Pull requests** page has the same switch on each, and checkboxes for what starts its rounds.
+
+### After it merges
+
+A shepherded pull request's ticket stays open after the merge, waiting on the build of the merge commit on the base. Green, the ticket is done. Red, it goes to Radar, naming the failing checks and the commit, to file a fix or revert: no rounds run on a merged pull request. A build that hasn't passed or failed within 24 hours (no checks reported, or still running) closes the ticket anyway, saying so. New pull requests start at a setting for their kind: [`prShepherd`](/docs/reference/config#prshepherd) for the ones Radar opens or you hand it, [`prReviews`](/docs/reference/config#prreviews) for ones that ask for your review.
 
 ## Reviews you're asked for
 

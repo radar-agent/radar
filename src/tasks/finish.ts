@@ -15,6 +15,7 @@ import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
 import { releaseSlot, withCheckout } from "../pool/pool.ts";
 import { pushTicketBranch } from "../pool/repos.ts";
+import { closeUnfollowedHandBack } from "../prs/closeout.ts";
 import { forgePush } from "../prs/prs.ts";
 import { mustGet, release, type Ticket } from "./tickets.ts";
 
@@ -52,6 +53,8 @@ export function finish(
   endWorker(c.db, id, epoch, to === "todo" && o.error ? "failed" : to);
   log.info("worker.finish", `${id} -> ${after.status}`, { epoch });
   if (to === "review") noteHandback(c.db, actor, after);
+  // A PR's own ticket whose PR Radar doesn't shepherd closes once its work is handed back.
+  if (after.status === "review") closeUnfollowedHandBack(c.db, actor, id);
   if (to === "review" || to === "done")
     pushTicketBranch(pc, after, to, (remote, refspec) =>
       withCheckout(pc, id, (s) => forgePush({ db: c.db, home: c.home, cfg: c.cfg }, s.path, [remote, refspec], t.branch ?? id)),

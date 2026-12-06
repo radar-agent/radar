@@ -19,6 +19,7 @@ import {
   type Forge,
   type ForgeCaps,
   ForgeError,
+  type MergeBuild,
   type PollResult,
   type PrRef,
   type PrSnap,
@@ -323,6 +324,11 @@ export class GiteaForge implements Forge {
     const p = this.api("GET", `/repos/${pr.owner}/${pr.name}/pulls/${pr.number}`, undefined, { ok404: true }) as J | null;
     if (!p) return null;
     return p.merged ? "MERGED" : p.state === "closed" ? "CLOSED" : "OPEN";
+  }
+  mergeBuild(pr: PrRef): MergeBuild | null {
+    const p = this.api("GET", `/repos/${pr.owner}/${pr.name}/pulls/${pr.number}`, undefined, { ok404: true }) as J | null;
+    const sha = p?.merged ? String(p.merge_commit_sha ?? "") : "";
+    return sha ? { sha, checks: this.checks(pr.owner, pr.name, sha) } : null;
   }
   closePr(prId: string): void {
     const p = parsePr(prId);
