@@ -19,6 +19,7 @@ import { type Actor, type Db, event } from "../data/db.ts";
 import { decidedFindingRows, findingLedger, openFindingRows } from "../data/queries/review.ts";
 import * as findings from "../data/tables/findings.ts";
 import * as reviewRuns from "../data/tables/review-runs.ts";
+import { isAgentDown } from "../harness/down.ts";
 import type { Tool } from "../harness/harness.ts";
 import { parseJsonReply, routeBlocked, runRole } from "../harness/index.ts";
 import { connectionKeyEnv } from "../harness/kit.ts";
@@ -239,7 +240,14 @@ function record(c: GateCtx, t: Ticket, head: string, r: GateResult, found: Findi
     blocking: "blocking" in r ? r.blocking.length : 0,
     advisory: "advisory" in r ? r.advisory.length : 0,
     at: nowMs(),
-    note: r.status === "secret" ? r.hits.join(", ") : r.status === "skipped" || r.status === "stepback" ? r.why : null,
+    note:
+      r.status === "secret"
+        ? r.hits.join(", ")
+        : r.status === "skipped" || r.status === "stepback"
+          ? r.why
+          : "reviewers" in r && r.reviewers.length < 2
+            ? alone(r.reviewers)
+            : null,
   });
   const round = r.status === "blocked" ? r.round : null;
   for (const f of found)
@@ -268,9 +276,14 @@ function record(c: GateCtx, t: Ticket, head: string, r: GateResult, found: Findi
     head,
     blocking: "blocking" in r ? r.blocking.length : 0,
     advisory: "advisory" in r ? r.advisory.length : 0,
+    ...("reviewers" in r ? { reviewers: r.reviewers, ...(r.reviewers.length < 2 ? { alone: true } : {}) } : {}),
   });
   return r;
 }
+
+/** What a review_runs note says when fewer than two reviewers ran. */
+const alone = (reviewers: string[]) =>
+  reviewers.length ? `${reviewers[0]} reviewed alone: no second reviewer could run` : "no reviewer could run";
 
 function stepBackFor(db: Db, t: Ticket, repo: Repo, why: string, blocking: Finding[]): string {
   const ledger = findingLedger(db, t.id);
@@ -398,12 +411,13 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
 const modelOf = (r: Route) => `${r.harness}/${r.model ?? "default"}`;
 
 /** Reviews on the first two models in the code-reviewer's routes that can run. A route that's blocked, or whose
- *  review fails, gives its place to the next; a model reviews once. A place still open goes to the Codex service when
- *  it's set up and no Codex model has reviewed. */
+ *  review fails, gives its place to the next; a model reviews once. A model whose run stopped on the agent being down
+ *  (a limit or cap hit mid-run) may still review on another connection. A place still open goes to the Codex service
+ *  when it's set up and no Codex model has reviewed. */
 export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | null = null): { source: string; findings: Raw[] }[] {
   const role = "code-reviewer";
   const out: { source: string; findings: Raw[] }[] = [];
-  const ask = (route?: Route): { source: string; findings: Raw[] } | null => {
+  const ask = (route?: Route): { got: { source: string; findings: Raw[] } | null; down: boolean } => {
     const r = runRole(c, {
       role,
       task: "Review this change.",
@@ -415,34 +429,39 @@ export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | 
     });
     if (!r.ok) {
       c.log.warn("gate.reviewer", `the review (${r.ranOn}) failed: ${redact(r.error ?? "unknown").slice(0, 300)}`);
-      return null;
+      return { got: null, down: isAgentDown(r.error) };
     }
     try {
-      return { source: r.ranOn || "reviewer", findings: parseJsonReply<{ findings: Raw[] }>(r.text).findings ?? [] };
+      return { got: { source: r.ranOn || "reviewer", findings: parseJsonReply<{ findings: Raw[] }>(r.text).findings ?? [] }, down: false };
     } catch (e) {
       c.log.warn("gate.reviewer", `the review (${r.ranOn}) wasn't usable JSON: ${(e as Error).message}`);
-      return null;
+      return { got: null, down: false };
     }
   };
   const { routes, from } = routesFor(c.cfg, role, loadRole(c.home, role).tier, installed);
-  const tried = new Set<string>();
+  // Models that reviewed, and models that failed for a reason of their own (not their connection being down).
+  const reviewed = new Set<string>();
+  const failed = new Set<string>();
   if (from.startsWith("harness ")) {
-    const one = ask();
-    if (one) out.push(one);
+    const { got } = ask();
+    if (got) out.push(got);
   } else
     for (const route of routes) {
       if (out.length === 2) break;
-      if (tried.has(modelOf(route))) continue;
+      const model = modelOf(route);
+      if (reviewed.has(model) || failed.has(model)) continue;
       const why = installed(route.harness) ? routeBlocked(c, route) : `${adapter(route.harness).label} isn't installed`;
       if (why) {
         c.log.info("gate.reviewer", `${routeText(route)} doesn't review: ${why}`);
         continue;
       }
-      tried.add(modelOf(route));
-      const got = ask(route);
-      if (got) out.push(got);
+      const { got, down } = ask(route);
+      if (got) {
+        out.push(got);
+        reviewed.add(model);
+      } else if (!down) failed.add(model);
     }
-  if (out.length < 2 && ![...tried].some((m) => m.startsWith("codex/"))) {
+  if (out.length < 2 && ![...reviewed].some((m) => m.startsWith("codex/"))) {
     const codex = codexReview(c, cwd, input, t);
     if (codex) out.push({ source: "codex", findings: codex });
   }

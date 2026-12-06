@@ -178,6 +178,30 @@ test("a clean change passes", () => {
   const { repo, ticket } = setup();
   change("deliver.ts", "fine\n");
   assert.equal(gate(ctx(), ticket(), repo, w.clone, fake([style], () => "rejected").r).status, "pass");
+  const ev = w.db.prepare("SELECT payload FROM events WHERE kind = 'gate' ORDER BY seq DESC LIMIT 1").get() as { payload: string };
+  assert.deepEqual(JSON.parse(ev.payload).reviewers, ["claude", "codex"], "the gate says who reviewed");
+  assert.equal(JSON.parse(ev.payload).alone, undefined);
+});
+
+test("a review by one reviewer alone says so, for the lead to see", () => {
+  const { repo, ticket } = setup();
+  change("deliver.ts", "fine\n");
+  const one: Reviewers = {
+    review: () => [{ source: "claude/subscription/sonnet", findings: [] }],
+    verify: () => ({ verdict: "confirmed", reason: "" }),
+  };
+  assert.equal(gate(ctx(), ticket(), repo, w.clone, one).status, "pass");
+  const ev = w.db.prepare("SELECT payload FROM events WHERE kind = 'gate' ORDER BY seq DESC LIMIT 1").get() as { payload: string };
+  assert.deepEqual(JSON.parse(ev.payload), {
+    status: "pass",
+    head: JSON.parse(ev.payload).head,
+    blocking: 0,
+    advisory: 0,
+    reviewers: ["claude/subscription/sonnet"],
+    alone: true,
+  });
+  const run = w.db.prepare("SELECT note FROM review_runs WHERE ticket = ?").get(ticket().id) as { note: string };
+  assert.match(run.note, /claude\/subscription\/sonnet reviewed alone/);
 });
 
 test("a class of mistake caught on two changes becomes a candidate rule; the loop's numbers add up", async () => {
