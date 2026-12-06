@@ -87,6 +87,9 @@ export interface Forge {
   mergeability(prs: PrRef[]): Map<string, { mergeable: string; mergeState: string }>;
   /** Full reads (checks, threads, reviews) for the PRs whose fingerprint moved. */
   details(prs: PrRef[]): PrSnap[];
+  /** One PR's state as the forge has it now (one light request), or null when the forge has no such PR. What the
+   *  conductor asks before starting work tied to a PR. */
+  prState(pr: PrRef): PrSnap["state"] | null;
   reply(threadId: string, body: string): void;
   resolve(threadId: string): void;
   comment(prId: string, body: string): void;

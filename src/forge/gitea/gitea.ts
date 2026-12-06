@@ -319,6 +319,11 @@ export class GiteaForge implements Forge {
     }) as J;
     return { id: `pr:${owner}/${name}#${p.number}`, number: p.number as number, url: p.html_url as string };
   }
+  prState(pr: PrRef): PrSnap["state"] | null {
+    const p = this.api("GET", `/repos/${pr.owner}/${pr.name}/pulls/${pr.number}`, undefined, { ok404: true }) as J | null;
+    if (!p) return null;
+    return p.merged ? "MERGED" : p.state === "closed" ? "CLOSED" : "OPEN";
+  }
   closePr(prId: string): void {
     const p = parsePr(prId);
     this.api("PATCH", `/repos/${p.owner}/${p.name}/pulls/${p.number}`, { state: "closed" });

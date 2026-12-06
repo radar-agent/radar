@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Forge, type PollResult, type PrRef, type PrSnap, prKey, RESOLVED_MARK } from "../src/forge/forge.ts";
-import { threadsOf, WIP } from "../src/forge/gitea/gitea.ts";
+import { GiteaForge, threadsOf, WIP } from "../src/forge/gitea/gitea.ts";
+import { GhCli } from "../src/forge/github/github.ts";
 import { entryFor, type ForgeHost, forgeProblem, forgeRepoOf } from "../src/forge/hosts.ts";
 import { ForgeRouter } from "../src/forge/router.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
@@ -222,4 +223,44 @@ test("a webhook counts only with the host's signature: Forgejo's and Gitea's, Gi
   assert.equal(signed({ "x-forgejo-signature": hex }, Buffer.from('{"action":"closed"}'), "s3cret"), false, "another body");
   assert.equal(signed({ "x-forgejo-signature": hex }, body, "other"), false, "another secret");
   assert.equal(signed({}, body, "s3cret"), false, "unsigned");
+});
+
+test("one PR's state, in one light request: GitHub's and Forgejo's, merged, closed, open, or no such PR", () => {
+  class Gh extends GhCli {
+    queries: string[] = [];
+    private readonly state: string | null;
+    constructor(state: string | null) {
+      super({ bin: "gh-not-run" });
+      this.state = state;
+    }
+    // biome-ignore lint/suspicious/noExplicitAny: GitHub's JSON
+    protected override graphql(query: string, vars: Record<string, string> = {}): any {
+      this.queries.push(`${query} ${JSON.stringify(vars)}`);
+      return { repository: { pullRequest: this.state ? { state: this.state } : null } };
+    }
+  }
+  const merged = new Gh("MERGED");
+  assert.equal(merged.prState({ owner: "acme", name: "app", number: 7 }), "MERGED");
+  assert.match(merged.queries[0] ?? "", /pullRequest\(number: 7\) \{ state \}.*"o":"acme","n":"app"/);
+  assert.equal(new Gh(null).prState({ owner: "acme", name: "app", number: 7 }), null);
+
+  class Fj extends GiteaForge {
+    // biome-ignore lint/suspicious/noExplicitAny: Forgejo's JSON
+    private readonly pr: any;
+    // biome-ignore lint/suspicious/noExplicitAny: Forgejo's JSON
+    constructor(pr: any) {
+      super({ host: "git.home.lan", token: "t", kind: "forgejo" });
+      this.pr = pr;
+    }
+    override api(method: string, path: string, _b?: unknown, o: { ok404?: boolean } = {}) {
+      assert.equal(`${method} ${path}`, "GET /repos/team/svc/pulls/3");
+      assert.equal(o.ok404, true);
+      return this.pr;
+    }
+  }
+  const ref = { owner: "team", name: "svc", number: 3 };
+  assert.equal(new Fj({ state: "closed", merged: true }).prState(ref), "MERGED");
+  assert.equal(new Fj({ state: "closed", merged: false }).prState(ref), "CLOSED");
+  assert.equal(new Fj({ state: "open", merged: false }).prState(ref), "OPEN");
+  assert.equal(new Fj(null).prState(ref), null);
 });

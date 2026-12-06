@@ -339,6 +339,15 @@ export class GhCli implements Forge {
     return inBatches(prs, DETAIL_BATCH, (chunk) => this.aliased(detailQuery(chunk), chunk.length).map(toSnap));
   }
 
+  prState(pr: PrRef): PrSnap["state"] | null {
+    const d = this.graphql(
+      `query($o: String!, $n: String!) { repository(owner: $o, name: $n) { pullRequest(number: ${Math.trunc(pr.number)}) { state } } }`,
+      { o: pr.owner, n: pr.name },
+    );
+    const state = d.repository?.pullRequest?.state as string | undefined;
+    return state === "OPEN" || state === "MERGED" || state === "CLOSED" ? state : null;
+  }
+
   reply(threadId: string, body: string) {
     this.graphql(
       "mutation($t: ID!, $b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $t, body: $b}) { comment { id } } }",

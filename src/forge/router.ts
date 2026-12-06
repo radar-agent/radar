@@ -158,6 +158,9 @@ export class ForgeRouter implements Forge {
     const u = this.unwrap(prId);
     return u.forge.review(u.id, r);
   }
+  prState(pr: PrRef): PrSnap["state"] | null {
+    return this.forRepo(pr.owner, pr.name).prState(pr);
+  }
   rerunFailed(pr: PrRef, failed: Check[]): string[] {
     return this.forRepo(pr.owner, pr.name).rerunFailed(pr, failed);
   }
@@ -284,6 +287,7 @@ function unreachable(r: { kind: ForgeRepo["kind"]; host: string }, why: string):
     poll: fail,
     mergeability: fail,
     details: fail,
+    prState: fail,
     reply: fail,
     resolve: fail,
     comment: fail,
