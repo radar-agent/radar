@@ -4,6 +4,17 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- `radar events --wait --kinds a,b` (or `--skip-kinds a,b`): only news of the kinds chosen ends the wait, so a PR settling doesn't wake a lead waiting for workers. What it shows is still all the news.
+- A pull request with nothing left beyond its base (its changes landed there another way) gets no more rounds or step-backs: Radar asks you once, per commit, whether to close it. Forges report how many files a PR changes (`changedFiles`) for it.
+
+### Fixed
+
+- Approved PRs are no longer announced "ready for you to merge" again after every push to their base: mergeability GitHub is still working out leaves a ready PR ready, and a PR is announced at most once per commit.
+- Answering a PR finding's "what should happen?" in your own words no longer buys it another round: only choosing "Try once more" does, and words alone go to Radar to act on.
+- An ask with the same question as one still open on the same ticket returns that ask instead of filing a second.
+
 ### Changed
 
 - The review gate's two reviewers are the first two models in the code-reviewer's routes that can run; the rest of the list are fallbacks, used when one is switched off, held or fails. Codex fills a place the list leaves open when it's set up.

@@ -580,6 +580,27 @@ export const INVARIANTS: Invariant[] = [
         .map((e) => v(this.id, e, `${e.ticket} (claim ${e.epoch}) was released by ${e.actor} but its run was never ended`));
     },
   },
+  {
+    id: "ready-once-per-head",
+    says: "A PR is announced settled (ready to merge, or waiting for a review) at most once for the same head commit and state: mergeability being worked out again, or a check re-run, is no news.",
+    incident:
+      "2026-12-05: every push to a base re-announced all its approved PRs as ready to merge, because GitHub resets their mergeability to UNKNOWN",
+    check(db, since) {
+      return q
+        .settledRepeats(db, since)
+        .map((e) => v(this.id, e, `${e.pr} was announced settled again on the same head (${e.head.slice(0, 10)}) with nothing new`));
+    },
+  },
+  {
+    id: "ask-not-repeated",
+    says: "A ticket never has two open asks with the same question: asking again while the first waits returns the first.",
+    incident: "2026-12-05: a PR's ticket filed the same 'close it?' ask twice while the first was still open",
+    check(db, since) {
+      return q
+        .repeatedAsks(db, since)
+        .map((a) => v(this.id, { at: a.at, seq: 0 }, `${a.id} on ${a.ticket} repeats ${a.first}, which was still open`));
+    },
+  },
 ];
 
 /** Every violation since `since` (epoch ms), oldest first. */

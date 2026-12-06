@@ -12,8 +12,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type Actor, type Db, event, openDb } from "../data/db.ts";
+import { askWithRef } from "../data/queries/asks.ts";
 import {
   copyDatabase,
+  lastRoundQueuedBy,
+  lastSettled,
   openTicketsInRepo,
   openTicketsWithBranch,
   parkedStepBacks,
@@ -152,11 +155,17 @@ export function workItems(p: PrSnap & { rollup?: string | null; moreChecks?: boo
   return items;
 }
 
-/** What a PR with nothing to fix is waiting on, in a few words. */
-function waitingOn(p: PrSnap): { settled: boolean; waiting: string } {
+/** Whether the forge is still working out if a PR merges (GitHub resets every open PR to UNKNOWN after a push to the
+ *  base), or didn't say: no news about the PR either way. */
+const mergeUnknown = (p: PrSnap) => !p.mergeable || p.mergeable === "UNKNOWN";
+
+/** What a PR with nothing to fix is waiting on, in a few words. While mergeability is unknown, a PR that was settled on
+ *  the same head (`before`) stays as it was. */
+function waitingOn(p: PrSnap, before?: PrStatus | null): { settled: boolean; waiting: string } {
   const pending = p.checks.some((c) => c.state === "pending");
   if (p.isDraft) return { settled: false, waiting: "a draft" };
   if (pending) return { settled: false, waiting: "checks still running" };
+  if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha) return { settled: true, waiting: before.waiting };
   if (p.mergeable !== "MERGEABLE") return { settled: false, waiting: "GitHub working out mergeability" };
   if (p.reviewDecision === "APPROVED") return { settled: true, waiting: "approved and green: ready for you to merge" };
   if (p.reviewDecision === "CHANGES_REQUESTED") return { settled: false, waiting: "changes requested" };
@@ -347,8 +356,8 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
   if (!row.shepherd) {
     // Not shepherded: read and shown, nothing spent. No round, no step-back, no escalation to the person.
     const open = all.filter((i) => !["skipped", "escalated"].includes(done.get(i.key)?.disposition ?? ""));
-    const { settled, waiting } = waitingOn(snap);
     const before = prStatus(row);
+    const { settled, waiting } = waitingOn(snap, before);
     const status: PrStatus = {
       snap,
       items: open,
@@ -357,12 +366,10 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
       readAt: nowMs(),
     };
     prs.patch(c.db, row.key, { status: JSON.stringify(status) });
-    if (status.settled && !before?.settled) {
-      event(c.db, actor, "pr_settled", row.ticket, { pr: row.key, url: snap.url, waiting });
-      report.settled.push(row.key);
-    }
+    if (status.settled) announceSettled(c, actor, row, before, snap, waiting, report);
     return;
   }
+  if (snap.changedFiles === 0) return emptyPr(c, actor, row, snap, all);
   for (const i of all) {
     const h = done.get(i.key);
     if (h?.disposition === "skipped" || h?.disposition === "escalated") continue;
@@ -373,7 +380,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
         question: `${row.key} still has this after two rounds of fixes: ${clip(i.text, 300)} What should happen?`,
         why: "Radar stops after two attempts at the same finding rather than looping",
         options: [
-          { choice: "Try once more with my guidance (answer in your own words)", cost: "one more round" },
+          { choice: "Try once more (any guidance you add goes to the worker)", cost: "one more round" },
           { choice: "Leave it for me to handle", cost: "none", risk: "it stays open on the PR" },
         ],
         recommend: 1,
@@ -386,7 +393,8 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
     }
     items.push(i);
   }
-  const { settled, waiting } = waitingOn(snap);
+  const before = prStatus(row);
+  const { settled, waiting } = waitingOn(snap, before);
   // Not converging: no more rounds of the same; a read-only step back decides what to do instead.
   const back = items.length ? stepBack(c.db, actor, row, snap, items, repo) : null;
   const status: PrStatus = {
@@ -396,14 +404,10 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
     waiting: back ? `stepping back (${back})` : items.length ? `${items.length} thing(s) to fix` : waiting,
     readAt: nowMs(),
   };
-  const before = prStatus(row);
   prs.patch(c.db, row.key, { status: JSON.stringify(status) });
   if (back) return;
   if (!items.length) {
-    if (status.settled && !before?.settled) {
-      event(c.db, actor, "pr_settled", row.ticket, { pr: row.key, url: snap.url, waiting });
-      report.settled.push(row.key);
-    }
+    if (status.settled) announceSettled(c, actor, row, before, snap, waiting, report);
     return;
   }
   // Queue a round, unless one is already queued or running (it'll pick up the rest next time), on this ticket or on
@@ -448,6 +452,49 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
     event(c.db, actor, "pr_round_queued", t.id, { pr: row.key, round, items: items.map((i) => i.key) });
     report.queued.push(row.key);
   }
+}
+
+/** A shepherded PR whose head has nothing beyond its base (its changes are already there): no round can change that,
+ *  so none is queued (one the follower queued and no worker has run goes back to backlog), and the person is asked
+ *  once per head whether to close it. */
+function emptyPr(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Item[]) {
+  const status: PrStatus = {
+    snap,
+    items,
+    settled: false,
+    waiting: `nothing beyond ${snap.baseRef}: its changes are already there (close it?)`,
+    readAt: nowMs(),
+  };
+  prs.patch(c.db, row.key, { status: JSON.stringify(status) });
+  prItems.unpendExcept(c.db, row.key, []);
+  const t = row.ticket ? getTicket(c.db, row.ticket) : null;
+  if (t?.status === "todo" && lastRoundQueuedBy(c.db, t.id) === null)
+    setStatus(c.db, actor, t.id, "backlog", { reason: `${row.key} has nothing beyond ${snap.baseRef}: no round to run` });
+  const ref = `pr-close:${row.key}|${snap.headSha}`;
+  if (askWithRef(c.db, ref)) return;
+  createAsk(c.db, actor, {
+    question: `${row.key} has nothing left beyond ${snap.baseRef}: its changes are already there. Close it?`,
+    why: "Radar runs no rounds on a PR with no changes of its own",
+    options: [
+      { choice: "Close it (Radar closes the PR and its ticket)", cost: "none" },
+      { choice: "Keep it open: I'll look at it", cost: "none", risk: "it stays open, with no rounds" },
+    ],
+    recommend: 0,
+    context: [snap.url, ref],
+    ticket: row.ticket ?? undefined,
+  });
+  event(c.db, actor, "pr_empty", row.ticket, { pr: row.key, head: snap.headSha });
+}
+
+/** Tells the lead a settled PR has settled (`pr_settled`) when it wasn't settled on this head at the last read, and at
+ *  most once per head and state of waiting: a PR that leaves and comes back to the same state on the same commit (a
+ *  check re-run, mergeability worked out again) isn't news. */
+function announceSettled(c: PrCtx, actor: Actor, row: PrRow, before: PrStatus | null, snap: PrSnap, waiting: string, report: SyncReport) {
+  if (before?.settled && before.snap.headSha === snap.headSha) return;
+  const last = lastSettled(c.db, row.key);
+  if (last && last.head === snap.headSha && last.waiting === waiting) return;
+  event(c.db, actor, "pr_settled", row.ticket, { pr: row.key, url: snap.url, waiting, head: snap.headSha });
+  report.settled.push(row.key);
 }
 
 const ROUND_OPEN = "<!-- radar:round -->";

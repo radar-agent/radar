@@ -58,7 +58,8 @@ Only comments and reviews from the repo's owner, its members and collaborators, 
 
 Two safeguards stop Radar spending rounds on the same thing:
 
-- **A finding that survives two rounds comes to you.** Your inbox asks what should happen: "Try once more with my guidance" (answer in your own words, and that finding gets one more round) or "Leave it for me to handle" (recommended). Until you answer, rounds leave it alone.
+- **A finding that survives two rounds comes to you.** Your inbox asks what should happen: "Try once more" (pick it, adding any guidance, and that finding gets one more round) or "Leave it for me to handle" (recommended). An answer in your own words alone goes to Radar to act on (closing the PR, re-briefing it), not to another round. Until you answer, rounds leave it alone.
+- **A PR with nothing left beyond its base gets no rounds.** When a pull request's branch has no changes the base lacks (its fix landed on the base another way), no round can help: Radar stops queuing them and asks you once whether to close it.
 - **A step-back, when the rounds as a whole aren't converging.** Radar files one when a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer requests changes again), when the same check still fails after two rounds on it, or after three rounds. A step-back is a read-only look, in a fresh context, at the brief, every finding and what became of it, and the handoffs: what was tried, why it isn't converging, two or three ways forward with their cost, and a recommendation. It comes back as a proposal for Radar to decide. No more rounds go to the pull request until it's decided; then the count starts again.
 
 A round you or Radar queue by hand, with its own brief, is a deliberate choice, not Radar trying again: it doesn't count toward a step-back. Radar's later reads are added to its brief for reference, without replacing it.
@@ -82,7 +83,7 @@ With `prReviews` at `draft` (the default), the review waits in your inbox, where
 
 ## What stays yours
 
-- **Approving and merging.** Radar has no command to merge, and a review that approves is always a draft for you to post, whatever `postReviews` says. When a pull request is green and approved, `radar pr list` says "approved and green: ready for you to merge".
+- **Approving and merging.** Radar has no command to merge, and a review that approves is always a draft for you to post, whatever `postReviews` says. When a pull request is green and approved, `radar pr list` says "approved and green: ready for you to merge", and Radar tells you once for that commit: GitHub working out mergeability again after a push to the base, or a check re-run, doesn't announce it again.
 - **What goes out.** A worker pushes only with `radar pr push-fast-forward` (new commits on top), or `radar pr push-rebased` after a rebase (a force-push with a lease on what Radar last read); agents can't run `git push`. Each `radar pr` command acts only on the worker's own pull request, and only as far as [`prPowers`](/docs/reference/config#prpowers) allows ([GitHub](/docs/integrations/github) explains each value).
 - **Radar's own ids.** Ticket, ask and finding ids (`rd-…`, `ask-…`, `f-…`) mean nothing to your team, so Radar refuses to send them: in a pull request's title or body, a reply, a comment or review, a new branch's name, or the message of a new commit it pushes. Branches are named from the ticket's title instead (`radar/fix-login`, then `radar/fix-login-2`). Commits that already went out, or were written before this check began, aren't refused when a rebase pushes them again.
 

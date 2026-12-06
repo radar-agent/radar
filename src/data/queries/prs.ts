@@ -8,6 +8,13 @@ import { type Db, stmt } from "../db.ts";
 export const roundsRun = (db: Db, pr: string): number =>
   (stmt(db, "SELECT COUNT(*) AS n FROM events WHERE kind = 'pr_round' AND json_extract(payload, '$.pr') = ?").get(pr) as { n: number }).n;
 
+/** The head and words of the PR's last "ready" announcement (`pr_settled`), if it had one. */
+export const lastSettled = (db: Db, pr: string): { head: string | null; waiting: string | null } | undefined =>
+  stmt(
+    db,
+    "SELECT json_extract(payload, '$.head') AS head, json_extract(payload, '$.waiting') AS waiting FROM events WHERE kind = 'pr_settled' AND json_extract(payload, '$.pr') = ? ORDER BY seq DESC LIMIT 1",
+  ).get(pr) as { head: string | null; waiting: string | null } | undefined;
+
 /** Who queued the ticket's latest round by hand (`pr_round_queued` with a `by`); null when the follower queued it, and
  *  undefined when none was queued. */
 export const lastRoundQueuedBy = (db: Db, ticket: string): string | null | undefined =>

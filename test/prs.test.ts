@@ -222,7 +222,7 @@ test("a finding that survives two rounds goes to the person instead of a third r
   assert.equal(getTicket(w.db, t)?.status, "done", "no third round");
   const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.some((x) => x.startsWith("pr-escalation:")));
   assert.ok(ask);
-  answerAsk(w.db, "human:t", ask.id, { text: "the e2e env is flaky on Mondays; rerun it" });
+  answerAsk(w.db, "human:t", ask.id, { choice: 0, text: "the e2e env is flaky on Mondays; rerun it" });
   syncPrs(c);
   assert.equal(getTicket(w.db, t)?.status, "todo", "one more round, with the answer in its handoff");
   assert.match(getTicket(w.db, t)?.handoff ?? "", /flaky on Mondays/);
@@ -398,6 +398,8 @@ test("toSnap: a comment's author counts when they own, belong to or collaborate 
     ],
   );
   assert.equal(s.reviews[0]?.trusted, false);
+  assert.equal(s.changedFiles, undefined, "the light read doesn't say how many files it changes");
+  assert.equal(toSnap({ ...node, changedFiles: 0 }).changedFiles, 0, "the full read does: 0 is nothing beyond the base");
 });
 
 test("an older shepherd ticket on its own branch is parked, and the PR's new ticket is pointed at that branch", () => {

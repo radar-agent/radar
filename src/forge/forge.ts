@@ -43,6 +43,9 @@ export type PrSnap = {
   threads: Thread[];
   reviews: Review[];
   reviewRequested: string[];
+  /** Files the PR changes against its base (its diff from where it branched). 0: the head has nothing the base lacks
+   *  (its changes are already there). Absent when the forge doesn't say, or the read didn't ask. */
+  changedFiles?: number | null;
 };
 export type RateLimit = { remaining: number; limit: number; resetAt: string; cost: number };
 /** A PR from the light read: everything but checks, threads and reviews (empty until `details` fills them). `errors`:

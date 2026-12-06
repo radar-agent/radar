@@ -128,6 +128,7 @@ export class GiteaForge implements Forge {
       threads: [],
       reviews: [],
       reviewRequested: (p.requested_reviewers ?? []).map((u: J) => u.login).filter(Boolean),
+      ...(typeof p.changed_files === "number" ? { changedFiles: p.changed_files } : {}),
     };
   }
 

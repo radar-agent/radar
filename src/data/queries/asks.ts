@@ -12,3 +12,16 @@ export function askedTicketsAnswered(db: Db, ticket?: string): string[] {
     ).all(...(ticket ? [ticket] : [])) as { id: string }[]
   ).map((r) => r.id);
 }
+
+/** The latest ask whose context names `ref` exactly, if any (open or not). */
+export const askWithRef = (db: Db, ref: string): { id: string; status: string } | undefined =>
+  stmt(
+    db,
+    "SELECT id, status FROM asks WHERE EXISTS (SELECT 1 FROM json_each(asks.context) WHERE value = ?) ORDER BY created_at DESC LIMIT 1",
+  ).get(ref) as { id: string; status: string } | undefined;
+
+/** An open ask on `ticket` with this exact question, if one is waiting. */
+export const openAskLike = (db: Db, ticket: string, question: string): { id: string } | undefined =>
+  stmt(db, "SELECT id FROM asks WHERE ticket = ? AND status = 'open' AND question = ? ORDER BY created_at LIMIT 1").get(ticket, question) as
+    | { id: string }
+    | undefined;

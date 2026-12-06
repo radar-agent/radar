@@ -24,7 +24,8 @@ Each PR has a shepherd switch. On, a round runs whenever it needs work (a failin
 
 ## Rounds and step-backs
 
-- A round is a run of the PR's own ticket on its branch, briefed with exactly what needs doing. A finding that survives two rounds goes to the person as an ask.
+- A round is a run of the PR's own ticket on its branch, briefed with exactly what needs doing. A finding that survives two rounds goes to the person as an ask; only their "Try once more" buys another round, and an answer in their own words is yours to act on.
+- A PR with nothing left beyond its base (its changes landed there another way) gets no rounds: the person is asked once whether to close it. On their yes, close it: `radar pr close --pr <o/r#n> --why "…"`.
 - Rounds that don't converge become a step-back: a read-only pass proposing what to do instead. Yours to decide.
 - To act on one, or to give a round your own scope: `radar pr round <o/r#n> --brief "…"`. It uses the PR's ticket (filing one if needed); the follower's later reads are appended to your brief, never replacing it. A round you queue runs whether or not the PR is shepherded, and isn't counted toward a step-back.
 - Don't hand-edit a round's brief between the follower's `radar:round` marks: that part is rewritten at every read.

@@ -126,3 +126,20 @@ test("the lead passes one on with why; one it leaves goes on by itself after ask
   const c = waiting("Which port?").ask;
   assert.deepEqual(escalateStale(w.db, 0, c.created_at), [c.id], "0: straight to the person");
 });
+
+test("the same question asked again on a ticket while the first waits returns the first; once answered, it may be asked again", () => {
+  const { t, ask } = waiting("Close it?");
+  const again = createAsk(w.db, `agent:worker-${t.id}`, { ticket: t.id, question: "Close it? " });
+  assert.equal(again.id, ask.id, "no second ask");
+  assert.equal(listAsks(w.db, { ticket: t.id }).length, 1);
+  assert.notEqual(createAsk(w.db, "agent:lead", { ticket: t.id, question: "Another question" }).id, ask.id);
+  answerAsk(w.db, "agent:lead", ask.id, { text: "yes" });
+  assert.notEqual(createAsk(w.db, `agent:worker-${t.id}`, { ticket: t.id, question: "Close it?" }).id, ask.id);
+});
+
+test("an answer doesn't requeue a ticket that was cancelled while its ask waited", () => {
+  const { t, ask } = waiting();
+  patchTicket(w.db, "agent:lead", t.id, { status: "cancelled" });
+  answerAsk(w.db, "agent:lead", ask.id, { text: "never mind: it's already on main" });
+  assert.equal(getTicket(w.db, t.id)?.status, "cancelled");
+});

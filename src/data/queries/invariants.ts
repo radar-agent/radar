@@ -346,3 +346,26 @@ export const acknowledgedThrough = (db: Db) =>
     db,
     "SELECT json_extract(payload, '$.invariant') AS invariant, MAX(json_extract(payload, '$.through')) AS through FROM events WHERE kind = 'invariant_acknowledged' GROUP BY 1",
   ).all() as { invariant: string; through: number }[];
+
+/** `pr_settled` events since `since` that repeat an earlier one for the same PR, head and words (ready-once-per-head).
+ *  Events that name no head aren't compared. */
+export const settledRepeats = (db: Db, since: number) =>
+  stmt(
+    db,
+    `SELECT e.seq, e.at, json_extract(e.payload, '$.pr') AS pr, json_extract(e.payload, '$.head') AS head FROM events e
+      WHERE e.kind = 'pr_settled' AND e.at >= ? AND json_extract(e.payload, '$.head') IS NOT NULL
+        AND EXISTS (SELECT 1 FROM events o WHERE o.kind = 'pr_settled' AND o.seq < e.seq
+          AND json_extract(o.payload, '$.pr') = json_extract(e.payload, '$.pr')
+          AND json_extract(o.payload, '$.head') = json_extract(e.payload, '$.head')
+          AND json_extract(o.payload, '$.waiting') = json_extract(e.payload, '$.waiting'))
+      ORDER BY e.seq`,
+  ).all(since) as { seq: number; at: number; pr: string; head: string }[];
+
+/** Asks filed since `since` while an ask with the same question on the same ticket was still open (ask-not-repeated). */
+export const repeatedAsks = (db: Db, since: number) =>
+  stmt(
+    db,
+    `SELECT a.id, a.ticket, a.created_at AS at, o.id AS first FROM asks a JOIN asks o ON o.ticket = a.ticket AND o.id <> a.id
+      AND o.question = a.question AND o.created_at <= a.created_at AND (o.answered_at IS NULL OR o.answered_at > a.created_at)
+      WHERE a.ticket IS NOT NULL AND a.created_at >= ? AND (o.created_at < a.created_at OR o.id < a.id) ORDER BY a.created_at`,
+  ).all(since) as { id: string; ticket: string; at: number; first: string }[];

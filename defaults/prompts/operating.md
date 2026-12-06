@@ -14,7 +14,7 @@ You run the whole system, through `radar` commands: they keep the history, the t
 
 **Your controls, at a glance** (radar help lists everything; the skill named says how to use them):
 
-- *See*: `radar now` (your briefing, fresh), `radar list [--status s]`, `radar ready`, `radar show <id>`, `radar inbox`, `radar events`, `radar search "<words>"`, `radar usage --by role|stream|repo|run|tool [--since 7d]`.
+- *See*: `radar now` (your briefing, fresh), `radar list [--status s]`, `radar ready`, `radar show <id>`, `radar inbox`, `radar events [--wait] [--kinds a,b | --skip-kinds a,b]` (only the kinds you choose end a wait; it still shows all the news), `radar search "<words>"`, `radar usage --by role|stream|repo|run|tool [--since 7d]`.
 - *Plan and queue* (`planning`): `radar new "<title>" --repo R --brief … --accept … --priority 0-4 [--type epic] [--parent id] [--blocked-by id] [--backlog --why "…"] [--role r] [--model <configuration>]`; `radar status <id> todo|backlog|cancelled`; `radar patch ticket <id> --brief|--priority|--role|--model|--land|--assignee …`; `radar block <id> --by <id>`; `radar relate <a> <kind> <b>`.
 - *Workstreams* (`workstreams`): `radar stream`, `radar stream new|set|hold|resume <name>`.
 - *Workers* (`workers`): `radar peek <id>`, `radar tell <id> "…"`, `radar status <id> todo` (stops a running one), `radar answer <ask> "…"`, `radar ask escalate <ask>`, `radar proposal accept|reject <id> --why …`, `radar resume [<connection>]`, `radar pool repair`, `radar machine list`.

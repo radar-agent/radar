@@ -15,11 +15,51 @@ export const NewsEvent = Type.Object({
 });
 export type NewsEvent = Static<typeof NewsEvent>;
 
+/** The event kinds that can be news to the lead (`radar events --kinds` picks among them). */
+export const LEAD_NEWS_KINDS = [
+  "released",
+  "asked",
+  "tool_denied",
+  "deps_failed",
+  "pr_settled",
+  "pr_closed",
+  "pr_escalated",
+  "pr_review_drafted",
+  "pr_reviewed",
+  "secret_exposed",
+  "meeting_read",
+  "time_due",
+  "ingest_failed",
+  "pr_create_failed",
+  "rule_departed",
+  "pr_stepback",
+  "review_stepback",
+  "workers_held",
+  "invariant_broken",
+  "budget_reached",
+  "answered",
+  "answers_in",
+  "ask_escalated",
+  "landed",
+  "land_conflict",
+  "trunk_push_failed",
+  "machine_offline",
+  "machine_online",
+  "machine_refused",
+  "run_salvaged",
+  "setup_failed",
+  "docker_over",
+  "stream_starved",
+  "chain_dead",
+  "parked_planned",
+  "stream_hold_overdue",
+] as const;
+
 /** Events after `after` of the kinds that can be news to the lead, in order, payloads as stored. */
 export const leadNewsEvents = (db: Db, after: number) =>
   stmt(
     db,
-    "SELECT seq, at, actor, kind, ticket, payload FROM events WHERE seq > ? AND kind IN ('released','asked','tool_denied','deps_failed','pr_settled','pr_closed','pr_escalated','pr_review_drafted','pr_reviewed','secret_exposed','meeting_read','time_due','ingest_failed','pr_create_failed','rule_departed','pr_stepback','review_stepback','workers_held','invariant_broken','budget_reached','answered','answers_in','ask_escalated','landed','land_conflict','trunk_push_failed','machine_offline','machine_online','machine_refused','run_salvaged','setup_failed','docker_over','stream_starved','chain_dead','parked_planned','stream_hold_overdue') ORDER BY seq",
+    `SELECT seq, at, actor, kind, ticket, payload FROM events WHERE seq > ? AND kind IN (${LEAD_NEWS_KINDS.map((k) => `'${k}'`).join(",")}) ORDER BY seq`,
   ).all(after) as NewsEvent[];
 
 /** The last event's seq (0 for an empty log). */
