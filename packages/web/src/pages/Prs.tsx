@@ -1,13 +1,15 @@
 import { ExternalLinkIcon, GitPullRequestIcon } from "lucide-react";
 import { useId, useState } from "react";
+import { HoldBadge, HoldBanner } from "@/components/HoldBanner";
+import { Checks } from "@/components/Settings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, PageHeader, Skeleton } from "@/components/ui/misc";
 import { Switch } from "@/components/ui/switch";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { api, R, useAction, useApi } from "@/lib/api";
+import { api, type HeldView, R, useAction, useApi } from "@/lib/api";
 import { href } from "@/lib/router";
-import { ago, cn } from "@/lib/utils";
+import { ago, cn, when } from "@/lib/utils";
 
 export type Pr = {
   id: string;
@@ -18,15 +20,30 @@ export type Pr = {
   title: string;
   url: string;
   shepherd: boolean;
+  /** What starts a round on it; null: the prShepherdOn setting. */
+  shepherd_on: Trigger[] | null;
   waiting: string;
   to_fix: number;
+  unworked: number;
   draft: boolean | null;
   author: string | null;
   read_at: number | null;
   stage: Stage;
   review_requested: boolean;
+  /** The hold on the stream its work is in (src/prs/hold.ts); stops: held with --all, so its rounds wait. */
+  hold: (HeldView & { stream: string; stops: boolean; line: string }) | null;
 };
-type Config = { prShepherd: "on" | "off" };
+type Trigger = "reviews" | "checks" | "conflicts";
+type Config = { prShepherd: "on" | "off"; prShepherdOn?: Trigger[] };
+const TRIGGERS = {
+  key: "shepherd_on",
+  label: "What starts a round",
+  choices: [
+    { value: "reviews", label: "Reviews", detail: "" },
+    { value: "checks", label: "Checks", detail: "" },
+    { value: "conflicts", label: "Conflicts", detail: "" },
+  ],
+};
 
 /** Where a PR stands, as the server works it out from Radar's last read (prStage in src/prs/prs.ts), in its order. */
 type Stage = "ready" | "approved_blocked" | "feedback" | "needs_review" | "other";
@@ -66,6 +83,10 @@ export function Prs() {
     (v: { id: string; on: boolean }) => api(R("pr", v.id), { method: "PATCH", body: { shepherd: v.on } }),
     (_r, v) => `${v.id}: shepherding ${v.on ? "on" : "off"}`,
   );
+  const triggers = useAction(
+    (v: { id: string; on: string[] | null }) => api(R("pr", v.id), { method: "PATCH", body: { shepherd_on: v.on ?? [] } }),
+    (_r, v) => `${v.id}: rounds start on ${v.on ? v.on.join(", ") : "the default kinds"}`,
+  );
   const bulk = useAction((v: { on: boolean }) =>
     api(`/api/prs/shepherd`, { method: "POST", body: { on: v.on, ...(repo ? { repo } : {}) } }),
   );
@@ -85,6 +106,8 @@ export function Prs() {
   const shown = (stage === "all" ? [...pool] : stage === "mine" ? mine : pool.filter((p) => p.stage === stage)).sort(
     (a, b) => (ORDER.get(a.stage) ?? 9) - (ORDER.get(b.stage) ?? 9),
   );
+  // Each held stream with PRs here, once: its banner heads the list.
+  const holds = [...new Map(scope.flatMap((p) => (p.hold ? [[p.hold.stream, p.hold] as const] : []))).values()];
   const tabs: { id: Stage | "all" | "mine"; label: string; why: string; n: number }[] = [
     { id: "all", label: "All", why: "Every open PR, by where it stands", n: pool.length },
     { id: "mine", label: "Your review", why: "Asking for your review now, by name (it goes once you review)", n: mine.length },
@@ -95,7 +118,7 @@ export function Prs() {
     <>
       <PageHeader
         title="Pull requests"
-        sub="Every open PR Radar follows. Shepherded ones get a worker whenever they need work (a failing check, a conflict, a review thread), or a drafted review when yours is requested. Switch one off and Radar only watches it: nothing is spent on it, and a round already queued goes back to the backlog."
+        sub="Every open PR Radar follows. Shepherded ones get a worker whenever they need work (a failing check, a conflict, a review thread), or a drafted review when yours is requested. Switch one off and Radar only watches it: nothing is spent on it, nothing about it is news, and a round already queued goes back to the backlog."
       >
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" disabled={bulk.isPending || on === scope.length} onClick={() => bulk.mutate({ on: true })}>
@@ -169,6 +192,14 @@ export function Prs() {
         </label>
       </div>
 
+      {holds.length ? (
+        <div className="mb-4 flex flex-col gap-2">
+          {holds.map((h) => (
+            <HoldBanner key={h.stream} name={h.stream} held={h} link />
+          ))}
+        </div>
+      ) : null}
+
       {prs.isLoading ? (
         <Skeleton className="h-60" />
       ) : shown.length ? (
@@ -194,7 +225,7 @@ export function Prs() {
                       aria-label={`Shepherd ${p.id}`}
                     />
                   </TD>
-                  <TD className="min-w-0 max-w-[32rem]">
+                  <TD className="min-w-0 max-w-[22rem] xl:max-w-[32rem]">
                     <div className="flex items-baseline gap-2">
                       <a
                         href={p.url}
@@ -216,9 +247,47 @@ export function Prs() {
                         <Badge variant="outline">{p.author}'s PR</Badge>
                       ) : null}
                       {p.draft ? <Badge variant="outline">draft</Badge> : null}
+                      {p.hold ? (
+                        <HoldBadge
+                          held={p.hold}
+                          stops={p.hold.stops}
+                          title={`${p.hold.stream === "general" ? "General" : `Stream ${p.hold.stream}`} is held${p.hold.stops ? ": this PR's rounds wait" : ""}`}
+                        />
+                      ) : null}
                     </div>
+                    {p.kind === "ours" && p.shepherd ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>Rounds on</span>
+                        <Checks
+                          s={{ ...TRIGGERS, key: `${p.id}-on` }}
+                          value={p.shepherd_on ?? cfg.data?.prShepherdOn ?? ["reviews", "checks", "conflicts"]}
+                          busy={triggers.isPending && triggers.variables?.id === p.id}
+                          save={(on) => triggers.mutate({ id: p.id, on })}
+                        />
+                        {p.shepherd_on ? (
+                          <button
+                            type="button"
+                            className="underline-offset-2 hover:text-foreground hover:underline"
+                            onClick={() => triggers.mutate({ id: p.id, on: null })}
+                          >
+                            use the default
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </TD>
-                  <TD className={cn("text-sm", p.to_fix > 0 && p.shepherd && "text-warning")}>{p.waiting}</TD>
+                  <TD className={cn("min-w-[9rem] text-sm", p.to_fix > 0 && p.shepherd && "text-warning")}>
+                    {p.hold?.stops ? (
+                      <span className="mb-0.5 block font-medium text-warning">
+                        Held: {p.hold.stream === "general" ? "General" : `stream ${p.hold.stream}`}{" "}
+                        {p.hold.until ? `until ${when(p.hold.until)}` : "until resumed"}
+                      </span>
+                    ) : null}
+                    {p.hold?.stops && p.waiting.startsWith(`${p.hold.line} · `) ? p.waiting.slice(p.hold.line.length + 3) : p.waiting}
+                    {p.unworked > 0 && p.to_fix > 0 ? (
+                      <span className="block text-xs text-muted-foreground">and {p.unworked} left to you (no rounds on it)</span>
+                    ) : null}
+                  </TD>
                   <TD className="font-mono text-xs">
                     {p.ticket ? <a href={href("ticket", p.ticket)}>{p.ticket}</a> : <span className="text-muted-foreground">none</span>}
                   </TD>

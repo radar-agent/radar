@@ -53,7 +53,8 @@ import { allServices, serviceById } from "../services/index.ts";
 import { checkService, pollServices, ServiceError, serviceView, setOption, setSchedule } from "../services/service.ts";
 import { GROUPS, SETTINGS } from "../settings/catalog.ts";
 import { listStyles, loadTokens, toCss, toThemeCss } from "../styles/tokens.ts";
-import { GENERAL, listStreams, streamOf } from "../tasks/streams.ts";
+import { resumeStream } from "../tasks/autonomy.ts";
+import { GENERAL, listStreams, StreamError, streamOf } from "../tasks/streams.ts";
 import { blockersOf, listTickets, readyTickets, type Ticket } from "../tasks/tickets.ts";
 import { InsightScopeError, insights, parseInsightScope, topRuns } from "../usage/insights.ts";
 import { BY, type By, usageReport } from "../usage/report.ts";
@@ -407,12 +408,26 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
           throw e;
         }
       }
+      // Ending a stream's hold (General's too): `{ name }`. The person's only, as any hold's banner offers it.
+      if (path === "/api/streams/resume" && req.method === "POST") {
+        if (!isPerson(uc.actor)) throw new HttpError(403, PERSON_ONLY);
+        const b = await body(req);
+        const name = typeof b.name === "string" ? b.name.trim() : "";
+        if (!name) throw new HttpError(400, "name a stream (general: General)");
+        try {
+          resumeStream({ db: c.db, home: c.home, cfg: c.cfg }, uc.actor, name);
+        } catch (e) {
+          if (e instanceof StreamError) throw new HttpError(400, e.message);
+          throw e;
+        }
+        return json(res, 200, { message: `Resumed ${name === GENERAL ? "General" : name}: its work starts again` });
+      }
       // The work graph (src/ui/work.ts): every ticket in a scope, done ones too; and the workstreams' pages.
       if (path === "/api/graph" || path === "/api/streams" || path.startsWith("/api/streams/")) {
         const doneDays = q.done && /^\d+$/.test(q.done) ? Number(q.done) : undefined;
         try {
           if (path === "/api/graph") return json(res, 200, workGraph(c.db, parseScope(q.scope), { doneDays }));
-          if (path === "/api/streams") return json(res, 200, streamList(c.db));
+          if (path === "/api/streams") return json(res, 200, streamList(c.db, c.cfg));
           return json(res, 200, streamPage(c.db, decodeURIComponent(path.slice("/api/streams/".length)), { doneDays, cfg: c.cfg }));
         } catch (e) {
           if (e instanceof ScopeError) throw new HttpError(404, e.message);

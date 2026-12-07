@@ -142,14 +142,14 @@ radar stream set catalog --goal "Customers can browse the catalog" --milestone "
 
 Each is one line, and `none` clears one. Radar's briefing shows each stream as its goal, its milestone, what's ready, running and blocked, and its free workers; the stream's page shows them in its header.
 
-Each stream also has an autonomy level, which decides whether Radar's batches start on their own or wait for your yes, and can be held to start nothing until you resume it: [Autonomy and holds](/docs/automation/autonomy).
+Each stream also has an autonomy level, which decides whether Radar's batches start on their own or wait for your yes, and can be held to start no new work (or with `--all`, nothing at all) until you resume it: [Autonomy and holds](/docs/automation/autonomy).
 
 ## News about what isn't happening
 
 The conductor watches for work that has stalled, and says so (in plain code: no agent is woken to look):
 
-- **Starved**: a stream with workers reserved or a milestone has had nothing of its own ready or running for 10 minutes, and isn't held. What its lent workers are doing for General doesn't count. General is starved when it has nothing ready and a worker is idle. The news says what the stream has to work with: planned tickets in its backlog, proposals, blocked tickets, its milestone.
-- **Dead chain**: todo tickets wait on a blocker that isn't moving: in backlog, or waiting on you for over a day.
+- **Starved**: a stream with workers reserved or a milestone has had nothing of its own ready or running for 10 minutes, and isn't held. What its lent workers are doing for General doesn't count. General is starved when it has nothing ready or running, isn't held, and a worker is idle. A stream whose open work all waits on you (PRs handed back for your review or merge, questions to you) isn't starved: Radar has nothing to start there. The news says what the stream has to work with: planned tickets in its backlog, proposals, blocked tickets, its milestone.
+- **Dead chain**: todo tickets wait on a blocker that isn't moving: in backlog, or waiting on you for over a day. Only tickets it still holds up count: a chain through a done or cancelled ticket ends there.
 - **Parked planned work**: tickets Radar filed that have sat in backlog for a day with no blocker and no reason.
 - **A hold past its date.**
 

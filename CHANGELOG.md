@@ -4,9 +4,48 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- `radar events --wait --kinds a,b` (or `--skip-kinds a,b`): only news of the kinds chosen ends the wait, so a PR settling doesn't wake a lead waiting for workers. What it shows is still all the news.
+- A pull request with nothing left beyond its base (its changes landed there another way) gets no more rounds or step-backs: Radar asks you once, per commit, whether to close it. Forges report how many files a PR changes (`changedFiles`) for it.
+- Before a worker starts on anything tied to a pull request (its round, a step-back, a review, work stacked on its branch), Radar asks the git host once whether the PR is still open. Merged or closed: nothing starts, no attempt is spent, and the ticket goes to Radar's backlog to decide, with news saying which PR. A git host that doesn't answer doesn't hold the work up. Forges answer it with one light request (`prState`).
+- What starts a shepherd round: `prShepherdOn` (Settings, **Pull requests**) checks any of **reviews** (threads and requested changes), **checks** (failing CI) and **conflicts** (with being behind), all three by default. Each pull request can have its own with `radar pr shepherd on <pr> --on reviews,conflicts` (`--on default` goes back to the setting) or the checkboxes on the Pull requests page. A finding of an unchecked kind is shown, left to you, and spends nothing: no round, step-back or question.
+- A shepherded pull request is followed until it's merged and the build of its merge commit on the base is green: its ticket waits in review, then closes. A red build goes to Radar's backlog naming the failing checks and the commit, with news; a build that doesn't pass or fail within 24 hours closes the ticket with a note. Forges read it with one light request (`mergeBuild`).
+- A superseded pull request (its change already on the base through another PR or commit) is caught at its round's hand-back, by the worker's `superseded by <PR or sha>` or by test-merging its head onto the base in the worker's checkout: Radar asks you once whether to close it, and runs no rounds on it until you answer. Rounds' briefs say how to report it.
+- General can be held: `radar stream hold general --why "…"` stops new work no workstream matches from starting, for when only some streams' work should run, and `radar stream resume general` ends it. The hold is kept in the config as `generalHold` and shows in `radar stream`, Radar's briefing and General's page.
+- `radar stream hold <name> --all` stops everything in a stream, rounds on its open PRs included; without it a hold stops new work only. Each hold records who held it.
+- Holds can't be missed in the web UI: a banner on Home, the stream's page and the Pull requests page, and a badge on the Workstreams list and on each PR a hold covers, each with why, who, since, until (or until resumed), the scope and a Resume button.
+
 ### Changed
 
+- A stream hold stops new work, not follow-through on PRs already open: rounds, reviews and step-backs on a held stream's open PRs still start, unless it's held with `--all`. A PR whose rounds a hold stops names the hold first in what it waits on ("held: stream x until 00:00 — why"), in `radar pr list`, `radar pr show` and on the Pull requests page. The invariant `held-stream-starts-nothing` allows that follow-through.
+- A stream whose open work all waits on you (PRs handed back for your review or merge, questions to you) isn't reported starved.
+- Radar can't queue work in a held stream (General included): filing a ticket into todo there, or moving one to todo, is refused with the hold's reason and how it ends. Your own queuing still goes through and waits for the hold.
+- An epic is filed in backlog whatever status it's given, never starts, and closes from backlog once its children are done. Moving an epic to todo, or making a queued ticket an epic, is refused with what to queue instead (its children).
 - The review gate's two reviewers are the first two models in the code-reviewer's routes that can run; the rest of the list are fallbacks, used when one is switched off, held or fails. Codex fills a place the list leaves open when it's set up.
+- A ticket's attempts count failed runs in a row: a run whose work went through the review gate starts the count over.
+- The inbox offers **land on** its base for reviewed work that lands locally, in place of "done without a PR".
+- A pull request with shepherding off isn't followed: still read and shown ("not followed"), but no rounds, asks or news about it, not even that it's ready to merge or merged.
+- A PR round that ends `already-done` goes to Radar as a proposal, and no round runs on the PR until it's decided. The findings that round had aren't handed to another round, even once Radar agrees; a new commit or comment is new work, and rejecting the case puts them back. Shepherding stays on: Radar never turns it off by itself. A new invariant, `already-done-not-rerun`, flags a follower round that re-hands such a finding, or one queued on a merged PR.
+- With shepherding off, a pull request's ticket is done once its work is handed back, instead of waiting in review.
+
+### Fixed
+
+- Approved PRs are no longer announced "ready for you to merge" again after every push to their base: mergeability GitHub is still working out leaves a ready PR ready, and a PR is announced at most once per commit.
+- Answering a PR finding's "what should happen?" in your own words no longer buys it another round: only choosing "Try once more" does, and words alone go to Radar to act on.
+- An ask with the same question as one still open on the same ticket returns that ask instead of filing a second.
+- Grok Build on a Cursor plan that's out of usage is read as a usage limit: its connection is held and the ticket loses no attempt.
+- A quick death (dead in seconds, nothing spent) right after another on the same connection costs its ticket no attempt, whatever the agent said, and quick deaths alone never park a ticket. Invariant `quick-deaths-never-park` watches it.
+- A reviewer whose connection hits a limit or cap mid-review can still review on another connection, and only a Codex model that reviewed keeps the Codex service out. A review by one reviewer alone says so in its `gate` event.
+- Accepting an `already-done` or `propose` proposal on work that lands locally no longer closes it with its commits unreviewed and off the trunk: it goes back for one hand-back through the review gate, then lands. The inbox's **done** on an old proposal decides it the same way. A new invariant, `local-done-is-landed`, flags a local ticket gone done with commits not on its base.
+- A ticket parked behind a review step-back goes back on the queue once the step-back is decided or closed by any path (accepted, rejected, done or cancelled), with the step-back's recommendation or the reason in its handoff; `radar proposal accept --brief` on a step-back rewrites its ticket's brief. Its review rounds count again from the step-back, so it isn't stepped back on at once. The lead's briefing lists tickets waiting on a step-back, and the invariant `stepback-decided-releases` flags one left waiting.
+- A merged or closed pull request closes everything Radar held open for it, on every read, even when the read that saw it close failed half-way: its ticket and tickets on its branch (done if merged), its step-backs and reviews, and asks about it. Follow-ups stay. A new invariant, `merged-pr-leaves-nothing-open`, flags anything left.
+- `radar pr create` finding the PR already open no longer turns shepherding back on for it.
+- A PR whose mergeability isn't known yet waits on "the git host is still working out mergeability", on every git host.
+- `radar trunk status` lists a ticket as waiting to land only when it has commits of its own.
+- A worker no longer starts on an epic left in todo.
+- "N todo tickets are blocked by …" counts only the tickets that blocker still holds up, not those behind a done or cancelled ticket it once blocked.
+- General isn't reported starved while it has work running, only when it has nothing ready or running.
 
 ## [0.1.1] - 2026-12-04
 

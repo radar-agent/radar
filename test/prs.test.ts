@@ -105,7 +105,7 @@ test("a PR that needs work gets one ticket with a brief of exactly what; an unch
   );
   assert.doesNotMatch(t?.brief ?? "", /T2/, "a thread whose last word is ours is waiting on the reviewer, not on us");
   assert.equal(getPr(w.db, "acme/app#2"), null);
-  assert.deepEqual(gh.calls, { poll: 1, merge: 1, details: 1, reply: 0, resolve: 0, review: 0 });
+  assert.deepEqual(gh.calls, { poll: 1, merge: 1, details: 1, reply: 0, resolve: 0, review: 0, state: 0, build: 0 });
   syncPrs(c);
   assert.equal(gh.calls.poll, 2);
   assert.equal(gh.calls.merge, 2);
@@ -222,7 +222,7 @@ test("a finding that survives two rounds goes to the person instead of a third r
   assert.equal(getTicket(w.db, t)?.status, "done", "no third round");
   const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.some((x) => x.startsWith("pr-escalation:")));
   assert.ok(ask);
-  answerAsk(w.db, "human:t", ask.id, { text: "the e2e env is flaky on Mondays; rerun it" });
+  answerAsk(w.db, "human:t", ask.id, { choice: 0, text: "the e2e env is flaky on Mondays; rerun it" });
   syncPrs(c);
   assert.equal(getTicket(w.db, t)?.status, "todo", "one more round, with the answer in its handoff");
   assert.match(getTicket(w.db, t)?.handoff ?? "", /flaky on Mondays/);
@@ -398,6 +398,8 @@ test("toSnap: a comment's author counts when they own, belong to or collaborate 
     ],
   );
   assert.equal(s.reviews[0]?.trusted, false);
+  assert.equal(s.changedFiles, undefined, "the light read doesn't say how many files it changes");
+  assert.equal(toSnap({ ...node, changedFiles: 0 }).changedFiles, 0, "the full read does: 0 is nothing beyond the base");
 });
 
 test("an older shepherd ticket on its own branch is parked, and the PR's new ticket is pointed at that branch", () => {

@@ -20,12 +20,21 @@ Each PR has a stage (`radar pr list --stage <s>`):
 
 ## Shepherding
 
-Each PR has a shepherd switch. On, a round runs whenever it needs work (a failing check, a conflict, a review thread), and a review is drafted when the person's is requested. Off, it's only read and shown: nothing is spent, and a queued round or step-back goes back to the backlog. Switch off when the budget is better spent elsewhere: `radar pr shepherd off <o/r#n>…` (or `--all [--repo R]`), and `on` later. New PRs start at `prShepherd` (Radar's own) and `prReviews` (review requests): the person's settings.
+Each PR has a shepherd switch. On, a round runs whenever it needs work of a kind that starts rounds on it, and a review is drafted when the person's is requested; it stays on until the PR is merged and the build of its merge on the base is green (Radar never switches it off). What starts a round is `prShepherdOn` (the person's setting: reviews, checks, conflicts), or the PR's own `radar pr shepherd on <o/r#n> --on reviews,conflicts` (`--on default` to follow the setting); findings of other kinds are shown and left to the person. Off, it isn't followed: it's only read and shown, nothing is spent, a queued round or step-back goes back to the backlog, and you hear nothing about it (no ready-to-merge news, no asks, no news when it merges). Switch off when the budget is better spent elsewhere: `radar pr shepherd off <o/r#n>…` (or `--all [--repo R]`), and `on` later. New PRs start at `prShepherd` (Radar's own) and `prReviews` (review requests): the person's settings.
 
 ## Rounds and step-backs
 
-- A round is a run of the PR's own ticket on its branch, briefed with exactly what needs doing. A finding that survives two rounds goes to the person as an ask.
+- A round is a run of the PR's own ticket on its branch, briefed with exactly what needs doing. A finding that survives two rounds goes to the person as an ask; only their "Try once more" buys another round, and an answer in their own words is yours to act on.
+- A PR with nothing left beyond its base (its changes landed there another way) gets no rounds: the person is asked once whether to close it. On their yes, close it: `radar pr close --pr <o/r#n> --why "…"`.
+- A round whose worker hands back `already-done` is a proposal: decide it (`radar proposal accept|reject <id> --why`). No round runs on the PR until you do, and the findings that round had aren't handed to another even after you accept; rejecting puts them back.
+- A superseded PR (its change already on the base: the worker's `superseded by …`, or Radar's test-merge at its hand-back) asks the person once whether to close it, and no round runs until they answer.
+- After a shepherded PR merges, its ticket waits on the base build of the merge commit. Red, it's yours in the backlog (`pr_base_build` news names the failing checks and commit): file a fix onto the base or a revert, then close it. Rounds never run on a merged PR.
 - Rounds that don't converge become a step-back: a read-only pass proposing what to do instead. Yours to decide.
+
+## Merged or closed
+
+- When a PR merges or closes, Radar closes what it held open for it: its ticket and tickets on its branch (done if merged, cancelled if closed), its step-backs and reviews, and asks about it. Follow-ups (related to, or discovered from, its ticket) stay; queue or cancel them yourself.
+- Before a worker starts on anything tied to a PR, Radar checks the PR is still open. If it merged or closed first, nothing starts and the ticket comes to you in the backlog, saying which PR and how: cancel it (`radar status <id> cancelled`), or re-brief it onto another base and queue it. Once you queue it again, it starts.
 - To act on one, or to give a round your own scope: `radar pr round <o/r#n> --brief "…"`. It uses the PR's ticket (filing one if needed); the follower's later reads are appended to your brief, never replacing it. A round you queue runs whether or not the PR is shepherded, and isn't counted toward a step-back.
 - Don't hand-edit a round's brief between the follower's `radar:round` marks: that part is rewritten at every read.
 

@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { isAgentDown, isLoggedOut } from "../src/conductor/conductor.ts";
+import { isAgentDown, isLoggedOut, isUsageLimit } from "../src/conductor/conductor.ts";
 import { tell } from "../src/conductor/tell.ts";
 import { GrokHarness, grokAdapter, grokParser, hookPlugin, parseGrokModels } from "../src/harness/grok/index.ts";
 import { harnessTools, headlessFromStream } from "../src/harness/kit.ts";
@@ -233,6 +233,13 @@ test("Grok Build signed out is the agent being down: a hold, not a ticket's atte
   assert.match(why ?? "", /^Not signed in\./);
   assert.equal(isAgentDown(why), true);
   assert.equal(isLoggedOut("Error: Not signed in. To authenticate without a browser, run:\n  grok login --device-code"), true);
+});
+
+test("Grok Build on a Cursor plan out of usage is a usage limit: a hold on its connection, not a ticket's attempt", () => {
+  const why =
+    "Increase limits for faster responses: You're out of usage. Switch to Auto or Composer 2.5, or ask your admin to increase your limit to continue.";
+  assert.equal(isUsageLimit(why), true);
+  assert.equal(isAgentDown(why), true);
 });
 
 test("a message for a Grok Build worker (radar tell) arrives after its next tool call, once", () => {

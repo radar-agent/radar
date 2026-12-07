@@ -23,7 +23,7 @@ import {
 import * as slots from "../data/tables/slots.ts";
 import { type Config, DEFAULT_CONFIG } from "../lib/config.ts";
 import { nowMs } from "../lib/time.ts";
-import { autonomyOf, LEVELS } from "../tasks/autonomy.ts";
+import { autonomyOf, type Hold, holdOf, LEVELS } from "../tasks/autonomy.ts";
 import { streamStates } from "../tasks/drive.ts";
 import { GENERAL, getStream, listStreams, type Stream, streamCounts, streamOf, streamWarnings } from "../tasks/streams.ts";
 import { isLead, readyTickets } from "../tasks/tickets.ts";
@@ -202,10 +202,18 @@ export type StreamSummary = Pick<Stream, "name" | "title" | "reserve" | "cap" | 
   open: number;
   running: number;
   ready: number;
+  held: HeldView | null;
 };
 
-/** Every stream with its open, running and ready counts, then General. */
-export function streamList(db: Db): StreamSummary[] {
+/** A hold as the pages show it: why, since, until (null: until resumed), its scope (all: everything, rounds on open
+ *  PRs included; else new work only) and who held it. */
+export type HeldView = { why: string; since: number; until: number | null; all: boolean; by: string | null };
+
+export const heldView = (h: Hold): HeldView | null =>
+  h.held_since !== null ? { why: h.held_why ?? "", since: h.held_since, until: h.held_until, all: h.held_all, by: h.held_by } : null;
+
+/** Every stream with its open, running and ready counts and its hold, then General. */
+export function streamList(db: Db, cfg: Pick<Config, "generalHold"> = DEFAULT_CONFIG): StreamSummary[] {
   const all = listStreams(db);
   const n = streamCounts(db, new Set(readyTickets(db, nowMs()).map((t) => t.id)), all);
   const zero = { open: 0, running: 0, ready: 0 };
@@ -218,8 +226,18 @@ export function streamList(db: Db): StreamSummary[] {
       lend: s.lend,
       priority: s.priority,
       ...(n.get(s.name) ?? zero),
+      held: heldView(holdOf(cfg, s)),
     })),
-    { name: GENERAL, title: "Everything no stream matches", reserve: 0, cap: null, lend: false, priority: 0, ...(n.get(null) ?? zero) },
+    {
+      name: GENERAL,
+      title: "Everything no stream matches",
+      reserve: 0,
+      cap: null,
+      lend: false,
+      priority: 0,
+      ...(n.get(null) ?? zero),
+      held: heldView(holdOf(cfg, null)),
+    },
   ];
 }
 
@@ -278,7 +296,7 @@ export type StreamDrive = {
   done_when: string;
   /** The level that applies (never above the ceiling), its name, the ceiling, whether the person pinned it. */
   autonomy: { level: number; name: string; ceiling: number; pinned: boolean };
-  held: { why: string; since: number; until: number | null } | null;
+  held: HeldView | null;
   /** Nothing of its own ready or running, with a reason to be working (src/tasks/drive.ts). */
   starved: boolean;
   /** The latest news about it from the last day (starved, a dead chain, parked work, a hold past its date). */
@@ -288,7 +306,7 @@ export type StreamDrive = {
 /** A stream's (null: General's) header facts for its page. */
 export function streamDrive(
   db: Db,
-  cfg: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned">,
+  cfg: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned" | "generalHold">,
   s: Stream | null,
   now = nowMs(),
 ): StreamDrive {
@@ -296,12 +314,13 @@ export function streamDrive(
   const st = streamStates(db, cfg, now).states.find((x) => (x.stream?.name ?? null) === (s?.name ?? null));
   const ev = streamNews(db, now - 86_400_000, GENERAL, s?.name ?? GENERAL);
   const p = ev ? (JSON.parse(ev.payload) as { to?: string; text?: string }) : null;
+  const h = holdOf(cfg, s);
   return {
     goal: s?.goal ?? "",
     milestone: s?.milestone ?? "",
     done_when: s?.done_when ?? "",
     autonomy: { level: a.effective, name: LEVELS[a.effective] ?? "", ceiling: a.max, pinned: a.pinned },
-    held: s && s.held_since !== null ? { why: s.held_why ?? "", since: s.held_since, until: s.held_until } : null,
+    held: heldView(h),
     starved: st?.starved ?? false,
     news: ev && p ? { kind: ev.kind, at: ev.at, to: p.to ?? "lead", text: p.text ?? "" } : null,
   };
@@ -311,7 +330,11 @@ export function streamDrive(
 export function streamPage(
   db: Db,
   name: string,
-  o: { doneDays?: number; now?: number; cfg?: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned"> } = {},
+  o: {
+    doneDays?: number;
+    now?: number;
+    cfg?: Pick<Config, "maxWorkers" | "autonomy" | "autonomyMax" | "autonomyPinned" | "generalHold">;
+  } = {},
 ): StreamPage {
   const s = name === GENERAL ? null : getStream(db, name);
   if (name !== GENERAL && !s) throw new ScopeError(`no stream ${name} (radar stream list)`);

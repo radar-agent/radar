@@ -798,6 +798,17 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE slots ADD COLUMN holder_pid INTEGER;
   `,
+  // 44: what starts a round on a PR (a JSON list of reviews, checks, conflicts; null: the prShepherdOn setting), and
+  // the base build of a merged PR's merge commit as last read (JSON, src/prs/closeout.ts BaseBuild).
+  `
+  ALTER TABLE prs ADD COLUMN shepherd_on TEXT;
+  ALTER TABLE prs ADD COLUMN base_build TEXT;
+  `,
+  // 45: a hold's scope (1: everything, PR follow-through included; 0: new work only) and who held it.
+  `
+  ALTER TABLE streams ADD COLUMN held_all INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE streams ADD COLUMN held_by TEXT;
+  `,
 ];
 
 let hashed: number | undefined;

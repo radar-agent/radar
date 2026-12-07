@@ -43,6 +43,9 @@ export type PrSnap = {
   threads: Thread[];
   reviews: Review[];
   reviewRequested: string[];
+  /** Files the PR changes against its base (its diff from where it branched). 0: the head has nothing the base lacks
+   *  (its changes are already there). Absent when the forge doesn't say, or the read didn't ask. */
+  changedFiles?: number | null;
 };
 export type RateLimit = { remaining: number; limit: number; resetAt: string; cost: number };
 /** A PR from the light read: everything but checks, threads and reviews (empty until `details` fills them). `errors`:
@@ -56,6 +59,8 @@ export type PollResult = {
   errors?: string[];
 };
 export type PrRef = { owner: string; name: string; number: number };
+/** A merged PR's commit on its base, and the checks reported on it so far (none yet: the build hasn't reported). */
+export type MergeBuild = { sha: string; checks: Check[] };
 
 /** What a forge can do. Callers branch on these, never on a forge's name. */
 export type ForgeCaps = {
@@ -84,6 +89,12 @@ export interface Forge {
   mergeability(prs: PrRef[]): Map<string, { mergeable: string; mergeState: string }>;
   /** Full reads (checks, threads, reviews) for the PRs whose fingerprint moved. */
   details(prs: PrRef[]): PrSnap[];
+  /** One PR's state as the forge has it now (one light request), or null when the forge has no such PR. What the
+   *  conductor asks before starting work tied to a PR. */
+  prState(pr: PrRef): PrSnap["state"] | null;
+  /** The build of a merged PR on its base: the commit the merge left there (a merge, squash or rebased commit) and
+   *  the checks on it (one light request). Null when the PR isn't merged, or the forge names no such commit. */
+  mergeBuild(pr: PrRef): MergeBuild | null;
   reply(threadId: string, body: string): void;
   resolve(threadId: string): void;
   comment(prId: string, body: string): void;

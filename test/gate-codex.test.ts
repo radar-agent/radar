@@ -301,3 +301,31 @@ test("the Codex service takes a place the routes leave open, unless it's turned 
     codex.restore();
   }
 });
+
+test("a cap hit mid-review on one connection leaves the model to another connection, and the Codex service still counts", () => {
+  // Capped on the ChatGPT plan; on the API key (CODEX_API_KEY in its environment) it reviews.
+  const codex = capped();
+  const ok = join(w.dir, "codex-out", "ok.jsonl");
+  writeFileSync(ok, `${answered(FINDING).join("\n")}\n`);
+  const script = join(w.dir, "fakebin", "codex");
+  writeFileSync(script, readFileSync(script, "utf8").replace("cat '", `if [ -n "$CODEX_API_KEY" ]; then cat '${ok}'; exit 0; fi\ncat '`));
+  const claude = fakeClaude(FINDING);
+  try {
+    setSecret(w, "human:me", CODEX_KEY, "cmd:printf sk-test-0000");
+    assert.deepEqual(
+      review(["codex/subscription/gpt-5", "codex/api/gpt-5", "claude/subscription/sonnet"]).map((r) => r.source),
+      ["codex/api/gpt-5", "claude/subscription/sonnet"],
+      "the subscription's cap isn't the model's: gpt-5 reviews on the API",
+    );
+    // A Codex model that only failed for its connection being down hasn't reviewed: the Codex service (on the key)
+    // takes the open place.
+    setOption(w.db, "human:me", codexService, "auth", "key");
+    assert.deepEqual(
+      review(["codex/subscription/gpt-5", "claude/subscription/sonnet"]).map((r) => r.source),
+      ["claude/subscription/sonnet", "codex"],
+    );
+    assert.deepEqual(claude.models(), ["sonnet", "sonnet"]);
+  } finally {
+    codex.restore();
+  }
+});

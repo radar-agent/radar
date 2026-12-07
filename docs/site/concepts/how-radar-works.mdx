@@ -48,11 +48,11 @@ flowchart LR
 
 ### Tickets
 
-A **ticket** is one piece of work: a title, a brief, acceptance checks, a priority (0 is the highest), and the tickets it waits for. It moves `backlog → todo → in_progress → review → done`. Whether it's blocked or ready is worked out each time from its blockers, never stored, so it can't drift. Work that an agent other than Radar files is a **proposal**: it waits in the backlog until Radar or you queue it. Every change is an event in an append-only log, so `radar show <id>` and `radar logs` can say what happened and why. [`radar new`](/docs/reference/cli) and the [records reference](/docs/reference/records#ticket) list every field.
+A **ticket** is one piece of work: a title, a brief, acceptance checks, a priority (0 is the highest), and the tickets it waits for. It moves `backlog → todo → in_progress → review → done`. Whether it's blocked or ready is worked out each time from its blockers, never stored, so it can't drift. Work that an agent other than Radar files is a **proposal**: it waits in the backlog until Radar or you queue it. An **epic** (`--type epic`) groups tickets under it (`--parent`): it's a container, not work, so it stays in backlog, never starts, and closes once its children are done. Every change is an event in an append-only log, so `radar show <id>` and `radar logs` can say what happened and why. [`radar new`](/docs/reference/cli) and the [records reference](/docs/reference/records#ticket) list every field.
 
 ### The conductor and workers
 
-The **conductor** is plain code, no model. Every few seconds it finds tickets that are ready, claims one as a lease (so two processes can never run the same ticket), leases a checkout and starts a **worker**: one agent on one ticket, in its own tab. A ticket that fails to start three times parks for you instead of looping. When an agent hits a usage limit or loses its login, the conductor holds that connection (not the ticket's attempts) and moves the work to the next configuration. [`maxWorkers`](/docs/reference/config#maxworkers) caps how many run at once.
+The **conductor** is plain code, no model. Every few seconds it finds tickets that are ready, claims one as a lease (so two processes can never run the same ticket), leases a checkout and starts a **worker**: one agent on one ticket, in its own tab. A ticket that fails to start three times parks for you instead of looping. When an agent hits a usage limit, loses its login or keeps dying within seconds, the conductor holds that connection (not the ticket's attempts) and moves the work to the next configuration. [`maxWorkers`](/docs/reference/config#maxworkers) caps how many run at once.
 
 ## Where the work happens
 

@@ -3,10 +3,18 @@
 
 import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../db.ts";
+import { Nullable } from "../table.ts";
 
 /** Rounds a worker has run on a PR, all told (`pr_round` events). */
 export const roundsRun = (db: Db, pr: string): number =>
   (stmt(db, "SELECT COUNT(*) AS n FROM events WHERE kind = 'pr_round' AND json_extract(payload, '$.pr') = ?").get(pr) as { n: number }).n;
+
+/** The head and words of the PR's last "ready" announcement (`pr_settled`), if it had one. */
+export const lastSettled = (db: Db, pr: string): { head: string | null; waiting: string | null } | undefined =>
+  stmt(
+    db,
+    "SELECT json_extract(payload, '$.head') AS head, json_extract(payload, '$.waiting') AS waiting FROM events WHERE kind = 'pr_settled' AND json_extract(payload, '$.pr') = ? ORDER BY seq DESC LIMIT 1",
+  ).get(pr) as { head: string | null; waiting: string | null } | undefined;
 
 /** Who queued the ticket's latest round by hand (`pr_round_queued` with a `by`); null when the follower queued it, and
  *  undefined when none was queued. */
@@ -93,3 +101,101 @@ export const parkedStepBacks = (db: Db, pr: string): { id: string }[] =>
 export const copyDatabase = (db: Db, path: string): void => {
   db.exec(`VACUUM INTO '${path.replaceAll("'", "''")}'`);
 };
+
+export const TiedTicket = Type.Object({
+  id: Type.String(),
+  status: Type.String(),
+  role: Nullable(Type.String()),
+  branch: Nullable(Type.String()),
+});
+export type TiedTicket = Static<typeof TiedTicket>;
+
+/** Open tickets tied to a PR: its own ticket (`own`), step-backs labelled with it, and tickets in its repo working its
+ *  head branch or Radar's review branch for it. Left out: tickets handed to the lead because the PR was gone before
+ *  they started (`pr_gone_before_start`) or its base build was red (`pr_base_build`), and follow-ups (related to, or
+ *  discovered from, its own ticket). */
+export const openTiedTickets = (
+  db: Db,
+  pr: { key: string; own: string | null; repo: string | null; head: string | null; reviewBranch: string | null },
+): TiedTicket[] =>
+  stmt(
+    db,
+    `SELECT id, status, role, branch FROM tickets t
+     WHERE status IN ('backlog','todo','in_progress','review')
+       AND (id = ?1 OR (role = 'stepback' AND labels LIKE ?2) OR (repo = ?3 AND branch IS NOT NULL AND branch IN (?4, ?5)))
+       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ticket = t.id AND json_extract(e.payload, '$.pr') = ?6
+                         AND (e.kind = 'pr_gone_before_start' OR (e.kind = 'pr_base_build' AND json_extract(e.payload, '$.result') = 'red')))
+       AND (id = ?1 OR NOT EXISTS (SELECT 1 FROM relations r WHERE r.kind IN ('discovered_from', 'related')
+                                  AND ((r.src = ?1 AND r.dst = t.id) OR (r.dst = ?1 AND r.src = t.id))))
+     ORDER BY created_at`,
+  ).all(pr.own ?? "", `%"pr:${pr.key}"%`, pr.repo ?? "", pr.head ?? "", pr.reviewBranch ?? "", pr.key) as TiedTicket[];
+
+/** Open asks about a PR: one whose context names it (`pr-escalation:<key>|…`, `pr-close:<key>|…`, `review-draft:<key>`),
+ *  or one on any of `tickets`. */
+export const openAsksAboutPr = (db: Db, key: string, tickets: string[]): { id: string }[] =>
+  stmt(
+    db,
+    `SELECT id FROM asks a WHERE status = 'open'
+       AND (ticket IN (SELECT value FROM json_each(?2))
+            OR EXISTS (SELECT 1 FROM json_each(a.context) c
+                       WHERE instr(c.value, ':' || ?1 || '|') > 0 OR substr(c.value, -length(?1) - 1) = ':' || ?1))
+     ORDER BY created_at`,
+  ).all(key, JSON.stringify(tickets)) as { id: string }[];
+
+/** Whether the PR's closing on this head is already known: announced (`pr_closed`; one with no head counts for any),
+ *  or done by Radar itself (`pr_closed_by_radar`). */
+export const prClosedNoted = (db: Db, pr: string, head: string | null): boolean =>
+  stmt(
+    db,
+    `SELECT 1 FROM events WHERE json_extract(payload, '$.pr') = ?
+       AND (kind = 'pr_closed_by_radar' OR (kind = 'pr_closed' AND COALESCE(json_extract(payload, '$.head'), ?) = ?)) LIMIT 1`,
+  ).get(pr, head ?? "", head ?? "") !== undefined;
+
+/** PRs Radar knows that merged or closed. */
+export const closedPrKeys = (db: Db): string[] =>
+  (stmt(db, "SELECT key FROM prs WHERE state IN ('MERGED', 'CLOSED') ORDER BY key").all() as { key: string }[]).map((r) => r.key);
+
+/** The PR in `repo` whose head branch is `ref`: an open one first, then the most recently updated (`open`: only open). */
+export const prWithHead = (db: Db, repo: string, ref: string, open: boolean): { key: string } | undefined =>
+  stmt(
+    db,
+    `SELECT key FROM prs WHERE repo = ? AND head_ref = ? AND state != 'DROPPED' ${open ? "AND state = 'OPEN'" : ""}
+     ORDER BY state = 'OPEN' DESC, updated_at DESC LIMIT 1`,
+  ).get(repo, ref) as { key: string } | undefined;
+
+/** Whether `ticket` was handed to the lead because `pr` was gone before it started. */
+export const goneBeforeStartNoted = (db: Db, ticket: string, pr: string): boolean =>
+  stmt(db, "SELECT 1 FROM events WHERE ticket = ? AND kind = 'pr_gone_before_start' AND json_extract(payload, '$.pr') = ? LIMIT 1").get(
+    ticket,
+    pr,
+  ) !== undefined;
+
+/** Whether `ticket` was handed to the lead because `pr`'s base build was red after it merged. */
+export const baseRedNoted = (db: Db, ticket: string, pr: string): boolean =>
+  stmt(
+    db,
+    `SELECT 1 FROM events WHERE ticket = ? AND kind = 'pr_base_build' AND json_extract(payload, '$.pr') = ?
+       AND json_extract(payload, '$.result') = 'red' LIMIT 1`,
+  ).get(ticket, pr) !== undefined;
+
+/** Merged PRs waiting on the base build of their merge commit. */
+export const awaitingBaseBuild = (db: Db): { key: string }[] =>
+  stmt(db, "SELECT key FROM prs WHERE state = 'MERGED' AND json_extract(base_build, '$.result') = 'waiting' ORDER BY key").all() as {
+    key: string;
+  }[];
+
+/** The findings `ticket`'s latest round was handed (its `pr_round` event), or null when none ran. */
+export const lastRoundItems = (db: Db, ticket: string): string[] | null => {
+  const r = stmt(db, "SELECT payload FROM events WHERE ticket = ? AND kind = 'pr_round' ORDER BY seq DESC LIMIT 1").get(ticket) as
+    | { payload: string }
+    | undefined;
+  return r ? ((JSON.parse(r.payload) as { items?: string[] }).items ?? []) : null;
+};
+
+/** Whether `ticket`'s already-done round was acted on (`pr_already_done`) since its last release. */
+export const alreadyDoneNoted = (db: Db, pr: string, ticket: string): boolean =>
+  stmt(
+    db,
+    `SELECT 1 FROM events WHERE kind = 'pr_already_done' AND json_extract(payload, '$.pr') = ?
+       AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE ticket = ? AND kind = 'released'), 0) LIMIT 1`,
+  ).get(pr, ticket) !== undefined;

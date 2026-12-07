@@ -2,6 +2,7 @@
 // draft, every blocking finding answered) and sent through the review gate; or someone else's, which asks the run
 // working on it to stop and hand it on.
 import { type Db, event } from "../data/db.ts";
+import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -10,6 +11,7 @@ import { run } from "../lib/run.ts";
 import { slotOfTicket } from "../pool/pool.ts";
 import { findRepo, landing } from "../pool/repos.ts";
 import { settledRefs } from "../prs/prs.ts";
+import { headAddsNothing, noteSuperseded } from "../prs/superseded.ts";
 import { perform, type Record_ } from "../resources/registry.ts";
 import { openFindings } from "../review/gate.ts";
 import { type FinishTo, finish, handBackClaimed } from "../tasks/finish.ts";
@@ -76,13 +78,26 @@ export function handBack(
     if (!r) throw new Error(`${id} isn't in progress any more; nothing changed`);
     return { done: "finished", status: r.status, outcome: null };
   }
+  // A PR round's head test-merged onto the PR's base in the checkout the worker holds, before it goes back to the pool.
+  const superseded = t.role === "shepherd" && t.claim_epoch === epoch ? roundSuperseded(c, t) : null;
+  // The outcome is the ticket's before it's released, so what a release decides (a PR not shepherded closes its ticket,
+  // a proposal stays) reads it.
+  if (outcome && t.claim_epoch === epoch) tickets.patch(c.db, id, { outcome });
   const after = finish(c, c.actor, id, epoch, to, { handoff: o.handoff });
   if (!after) throw new Error(`${id}'s claim moved on (epoch ${epoch} is stale); nothing changed`);
-  if (outcome) {
-    tickets.patch(c.db, id, { outcome });
-    event(c.db, c.actor, "outcome", id, { outcome });
-  }
+  if (outcome) event(c.db, c.actor, "outcome", id, { outcome });
+  if (superseded) noteSuperseded(c.db, c.actor, superseded.row, { head: superseded.row.head_sha, how: "test-merge", ticket: id });
   return { done: "finished", status: after.status, outcome };
+}
+
+/** The PR whose round `t` is, when its head adds nothing to its base (test-merged in the run's own checkout, which
+ *  is never made for this), or null: not superseded, not known, or no checkout to tell in. */
+function roundSuperseded(c: Ctx, t: Ticket): { row: prs.PrRow } | null {
+  const row = prs.find(c.db, { ticket: t.id });
+  const slot = slotOfTicket(c.db, t.id);
+  const repo = t.repo ? findRepo(c.db, t.repo) : null;
+  if (row?.state !== "OPEN" || !row.shepherd || !row.base_ref || !slot || !repo) return null;
+  return headAddsNothing(slot.path, repo.fetch_remote, row.base_ref) ? { row } : null;
 }
 
 /** Whether a ticket's hand-back goes through the gate: code (a checkout and new commits), from a role that writes it. */

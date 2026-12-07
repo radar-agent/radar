@@ -14,7 +14,9 @@ import {
   listTicketRows,
   openChildIds,
   openSourcesOf,
+  type Release,
   readyTicketRows,
+  releasesOf,
   repoBranchInfo,
   eventsOf as storedEventsOf,
 } from "../data/queries/tickets.ts";
@@ -157,10 +159,15 @@ export const isLead = (actor: string) => actor === "agent:lead" || / via lead$/.
 export const LEAD_BACKLOG_NEEDS_WHY =
   'a ticket you file goes to todo (order it with --blocked-by; it starts once its blockers are done). Backlog is for work that waits on something: say what with --backlog --why "…"';
 
+/** Why an epic can't be queued: it's a container, and its children are the work. */
+export const epicNotWork = (id: string) =>
+  `${id} is an epic: a container, not work, so it stays in backlog and never starts; queue its children instead (radar status <child> todo)`;
+
 export function createTicket(db: Db, actor: Actor, t: NewTicket): Ticket {
+  // An epic is a container, not work: it lives in backlog, whatever status it's filed with.
+  if (t.type === "epic") t = { ...t, status: "backlog" };
   if (!canQueue(actor) && (t.status ?? "todo") === "todo")
     t = { ...t, status: "backlog", labels: [...new Set([...(t.labels ?? []), PROPOSED])], assignee: t.assignee ?? "lead" };
-  // An epic is a container, not work: it lives in backlog.
   if (isLead(actor) && t.status === "backlog" && t.type !== "epic" && !t.backlogWhy?.trim()) throw new TicketError(LEAD_BACKLOG_NEEDS_WHY);
   if (!t.title.trim()) throw new TicketError("a ticket needs a title");
   const priority = t.priority ?? 2;
@@ -233,21 +240,40 @@ export function readyTickets(db: Db, now = nowMs(), o: { repo?: string } = {}): 
 /** Moves `id` to `to` along an allowed transition. Closing a parent with open children is refused. A claimed
  * (in_progress) ticket is refused: it holds a checkout, so it's handed back with release() (`radar done`), which
  * saves its work and frees the slot. Moving a parked ticket from backlog to todo resets its attempts. */
-export function setStatus(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string } = {}): Ticket {
+export function setStatus(
+  db: Db,
+  actor: Actor,
+  id: string,
+  to: Status,
+  o: { reason?: string; merged?: boolean; toLead?: boolean } = {},
+): Ticket {
   return tx(db, () => setStatusIn(db, actor, id, to, o));
 }
 
-function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?: string } = {}): Ticket {
+/** `merged`: the ticket's work is merged (its PR merged), so it closes as done from backlog too. `toLead`: a ticket in
+ *  review goes to the backlog for the lead to decide (its merged PR's base build failed). */
+function setStatusIn(
+  db: Db,
+  actor: Actor,
+  id: string,
+  to: Status,
+  o: { reason?: string; merged?: boolean; toLead?: boolean } = {},
+): Ticket {
   const t = mustGet(db, id);
   if (t.status === to) return t;
   if (t.status === "in_progress")
     throw new TicketError(`${id} is in progress (claimed by ${t.claimed_by}); hand it back with: radar done ${id} --status ${to}`);
-  if (!TRANSITIONS[t.status].includes(to))
+  // An epic never leaves backlog to be worked, so it closes from there.
+  const epicCloses = t.type === "epic" && t.status === "backlog" && to === "done";
+  const mergedCloses = o.merged === true && t.status === "backlog" && to === "done";
+  const leadDecides = o.toLead === true && t.status === "review" && to === "backlog";
+  if (!TRANSITIONS[t.status].includes(to) && !epicCloses && !mergedCloses && !leadDecides)
     throw new TicketError(`${id} can't go from ${t.status} to ${to} (allowed: ${TRANSITIONS[t.status].join(", ")})`);
   if (to === "done") {
     const open = openChildIds(db, id);
     if (open.length) throw new TicketError(`${id} has open children: ${open.join(", ")}`);
   }
+  if (to === "todo" && t.type === "epic") throw new TicketError(epicNotWork(id));
   if (to === "todo" && !canQueue(actor))
     throw new TicketError(
       `only the lead or the person puts work on the queue: say in your handoff why ${id} should run, and the lead decides`,
@@ -272,7 +298,33 @@ function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: { reason?:
     backlogWhy: to === "backlog" ? o.reason?.trim() || null : null,
   });
   event(db, actor, "status", id, { from: t.status, to, reason: o.reason });
+  if (closing && t.role === "stepback") releaseStepBackTarget(db, actor, t, to, o.reason);
   return mustGet(db, id);
+}
+
+/** The ticket a review step-back is about (its `ticket:<id>` label, src/review/gate.ts), or null. */
+export function stepBackTarget(t: Pick<Ticket, "role" | "labels">): string | null {
+  if (t.role !== "stepback") return null;
+  return t.labels.find((l) => l.startsWith("ticket:"))?.slice(7) || null;
+}
+
+/** Whether `t` is parked in backlog waiting on the step-back `stepback` (the gate parks it so: src/conductor/worker.ts). */
+export const waitsOnStepBack = (t: Pick<Ticket, "status" | "backlog_why">, stepback: string) =>
+  t.status === "backlog" && (t.backlog_why ?? "").includes(`step-back ${stepback}`);
+
+/** A step-back that closes, by any path (a proposal decided, the inbox, a plain status change), is its decision: the
+ *  target it parked goes back on the queue, with the step-back's handoff when it's done, the reason when cancelled. */
+function releaseStepBackTarget(db: Db, actor: Actor, s: Ticket, to: Status, reason?: string): void {
+  const id = stepBackTarget(s);
+  const t = id ? getTicket(db, id) : null;
+  if (!t || !waitsOnStepBack(t, s.id)) return;
+  const note =
+    to === "done"
+      ? `## Step-back ${s.id} decided${reason ? ` (${reason})` : ""}\n${s.handoff.trim() || "(it left no handoff)"}`
+      : `## Step-back ${s.id} ${to}${reason ? `: ${reason}` : ""}\nCarry on from the last review's findings.`;
+  tickets.patch(db, t.id, { handoff: [t.handoff.trim(), note].filter(Boolean).join("\n\n"), updated_at: nowMs() });
+  event(db, actor, "stepback_decided", t.id, { stepback: s.id, to });
+  setStatusIn(db, canQueue(actor) ? actor : "radar", t.id, "todo", { reason: `step-back ${s.id} ${to === "done" ? "decided" : to}` });
 }
 
 /** The fields a patch may change. Everything else is either set by the system (claims, attempts, timestamps) or
@@ -326,6 +378,15 @@ export function patchTicket(db: Db, actor: Actor, id: string, patch: TicketPatch
     const { status, ...fields } = patch;
     if (fields.title !== undefined && !fields.title.trim()) throw new TicketError("title can't be empty");
     if (fields.type !== undefined && !TYPES.includes(fields.type)) throw new TicketError(`type is one of ${TYPES.join(", ")}`);
+    if (
+      fields.type === "epic" &&
+      t.type !== "epic" &&
+      (status ?? t.status) !== "backlog" &&
+      !["done", "cancelled"].includes(status ?? t.status)
+    )
+      throw new TicketError(
+        `an epic lives in backlog and never starts: move ${id} to backlog with it (--status backlog), or file its work as children`,
+      );
     if (fields.priority !== undefined && (!Number.isInteger(fields.priority) || fields.priority < 0 || fields.priority > 4))
       throw new TicketError("priority is 0..4");
     if (fields.model) checkModel(fields.model);
@@ -504,14 +565,32 @@ export type ReleaseOutcome =
   | { to: "review"; handoff?: string }
   | { to: "done"; handoff?: string }
   | { to: "cancelled"; handoff?: string }
-  /** The work stopped without finishing: back to todo, counted as an attempt. */
-  | { to: "todo"; handoff?: string; error?: string; agentDown?: boolean };
+  /** The work stopped: back to todo. With an error it's a failed attempt, unless the agent was down; `quick` says it
+   *  died within seconds having spent nothing. `handedBack`: the run handed work back (the review gate ran on it). */
+  | { to: "todo"; handoff?: string; error?: string; agentDown?: boolean; quick?: boolean; handedBack?: boolean };
 
 export type RetryPolicy = { maxAttempts: number; retryBaseMs: number };
 export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 3, retryBaseMs: 30_000 };
 
+/** Whether every failed attempt behind a ticket's count, back to its first, was a quick death: `releases` newest first
+ *  (releasesOf). Such failures say the agent wasn't working, not that the ticket can't be done. */
+export function quickFailuresOnly(releases: Release[]): boolean {
+  for (const r of releases) {
+    const p = r.payload as { error?: string; agentDown?: boolean; attempts?: number };
+    if (!p.error || p.agentDown) {
+      if (!p.attempts) return true;
+      continue;
+    }
+    if (!r.quick) return false;
+    if ((p.attempts ?? 0) <= 1) return true;
+  }
+  return true;
+}
+
 /** Ends a claim. A failed attempt (`todo` with an error) is retried after a doubling delay (`defer_until`); after
- * `maxAttempts` the ticket parks in `backlog` with the error, so nothing retries it until someone looks. */
+ * `maxAttempts` the ticket parks in `backlog` with the error, so nothing retries it until someone looks. Attempts count
+ * failed runs in a row: a run that handed work back starts the count over, and failures that were all quick deaths
+ * never park the ticket (the connection's hold does the waiting). */
 export function release(
   db: Db,
   actor: Actor,
@@ -528,12 +607,26 @@ export function release(
     // Agent down costs the ticket no attempt; the conductor's hold does the waiting.
     const agentDown = out.to === "todo" && out.agentDown === true;
     const failed = Boolean(error) && !agentDown;
-    const attempts = failed ? t.attempts + 1 : out.to === "todo" ? t.attempts : 0;
-    const parked = failed && attempts >= policy.maxAttempts;
+    const handedBack = out.to === "todo" && out.handedBack === true && !error;
+    const quick = failed && out.to === "todo" && out.quick === true;
+    const quickOnly = quick && (t.attempts === 0 || quickFailuresOnly(releasesOf(db, id, null, policy.maxAttempts * 4)));
+    const counted = failed ? t.attempts + 1 : out.to === "todo" && !handedBack ? t.attempts : 0;
+    const attempts = quickOnly ? Math.min(counted, Math.max(policy.maxAttempts - 1, 1)) : counted;
+    const parked = failed && attempts >= policy.maxAttempts && !quickOnly;
     const to: Status = parked ? "backlog" : out.to;
     const deferUntil = failed && !parked ? now + policy.retryBaseMs * 2 ** (attempts - 1) : null;
     tickets.releaseRow(db, id, { status: to, attempts, deferUntil, lastError: error ?? t.last_error, handoff: out.handoff ?? null, now });
-    event(db, actor, "released", id, { epoch, to, attempts, parked, error, retry_at: deferUntil, ...(agentDown ? { agentDown } : {}) });
+    event(db, actor, "released", id, {
+      epoch,
+      to,
+      attempts,
+      parked,
+      error,
+      retry_at: deferUntil,
+      ...(agentDown ? { agentDown } : {}),
+      ...(quick ? { quick } : {}),
+      ...(handedBack ? { handedBack } : {}),
+    });
     clearLive(db, id); // the run is over: its live context goes (src/usage/live-context.ts)
     if (!agentDown) roundRan(db, actor, id, now); // a run of a PR's ticket is a round on that PR
     return mustGet(db, id);

@@ -34,8 +34,9 @@ import { MemoryError } from "../memory/notes.ts";
 import { index as indexSearch, unindex } from "../memory/search.ts";
 import { deleteSlot, type PoolCtx, PoolError, removeRepo, repairSlot, slotsOf, updateRepo } from "../pool/pool.ts";
 import { addRepo, findRepo, LAND_BY, LANDS, listRepos, PUSH_ON, type Repo, remotesOf, TRUNK_PUSH } from "../pool/repos.ts";
-import { getPr, listPrs, PR_STAGES, PrError, type PrRow, prStage, prStatus, setShepherd } from "../prs/prs.ts";
-import { autonomyOf, holdText, LEVELS, leadQueueBlocked, setAutonomy } from "../tasks/autonomy.ts";
+import { heldWaiting, prHold } from "../prs/hold.ts";
+import { getPr, listPrs, PR_STAGES, PrError, type PrRow, prStage, prStatus, setShepherd, setShepherdOn } from "../prs/prs.ts";
+import { autonomyOf, holdText, LEVELS, leadQueueBlocked, queueHeld, setAutonomy } from "../tasks/autonomy.ts";
 import { contextPath, readContext, writeContext } from "../tasks/context.ts";
 import { FINISH_TO, type FinishTo, handBackClaimed } from "../tasks/finish.ts";
 import { EFFORTS, RISKS, setRisk } from "../tasks/risk.ts";
@@ -320,7 +321,8 @@ const ticket: Resource = {
     const acceptance = i.acceptance as { text: string }[] | string[] | undefined;
     // In a stream at autonomy 0 (off) only the person queues work: what the lead files there is a proposal, the
     // person's to queue (src/tasks/autonomy.ts).
-    let status = (i.status as "backlog" | "todo" | undefined) ?? "todo";
+    // An epic is a container: it's filed in backlog (src/tasks/tickets.ts).
+    let status = (i.status as "backlog" | "todo" | undefined) ?? (i.type === "epic" ? "backlog" : "todo");
     let labels = i.labels as string[] | undefined;
     let assignee = (i.assignee as string | null | undefined) ?? null;
     let backlogWhy = (i.backlog_why as string | null | undefined) ?? null;
@@ -334,6 +336,8 @@ const ticket: Resource = {
         stream: (i.stream as string | null) ?? null,
         parent: (i.parent as string | null) ?? null,
       }).stream;
+      const held = queueHeld(c.cfg, c.actor, name ? getStream(c.db, name) : null);
+      if (held) throw new ResourceError(held);
       const off = leadQueueBlocked(c.cfg, c.actor, name ? getStream(c.db, name) : null);
       if (off) {
         status = "backlog";
@@ -401,6 +405,8 @@ const ticket: Resource = {
     } else if (status !== undefined) rest.status = status;
     if (rest.status === "todo" && t.status !== "todo") {
       const name = streamOf(c.db, t).stream;
+      const held = queueHeld(c.cfg, c.actor, name ? getStream(c.db, name) : null);
+      if (held) throw new ResourceError(`${id}: ${held}`);
       if (leadQueueBlocked(c.cfg, c.actor, name ? getStream(c.db, name) : null))
         throw new ResourceError(
           `${name ? `stream ${name}` : "General"} is at autonomy 0 (off): only the person queues its work. Leave ${id} for them (it's on the stream's page), or ask them (radar ask)`,
@@ -848,6 +854,11 @@ const config: Resource = {
       values: ["on", "off"],
       doc: "whether PRs Radar opens or adopts start shepherded (rounds when they need work) or only watched; review requests are prReviews; each PR has its own switch (radar pr shepherd on|off)",
     },
+    prShepherdOn: {
+      type: "list",
+      access: "rw",
+      doc: "what starts a round on a shepherded PR, one or more of: reviews (unresolved threads, requested changes), checks (failing CI), conflicts (merge conflicts, behind a base that must be up to date). Other findings are shown, and nothing is spent on them. Each PR may have its own list (radar pr shepherd on <pr> --on …)",
+    },
     prReviews: {
       type: "enum",
       access: "rw",
@@ -868,6 +879,12 @@ const config: Resource = {
       type: "bool",
       access: "rw",
       doc: "General's level is yours: the lead may lower it, not raise it (setting the level yourself pins it). Only you change it",
+    },
+    generalHold: {
+      type: "json",
+      access: "ro",
+      nullable: true,
+      doc: 'General\'s hold, {why, since, until}: set with radar stream hold general --why "…", ended with radar stream resume general',
     },
   },
   list: (c) => [{ id: "config", ...loadConfig(c.home) }],
@@ -905,8 +922,9 @@ const config: Resource = {
 
 // ------------------------------------------------------------------------------------------------------------- prs
 
-const prView = (r: PrRow) => {
+const prView = (c: Pick<Ctx, "db" | "cfg">, r: PrRow) => {
   const s = prStatus(r);
+  const hold = prHold(c.db, c.cfg, r);
   return {
     id: r.key,
     key: r.key,
@@ -918,8 +936,11 @@ const prView = (r: PrRow) => {
     url: r.url,
     state: r.state,
     shepherd: Boolean(r.shepherd),
-    waiting: s ? s.waiting : "not read yet",
+    shepherd_on: r.shepherd_on ? (JSON.parse(r.shepherd_on) as string[]) : null,
+    waiting: heldWaiting(hold, s ? s.waiting : "not read yet"),
+    hold,
     to_fix: s?.items.length ?? 0,
+    unworked: s?.unworked?.length ?? 0,
     stage: s ? prStage(s.snap) : "other",
     review_requested: s?.asked ?? false,
     head_ref: r.head_ref,
@@ -951,7 +972,13 @@ const pr: Resource = {
     shepherd: {
       type: "bool",
       access: "rw",
-      doc: "true: Radar works on it (a round whenever it needs work, a review when yours is requested); false: it's only read and shown, and a queued round or step-back goes back to the backlog. New PRs start at the prShepherd setting",
+      doc: "true: Radar works on it (a round whenever it needs work, a review when yours is requested) until it's merged and the base build of its merge is green; false: it's only read and shown, a queued round or step-back goes back to the backlog, and its ticket closes when its work is handed back. New PRs start at the prShepherd setting",
+    },
+    shepherd_on: {
+      type: "list",
+      access: "rw",
+      nullable: true,
+      doc: "what starts a round on it: one or more of reviews, checks, conflicts; empty: the prShepherdOn setting. Findings of other kinds are shown, and nothing is spent on them",
     },
     kind: {
       type: "enum",
@@ -964,8 +991,26 @@ const pr: Resource = {
     title: { type: "string", access: "ro", doc: "" },
     url: { type: "string", access: "ro", doc: "" },
     state: { type: "string", access: "ro", doc: "OPEN, MERGED or CLOSED" },
-    waiting: { type: "string", access: "ro", virtual: true, doc: "what it waits on, as of Radar's last read" },
+    waiting: {
+      type: "string",
+      access: "ro",
+      virtual: true,
+      doc: "what it waits on, as of Radar's last read; a hold that stops its rounds is named first",
+    },
+    hold: {
+      type: "json",
+      access: "ro",
+      virtual: true,
+      nullable: true,
+      doc: "the hold on the stream its work is in: {stream, why, since, until, all, by, stops, line}; stops: held with --all, so its rounds don't start",
+    },
     to_fix: { type: "int", access: "ro", virtual: true, doc: "things a round would fix" },
+    unworked: {
+      type: "int",
+      access: "ro",
+      virtual: true,
+      doc: "findings of kinds that don't start rounds on it (shepherd_on): shown, and nothing is spent on them",
+    },
     stage: {
       type: "enum",
       access: "ro",
@@ -989,25 +1034,30 @@ const pr: Resource = {
         (r) =>
           (!f.kind || r.kind === f.kind) &&
           (!f.repo || r.repo === f.repo) &&
-          (!f.stage || prView(r).stage === f.stage) &&
-          (f.review_requested === undefined || prView(r).review_requested === /^(true|1|on)$/i.test(f.review_requested)) &&
+          (!f.stage || prView(c, r).stage === f.stage) &&
+          (f.review_requested === undefined || prView(c, r).review_requested === /^(true|1|on)$/i.test(f.review_requested)) &&
           (f.shepherd === undefined || Boolean(r.shepherd) === /^(true|1|on)$/i.test(f.shepherd)),
       )
-      .map(prView);
+      .map((r) => prView(c, r));
   },
   get(c, id) {
     const r = getPr(c.db, id);
-    return r ? prView(r) : null;
+    return r ? prView(c, r) : null;
   },
   patch(c, id, i) {
-    if (Object.keys(i).some((k) => k !== "shepherd")) throw new ResourceError("only shepherd changes on a PR (true or false)");
+    if (Object.keys(i).some((k) => k !== "shepherd" && k !== "shepherd_on"))
+      throw new ResourceError("only shepherd (true or false) and shepherd_on (reviews, checks, conflicts) change on a PR");
     try {
-      setShepherd(c.db, c.actor, Boolean(i.shepherd), { keys: [id] });
+      if ("shepherd_on" in i) {
+        const on = i.shepherd_on as string[] | null;
+        setShepherdOn(c.db, c.actor, on?.length ? on : null, { keys: [id] });
+      }
+      if ("shepherd" in i) setShepherd(c.db, c.actor, Boolean(i.shepherd), { keys: [id] });
     } catch (e) {
       if (e instanceof PrError) throw new ResourceError(e.message);
       throw e;
     }
-    return prView(getPr(c.db, id) as PrRow);
+    return prView(c, getPr(c.db, id) as PrRow);
   },
 };
 
@@ -1195,11 +1245,17 @@ const stream: Resource = {
       access: "ro",
       virtual: true,
       nullable: true,
-      doc: "held since when, why and until when (radar stream hold|resume); a held stream starts nothing",
+      doc: "held since when, why and until when (radar stream hold|resume); a held stream starts no new work, and with --all nothing at all",
     },
     held_why: { type: "text", access: "ro", nullable: true, doc: "" },
     held_since: { type: "timestamp", access: "ro", nullable: true, doc: "" },
     held_until: { type: "timestamp", access: "ro", nullable: true, doc: "" },
+    held_all: {
+      type: "bool",
+      access: "ro",
+      doc: "the hold stops everything, rounds on its open PRs included (--all); false: new work only",
+    },
+    held_by: { type: "string", access: "ro", nullable: true, doc: "who held it" },
     warnings: {
       type: "list",
       access: "ro",

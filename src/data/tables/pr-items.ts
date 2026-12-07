@@ -96,3 +96,8 @@ export const ledger = (db: Db, pr: string) =>
     PrItemRow,
     "item" | "fingerprint" | "rounds" | "disposition" | "note"
   >[];
+
+/** Clears `disposition` from every item of `pr` that has it: they're work again. */
+export const undispose = (db: Db, pr: string, disposition: string): void => {
+  stmt(db, "UPDATE pr_items SET disposition = NULL WHERE pr = ? AND disposition = ?").run(pr, disposition);
+};

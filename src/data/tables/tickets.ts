@@ -96,7 +96,7 @@ export function setStatusRow(
   ).run(r.status, r.now, r.closeReason, r.unpark ? 1 : 0, r.unpark ? 1 : 0, r.unpark ? 1 : 0, r.backlogWhy, id);
 }
 
-/** Leases `id` if it's still claimable (todo, and unclaimed or its lease expired): bumps the epoch and sets the branch
+/** Leases `id` if it's still claimable (todo, not an epic, and unclaimed or its lease expired): bumps the epoch and sets the branch
  *  once. The number of rows changed: 1 won the claim. */
 export function claimRow(db: Db, id: string, worker: string, until: number, branch: string, now: number): number {
   return Number(
@@ -104,7 +104,7 @@ export function claimRow(db: Db, id: string, worker: string, until: number, bran
       db,
       `UPDATE tickets SET status = 'in_progress', claimed_by = ?, claim_epoch = claim_epoch + 1,
            lease_expires_at = ?, branch = COALESCE(branch, ?), updated_at = ?
-         WHERE id = ? AND status = 'todo' AND (claimed_by IS NULL OR lease_expires_at < ?)`,
+         WHERE id = ? AND status = 'todo' AND type != 'epic' AND (claimed_by IS NULL OR lease_expires_at < ?)`,
     ).run(worker, until, branch, now, id, now).changes,
   );
 }

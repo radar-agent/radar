@@ -2,7 +2,7 @@
 // as a bare key in the UI or a mystery to the lead.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_CONFIG } from "../src/lib/config.ts";
+import { DEFAULT_CONFIG, shepherdTriggers } from "../src/lib/config.ts";
 import { decide } from "../src/policy/policy.ts";
 import { resource } from "../src/resources/registry.ts";
 import { loadRole } from "../src/roles/roles.ts";
@@ -83,4 +83,11 @@ test("the lead may change settings (the person's word, in their session); a work
   } finally {
     w.cleanup();
   }
+});
+
+test("prShepherdOn is one or more of reviews, checks, conflicts, kept in that order", () => {
+  assert.deepEqual(shepherdTriggers(["conflicts", "reviews"], "x"), ["reviews", "conflicts"]);
+  assert.deepEqual(shepherdTriggers("checks, reviews", "x"), ["reviews", "checks"]);
+  for (const bad of [[], ["ci"], "nope", 3])
+    assert.throws(() => shepherdTriggers(bad, "prShepherdOn"), /one or more of reviews, checks, conflicts/);
 });

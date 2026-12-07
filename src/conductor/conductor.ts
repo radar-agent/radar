@@ -16,6 +16,7 @@ import * as jobRuns from "../data/tables/job-runs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
 import { watchInvariants } from "../evals/invariants.ts";
+import type { Forge } from "../forge/forge.ts";
 import { budgetHold, budgetsOf, layerOff } from "../harness/catalog.ts";
 import { isAgentDown, isLoggedOut, isUsageLimit, resetTime } from "../harness/down.ts";
 import { agentsFailing, CRASH_RUN, HOLD_MS, LIMIT_HOLD_MS, LIMIT_PROBE_MS, probing, QUICK_CRASH_MS } from "../harness/holds.ts";
@@ -47,6 +48,7 @@ import {
 } from "../pool/pool.ts";
 import { findRepo } from "../pool/repos.ts";
 import { sweepCompose } from "../pool/steps.ts";
+import { prFollowThrough, prGoneBeforeStart } from "../prs/closeout.ts";
 import { loadRole } from "../roles/roles.ts";
 import { startBlock } from "../tasks/autonomy.ts";
 import { driveTick } from "../tasks/drive.ts";
@@ -101,6 +103,8 @@ export type ConductorCtx = {
   waker?: { tick(): Promise<unknown> };
   /** Follows pull requests and files their rounds (src/prs/prs.ts). */
   prWatcher?: { tick(): Promise<unknown> };
+  /** The git hosts: asked whether a PR is still open before work tied to it starts (src/prs/closeout.ts). */
+  gh?: Forge;
   /** Polls connected services' sources (src/services). */
   services?: { tick(): Promise<unknown> };
   /** Checks, in the background, whether a connection held for a usage limit still is (src/conductor/limit-check.ts);
@@ -339,10 +343,15 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   // Workstreams (src/tasks/streams.ts): the workers and checkouts each stream holds here, and General's. A worker
   // machine's workers aren't shared out: any ticket it can run may take one, up to its stream's cap.
   const ready = readyTickets(c.db, now);
-  // A held stream starts nothing, and below autonomy 2 what the lead queued waits for the person (src/tasks/autonomy.ts).
+  // A held stream starts no new work (follow-through on its open PRs too, when held with --all), and below autonomy 2
+  // what the lead queued waits for the person (src/tasks/autonomy.ts).
   const all = listStreams(c.db);
+  const readyById = new Map(ready.map((t) => [t.id, t]));
   const streams = new StreamRoom(c.db, c.cfg.maxWorkers, ready, all, away, {
-    skip: (s, t) => startBlock(c.db, c.cfg, s ? (all.find((x) => x.name === s) ?? null) : null, t),
+    skip: (s, t) =>
+      startBlock(c.db, c.cfg, s ? (all.find((x) => x.name === s) ?? null) : null, t, {
+        followThrough: prFollowThrough(c.db, readyById.get(t.id) ?? null) !== null,
+      }),
   });
   const waits = (t: Ticket, text: string) => {
     report.waiting.push(t.id);
@@ -445,6 +454,9 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
         continue;
       }
     }
+    // Work tied to a PR starts only while the PR is open: one read of its state (a failed read starts it anyway).
+    // Gone, it goes to the lead instead, and no attempt is spent.
+    if (prGoneBeforeStart(c, actor, t)) continue;
     const place = { machine: chosen.machine };
     const picked = chosen.picked;
     const onNode = place.machine.kind === "node";

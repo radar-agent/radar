@@ -11,7 +11,7 @@ import { type Actor, type Db, event } from "../data/db.ts";
 import * as events from "../data/tables/events.ts";
 import { getTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
 import { git, refExists } from "./git.ts";
-import { getRepo, landing, type Repo } from "./repos.ts";
+import { findRepo, getRepo, landing, type Repo } from "./repos.ts";
 
 export class LandError extends Error {
   override name = "LandError";
@@ -121,6 +121,19 @@ export function ticketCommits(path: string, t: Pick<Ticket, "branch">, onto: str
     60_000,
   );
   return r.ok ? r.stdout.trim().split("\n").filter(Boolean) : [];
+}
+
+/** The commits closing a ticket without landing it would strand: its own commits (ticketCommits onto its base), when
+ *  it lands locally and its branch is here; none otherwise. */
+export function unlandedCommits(db: Db, t: Ticket): string[] {
+  const repo = t.repo ? findRepo(db, t.repo) : null;
+  if (!repo || !t.branch || landing(db, repo, t).land !== "local") return [];
+  if (!refExists(repo.path, `refs/heads/${t.branch}`)) return [];
+  const onto = t.base ?? repo.base;
+  // Not past onto's remote copy: once a landed trunk is pushed, that would hide the landed copies --cherry-pick
+  // matches the branch's commits against.
+  const remotes = remotesFor(repo, onto).filter((r) => !r.endsWith(`/${onto}`));
+  return ticketCommits(repo.path, t, onto, remotes);
 }
 
 export function checkedOutAt(path: string, branch: string): string | null {

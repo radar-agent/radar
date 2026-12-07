@@ -27,6 +27,7 @@ export async function startConductor(c: Ctx, once: boolean): Promise<Awaited<Ret
   setKnown(allValues(c)); // the conductor's logs and events mask the vault's values by name
   const launcher = new HerdrLauncher(new Herdr(), c.cfg.workspace, c.home.root, c.db);
   const herdr = new Herdr();
+  const gh = forgeFor(c);
   const cc = {
     db: c.db,
     home: c.home,
@@ -35,7 +36,8 @@ export async function startConductor(c: Ctx, once: boolean): Promise<Awaited<Ret
     launcher,
     baseEnv: tabEnv(c.home),
     waker: new LeadWaker(c, new HerdrWakeIO(herdr, c.cfg.workspace)),
-    prWatcher: new PrWatcher({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, gh: forgeFor(c) }),
+    gh,
+    prWatcher: new PrWatcher({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, gh }),
     limitCheck: (account: string) => void checkLimit({ db: c.db, home: c.home, log: c.log }, account),
     services: { tick: () => pollServices({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor: "conductor" }, allServices(c.cfg)) },
     workCommand: (id: string, epoch: number) => `${RADAR_CMD} work ${id} --epoch ${epoch}`,

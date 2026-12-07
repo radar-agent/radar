@@ -1,6 +1,7 @@
 // `radar pr show [--pr o/r#n]`: one PR as Radar last read it (no GitHub call).
 import { parsePrRef, prKey } from "../../../forge/forge.ts";
 import { local } from "../../../lib/time.ts";
+import { heldWaiting, prHold } from "../../../prs/hold.ts";
 import { getPr, PrError, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
 import { flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
@@ -20,11 +21,19 @@ export default defineCommand({
     const s = prStatus(row);
     if (!s) return out(`${row.key}: not read yet (radar pr sync)`);
     const p = s.snap;
+    const hold = prHold(c.db, c.cfg, row);
     const lines = [
       `${row.key} ${p.title}`,
       p.url,
       `branch ${p.headRef} → ${p.baseRef}, head ${p.headSha.slice(0, 10)}; ${p.mergeable?.toLowerCase() ?? "mergeability not read yet"}${p.mergeState ? ` (${p.mergeState.toLowerCase()})` : ""}; review: ${p.reviewDecision?.toLowerCase() ?? "none yet"}`,
-      `read ${local(s.readAt)}: ${s.waiting}`,
+      `read ${local(s.readAt)}: ${heldWaiting(hold, s.waiting)}`,
+      ...(hold
+        ? [
+            hold.stops
+              ? `its rounds wait for the hold (held with --all): radar stream resume ${hold.stream}`
+              : `${hold.line} (new work only: rounds on this PR still run)`,
+          ]
+        : []),
       `stage: ${prStage(p)} (${STAGE_WORDS[prStage(p)]})${s.asked ? "; your review is requested" : ""}`,
       "",
       `checks: ${p.checks.length} (${p.checks.filter((x) => x.state === "fail").length} failing, ${p.checks.filter((x) => x.state === "pending").length} running)`,
@@ -32,6 +41,9 @@ export default defineCommand({
       "",
       "needs work:",
       ...(s.items.length ? s.items.map((i) => `  [${i.key}] ${i.text}`) : ["  nothing"]),
+      ...(s.unworked?.length
+        ? ["", "left to the person (rounds here don't start on these):", ...s.unworked.map((i) => `  [${i.key}] ${i.text}`)]
+        : []),
       "",
       "open review threads:",
       ...p.threads

@@ -5,7 +5,7 @@ description: Decide how far Radar takes each workstream's work forward without a
 
 **Assumes** the [quickstart](/docs/quickstart) and, for a stream of its own, a [workstream](/docs/automation/workstreams). **Needs** nothing else.
 
-By default Radar plans work and queues it, and the conductor starts it as soon as its blockers are done. That's what you want most of the time, but not always. Say the `catalog` stream touches billing, and this week you want to see each batch before any of it runs, while everything else carries on as usual. You set `catalog` to **ask**: Radar still plans and files the tickets, but they wait in your inbox until you say yes. Or the work should stop altogether until a decision is made: you **hold** the stream, and it starts nothing until you resume it.
+By default Radar plans work and queues it, and the conductor starts it as soon as its blockers are done. That's what you want most of the time, but not always. Say the `catalog` stream touches billing, and this week you want to see each batch before any of it runs, while everything else carries on as usual. You set `catalog` to **ask**: Radar still plans and files the tickets, but they wait in your inbox until you say yes. Or the stream's new work should wait until a decision is made: you **hold** the stream, and it starts no new work until you resume it.
 
 Each workstream, and General (everything no stream matches), has its own **autonomy level**. You set the most it may have; Radar sets it for the task, within that, and says why.
 
@@ -190,10 +190,22 @@ catalog  Catalog wave 2
 
 </Output>
 
-- `--why` is required: it's shown wherever the hold is. `--until` is optional, and a date in the past is refused. Holding a held stream again changes why and until, not since when.
-- A held stream starts nothing. A run already going finishes. If the stream lends, its idle workers and checkouts go to other work meanwhile.
-- The hold shows in `radar stream`, Radar's briefing (`radar now`) and the stream's page. When it lasts past `--until`, or a week without one, the home page shows it as overdue and the news goes where the stream's level says, once.
-- Radar may hold and resume streams too. General can't be held: put its tickets in backlog with a reason instead.
+- `--why` is required: it's shown wherever the hold is. `--until` is optional, and a date in the past is refused. Holding a held stream again changes why, until and scope, not since when.
+- A held stream starts no new work. A run already going finishes. If the stream lends, its idle workers and checkouts go to other work meanwhile.
+- A hold stops new work, not follow-through on PRs already open: rounds on its open PRs (a conflict, a failing check, a review thread), reviews of PRs you were asked to review, and step-backs on them still start, so a hold doesn't leave a PR conflicting for days. To stop those too, hold it with `--all`: `radar stream hold catalog --why "release freeze" --all`. Each PR whose rounds wait then says so first in its waiting text ("held: stream catalog until 00:00 — release freeze"), in `radar pr list`, `radar pr show` and on the Pull requests page.
+- Radar can't queue work in a held stream: moving a ticket there into todo, or filing one into todo, is refused with the hold's reason. What should wait for the hold goes in backlog with a reason. You can still queue work there yourself; it starts once the hold ends.
+- The hold shows in `radar stream` and Radar's briefing (`radar now`), and in the web UI as a banner on the home page, the stream's page and the Pull requests page (when it holds a PR's work), and a badge on the Workstreams list and on each PR it holds. Each says HELD, why, who held it, since when, until when (or until resumed), whether it stops everything or new work only, and has a Resume button. When it lasts past `--until`, or a week without one, the home page shows it as overdue and the news goes where the stream's level says, once.
+- Radar may hold and resume streams too.
+
+General can be held the same way. When only some streams' work should run ("only the catalog and billing work for now"), hold General: nothing that no stream matches starts, and nothing asks Radar to plan General's next batch.
+
+```sh
+radar stream hold general --why "only catalog and billing this week"
+```
+
+Its rounds on open PRs keep running unless you add `--all`.
+
+General's hold is kept in the config as [`generalHold`](/docs/reference/config#generalhold); `radar stream hold general` and `radar stream resume general` are how it's set and ended.
 
 Resume it, and its ready tickets start again:
 

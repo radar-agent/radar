@@ -26,6 +26,8 @@ const METHODS: (keyof Forge)[] = [
   "poll",
   "mergeability",
   "details",
+  "prState",
+  "mergeBuild",
   "reply",
   "resolve",
   "comment",

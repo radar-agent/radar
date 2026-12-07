@@ -1,61 +1,107 @@
 // A worker that finds its ticket already done, or its brief wrong, hands back with `--outcome already-done|propose`.
 // The lead decides each one: accept (the ticket closes, or starts again on a revised brief) or reject (back to the
 // queue with the reason). Every decision is an event, and rejected proposals are counted next to accepted ones.
+//
+// Two kinds close differently. Work that lands locally and has commits of its own never closes unlanded: accepting it
+// sends it back for one hand-back through the review gate, which lands it. A review step-back (role stepback) closes
+// either way, and closing it puts its parked target back on the queue (setStatus, src/tasks/tickets.ts).
 import { type Actor, type Db, event } from "../data/db.ts";
 import { proposalDecisions } from "../data/queries/tasks.ts";
+import * as prItems from "../data/tables/pr-items.ts";
+import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import { createEntry } from "../memory/journal.ts";
-import { getTicket, patchTicket, setStatus, type Ticket, TicketError } from "./tickets.ts";
+import { unlandedCommits } from "../pool/land.ts";
+import { getTicket, patchTicket, setStatus, stepBackTarget, type Ticket, TicketError } from "./tickets.ts";
 
 const PENDING = ["already-done", "propose"];
+
+/** Whether `t` is a worker's proposal waiting on the lead's decision. */
+export const isProposal = (t: Pick<Ticket, "status" | "outcome">) => t.status === "review" && PENDING.includes(t.outcome ?? "");
 
 function pending(db: Db, id: string): Ticket {
   const t = getTicket(db, id);
   if (!t) throw new TicketError(`no ticket ${id}`);
-  if (t.status !== "review" || !PENDING.includes(t.outcome ?? ""))
-    throw new TicketError(`${id} has no proposal waiting (it's ${t.status}${t.outcome ? `, ${t.outcome}` : ""})`);
+  if (!isProposal(t)) throw new TicketError(`${id} has no proposal waiting (it's ${t.status}${t.outcome ? `, ${t.outcome}` : ""})`);
   return t;
 }
 
 const firstLines = (s: string, n = 600) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const append = (handoff: string, note: string) => [handoff.trim(), note].filter(Boolean).join("\n\n");
 
 /** Accepts a proposal. With a revised brief the ticket starts again on it; without one it closes (already done, or the
- * proposal needs no further work here). */
+ * proposal needs no further work here), unless it lands locally with commits of its own: those go through review
+ * first, so it goes back for a plain hand-back. A step-back closes either way; its brief is its target's new brief. */
 export function acceptProposal(db: Db, actor: Actor, id: string, why: string, brief?: string): Ticket {
   if (!why.trim()) throw new TicketError("say why (--why): it's what the journal keeps");
   const t = pending(db, id);
+  const target = t.role === "stepback" ? stepBackTarget(t) : null;
+  const rebrief = brief?.trim() ?? "";
+  const stranded = rebrief || t.role === "stepback" ? [] : unlandedCommits(db, t);
   createEntry(db, actor, {
     type: "decision",
     title: `Accepted ${id}'s ${t.outcome}: ${t.title}`.slice(0, 200),
     why: why.trim(),
     decided_by: actor,
     context: `The worker's case: ${firstLines(t.handoff)}`,
-    choice: brief ? "re-briefed and requeued" : "closed",
+    choice: target
+      ? `closed; ${target} goes back on the queue${rebrief ? " on a revised brief" : ""}`
+      : rebrief
+        ? "re-briefed and requeued"
+        : stranded.length
+          ? "requeued for review: its commits land locally"
+          : "closed",
   });
-  event(db, actor, "proposal_decided", id, { outcome: t.outcome, accepted: true, rebriefed: Boolean(brief) });
-  if (brief?.trim()) {
-    patchTicket(db, actor, id, { brief: brief.trim() });
+  event(db, actor, "proposal_decided", id, {
+    outcome: t.outcome,
+    accepted: true,
+    rebriefed: Boolean(rebrief),
+    ...(stranded.length ? { review: stranded.length } : {}),
+  });
+  if (target) {
+    if (rebrief && getTicket(db, target)) patchTicket(db, actor, target, { brief: rebrief });
+    setStatus(db, actor, id, "done", { reason: `proposal accepted: ${why.trim().slice(0, 120)}` });
+  } else if (rebrief) {
+    patchTicket(db, actor, id, { brief: rebrief });
     tickets.patch(db, id, { outcome: null });
     setStatus(db, actor, id, "todo", { reason: "proposal accepted: revised brief" });
+  } else if (stranded.length) {
+    patchTicket(db, actor, id, {
+      handoff: append(
+        t.handoff,
+        `## Accepted; its commits go through review\nYour ${t.outcome} was accepted (${why.trim()}). The ${stranded.length} commit(s) on ${t.branch} land locally, and nothing lands unreviewed: hand back with \`radar done\` (no --outcome) so the review gate reads them and they land. Change nothing unless the review asks. If they shouldn't land, say so in your handoff and leave the branch alone.`,
+      ),
+    });
+    tickets.patch(db, id, { outcome: null });
+    setStatus(db, actor, id, "todo", { reason: "proposal accepted: its commits go through review before they land" });
   } else setStatus(db, actor, id, "done", { reason: `proposal accepted: ${why.trim().slice(0, 120)}` });
   return getTicket(db, id) as Ticket;
 }
 
-/** Rejects a proposal: back to the queue, with the reason in its handoff for the next attempt. */
+/** Rejects a proposal: back to the queue, with the reason in its handoff for the next attempt. A rejected step-back
+ *  closes instead, and its target goes back to the queue with the reason. */
 export function rejectProposal(db: Db, actor: Actor, id: string, why: string): Ticket {
   if (!why.trim()) throw new TicketError("say why (--why): the next attempt reads it");
   const t = pending(db, id);
+  const target = t.role === "stepback" ? stepBackTarget(t) : null;
   createEntry(db, actor, {
     type: "decision",
     title: `Rejected ${id}'s ${t.outcome}: ${t.title}`.slice(0, 200),
     why: why.trim(),
     decided_by: actor,
     context: `The worker's case: ${firstLines(t.handoff)}`,
-    choice: "requeued with the reason",
+    choice: target ? `closed; ${target} goes back on the queue with the reason` : "requeued with the reason",
   });
   event(db, actor, "proposal_decided", id, { outcome: t.outcome, accepted: false });
+  if (target) {
+    setStatus(db, actor, id, "cancelled", { reason: `proposal rejected: ${why.trim()}` });
+    return getTicket(db, id) as Ticket;
+  }
   patchTicket(db, actor, id, { handoff: `${t.handoff}\n\nThe lead rejected this ${t.outcome}: ${why.trim()}`.trim() });
   tickets.patch(db, id, { outcome: null });
+  // A PR round's findings set aside as already done are work again (src/prs/prs.ts alreadyDoneSweep).
+  const pr = prs.keyOfOwnTicket(db, id);
+  if (pr && t.outcome === "already-done") prItems.undispose(db, pr, "already-done");
   setStatus(db, actor, id, "todo", { reason: "proposal rejected" });
   return getTicket(db, id) as Ticket;
 }

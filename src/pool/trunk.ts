@@ -38,7 +38,7 @@ import { nowMs } from "../lib/time.ts";
 import { adoptPr, forgePush } from "../prs/prs.ts";
 import { getTicket, listTickets, type Ticket } from "../tasks/tickets.ts";
 import { git, refExists } from "./git.ts";
-import { checkedOutAt, LandError, type Landed, landCommits, landTicket, remotesFor } from "./land.ts";
+import { checkedOutAt, LandError, type Landed, landCommits, landTicket, remotesFor, ticketCommits } from "./land.ts";
 import { withCommitCheckout } from "./pool.ts";
 import { findRepo, listRepos, type Repo } from "./repos.ts";
 
@@ -201,9 +201,15 @@ export function trunkStatus(c: TrunkCtx, name: string, repoName?: string): Trunk
     vsRemote: remote ? counts(r, local, remote) : null,
     vsBase: counts(r, local, base),
     landed,
+    // Finished and not landed: real work of its own still to land, not a branch with nothing on it.
     waiting: onIt
       .filter(
-        (x) => !done.has(x.id) && (x.status === "review" || x.status === "done") && x.branch && refExists(r.path, `refs/heads/${x.branch}`),
+        (x) =>
+          !done.has(x.id) &&
+          (x.status === "review" || x.status === "done") &&
+          x.branch &&
+          refExists(r.path, `refs/heads/${x.branch}`) &&
+          ticketCommits(r.path, x, name, remotesFor(r, name)).length > 0,
       )
       .map((x) => ({ ticket: x.id, title: x.title, status: x.status })),
     running: onIt.filter((x) => x.status === "in_progress").map((x) => x.id),

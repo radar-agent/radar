@@ -4,6 +4,7 @@
 import { ChevronRightIcon, CircleHelpIcon, ExternalLinkIcon, RotateCcwIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tip } from "@/components/ui/tooltip";
@@ -16,7 +17,7 @@ export type SettingDef = {
   label: string;
   summary: string;
   detail: string;
-  kind: "number" | "toggle" | "choice" | "text" | "list" | "command" | "json" | "managed";
+  kind: "number" | "toggle" | "choice" | "checks" | "text" | "list" | "command" | "json" | "managed";
   unit?: "count" | "seconds" | "minutes" | "hours" | "days" | "gb" | "percent" | "port";
   stored?: "ms";
   min?: number;
@@ -56,6 +57,13 @@ const shown = (s: SettingDef, v: unknown): string => {
   if (v === undefined || v === null) return "not set";
   if (s.kind === "toggle") return v ? "on" : "off";
   if (s.kind === "choice") return s.choices?.find((c) => c.value === v)?.label ?? String(v);
+  if (s.kind === "checks" && Array.isArray(v))
+    return (
+      (s.choices ?? [])
+        .filter((c) => v.includes(c.value))
+        .map((c) => c.label)
+        .join(", ") || "none"
+    );
   if (s.kind === "number" && typeof v === "number")
     return `${s.stored === "ms" ? v / PER_MS[s.unit as "seconds"] : v}${UNIT[s.unit ?? "count"] ? ` ${UNIT[s.unit ?? "count"]}` : ""}`;
   if (Array.isArray(v)) return v.join(s.kind === "command" ? " " : ", ") || "none";
@@ -145,6 +153,8 @@ function Control({ s, value, save, busy }: { s: SettingDef; value: unknown; save
           ))}
         </NativeSelect>
       );
+    case "checks":
+      return <Checks s={s} value={Array.isArray(value) ? (value as string[]) : []} save={save} busy={busy} />;
     case "number": {
       const per = s.stored === "ms" ? PER_MS[s.unit as "seconds"] : 1;
       const shownValue = typeof value === "number" ? String(Math.round((value / per) * 100) / 100) : "";
@@ -223,6 +233,41 @@ function Control({ s, value, save, busy }: { s: SettingDef; value: unknown; save
         </code>
       );
   }
+}
+
+/** Some of a setting's choices, one checkbox each; the last one checked can't be unchecked. */
+export function Checks({
+  s,
+  value,
+  save,
+  busy,
+}: {
+  s: Pick<SettingDef, "key" | "label" | "choices">;
+  value: string[];
+  save: (v: string[]) => void;
+  busy: boolean;
+}) {
+  return (
+    <fieldset className="m-0 flex flex-wrap items-center gap-x-4 gap-y-2 border-0 p-0" aria-label={s.label}>
+      {(s.choices ?? []).map((c) => {
+        const on = value.includes(c.value);
+        const id = `${s.key}-${c.value}`;
+        return (
+          <label key={c.value} htmlFor={id} className="flex items-center gap-1.5 text-sm">
+            <Checkbox
+              id={id}
+              checked={on}
+              disabled={busy || (on && value.length === 1)}
+              onCheckedChange={(v) =>
+                save((s.choices ?? []).map((x) => x.value).filter((x) => (x === c.value ? v === true : value.includes(x))))
+              }
+            />
+            {c.label}
+          </label>
+        );
+      })}
+    </fieldset>
+  );
 }
 
 /** JSON, for the few settings with no simpler shape: shown compact, edited on request. */

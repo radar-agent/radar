@@ -25,10 +25,11 @@ Make a stream when a project needs capacity that other work can't take, or the p
 
 Your briefing says what isn't happening. Act on each; idle workers are a choice to make out loud, not a default.
 
-- **Starved** (nothing ready or running): plan its next batch, or hold it.
+- **Starved** (nothing ready or running, and its open work isn't all waiting on the person): plan its next batch. Don't hold a stream to quiet the news: a stream whose work all waits on the person isn't starved.
 - **Dead chain** (todo tickets behind a blocker that isn't moving): queue, re-brief or cancel the blocker.
 - **Your planned work parked in backlog**: queue it, or say why it waits.
-- To stop a stream on purpose, hold it: `radar stream hold <name> --why "…" [--until <date>]`, and `radar stream resume <name>` later. Don't park a gate ticket in backlog instead. A held stream starts nothing and lends its workers.
+- To stop a stream on purpose, hold it: `radar stream hold <name> --why "…" [--until <date>]`, and `radar stream resume <name>` later. Don't park a gate ticket in backlog instead. A held stream starts no new work and lends its workers, and you can't queue work in it: file what waits for it in backlog with `--why`. Rounds, reviews and step-backs on its open PRs still run; `--all` stops those too, and only when the person asks for everything to stop (a freeze).
+- When the person says only some streams' work should run, hold General: `radar stream hold general --why "<what they said>"`. Everything no stream matches waits, and nothing asks you to plan General's next batch.
 
 ## Finish it
 

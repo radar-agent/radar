@@ -34,6 +34,26 @@ export type McpServerDef = {
 
 export const MCP_NAME = /^[a-z][a-z0-9-]{0,30}$/;
 
+/** What may start a shepherd round on a PR (`prShepherdOn`, and each PR's own list). */
+export const SHEPHERD_TRIGGERS = ["reviews", "checks", "conflicts"] as const;
+export type ShepherdTrigger = (typeof SHEPHERD_TRIGGERS)[number];
+
+/** `v` as a list of shepherd triggers, in SHEPHERD_TRIGGERS' order, or a ConfigError naming `what`: a list (or a
+ *  comma-separated string) of at least one of them. */
+export function shepherdTriggers(v: unknown, what: string): ShepherdTrigger[] {
+  const list =
+    typeof v === "string"
+      ? v
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean)
+      : v;
+  const bad = `${what} is a list of one or more of ${SHEPHERD_TRIGGERS.join(", ")} (to spend nothing on a PR, turn shepherding off)`;
+  if (!Array.isArray(list) || !list.length || !list.every((x) => SHEPHERD_TRIGGERS.includes(x as ShepherdTrigger)))
+    throw new ConfigError(bad);
+  return SHEPHERD_TRIGGERS.filter((t) => list.includes(t));
+}
+
 export type Config = {
   /** Most workers running at once, across all repos (each repo is also capped by its pool size). */
   maxWorkers: number;
@@ -138,6 +158,10 @@ export type Config = {
   /** You set General's level (and the default's): the lead may lower it, not raise it, until you unpin it. Only you
    *  change it. */
   autonomyPinned: boolean;
+  /** General's hold (src/tasks/autonomy.ts): while set, no new work in General starts and the lead can't queue work
+   *  there; rounds on open PRs still run unless `all`. Set with `radar stream hold general --why "…" [--all]`, ended
+   *  with `radar stream resume general`; null: not held. `by`: who held it. */
+  generalHold: { why: string; since: number; until: number | null; all?: boolean; by?: string | null } | null;
   /** Pull requests (needs the GitHub CLI, logged in). watch: the conductor follows Radar's own PRs (its branches in
    * your repos, and any you hand it with `radar pr adopt`) and PRs where your review is requested. off: it doesn't. */
   prWatch: "watch" | "off";
@@ -155,6 +179,11 @@ export type Config = {
    *  until it's switched on (`radar pr shepherd on`, the PRs page). Each PR keeps its own switch; this is only where
    *  new ones start. PRs that ask for your review are `prReviews`. */
   prShepherd: "on" | "off";
+  /** What starts a shepherd round on a PR Radar shepherds: `reviews` (unresolved review threads and requested
+   *  changes), `checks` (failing CI checks), `conflicts` (merge conflicts with the base, and being behind a base that
+   *  must be up to date). A finding of a kind left out is shown, and nothing is spent on it: no round, step-back or
+   *  ask. Each PR may have its own list (`radar pr shepherd on <pr> --on …`, the PRs page); this is the default. */
+  prShepherdOn: ShepherdTrigger[];
   /** Whether a PR someone else opened that requests your review starts shepherded: draft, a reviewer drafts a review
    *  for you (posted only if postReviews says so); off, it's only read and shown. Separate from prShepherd: drafting
    *  reviews costs one run per PR, fix rounds on your own PRs cost many. Unset in config.json: off when prShepherd is
@@ -213,10 +242,12 @@ export const DEFAULT_CONFIG: Config = {
   autonomy: 2,
   autonomyMax: 3,
   autonomyPinned: false,
+  generalHold: null,
   prWatch: "watch",
   prPowers: "push-reply",
   prOpen: "ready",
   prShepherd: "on",
+  prShepherdOn: ["reviews", "checks", "conflicts"],
   prReviews: "draft",
   postReviews: false,
   prPollMs: 60_000,
@@ -338,6 +369,17 @@ function validate(c: Config, where: string): Config {
       `${where}: autonomy ${c.autonomy} isn't built yet (plan passes and drive come next): 0 (off), 1 (ask) or 2 (queue)`,
     );
   if (typeof c.autonomyPinned !== "boolean") throw new ConfigError(`${where}: autonomyPinned is true or false`);
+  const h = c.generalHold;
+  if (
+    h !== null &&
+    (typeof h !== "object" ||
+      typeof h.why !== "string" ||
+      !Number.isInteger(h.since) ||
+      (h.until !== null && h.until !== undefined && !Number.isInteger(h.until)) ||
+      (h.all !== undefined && typeof h.all !== "boolean") ||
+      (h.by !== undefined && h.by !== null && typeof h.by !== "string"))
+  )
+    throw new ConfigError(`${where}: generalHold is null or {why, since, until} (radar stream hold general --why "…")`);
   if (c.heartbeatMs * 2 > c.leaseMs) throw new ConfigError(`${where}: leaseMs must be at least twice heartbeatMs`);
   if (typeof c.selfVoice !== "string") throw new ConfigError(`${where}: selfVoice is a voice name ("" for none)`);
   if (typeof c.uiStyle !== "string" || !c.uiStyle) throw new ConfigError(`${where}: uiStyle is a style name`);
@@ -352,6 +394,7 @@ function validate(c: Config, where: string): Config {
   if (!["watch", "off"].includes(c.prWatch)) throw new ConfigError(`${where}: prWatch is watch or off`);
   if (!["push-reply", "push", "none"].includes(c.prPowers)) throw new ConfigError(`${where}: prPowers is push-reply, push or none`);
   if (!["on", "off"].includes(c.prShepherd)) throw new ConfigError(`${where}: prShepherd is on or off`);
+  c.prShepherdOn = shepherdTriggers(c.prShepherdOn, `${where}: prShepherdOn`);
   if (!["draft", "off"].includes(c.prReviews)) throw new ConfigError(`${where}: prReviews is draft or off`);
   if (!["ready", "draft", "off"].includes(c.prOpen)) throw new ConfigError(`${where}: prOpen is ready, draft or off`);
   if (typeof c.postReviews !== "boolean") throw new ConfigError(`${where}: postReviews is true or false`);

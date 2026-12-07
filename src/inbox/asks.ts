@@ -12,7 +12,7 @@
 // answered or withdrawn. Any other ticket stays where it is: what runs is the lead's call, and the lead hears the answer.
 
 import { type Actor, type Db, event, tx } from "../data/db.ts";
-import { askedTicketsAnswered } from "../data/queries/asks.ts";
+import { askedTicketsAnswered, openAskLike } from "../data/queries/asks.ts";
 import * as asks from "../data/tables/asks.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
@@ -65,8 +65,12 @@ export function parseOption(s: string): Option {
   return { choice, ...(cost ? { cost } : {}), ...(risk ? { risk } : {}) };
 }
 
+/** Files an ask. One with the same question as an ask still open on the same ticket isn't filed again: that ask is
+ *  returned. */
 export function createAsk(db: Db, actor: Actor, a: NewAsk): Ask {
   if (!a.question?.trim()) throw new MemoryError("an ask needs a question");
+  const waiting = a.ticket ? openAskLike(db, a.ticket, a.question.trim()) : undefined;
+  if (waiting) return getAsk(db, waiting.id) as Ask;
   const options = a.options ?? [];
   if (options.some((o) => !o.choice?.trim())) throw new MemoryError("every option needs a choice");
   if (options.length > 9) throw new MemoryError("at most 9 options (one per digit)");
@@ -150,8 +154,9 @@ export function answerAsk(
   }
   // Asks about pull requests act on the answer directly.
   for (const ref of ask.context) {
-    if (ref.startsWith("pr-escalation:") && choice !== 1) {
-      // "Try once more": that finding gets one more round (the answer is in the ticket's handoff), read afresh.
+    if (ref.startsWith("pr-escalation:") && choice === 0) {
+      // "Try once more", chosen: that finding gets one more round (any guidance is in the ticket's handoff), read
+      // afresh. An answer in words alone is the lead's to act on (close the PR, re-brief, leave it).
       const [pr, item] = ref.slice("pr-escalation:".length).split("|") as [string, string | undefined];
       // A ref with no `|item` names no finding: reset none (an undefined key would widen this to every item on the PR).
       if (item !== undefined) prItems.patch(db, { pr, item }, { rounds: 0, disposition: null });

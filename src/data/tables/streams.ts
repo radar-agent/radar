@@ -34,6 +34,9 @@ export const StreamRow = Type.Object({
   held_why: Nullable(Type.String()),
   held_since: Nullable(Type.Integer()),
   held_until: Nullable(Type.Integer()),
+  /** 1: the hold stops everything, PR follow-through included; 0: new work only. */
+  held_all: Type.Integer(),
+  held_by: Nullable(Type.String()),
 });
 export type StreamRow = Static<typeof StreamRow>;
 export type StreamInsert = InsertOf<StreamRow, "name" | "created_at" | "updated_at">;

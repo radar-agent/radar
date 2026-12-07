@@ -38,14 +38,15 @@ import { commandVersion, prerequisites } from "../onboarding/onboarding.ts";
 import { capacity, slotOfTicket, slotsOf } from "../pool/pool.ts";
 import { credentialProblems } from "../pool/registries.ts";
 import { listRepos } from "../pool/repos.ts";
+import { prFollowThrough } from "../prs/closeout.ts";
 import { listPrs, PR_STAGES, prStage, prStatus, STAGE_WORDS } from "../prs/prs.ts";
 import { briefLesson } from "../review/learn.ts";
 import { listRoleInfo } from "../roles/edit.ts";
 import { codexProblem } from "../services/codex.ts";
 import { serviceProblems } from "../services/service.ts";
-import { autonomyLine, autonomyOf, holdText } from "../tasks/autonomy.ts";
+import { autonomyLine, autonomyOf, holdOf, holdText } from "../tasks/autonomy.ts";
 import { streamStates } from "../tasks/drive.ts";
-import { listStreams, streamCounts } from "../tasks/streams.ts";
+import { listStreams, streamCounts, streamOf } from "../tasks/streams.ts";
 import { listTickets, readyTickets, staleClaims, type Ticket } from "../tasks/tickets.ts";
 
 type Brief = Pick<Ticket, "id" | "title" | "priority">;
@@ -218,11 +219,21 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
     );
 
   // What starts next.
-  const ready = readyTickets(db);
+  // Ready tickets in a held stream (General included) wait for the hold, not a worker; follow-through on an open PR
+  // waits only for a hold with --all.
+  const allStreams = listStreams(db);
+  const isHeld = (t: Ticket) => {
+    const n = streamOf(db, t, allStreams).stream;
+    const h = holdOf(cfg, n ? (allStreams.find((s) => s.name === n) ?? null) : null);
+    return h.held_since !== null && (h.held_all || prFollowThrough(db, t) === null);
+  };
+  const readyAll = readyTickets(db);
+  const ready = readyAll.filter((t) => !isHeld(t));
+  const waitHold = readyAll.length - ready.length;
   const todo = count("todo");
   if (todo) {
     lines.push(
-      `- Queued: ${todo} in todo; ${ready.length} ready now, ${todo - ready.length} waiting on blockers or a retry.${ready.length ? ` Next to start: ${ready.slice(0, 4).map(tk).join("; ")}.` : ""}`,
+      `- Queued: ${todo} in todo; ${ready.length} ready now, ${waitHold ? `${waitHold} waiting on a hold, ` : ""}${todo - readyAll.length} waiting on blockers or a retry.${ready.length ? ` Next to start: ${ready.slice(0, 4).map(tk).join("; ")}.` : ""}`,
     );
     const full = listRepos(db)
       .filter((r) => ready.some((t) => t.repo === r.name) && capacity(db, r.name) <= 0)
@@ -289,6 +300,20 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
         )}${toDecide.length > 8 ? "\n  - …" : ""}\n  Check each against the code, then \`radar proposal accept|reject <id> --why "…"\`.`,
     );
   }
+  // Review step-backs park their target (no last_error, so not "parked after failing"); deciding one requeues it.
+  const behind = listTickets(db, { status: ["backlog"] }).flatMap((x) => {
+    const s = /step-back (\S+)/.exec(x.backlog_why ?? "")?.[1];
+    return s ? [{ x, s }] : [];
+  });
+  if (behind.length)
+    lines.push(
+      `- Parked behind a review step-back: ${behind.length}: ${behind
+        .slice(0, 8)
+        .map(({ x, s }) => `${x.id} "${x.title.slice(0, 50)}" waits on ${s}`)
+        .join(
+          "; ",
+        )}${behind.length > 8 ? "; …" : ""}. Each goes back on the queue once its step-back is decided (accepted, rejected, or closed).`,
+    );
   const followups = listTickets(db, { status: ["backlog"] }).filter((x) => x.labels.includes("proposed"));
   if (followups.length)
     lines.push(
@@ -388,6 +413,7 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
   const streams = listStreams(db);
   const { states } = streamStates(db, cfg);
   const general = states.find((x) => !x.stream);
+  const generalHold = holdOf(cfg, null);
   if (streams.length) {
     const count = streamCounts(db, new Set(readyTickets(db, nowMs()).map((t) => t.id)), streams);
     const each = (name: string | null) => count.get(name) ?? { open: 0, running: 0, ready: 0 };
@@ -412,17 +438,25 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
         `autonomy ${autonomyLine(autonomyOf(cfg, s))}`,
       ].filter(Boolean);
       const flagsOf = [
-        s.held_since !== null ? `HELD ${holdText(s)}` : "",
+        s.held_since !== null ? holdText(s).replace(/^held/, "HELD") : "",
         st?.starved ? "STARVED: nothing ready or running; plan its next batch into todo, or hold it" : "",
       ].filter(Boolean);
       return `\n  - ${s.name}${flagsOf.length ? ` [${flagsOf.join("; ")}]` : ""}: ${parts.join("; ")}. Matches ${m.length ? `${m.join(", ")}, ` : ""}label stream:${s.name}; reserves ${s.reserve} worker(s)${co ? ` and checkouts ${co}` : ""}${s.lend ? ", lends when idle" : ""}${s.cap !== null ? `, cap ${s.cap}` : ""}${s.land ? `, lands ${s.land}` : ""}`;
     });
     const g = each(null);
+    const gFlags = [
+      generalHold.held_since !== null ? holdText(generalHold).replace(/^held/, "HELD") : "",
+      general?.starved ? "STARVED: nothing ready or running; plan its next batch into todo, or hold it" : "",
+    ].filter(Boolean);
     lines.push(
-      `- Workstreams:${desc.join("")}\n  - General (everything else): ${g.ready} ready, ${g.running} running, ${general?.blocked ?? 0} blocked; ${general?.idleWorkers ?? 0} of ${cfg.maxWorkers} workers idle; autonomy ${autonomyLine(autonomyOf(cfg, null))}.\n  A ticket joins a stream by what it matches, or by hand with radar new … --stream <name>; radar stream shows them. Autonomy: 0 off (only the person queues; what you file is a proposal), 1 ask (what you queue waits for the person's yes), 2 queue (you queue your planned work).`,
+      `- Workstreams:${desc.join("")}\n  - General (everything else)${gFlags.length ? ` [${gFlags.join("; ")}]` : ""}: ${g.ready} ready, ${g.running} running, ${general?.blocked ?? 0} blocked; ${general?.idleWorkers ?? 0} of ${cfg.maxWorkers} workers idle; autonomy ${autonomyLine(autonomyOf(cfg, null))}.\n  A ticket joins a stream by what it matches, or by hand with radar new … --stream <name>; radar stream shows them. Autonomy: 0 off (only the person queues; what you file is a proposal), 1 ask (what you queue waits for the person's yes), 2 queue (you queue your planned work). HELD: no new work in it starts and you don't queue there (rounds, reviews and step-backs on its open PRs still run, unless it's held with --all: everything); work for later goes in backlog with --why, and the hold ends with radar stream resume <name>.`,
     );
   } else {
     const a = autonomyOf(cfg, null);
+    if (generalHold.held_since !== null)
+      lines.push(
+        `- HELD: everything is ${holdText(generalHold)}. No new work starts${generalHold.held_all ? ", nor rounds on open PRs (held with --all)" : " (rounds on open PRs still run)"} and you don't queue work; what's for later goes in backlog with --why, and the hold ends with radar stream resume general.`,
+      );
     if (a.effective !== 2 || a.pinned || a.max !== 3)
       lines.push(
         `- Autonomy: ${autonomyLine(a)} (0 off: only the person queues, what you file is a proposal; 1 ask: what you queue waits for the person's yes; 2 queue).`,

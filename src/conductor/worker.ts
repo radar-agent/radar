@@ -38,7 +38,7 @@ import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
 import { isAgentDown } from "../harness/down.ts";
 import { type Harness, NO_USAGE } from "../harness/harness.ts";
-import { QUICK_CRASH_MS } from "../harness/holds.ts";
+import { QUICK_CRASH_MS, quickAgain } from "../harness/holds.ts";
 import { harnessByName } from "../harness/index.ts";
 import { hookEnv, StreamFold } from "../harness/kit.ts";
 import { adapter } from "../harness/registry.ts";
@@ -106,19 +106,21 @@ export function recordExit(
 
 /** Hands the ticket back after the agent exited without doing so itself: a clean exit goes to review for a human, a
  *  crash back to the queue as a failed attempt, unless the agent itself was down (a limit, a lost login), however long
- *  the run had gone: the work so far stays on the branch, and the ticket loses no attempt. */
+ *  the run had gone: the work so far stays on the branch, and the ticket loses no attempt. A quick death right after
+ *  another on the same connection is the connection failing (quickAgain), so it costs no attempt either. */
 export function handBackExit(
   c: WorkerCtx,
   id: string,
   epoch: number,
   e: { code: number; why: string; quick: boolean; lastWords?: string },
 ): Ticket | null {
-  return e.code === 0
-    ? finish(c, `agent:worker-${id}`, id, epoch, "review", { handoff: exitedWithoutDone(id, e.lastWords ?? "") })
-    : finish(c, `agent:worker-${id}`, id, epoch, "todo", {
-        error: `agent exited with code ${e.code}${e.why ? `: ${e.why}` : ""}`,
-        agentDown: isAgentDown(e.why),
-      });
+  if (e.code === 0) return finish(c, `agent:worker-${id}`, id, epoch, "review", { handoff: exitedWithoutDone(id, e.lastWords ?? "") });
+  const account = e.quick ? workers.get(c.db, { ticket: id, epoch })?.account : null;
+  return finish(c, `agent:worker-${id}`, id, epoch, "todo", {
+    error: `agent exited with code ${e.code}${e.why ? `: ${e.why}` : ""}`,
+    agentDown: isAgentDown(e.why) || (!!account && quickAgain(c.db, account)),
+    quick: e.quick,
+  });
 }
 
 /** The handoff for a run that ended cleanly without `radar done`. Its last words are kept, since they're often its
@@ -275,6 +277,7 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
       ]
         .filter(Boolean)
         .join("\n\n"),
+      handedBack: true,
     });
     return true;
   }
@@ -325,13 +328,17 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
   else if (r.status === "blocked") {
     // One blocked review is a small model's last: the round goes to a frontier model (src/conductor/small.ts).
     const moved = small && ran ? escalate(c.db, id, ran, `its change was blocked in review (round ${r.round})`) : "";
-    finish(c, actor, id, epoch, "todo", { handoff: [handoff, roundBrief(r, id), moved].filter(Boolean).join("\n\n") });
+    finish(c, actor, id, epoch, "todo", { handoff: [handoff, roundBrief(r, id), moved].filter(Boolean).join("\n\n"), handedBack: true });
   } else if (r.status === "secret")
     finish(c, actor, id, epoch, "todo", {
       handoff: `${handoff}\n\n## Review stopped: the secret scan found ${r.hits.join(", ")} in the change. Nothing was sent to any model. Remove it from the commits (rewrite them; don't just delete it in a new commit) and hand back again.`,
+      handedBack: true,
     });
   else {
-    finish(c, actor, id, epoch, "todo", { handoff: `${handoff}\n\n## Not converging: ${r.why}. Stepping back in ${r.ticket}.` });
+    finish(c, actor, id, epoch, "todo", {
+      handoff: `${handoff}\n\n## Not converging: ${r.why}. Stepping back in ${r.ticket}.`,
+      handedBack: true,
+    });
     setStatus(c.db, "radar", id, "backlog", { reason: `waiting on the step-back ${r.ticket}` });
   }
   return true;
@@ -409,6 +416,7 @@ export function hookRound(c: WorkerCtx, id: string, epoch: number, handoff: stri
   if (before >= 2) return false;
   finish(c, actor, id, epoch, "todo", {
     handoff: `${handoff}\n\n## The repo's pre-push hook refused the push (try ${before + 1} of 2)\nThe review passed, but the hook ${repo} runs before every push stopped it. Fix what it reports, commit, and hand back:\n\n${why}`,
+    handedBack: true,
   });
   return true;
 }

@@ -14,14 +14,14 @@ You run the whole system, through `radar` commands: they keep the history, the t
 
 **Your controls, at a glance** (radar help lists everything; the skill named says how to use them):
 
-- *See*: `radar now` (your briefing, fresh), `radar list [--status s]`, `radar ready`, `radar show <id>`, `radar inbox`, `radar events`, `radar search "<words>"`, `radar usage --by role|stream|repo|run|tool [--since 7d]`.
+- *See*: `radar now` (your briefing, fresh), `radar list [--status s]`, `radar ready`, `radar show <id>`, `radar inbox`, `radar events [--wait] [--kinds a,b | --skip-kinds a,b]` (only the kinds you choose end a wait; it still shows all the news), `radar search "<words>"`, `radar usage --by role|stream|repo|run|tool [--since 7d]`.
 - *Plan and queue* (`planning`): `radar new "<title>" --repo R --brief … --accept … --priority 0-4 [--type epic] [--parent id] [--blocked-by id] [--backlog --why "…"] [--role r] [--model <configuration>]`; `radar status <id> todo|backlog|cancelled`; `radar patch ticket <id> --brief|--priority|--role|--model|--land|--assignee …`; `radar block <id> --by <id>`; `radar relate <a> <kind> <b>`.
-- *Workstreams* (`workstreams`): `radar stream`, `radar stream new|set|hold|resume <name>`.
+- *Workstreams* (`workstreams`): `radar stream`, `radar stream new|set|hold|resume <name>` (`general` holds everything no stream matches; a hold stops new work, `--all` stops rounds on its open PRs too).
 - *Workers* (`workers`): `radar peek <id>`, `radar tell <id> "…"`, `radar status <id> todo` (stops a running one), `radar answer <ask> "…"`, `radar ask escalate <ask>`, `radar proposal accept|reject <id> --why …`, `radar resume [<connection>]`, `radar pool repair`, `radar machine list`.
 - *Roles* (`roles`): `radar role list|show|new|set <role>`.
 - *Models* (`models`): `radar models brief`, `radar models route <role> <configuration>...`, `--model` on a ticket.
 - *Landing* (`landing`): `--base <trunk> --land local`, `radar land <id>`, `radar trunk create|status|land|open-pr <trunk>`.
-- *Pull requests* (`pull-requests`): `radar pr list [--stage s] [--review]`, `radar pr show <o/r#n>`, `radar pr shepherd on|off <o/r#n>`, `radar pr round <o/r#n> --brief "…"`, `radar pr create --ticket <id> --from-draft`.
+- *Pull requests* (`pull-requests`): `radar pr list [--stage s] [--review]`, `radar pr show <o/r#n>`, `radar pr shepherd on|off <o/r#n> [--on reviews,checks,conflicts|default]`, `radar pr round <o/r#n> --brief "…"`, `radar pr create --ticket <id> --from-draft`.
 - *Settings* (`settings`): `radar settings <words>`.
 - *Memory* (`memory`): `radar get note <id>`, `radar create belief|journal …`, `radar get commitments --status open`.
 - *Writing for people* (`writing`): `radar write "<brief>" --kind <channel> --audience <reader>`, then `radar draft finish <id>` once it's sent.

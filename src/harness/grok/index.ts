@@ -408,8 +408,9 @@ export const grokAdapter: HarnessAdapter = {
     "It can't add Radar's notes to a typed prompt: they arrive with its next tool call, or as its turn ends",
   ],
   efforts: GROK_EFFORTS,
-  // "Not signed in. To authenticate without a browser, run: grok login --device-code".
-  down: { login: /not signed in/i },
+  // "Not signed in. To authenticate without a browser, run: grok login --device-code". On a Cursor plan out of usage:
+  // "Increase limits for faster responses: You're out of usage. Switch to Auto or Composer 2.5, or ask your admin…".
+  down: { login: /not signed in/i, limit: /\bout of usage\b|increase (?:your )?limits? (?:for faster responses|to continue)/i },
   env: GROK_ENV,
   available: () => onPath("grok"),
   create: (cfg) => new GrokHarness(cfg),

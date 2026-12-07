@@ -15,6 +15,7 @@ import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
 import { releaseSlot, withCheckout } from "../pool/pool.ts";
 import { pushTicketBranch } from "../pool/repos.ts";
+import { closeUnfollowedHandBack } from "../prs/closeout.ts";
 import { forgePush } from "../prs/prs.ts";
 import { mustGet, release, type Ticket } from "./tickets.ts";
 
@@ -35,7 +36,7 @@ export function finish(
   id: string,
   epoch: number,
   to: FinishTo,
-  o: { handoff?: string; error?: string; agentDown?: boolean } = {},
+  o: { handoff?: string; error?: string; agentDown?: boolean; quick?: boolean; handedBack?: boolean } = {},
 ): Ticket | null {
   const t = mustGet(c.db, id);
   if (t.status !== "in_progress" || t.claim_epoch !== epoch) return null;
@@ -44,12 +45,16 @@ export function finish(
   const { wip } = releaseSlot(pc, id);
   const handoff = [o.handoff, wip ? `(Radar saved uncommitted work as ${wip} on ${t.branch}.)` : ""].filter(Boolean).join("\n");
   const out =
-    to === "todo" ? { to, handoff: handoff || undefined, error: o.error, agentDown: o.agentDown } : { to, handoff: handoff || undefined };
+    to === "todo"
+      ? { to, handoff: handoff || undefined, error: o.error, agentDown: o.agentDown, quick: o.quick, handedBack: o.handedBack }
+      : { to, handoff: handoff || undefined };
   const after = release(c.db, actor, id, epoch, out, { maxAttempts: c.cfg.maxAttempts, retryBaseMs: c.cfg.retryBaseMs });
   // A run sent back to the queue with an error failed; without one (a round, a step-back, a re-brief) it handed on.
   endWorker(c.db, id, epoch, to === "todo" && o.error ? "failed" : to);
   log.info("worker.finish", `${id} -> ${after.status}`, { epoch });
   if (to === "review") noteHandback(c.db, actor, after);
+  // A PR's own ticket whose PR Radar doesn't shepherd closes once its work is handed back.
+  if (after.status === "review") closeUnfollowedHandBack(c.db, actor, id);
   if (to === "review" || to === "done")
     pushTicketBranch(pc, after, to, (remote, refspec) =>
       withCheckout(pc, id, (s) => forgePush({ db: c.db, home: c.home, cfg: c.cfg }, s.path, [remote, refspec], t.branch ?? id)),

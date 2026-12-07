@@ -65,7 +65,7 @@ radar finding f-xxxxxx fixed --why "clamped the total at zero; test added"
 
 Its hand-back is refused until every blocking finding has an outcome. The next review sees those outcomes, and a finding that comes back where one was filed elsewhere or marked a duplicate stops blocking only when the verifier says it's the same claim.
 
-There's one round, and a second, never a third. A third review that still blocks, or a blocking finding back in a place a round said it fixed, files a **step-back** instead: a read-only look, in a fresh context, at what was tried and why it isn't converging, with a recommendation for Radar to decide. The ticket waits in backlog until it's decided.
+There's one round, and a second, never a third. A third review that still blocks, or a blocking finding back in a place a round said it fixed, files a **step-back** instead: a read-only look, in a fresh context, at what was tried and why it isn't converging, with a recommendation for Radar to decide. The ticket waits in backlog until it's decided. Deciding it, or closing it any other way, puts the ticket back on the queue: with the step-back's recommendation in its handoff when it's accepted, with the reason when it's rejected or cancelled. Its rounds then start again from the first.
 
 A class of mistake the gate confirms on two or more tickets in a month becomes a candidate rule, which reaches every code worker once you accept it ([Memory](/docs/using-radar/memory)). `radar metrics` shows the loop's numbers per role: reviews, blocked rounds, repeat findings, the verifier's rejection rate and step-backs.
 

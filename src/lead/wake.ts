@@ -9,12 +9,13 @@
 //     through deliverToLead (src/lead/deliver.ts). It moves its own cursor (lead-woken), never the lead's: the news
 //     itself still reaches the lead by `radar events` or as the woken turn ends. leadWake: quiet turns that off.
 //   - `radar events [--wait]`: reads the news by hand (and moves the cursor), or blocks until there is some, beating
-//     the heartbeat while it waits.
+//     the heartbeat while it waits. `--kinds` / `--skip-kinds` choose which kinds of news end the wait.
 
 import type { Db } from "../data/db.ts";
 import {
   answersInSince,
   askQuestion,
+  LEAD_NEWS_KINDS,
   landedSince,
   lastEventSeq,
   lastLandFailedPayload,
@@ -31,7 +32,10 @@ import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { currentLeadHarness, DeliverState, deliverToLead, type LeadIO } from "./deliver.ts";
 
-export type LeadItem = { seq: number; at: number; text: string };
+/** One line of news; `kind` is the event kind it comes from (LEAD_NEWS_KINDS). */
+export type LeadItem = { seq: number; at: number; text: string; kind?: string };
+
+export { LEAD_NEWS_KINDS };
 
 const cursorOf = (db: Db, name = "lead"): number | null => cursors.get(db, name)?.seq ?? null;
 export const setCursor = (db: Db, seq: number, name = "lead") => cursors.advance(db, name, seq);
@@ -179,8 +183,42 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
       });
     } else if (r.kind === "pr_settled") {
       items.push({ seq: r.seq, at: r.at, text: `${p.pr} is ${p.waiting} (${p.url})` });
-    } else if (r.kind === "pr_closed") {
-      items.push({ seq: r.seq, at: r.at, text: `${p.pr} was ${String(p.state).toLowerCase()}` });
+    } else if (r.kind === "pr_closed" && p.followed !== false) {
+      const closed = (p.closed as string[] | undefined) ?? [];
+      const withdrawn = (p.withdrawn as string[] | undefined) ?? [];
+      const also = [
+        closed.length ? `closed ${closed.join(", ")}` : "",
+        withdrawn.length ? `withdrew ${withdrawn.length === 1 ? "the ask" : "the asks"} ${withdrawn.join(", ")}` : "",
+      ].filter(Boolean);
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.pr} was ${String(p.state).toLowerCase()}${also.length ? `; Radar ${also.join(" and ")}` : ""}`,
+      });
+    } else if (r.kind === "pr_gone_before_start") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${r.ticket} ${quote(title(r.ticket))} didn't start: ${p.pr} was ${String(p.state).toLowerCase()} first. It's yours in the backlog: cancel it (radar status ${r.ticket} cancelled), or re-brief it and queue it if the work still matters`,
+      });
+    } else if (r.kind === "pr_superseded") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${p.pr} looks superseded (${p.how === "worker" ? `its round says so${p.by ? `: by ${p.by}` : ""}` : "its head merged onto its base changes nothing"}): Radar asked the person whether to close it, and runs no rounds on it meanwhile${r.ticket ? `. Decide its round's case if it's waiting: radar proposal accept|reject ${r.ticket} --why "…"` : ""}`,
+      });
+    } else if (r.kind === "pr_base_build") {
+      const sha = String(p.sha ?? "").slice(0, 10) || "its merge commit";
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text:
+          p.result === "red"
+            ? `${p.pr} merged, and the build of ${sha} on ${p.base} failed (${((p.failing as string[] | undefined) ?? []).join(", ")}). ${r.ticket} is yours in the backlog: file a fix onto ${p.base} or revert, then cancel or close it`
+            : p.result === "green"
+              ? `${p.pr} merged, and the build of ${sha} on ${p.base} is green${r.ticket ? `: ${r.ticket} is done` : ""}`
+              : `${p.pr} merged, but the build of ${sha} on ${p.base} didn't pass or fail within a day; Radar stopped waiting${r.ticket ? ` and closed ${r.ticket}` : ""}`,
+      });
     } else if (r.kind === "pr_escalated") {
       items.push({ seq: r.seq, at: r.at, text: `${p.pr} still has ${p.item} after two rounds; it's in the person's inbox` });
     } else if (r.kind === "pr_review_drafted") {
@@ -310,6 +348,8 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         at: d.at,
         text: `the guardrails refused ${d.n} commands from ${k}'s worker (latest: ${d.last}); it may be stuck`,
       });
+  const kindAt = new Map(rows.map((r) => [r.seq, r.kind]));
+  for (const i of items) i.kind = kindAt.get(i.seq);
   items.sort((a, b) => a.seq - b.seq);
   return { items, last: rows.at(-1)?.seq ?? after };
 }
@@ -391,11 +431,17 @@ export class LeadWaker {
 
 /** `radar events`: what's new for the lead since it last looked, marked read unless `peek`. With `wait`, it waits
  *  (beating the listener's heartbeat, so the waker stays out of the lead's tab meanwhile) until something comes or
- *  `until` passes. */
-export async function takeNews(db: Db, askLeadMs: number, o: { wait: boolean; peek: boolean; until: number | null }): Promise<LeadItem[]> {
+ *  `until` passes; with `kinds` (only these) or `skip` (any but these), only news of a chosen kind ends the wait. What
+ *  it returns is all the news, of every kind, so nothing chosen against is lost. */
+export async function takeNews(
+  db: Db,
+  askLeadMs: number,
+  o: { wait: boolean; peek: boolean; until: number | null; kinds?: string[] | null; skip?: string[] | null },
+): Promise<LeadItem[]> {
+  const wakes = (i: LeadItem) => (!o.kinds?.length || o.kinds.includes(i.kind ?? "")) && !o.skip?.includes(i.kind ?? "");
   for (;;) {
     const { items, last } = leadEvents(db, leadCursor(db), askLeadMs);
-    if (items.length || !o.wait || (o.until && nowMs() > o.until)) {
+    if (items.some(wakes) || !o.wait || (o.until && nowMs() > o.until)) {
       if (!o.peek && last) setCursor(db, last);
       if (o.wait) beatListener(db, 0);
       return items;

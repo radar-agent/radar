@@ -9,19 +9,24 @@
 import { type Db, event } from "../data/db.ts";
 import * as q from "../data/queries/invariants.ts";
 import { openPanes } from "../data/queries/panes.ts";
+import { closedPrKeys } from "../data/queries/prs.ts";
+import { releasesOf } from "../data/queries/tickets.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
+import * as prs from "../data/tables/prs.ts";
 import { isAgentDown, isUsageLimit, resetTime } from "../harness/down.ts";
 import { QUICK_CRASH_MS } from "../harness/holds.ts";
 import { ADAPTERS } from "../harness/registry.ts";
 import { CLEAN_OUTCOMES, dueAt, type Graces, OVERDUE_SLACK_MS } from "../herdr/panes.ts";
 import { DEFAULT_CONFIG } from "../lib/config.ts";
 import { local, nowMs } from "../lib/time.ts";
+import { unlandedCommits } from "../pool/land.ts";
 import { findRepo, landing } from "../pool/repos.ts";
+import { leftovers } from "../prs/closeout.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
-import { REPEAT_MS, STARVED_MS } from "../tasks/drive.ts";
-import { getStream, listStreams, streamOf } from "../tasks/streams.ts";
-import { canQueue, getTicket, isLead, readyTickets } from "../tasks/tickets.ts";
+import { REPEAT_MS, STARVED_MS, streamStates } from "../tasks/drive.ts";
+import { GENERAL, getStream, listStreams, streamOf } from "../tasks/streams.ts";
+import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets, stepBackTarget, waitsOnStepBack } from "../tasks/tickets.ts";
 
 /** The harnesses that keep a usage ledger: each adapter's harness says whether it can read one (`ledger`). */
 const ledgerHarnesses = () => ADAPTERS.filter((a) => typeof a.create(DEFAULT_CONFIG).ledger === "function").map((a) => a.name);
@@ -105,6 +110,23 @@ export const INVARIANTS: Invariant[] = [
             this.id,
             e,
             `${e.ticket} was charged attempt ${e.p.attempts}${e.p.parked ? " and parked" : ""} for the agent being down: ${err.slice(0, 120)}`,
+          ),
+        ];
+      });
+    },
+  },
+  {
+    id: "quick-deaths-never-park",
+    says: "A ticket is never parked when every failed attempt behind its count was a quick death (dead within seconds, nothing spent): that's the agent or its connection failing, which a hold waits out.",
+    incident: "2026-12-05: a fallback connection out of usage, in words nothing knew, died in 4s three times and parked the ticket",
+    check(db, since) {
+      return events(db, ["released"], since).flatMap((e) => {
+        if (!e.p.parked || !e.ticket || !quickFailuresOnly(releasesOf(db, e.ticket, e.seq, 20))) return [];
+        return [
+          v(
+            this.id,
+            e,
+            `${e.ticket} was parked after ${e.p.attempts} attempts that were all quick deaths: ${String(e.p.error).slice(0, 120)}`,
           ),
         ];
       });
@@ -242,6 +264,37 @@ export const INVARIANTS: Invariant[] = [
             `${t.id} ${e.kind === "pushed" ? `was pushed (${e.p.branch})` : `opened ${e.p.pr}`} though it lands locally (${l.from})`,
           ),
         ];
+      });
+    },
+  },
+  {
+    id: "local-done-is-landed",
+    says: "Work that lands locally is done only once it landed: a ticket that went done never strands commits of its own off its base.",
+    incident: "2026-12: accepting an already-done proposal on a local-trunk ticket closed it, its commits neither reviewed nor landed",
+    check(db, since) {
+      return events(db, ["status", "released"], since).flatMap((e) => {
+        if (e.p.to !== "done" || !e.ticket) return [];
+        const t = getTicket(db, e.ticket);
+        if (t?.status !== "done") return [];
+        const left = unlandedCommits(db, t);
+        return left.length
+          ? [v(this.id, e, `${t.id} went done with ${left.length} commit(s) of its own not on ${t.base ?? "its base"} (it lands locally)`)]
+          : [];
+      });
+    },
+  },
+  {
+    id: "stepback-decided-releases",
+    says: "A review step-back that's closed (accepted, rejected, done or cancelled) puts the ticket it parked back on the queue.",
+    incident: "2026-12: a ticket parked behind its review step-back stayed in backlog after the step-back was decided",
+    check(db, since) {
+      return events(db, ["status"], since).flatMap((e) => {
+        if ((e.p.to !== "done" && e.p.to !== "cancelled") || !e.ticket) return [];
+        const s = getTicket(db, e.ticket);
+        const target = s ? stepBackTarget(s) : null;
+        const t = target ? getTicket(db, target) : null;
+        if (!s || (s.status !== "done" && s.status !== "cancelled") || !t || !waitsOnStepBack(t, s.id)) return [];
+        return [v(this.id, e, `${s.id} was ${s.status}, but ${t.id} still waits in backlog on it`)];
       });
     },
   },
@@ -414,27 +467,45 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "held-stream-starts-nothing",
-    says: "No ticket in a held stream starts: between a stream's stream_held and its stream_resumed, the conductor claims none of its tickets.",
+    says: "No new work in a held stream (General included) starts: between a stream's stream_held and its stream_resumed, the conductor claims none of its tickets, except follow-through on an open PR (its own round or review, or a step-back labelled with it) when the hold isn't --all.",
     incident:
-      "2026-12-03: a stream's work waited on a gate ticket parked in backlog for three days; holds became a state of the stream (docs/plans/driving.md)",
+      "2026-12-03: a stream's work waited on a gate ticket parked in backlog for three days; holds became a state of the stream (docs/plans/driving.md). 2026-12-05: General's work kept starting after the person said only three streams' work should run. 2026-12-07: a held stream's open PRs sat with conflicts for two days, their rounds stopped by a hold meant for new work",
     check(db, since) {
       const holds = events(db, ["stream_held", "stream_resumed"]);
       if (!holds.length) return [];
       return events(db, ["claimed"], since).flatMap((e) => {
         if (e.actor !== "conductor" || !e.ticket) return [];
         const t = getTicket(db, e.ticket);
-        const stream = t ? streamOf(db, t).stream : null;
-        if (!stream) return [];
+        if (!t) return [];
+        const stream = streamOf(db, t).stream ?? GENERAL;
         const last = holds.filter((h) => h.seq < e.seq && h.p.name === stream).at(-1);
-        return last?.kind === "stream_held"
-          ? [v(this.id, e, `${e.ticket} started in stream ${stream} while it was held (${String(last.p.why ?? "").slice(0, 80)})`)]
-          : [];
+        const label = stream === GENERAL ? "General" : `stream ${stream}`;
+        if (last?.kind !== "stream_held") return [];
+        const pr = prs.find(db, { ticket: t.id })?.key ?? (t.role === "stepback" ? t.labels.find((l) => l.startsWith("pr:")) : undefined);
+        if (pr && last.p.all !== true) return [];
+        return [
+          v(
+            this.id,
+            e,
+            `${e.ticket} started in ${label} while it was held${last.p.all ? " (everything)" : ""} (${String(last.p.why ?? "").slice(0, 80)})`,
+          ),
+        ];
       });
     },
   },
   {
+    id: "epic-never-starts",
+    says: "An epic is a container, never work: no worker claims a ticket whose type is epic.",
+    incident: "2026-12-05: the lead filed an epic with no status; it sat in todo, and the conductor started a worker on it",
+    check(db, since) {
+      return events(db, ["claimed"], since).flatMap((e) =>
+        e.ticket && getTicket(db, e.ticket)?.type === "epic" ? [v(this.id, e, `${e.ticket} is an epic, and a worker claimed it`)] : [],
+      );
+    },
+  },
+  {
     id: "starved-is-reported",
-    says: "A stream that isn't held, has a reason to be working (workers it reserves, or a milestone) and has had nothing of its own ready or running for its window is reported (a stream_starved event) within a tick of the window, or of the 30 minutes since its last report.",
+    says: "A stream that isn't held, has a reason to be working (workers it reserves, or a milestone), has open work that isn't all waiting on the person, and has had nothing of its own ready or running for its window is reported (a stream_starved event) within a tick of the window, or of the 30 minutes since its last report.",
     incident:
       "2026-12-03: three workers sat free all day while the catalog and ui streams had nothing going; nothing reported it, and the lead's news was all PR rounds",
     check(db) {
@@ -444,7 +515,13 @@ export const INVARIANTS: Invariant[] = [
       const ready = new Set(readyTickets(db, now).map((t) => t.id));
       const rows = q.openOrRecentTickets(db, now - 2 * 86_400_000).map((r) => ({ ...r, s: streamOf(db, r).stream }));
       const born = q.firstEventAt(db) ?? now;
+      const onPerson = new Set(
+        streamStates(db, DEFAULT_CONFIG, now)
+          .states.filter((st) => st.onPerson)
+          .map((st) => st.name),
+      );
       return streams.flatMap((s) => {
+        if (onPerson.has(s.name)) return [];
         const mine = rows.filter((r) => r.s === s.name);
         if (mine.some((r) => r.status === "in_progress" || ready.has(r.id))) return [];
         const ids = mine.map((r) => r.id);
@@ -578,6 +655,75 @@ export const INVARIANTS: Invariant[] = [
       return q
         .releasedRunsOpen(db, since)
         .map((e) => v(this.id, e, `${e.ticket} (claim ${e.epoch}) was released by ${e.actor} but its run was never ended`));
+    },
+  },
+  {
+    id: "ready-once-per-head",
+    says: "A PR is announced settled (ready to merge, or waiting for a review) at most once for the same head commit and state: mergeability being worked out again, or a check re-run, is no news.",
+    incident:
+      "2026-12-05: every push to a base re-announced all its approved PRs as ready to merge, because GitHub resets their mergeability to UNKNOWN",
+    check(db, since) {
+      return q
+        .settledRepeats(db, since)
+        .map((e) => v(this.id, e, `${e.pr} was announced settled again on the same head (${e.head.slice(0, 10)}) with nothing new`));
+    },
+  },
+  {
+    id: "ask-not-repeated",
+    says: "A ticket never has two open asks with the same question: asking again while the first waits returns the first.",
+    incident: "2026-12-05: a PR's ticket filed the same 'close it?' ask twice while the first was still open",
+    check(db, since) {
+      return q
+        .repeatedAsks(db, since)
+        .map((a) => v(this.id, { at: a.at, seq: 0 }, `${a.id} on ${a.ticket} repeats ${a.first}, which was still open`));
+    },
+  },
+  {
+    id: "already-done-not-rerun",
+    says: "A finding a PR round found already done is never handed to another round the follower queues (a new commit or a new comment is a new finding), unless the lead rejected that round's case; and no follower round is queued on a merged PR.",
+    incident:
+      "2026-12-05: a round said its PR's fix was already on main, and the follower queued round after round on the check still failing on the same commit",
+    check(db, since) {
+      const out: Violation[] = [];
+      const done = new Map<string, Set<string>>();
+      const merged = new Set<string>();
+      for (const e of events(db, ["pr_already_done", "proposal_decided", "pr_round_queued", "pr_closed"], 0)) {
+        const pr = String(e.p.pr ?? "");
+        if (e.kind === "pr_already_done") {
+          const s = done.get(pr) ?? new Set<string>();
+          for (const i of (e.p.items as string[] | undefined) ?? []) s.add(i);
+          done.set(pr, s);
+        } else if (e.kind === "proposal_decided" && e.p.accepted === false && e.p.outcome === "already-done" && e.ticket) {
+          const key = prs.find(db, { ticket: e.ticket })?.key;
+          if (key) done.delete(key);
+        } else if (e.kind === "pr_closed" && e.p.state === "MERGED") merged.add(pr);
+        else if (e.kind === "pr_round_queued" && !e.p.by && e.seq > 0 && e.at >= since) {
+          if (merged.has(pr)) out.push(v(this.id, e, `a round was queued on ${pr} after it merged`));
+          const again = ((e.p.items as string[] | undefined) ?? []).filter((i) => done.get(pr)?.has(i));
+          if (again.length) out.push(v(this.id, e, `${pr}'s round re-handed ${again.join(", ")}, which a round found already done`));
+        }
+      }
+      return out;
+    },
+  },
+  {
+    id: "merged-pr-leaves-nothing-open",
+    says: "A merged or closed PR leaves nothing open behind it: no ticket tied to it (its own, its step-backs and reviews, tickets on its branch) waits in backlog, todo or review, and no ask about it is open. Follow-ups (related to, or discovered from, its ticket) and tickets handed to the lead because the PR was gone before they started are left out; a run in progress finishes first.",
+    incident: "2026-12-06: a merged PR's shepherd ticket sat in backlog for two days, with no pr_closed ever recorded",
+    check(db, since) {
+      return closedPrKeys(db).flatMap((key) => {
+        const row = prs.get(db, key);
+        if (!row || row.updated_at < since) return [];
+        const left = leftovers(db, row);
+        const at = { at: row.updated_at, seq: 0 };
+        const was = row.state.toLowerCase();
+        return [
+          ...left.tickets
+            .filter((t) => t.status !== "in_progress")
+            .map((t) => v(this.id, at, `${key} was ${was} but ${t.id} (${t.role ?? "coder"}) is still ${t.status}`)),
+          ...left.asks.map((a) => v(this.id, at, `${key} was ${was} but the ask ${a} about it is still open`)),
+        ];
+      });
     },
   },
 ];

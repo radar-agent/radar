@@ -31,11 +31,13 @@ import { getEntry } from "../memory/journal.ts";
 import { getBelief, getNote, listBeliefs, patchNote, trace } from "../memory/notes.ts";
 import { getRule, patchRule } from "../memory/rules.ts";
 import { git } from "../pool/git.ts";
+import { landTicket, unlandedCommits } from "../pool/land.ts";
 import { findRepo } from "../pool/repos.ts";
 import { createPr, settledRefs, stackBase } from "../prs/prs.ts";
 import { type Ctx, perform } from "../resources/registry.ts";
 import { readContext } from "../tasks/context.ts";
 import { readDraft } from "../tasks/pr-draft.ts";
+import { acceptProposal, isProposal } from "../tasks/proposals.ts";
 import { eventsOf, getTicket, listTickets, type Ticket } from "../tasks/tickets.ts";
 import { type Ask, answerAsk, getAsk, listAsks } from "./asks.ts";
 
@@ -203,54 +205,72 @@ function allItems(c: Ctx): Item[] {
     const w = reviewWork(c, x);
     const draft = w.kind === "code" ? readDraft(c.home, x.id) : null;
     const opening = w.kind === "code" ? openingState(c, x.id) : null;
+    // A worker's proposal is decided like the lead decides it (src/tasks/proposals.ts); work that lands locally lands.
+    const proposal = isProposal(x);
+    const local = w.kind === "code" && !proposal ? unlandedCommits(c.db, x) : [];
     const done = (label: string, msg: string, confirm?: string): Action => ({
       key: "a",
       label,
       ...(confirm ? { confirm } : {}),
       run: (cc) => {
+        if (proposal) {
+          const after = acceptProposal(cc.db, cc.actor, x.id, "the person marked it done in the inbox");
+          return after.status === "done" ? msg : `${x.id} goes back for one hand-back through review: its commits land locally`;
+        }
         patchT(cc, x.id, { status: "done" });
         return msg;
       },
     });
+    const land: Action = {
+      key: "a",
+      label: `land on ${x.base ?? findRepo(c.db, x.repo ?? "")?.base ?? "its base"}`,
+      confirm: `Land ${x.id}'s ${local.length} commit(s) locally? Nothing is pushed.`,
+      run: (cc) => {
+        const r = landTicket(cc.db, cc.actor, x.id);
+        return `${x.id} landed on ${r.onto} (${r.commits.length} commit(s)); nothing pushed`;
+      },
+    };
     const actions: Action[] =
       w.kind === "pr"
         ? [done("done", `${x.id} done; Radar keeps following ${w.pr?.key}`)]
-        : w.kind === "code"
-          ? [
-              // The PR the worker prepared is what's shown above, and exactly what these publish. Without a draft
-              // there's nothing to publish yet: send it back to have one written.
-              ...(draft && !opening?.running
-                ? [
-                    { key: "p", label: "open for review", run: (cc: Ctx) => openInBackground(cc, x.id, false) },
-                    { key: "d", label: "open as draft", run: (cc: Ctx) => openInBackground(cc, x.id, true) },
-                  ]
-                : []),
-              ...(!draft && !opening?.running
-                ? [
-                    {
-                      key: "w",
-                      label: "prepare the PR",
-                      run: (cc: Ctx) => {
-                        patchT(cc, x.id, {
-                          handoff: appendHandoff(
-                            cc,
-                            x.id,
-                            "Prepare this for a pull request: write the PR draft for the committed work in the repo's conventions, fold any WIP commits into real conventional commits, and check the repo's checks still pass. Don't change the code unless writing the PR shows a gap; if it does, say so.",
-                          ),
-                          status: "todo",
-                        });
-                        return `${x.id} is queued to have its PR prepared; it comes back here when it's ready`;
+        : local.length
+          ? [land]
+          : w.kind === "code" && !proposal
+            ? [
+                // The PR the worker prepared is what's shown above, and exactly what these publish. Without a draft
+                // there's nothing to publish yet: send it back to have one written.
+                ...(draft && !opening?.running
+                  ? [
+                      { key: "p", label: "open for review", run: (cc: Ctx) => openInBackground(cc, x.id, false) },
+                      { key: "d", label: "open as draft", run: (cc: Ctx) => openInBackground(cc, x.id, true) },
+                    ]
+                  : []),
+                ...(!draft && !opening?.running
+                  ? [
+                      {
+                        key: "w",
+                        label: "prepare the PR",
+                        run: (cc: Ctx) => {
+                          patchT(cc, x.id, {
+                            handoff: appendHandoff(
+                              cc,
+                              x.id,
+                              "Prepare this for a pull request: write the PR draft for the committed work in the repo's conventions, fold any WIP commits into real conventional commits, and check the repo's checks still pass. Don't change the code unless writing the PR shows a gap; if it does, say so.",
+                            ),
+                            status: "todo",
+                          });
+                          return `${x.id} is queued to have its PR prepared; it comes back here when it's ready`;
+                        },
                       },
-                    },
-                  ]
-                : []),
-              done(
-                "done without a PR",
-                `${x.id} done; ${x.branch} stays a local branch`,
-                `Mark ${x.id} done without a PR? Nothing is pushed: its ${w.commits} commit(s) stay on the local branch ${x.branch}.`,
-              ),
-            ]
-          : [done("done", `${x.id} done`)];
+                    ]
+                  : []),
+                done(
+                  "done without a PR",
+                  `${x.id} done; ${x.branch} stays a local branch`,
+                  `Mark ${x.id} done without a PR? Nothing is pushed: its ${w.commits} commit(s) stay on the local branch ${x.branch}.`,
+                ),
+              ]
+            : [done("done", `${x.id} done`)];
     actions.push({
       key: "x",
       label: "cancel",
