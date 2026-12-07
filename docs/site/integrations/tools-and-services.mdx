@@ -1,6 +1,6 @@
 ---
 title: Tools and services
-description: Give Radar tools from MCP servers and Linear, read your meeting notes from Google and write Google Docs, talk to Radar in Slack, triage customers' Intercom conversations, and let installs reach private package registries, with every credential kept out of the agents' reach.
+description: Give Radar tools from MCP servers and Linear, work in your Google Drive, Docs, Sheets, Slides and Calendar, talk to Radar in Slack, triage customers' Intercom conversations, and let installs reach private package registries, with every credential kept out of the agents' reach.
 ---
 
 **Assumes** the [quickstart](/docs/quickstart). **Needs** whatever each service asks for: an MCP server's address or command, an API key, or a token for your package registry.
@@ -17,7 +17,7 @@ Each one takes a credential or runs a command on your machine, so the policy eng
 |---|---|---|
 | An MCP server, hosted or local | `radar mcp add` | its tools, to Radar |
 | Linear | `radar secret set LINEAR_API_KEY` | Linear's own MCP server, to Radar |
-| Google Drive, Docs and Calendar | `radar connect google` | your meeting notes, read into Radar's memory, and Google Docs Radar writes for you |
+| Google Drive, Docs, Sheets, Slides and Calendar | `radar connect google` | finding, reading, writing and organising your files and events, and your meeting notes read into Radar's memory |
 | Slack | `radar connect slack` | Radar as its own Slack app: you DM it, others mention it, and it reads the channels you choose for requests |
 | Intercom | `radar connect intercom` | customers' conversations, triaged for problems and requests, and replies to customers you approve |
 | A private package registry | `radar registry add` | its token, to the installs in your checkouts |
@@ -179,15 +179,39 @@ radar secret set LINEAR_API_KEY
 
 Make a personal API key in Linear, at linear.app/settings/account/security (with write access if Radar may change things). Radar then gets the tools of Linear's own MCP server, on the same terms as the servers above: only Radar uses them, every change is recorded, and `radar services set linear --access read` gives it Linear's read-only server instead.
 
-### Meeting notes from Google
+### Google Drive, Docs, Sheets, Slides and Calendar
 
 ```sh
 radar connect google
 ```
 
-The first time, it walks you through making your own OAuth client in your Google Cloud project (about three minutes: enable the Drive, Docs and Calendar APIs, set up the consent screen, make a "Desktop app" client), then asks for the client ID and secret, and opens Google's sign-in in your browser. Run it in a terminal. Radar may read Drive and Calendar, and may create files in Drive and change only the ones it created (Google's `drive.file` scope): it can't change or delete anything else of yours. The sign-in goes in your vault, and Radar renews it as it needs to.
+The first time, it walks you through making your own OAuth client in your Google Cloud project (about three minutes: enable the Drive, Docs, Sheets, Slides and Calendar APIs, set up the consent screen, make a "Desktop app" client), then asks for the client ID and secret, and opens Google's sign-in in your browser. Run it in a terminal. Radar works in Drive with your access (Google's `drive` scope), reads your calendars and writes events (`calendar.events`). The sign-in goes in your vault, and Radar renews it as it needs to. If you connected Google before, run `radar connect google` again to approve the wider access, and enable the Sheets and Slides APIs in your Cloud project.
 
-While the conductor runs, Radar reads new meeting notes from Drive every hour in your working hours (weekdays 8:00 to 18:00 by default), reaching back a week the first time. Each becomes commitments, decisions and what was learned, in [memory](/docs/using-radar/memory). Change when, or read now:
+Only Radar (the lead) runs these commands; a worker hands its text to Radar instead. You can run them yourself too, and `radar help` lists them all. Wherever a command takes a file, give its URL, its id or its name: an exact name first, then part of one, and if more than one file matches, Radar lists them so you can pick.
+
+**Finding and reading.** `radar google search "<words>"` finds files whose name or text has them (`--type doc|sheet|slides|folder|pdf`, `--in <folder>`); `recent` lists what changed lately, `ls [<folder>]` a folder, and `info <file>` a file's details and who it's shared with. `templates` lists Docs, Sheets and decks named like templates or letterheads, or everything in a folder with `--in Templates`. `read <file>` gives any of them as text: a Doc, each tab of a Sheet as CSV, a deck slide by slide with its speaker notes.
+
+**Docs.** Ask Radar for a document and it can write it straight into your Drive:
+
+```sh
+radar google doc --title "Q4 update" --body update.md
+radar google doc --title "Letter to Acme" --body letter.txt --template "Letterhead" --fill client=Acme --folder https://drive.google.com/drive/folders/…
+radar google edit "Q4 update" --replace "Q3" --with "Q4" --append more.md
+```
+
+It prints the new Doc's link. Without a template, the body is Markdown, and headings, lists, emphasis, links and tables come through as Docs formatting. With `--template` (a Google Doc or a Word `.docx`, which becomes a Google Doc in the copy), Radar copies it, puts the title where it says `{{title}}`, the body where it says `{{body}}` (or at its end if there's no `{{body}}`), and each `--fill key=value` where it says `{{key}}`. The Doc goes in `--folder`, or else next to the template. `--body -` reads it from stdin. `edit` changes a Doc you have: `--append`, `--prepend`, `--replace … --with …` and `--fill`.
+
+**Layout and styling.** For what plain text can't do (a letterhead's tables, spacing, fonts, headers and footers), `radar google outline <doc>` shows a Doc's structure with each element's index range and style, `json <doc|sheet|deck>` the whole file as Google's API returns it, and `batch <file> --requests reqs.json` sends the API's own `batchUpdate` requests. `export <file> --as pdf --out letter.pdf` saves a copy, so Radar can look at the result.
+
+**Sheets.** `sheet <sheet> [--range "Tab!A1:D20"]` reads values as CSV; `sheet-write --range … --values rows.csv` and `sheet-append --values rows.csv` write rows (formulas like `=SUM(B2:B9)` work); `sheet-clear`, `sheet-new` and `sheet-tab --add|--delete|--rename` do the rest.
+
+**Slides.** `slides-new --title … [--template <deck>] [--fill key=value]` makes a deck, `slides-add <deck> --title … --body … --notes …` adds a slide, and `slides-fill <deck> --fill key=value` fills placeholders across it.
+
+**Drive.** `copy`, `mkdir`, `move`, `rename`, `upload` (`--convert` makes a `.md`, `.docx`, `.csv` or `.xlsx` a Google file), `export` and `trash` (restorable for 30 days). `share <file> --with <email>` emails them, so it waits for your OK.
+
+**Calendar.** `calendars`, `events [--from … --to … --search …]`, `free --with <emails> --minutes 30` (times everyone named is free, weekdays 9:00 to 17:00), `event` (on your own calendar, no guests), `event-delete`, and `invite --with <emails> --title … --start …`, which emails the guests and so waits for your OK.
+
+**Meeting notes.** While the conductor runs, Radar reads new Gemini meeting notes from Drive every hour in your working hours (weekdays 8:00 to 18:00 by default), reaching back a week the first time. Each becomes commitments, decisions and what was learned, in [memory](/docs/using-radar/memory). `radar google notes` lists the latest. Change when, or read now:
 
 ```sh
 radar services set google --days mon-fri --from 9 --to 17 --every 120
@@ -195,19 +219,6 @@ radar services read google
 ```
 
 `--every` is in minutes, 15 to 1440. Every service without a schedule of its own follows [`serviceHours`](/docs/reference/config#servicehours).
-
-### Google Docs Radar writes
-
-Ask Radar for a document and it can write it straight into your Drive:
-
-```sh
-radar google doc --title "Q4 update" --body update.md
-radar google doc --title "Letter to Acme" --body letter.txt --template "Letterhead" --folder https://drive.google.com/drive/folders/…
-```
-
-It prints the new Doc's link. Without a template, the body is Markdown, and headings, lists, emphasis, links and tables come through as Docs formatting. With `--template` (a Google Doc's exact name, its id or its URL), Radar copies it, puts the title where it says `{{title}}` and the body where it says `{{body}}` (or at its end if there's no `{{body}}`), as plain text. The Doc goes in `--folder`, or else next to the template, or in My Drive. `--body -` reads it from stdin.
-
-Radar can also read any Doc you can (`radar google read <url>`) and list your latest meeting notes (`radar google notes`). Only Radar (the lead) runs these; a worker hands its text to Radar instead. If you connected Google before Radar could write Docs, run `radar connect google` again and approve the new access, and enable the Google Docs API in your Cloud project if you use templates.
 
 ### Slack
 

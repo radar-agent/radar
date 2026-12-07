@@ -1,18 +1,23 @@
-// Google: meeting notes in Drive and the calendar, read; Google Docs Radar writes. Through the person's own OAuth
-// client (auth.ts).
+// Google: the person's Drive, Docs, Sheets, Slides and Calendar, through their own OAuth client (auth.ts). Meeting
+// notes are read into memory on their own (meetings.ts); everything else is a command, one file per product.
 import { parseWhen } from "../../lib/time.ts";
 import { getMeta, setSecret } from "../../secrets/vault.ts";
-import { flagOf, needFlag, type Service, ServiceError, textFrom } from "../service.ts";
+import { flagOf, type Service, ServiceError } from "../service.ts";
+import { gapi } from "./api.ts";
 import { accessToken, GOOGLE_SECRETS, signIn } from "./auth.ts";
-import { createDoc } from "./docs.ts";
-import { docText, driveId, recentMeetingNotes } from "./drive.ts";
+import { calendarActions } from "./calendar.ts";
+import { docsActions } from "./docs.ts";
+import { docText, driveActions, GDOC, GSHEET, GSLIDES, kindOf, recentMeetingNotes, resolveFile } from "./drive.ts";
 import { driveMeetings } from "./meetings.ts";
+import { sheetsActions, sheetText } from "./sheets.ts";
+import { slidesActions, slidesText } from "./slides.ts";
+import { structureActions } from "./structure.ts";
 
-const STEPS = `To read your meeting notes and write Google Docs, Radar needs its own Google OAuth client, made in your Google Cloud project
-(one-time, about three minutes):
+const STEPS = `To work in your Drive, Docs, Sheets, Slides and Calendar, Radar needs its own Google OAuth client, made in your Google
+Cloud project (one-time, about three minutes):
 
-  1. https://console.cloud.google.com/apis/library/drive.googleapis.com, .../docs.googleapis.com and
-     .../calendar-json.googleapis.com: enable the Google Drive, Google Docs and Google Calendar APIs.
+  1. https://console.cloud.google.com/apis/library: enable the Google Drive, Google Docs, Google Sheets, Google Slides
+     and Google Calendar APIs.
   2. https://console.cloud.google.com/auth/branding: set up the consent screen. In a Google Workspace choose
      "Internal" (no review by Google, and the sign-in doesn't expire after a week).
   3. https://console.cloud.google.com/auth/clients: Create client, type "Desktop app", any name ("Radar").
@@ -22,9 +27,9 @@ const STEPS = `To read your meeting notes and write Google Docs, Radar needs its
 export const googleService: Service = {
   id: "google",
   name: "Google",
-  doc: "Meeting notes in Drive and the calendar, read; Google Docs Radar writes. Through your own OAuth client.",
+  doc: "Drive, Docs, Sheets, Slides and Calendar: find, read, write and organise your files and events. Through your own OAuth client.",
   brief:
-    "the person's Google Drive. Their Gemini meeting notes are read into memory on their own (the meeting pipeline). You can read any Doc they can, and write a new Doc for them: reach for one when they want a document to share or edit, not a reply in the tab. Radar can change only the Docs it created.",
+    "the person's Google Drive, Docs, Sheets, Slides and Calendar, with their access. Find files by words (`search`), by recency or as templates, and read any of them as text (`read`: a Doc, a Sheet's tabs as CSV, a deck slide by slide). Write a new Doc, Sheet or deck (from a template when there is one: `templates` lists them), edit existing ones, and organise Drive. For layout and styling plain text can't do (a letterhead's tables, spacing, fonts, headers), read the structure with `outline` (or `json`), send the API's own requests with `batch`, and check the result by `export --as pdf` and looking at it. Reach for a document when the person wants something to share or edit, not a long reply in the tab. Their Gemini meeting notes are read into memory on their own. Sharing a file and inviting guests email other people, so they wait for the person's OK; edits are recorded. Trash only what the person asked you to.",
   secrets: [GOOGLE_SECRETS.clientId, GOOGLE_SECRETS.clientSecret, GOOGLE_SECRETS.refresh],
   connect: "radar connect google",
   async setup(c, io) {
@@ -35,7 +40,7 @@ export const googleService: Service = {
       setSecret(v, c.actor, GOOGLE_SECRETS.clientId, io.ask("Client ID"));
       setSecret(v, c.actor, GOOGLE_SECRETS.clientSecret, io.ask("Client secret", true));
     }
-    io.say("Opening Google's sign-in in your browser (read Drive and Calendar; create Docs and change only those)…\n");
+    io.say("Opening Google's sign-in in your browser (Drive, Docs, Sheets and Slides, and your calendar's events)…\n");
     const who = await signIn(v, c.actor, (url) => {
       io.say(`If it doesn't open: ${url}\n`);
       io.open(url);
@@ -52,30 +57,22 @@ export const googleService: Service = {
   },
   actions: [
     {
-      verb: "doc",
-      access: "write",
-      help: [
-        'radar google doc --title "<t>" --body <file|->   write a new Google Doc (markdown) and print its link',
-        "  [--template <name|id|url>] [--folder <id|url>]   copy a template, filling {{title}} and {{body}} (or adding at its end)",
-      ],
-      async run(c, a) {
-        const doc = await createDoc(c, {
-          title: needFlag(a, "title"),
-          body: textFrom(a, "body"),
-          template: flagOf(a, "template"),
-          folder: flagOf(a, "folder"),
-        });
-        return doc.url;
-      },
-    },
-    {
       verb: "read",
       access: "read",
-      help: "radar google read <doc url|id>    a Google Doc as plain text",
+      help: "radar google read <file>           any file as text: a Doc, a Sheet's tabs as CSV, a deck slide by slide, a text file (<file>: a URL, an id or a name)",
       async run(c, a) {
-        const id = driveId(a.pos[0] ?? "");
-        if (!id) throw new ServiceError("radar google read <a Google Doc's URL or id>");
-        return docText(c, id);
+        const f = await resolveFile(c, a.pos.join(" "));
+        if (f.mimeType === GDOC) return docText(c, f.id);
+        if (f.mimeType === GSHEET) return sheetText(c, f.id);
+        if (f.mimeType === GSLIDES) return slidesText(c, f.id);
+        if (f.mimeType.startsWith("text/") || f.mimeType === "application/json")
+          return gapi<string>(c, `Drive download of ${f.name}`, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}`, {
+            query: { alt: "media", supportsAllDrives: true },
+            text: true,
+          });
+        throw new ServiceError(
+          `${f.name} is a ${kindOf(f.mimeType)} (${f.mimeType}), not text: radar google export it, or radar google copy it to make a Google file`,
+        );
       },
     },
     {
@@ -95,6 +92,12 @@ export const googleService: Service = {
           : "no meeting notes in Drive";
       },
     },
+    ...driveActions,
+    ...docsActions,
+    ...sheetsActions,
+    ...slidesActions,
+    ...structureActions,
+    ...calendarActions,
   ],
   async check(c) {
     const r = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
