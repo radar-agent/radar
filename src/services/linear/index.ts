@@ -1,18 +1,19 @@
 // Linear, through Linear's hosted MCP server (https://linear.app/docs/mcp). The lead gets it; workers don't.
 //
 // The server accepts a Linear API key as a bearer token, which Claude Code fetches with `radar mcp-auth linear` (its
-// headersHelper), so the key never sits in a config file, an argument or the agent's environment. The policy engine
-// refuses an agent running that command itself.
-import type { Db } from "../data/db.ts";
-import { RADAR_CMD } from "../lib/self.ts";
-import { readSecret } from "../secrets/vault.ts";
-import { optionOf, type Service } from "./service.ts";
+// headersHelper, answered by authHeader below), so the key never sits in a config file, an argument or the agent's
+// environment. The policy engine refuses an agent running that command itself.
+import type { Db } from "../../data/db.ts";
+import type { Home } from "../../lib/home.ts";
+import { RADAR_CMD } from "../../lib/self.ts";
+import { readSecret } from "../../secrets/vault.ts";
+import { optionOf, type Service } from "../service.ts";
 
 export const LINEAR_KEY = "LINEAR_API_KEY";
 const MCP_URL = "https://mcp.linear.app/mcp";
 
 /** A Linear MCP tool that only reads (get_issue, list_teams, search_documentation …); anything else changes Linear. */
-export const linearReads = (tool: string) => /^(get|list|search|find|read|fetch|extract)_/i.test(tool);
+const linearReads = (tool: string) => /^(get|list|search|find|read|fetch|extract)_/i.test(tool);
 
 export const linearService: Service = {
   id: "linear",
@@ -33,9 +34,13 @@ export const linearService: Service = {
       ],
     },
   ],
+  brief:
+    "the person's Linear: issues, projects, cycles, comments and documents. Do in it what the person asks, put what a worker needs from an issue in its brief (workers don't have these tools), and carry results back. Each change you make there is recorded.",
   mcp: {
     name: "linear",
     roles: ["lead"],
+    reads: linearReads,
+    authHeader: (v) => linearAuthHeader(v),
     server(db) {
       const access = optionOf(db, linearService, "access");
       if (access === "off") return null;
@@ -61,7 +66,7 @@ export const linearService: Service = {
 };
 
 /** The header Claude Code sends to Linear's MCP server, for `radar mcp-auth linear`. */
-export function linearAuthHeader(v: { db: Db; home: import("../lib/home.ts").Home }): Record<string, string> {
+function linearAuthHeader(v: { db: Db; home: Home }): Record<string, string> {
   const key = readSecret(v, LINEAR_KEY, { touch: true }).value;
   if (!key) throw new Error(`${LINEAR_KEY} isn't in Radar's vault (radar secret set ${LINEAR_KEY})`);
   return { Authorization: `Bearer ${key}` };

@@ -6,6 +6,12 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Added
 
+- `radar google doc --title … --body <file>` writes a new Google Doc in your Drive and prints its link: Markdown becomes Docs formatting, or with `--template <name|id|url>` Radar copies a Doc of yours (a letterhead, say) and fills in `{{title}}` and `{{body}}`. `--folder` says where it goes. `radar google read <url>` reads a Doc as text, and `radar google notes` lists your latest meeting notes. Google's sign-in now asks for `drive.file` too (create files, and change only those): run `radar connect google` again to grant it, and enable the Google Docs API for templates.
+- Radar's briefing has a **Connected services** section: each connected service, what it gives, the commands Radar may run on it and its MCP tools. A service that isn't connected isn't mentioned.
+- Slack (`radar connect slack`): Radar as its own Slack app, made from its manifest. Your DMs to it are your direction, as if typed in its tab; anyone else's DM or mention, and replies in its threads, reach Radar as requests to weigh. `radar slack watch #channel` has it read a channel: a triage pass (the new `triager` role, in the ingest tab) turns requests and problems there into proposals and promises into commitments, each quoting its message. Radar writes with `radar slack dm`, `reply` and `post`.
+- Intercom (`radar connect intercom`): customers' new messages are triaged into proposals labelled `customer`, only on configurations known not to train on what they're sent, with emails, phone and card numbers masked first and customers named by their Intercom id. `radar intercom search`, `conversation` and `customer` look them up (Radar's and a researcher's); `radar intercom reply` writes a reply that always waits for your OK, and `radar intercom note` an internal note that goes at once.
+- Messages Radar sends wait for your OK when others will read them: they come to your inbox under **Messages**, with what they answer, to send, edit and send, send back with a note, or drop, and Radar hears which. A DM to you, or a note only your team reads, goes at once. `radar services set <id> --grant <verb>=auto|ask|never` changes it (yours alone); anything that would appear as you always asks.
+- Services are modules: each built-in one is a folder (`src/services/<id>/`) that declares its setup, check, brief, actions and sources, and Radar makes the rest from that: `radar connect <id>`, `radar <id> <verb>` commands in `radar help`, who may run them, and what Radar is told. `src/services/README.md` says how to add one.
 - `radar events --wait --kinds a,b` (or `--skip-kinds a,b`): only news of the kinds chosen ends the wait, so a PR settling doesn't wake a lead waiting for workers. What it shows is still all the news.
 - A pull request with nothing left beyond its base (its changes landed there another way) gets no more rounds or step-backs: Radar asks you once, per commit, whether to close it. Forges report how many files a PR changes (`changedFiles`) for it.
 - Before a worker starts on anything tied to a pull request (its round, a step-back, a review, work stacked on its branch), Radar asks the git host once whether the PR is still open. Merged or closed: nothing starts, no attempt is spent, and the ticket goes to Radar's backlog to decide, with news saying which PR. A git host that doesn't answer doesn't hold the work up. Forges answer it with one light request (`prState`).
@@ -18,6 +24,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- A service's commands are the person's and Radar's: another role may run only the reads its service names it a reader for, refused in code whatever the harness.
 - A stream hold stops new work, not follow-through on PRs already open: rounds, reviews and step-backs on a held stream's open PRs still start, unless it's held with `--all`. A PR whose rounds a hold stops names the hold first in what it waits on ("held: stream x until 00:00 — why"), in `radar pr list`, `radar pr show` and on the Pull requests page. The invariant `held-stream-starts-nothing` allows that follow-through.
 - A stream whose open work all waits on you (PRs handed back for your review or merge, questions to you) isn't reported starved.
 - Radar can't queue work in a held stream (General included): filing a ticket into todo there, or moving one to todo, is refused with the hold's reason and how it ends. Your own queuing still goes through and waits for the hold.
@@ -28,6 +35,10 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 - A pull request with shepherding off isn't followed: still read and shown ("not followed"), but no rounds, asks or news about it, not even that it's ready to merge or merged.
 - A PR round that ends `already-done` goes to Radar as a proposal, and no round runs on the PR until it's decided. The findings that round had aren't handed to another round, even once Radar agrees; a new commit or comment is new work, and rejecting the case puts them back. Shepherding stays on: Radar never turns it off by itself. A new invariant, `already-done-not-rerun`, flags a follower round that re-hands such a finding, or one queued on a merged PR.
 - With shepherding off, a pull request's ticket is done once its work is handed back, instead of waiting in review.
+
+### Removed
+
+- The Codex service (`radar services set codex --auth …`): the review gate's reviewers are the first two models in the code-reviewer's list, and Codex reviews when it's in that list, like any harness.
 
 ### Fixed
 

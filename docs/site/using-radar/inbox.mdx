@@ -39,6 +39,7 @@ Rules waiting for you
 | **Parked after failing** | A ticket that failed its attempts, with its last error. | You retry it (with guidance if you like) or cancel it. |
 | **Rules waiting for you** | A rule Radar learned from your edits, with its evidence ([memory and rules](/docs/using-radar/memory#rules)). | You accept it, reword it, or retire it. |
 | **Flags from the sleep pass** | Memory that needs a look: an accepted rule unused for 90 days or often overridden, a belief resting on one that no longer holds, a note past its review date. | You mark it done, dismiss it, or add a note. |
+| **Messages waiting to send** | Something Radar wrote for others to read (a Slack reply, a post in a channel), with what it answers and why, held because its [grant](/docs/integrations/tools-and-services#messages-radar-sends) is ask. One that failed to send comes back here too. | You send it, edit it and send it (your edit is kept for Radar to learn from), send it back with a note, or drop it. Radar hears which. |
 | **Worker machines offline** | A [worker machine](/docs/scaling/worker-machine) Radar hasn't heard from, with the runs it had. | It goes away when the machine is back; you can dismiss one outage. |
 
 An empty inbox prints `Nothing waiting on you.`
@@ -195,6 +196,7 @@ Workers can't put work on the queue. Two things they hand Radar instead:
 | `r` | an ask: take Radar's recommendation (you confirm with `y`) |
 | `a` / `x` | approve, accept, retry or mark done / cancel, retire or dismiss (depends on the item) |
 | `t` | reply in your own words: answer an ask, send work back with a note, reword a rule, add a note |
+| `e` | a message waiting to send: edit it in your editor, then send it |
 | `c` | ask Radar about this item: it answers from the item's full context, and does nothing |
 | `o` | open the item's full context in your pager: brief, handoff, branch, evidence, linked files |
 | `s` | snooze it: an hour, tomorrow morning, next week, or a duration you type |

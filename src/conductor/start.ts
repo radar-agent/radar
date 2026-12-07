@@ -16,6 +16,7 @@ import { RADAR_CMD, tabEnv } from "../lib/self.ts";
 import { PrWatcher } from "../prs/prs.ts";
 import { allValues } from "../secrets/vault.ts";
 import { allServices } from "../services/index.ts";
+import { sourceCtx } from "../services/pipelines.ts";
 import { pollServices } from "../services/service.ts";
 import { runConductor, tick } from "./conductor.ts";
 import { checkLimit } from "./limit-check.ts";
@@ -39,7 +40,9 @@ export async function startConductor(c: Ctx, once: boolean): Promise<Awaited<Ret
     gh,
     prWatcher: new PrWatcher({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, gh }),
     limitCheck: (account: string) => void checkLimit({ db: c.db, home: c.home, log: c.log }, account),
-    services: { tick: () => pollServices({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor: "conductor" }, allServices(c.cfg)) },
+    services: {
+      tick: () => pollServices(sourceCtx({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor: "conductor" }), allServices(c.cfg)),
+    },
     workCommand: (id: string, epoch: number) => `${RADAR_CMD} work ${id} --epoch ${epoch}`,
   };
   if (once) return await tick(cc);

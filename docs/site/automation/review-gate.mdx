@@ -3,7 +3,7 @@ title: The review gate
 description: What happens to a worker's code between its hand-back and you seeing it, what is sent to the reviewers, and how to change who reviews or turn it off.
 ---
 
-**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else; Codex installed and signed in (`codex login`) adds a second reviewer.
+**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else; a second model in the code-reviewer's list (any harness, Codex included) makes the review two-sided.
 
 When a worker hands back code, you don't see it yet. Radar first has it reviewed by agents that didn't write it, checks every finding against the code, and sends the work back for another round if anything real is wrong. Only then does it open the pull request, land the work locally, or put it in your inbox. Say a worker fixes the cart total in `my-app` and hands back. One reviewer reports that a discount can now make the total negative; the verifier traces it and confirms it. The work goes back to the worker with that finding, the worker fixes it with a test that failed first, hands back again, and the second review passes. What reaches you is the change and the passed review; the first round was never yours to deal with.
 
@@ -21,14 +21,14 @@ The gate is on by default, for code a worker hands back from a checkout. Rounds 
 In the ticket's tab it reads like this:
 
 ```text title="The ticket's tab (what the reviewers find varies)"
-Reviewing the change (the configured model, plus Codex when it's set up; every finding verified)…
+Reviewing the change (two models from the code-reviewer's list; every finding verified)…
 ! 1 blocking: back for round 1
 ```
 
 and, after the worker's next run:
 
 ```text
-Reviewing the change (the configured model, plus Codex when it's set up; every finding verified)…
+Reviewing the change (two models from the code-reviewer's list; every finding verified)…
 ✓ passed
 ```
 
@@ -44,7 +44,6 @@ The reviewers have read-only tools in the checkout, at the head of the change, s
 ## Who reviews
 
 - **Two reviewers on different models**: the `code-reviewer` role on the first two configurations in its list that can run (Models page, or `radar models route code-reviewer …`), each blind to the other. The rest of the list are fallbacks: a configuration that's switched off, held, or whose review fails gives its place to the next one on a different model. Each reports correctness, security and simplicity defects (new code doing a job existing code already does).
-- **Codex** fills a place the list leaves open when the `codex` CLI is installed and signed in (your ChatGPT plan, or an `OPENAI_API_KEY` in the vault) and no Codex model has reviewed. It runs the same role with a read-only sandbox, through Radar's policy hook.
 - **The `verifier` role** checks each finding: it opens the file, follows the failure scenario, and says `confirmed`, `plausible` or `rejected`. It runs one tier cheaper than the reviewers, except at full risk (below). Two reviewers reporting the same thing at the same place is one finding, from both.
 
 Each runs only on a configuration you've switched on, and a usage limit or spending cap on a connection holds it there too, like any agent Radar starts.
@@ -91,11 +90,10 @@ radar patch repo my-app --risk full     # every ticket in the repo
 radar models route code-reviewer claude/subscription/opus@high codex/subscription/gpt-5 pi/openrouter/deepseek/deepseek-v4-pro
                                                                  # the top two review; the rest are fallbacks
 radar models route verifier claude/subscription/sonnet@medium     # the verifier's
-radar services set codex --auth off                              # Codex never fills an open place
 radar patch config config --gate off                             # no review: work comes to you as the worker left it
 ```
 
-[`gate`](/docs/reference/config#gate) off saves the reviewers' time and tokens, and you review everything yourself. It's the same setting as **Review before you see it** on the web UI's Settings page. `radar services set codex --auth chatgpt|key` chooses how Codex signs in, and `auto` (the default) tries your ChatGPT sign-in, then the key. [Models](/docs/concepts/models) explains configurations and routes.
+[`gate`](/docs/reference/config#gate) off saves the reviewers' time and tokens, and you review everything yourself. It's the same setting as **Review before you see it** on the web UI's Settings page. [Models](/docs/concepts/models) explains configurations and routes.
 
 ## Next
 

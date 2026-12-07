@@ -9,12 +9,13 @@ import type { Logger } from "../lib/log.ts";
 import { redact } from "../lib/redact.ts";
 import { pathWithRadar } from "../lib/self.ts";
 import { nowMs } from "../lib/time.ts";
+import { loadRole } from "../roles/roles.ts";
 import { contextRows, recordContext, recordLedger, recordRunSummary, type Tags, usageTags } from "../usage/ledger.ts";
-import { budgetHold, effortFor, layerOff } from "./catalog.ts";
+import { budgetHold, effortFor, layerOff, trainsFor } from "./catalog.ts";
 import { isAgentDown } from "./down.ts";
 import { type Harness, NO_USAGE, type RunResult, type Tool } from "./harness.ts";
 import { agentsFailing } from "./holds.ts";
-import { ADAPTERS, adapter, adapterOf, installed, makeHarness, modelInfo } from "./registry.ts";
+import { ADAPTERS, adapter, adapterOf, dataUse, installed, makeHarness, modelInfo } from "./registry.ts";
 import { accountOf, type EffortLevel, harnessModel, type Route, routesFor, routeText } from "./routes.ts";
 
 export class HarnessError extends Error {
@@ -104,13 +105,27 @@ export function routeBlocked(c: Pick<AgentCtx, "db" | "cfg">, r: Route): string 
   return held ? `${account} is held (${held.why})` : null;
 }
 
+/** Whether a configuration's provider is known not to train on what it's sent (the person's check counts). */
+export const keepsPrivate = (cfg: Config, r: Route): boolean => trainsFor(cfg, r, dataUse(r)).trains === "no";
+
+/** Why `role` can't read text that must stay out of training (a customer's words) now: none of its switched-on
+ *  configurations is known not to train. Null when one is. */
+export function privateBlocked(c: Pick<AgentCtx, "cfg" | "home">, role: string): string | null {
+  const r = routesFor(c.cfg, role, loadRole(c.home, role).tier, installed);
+  const on = r.routes.filter((x) => !layerOff(c.cfg, x, { custom: modelInfo(x).custom, supported: modelInfo(x).efforts }));
+  if (on.some((x) => keepsPrivate(c.cfg, x))) return null;
+  return `none of the ${role}'s configurations is known not to train on what it's sent: put one that doesn't first in its routes (radar models), or mark a connection you've checked (radar models checked <connection>)`;
+}
+
 /** Compiles a role's context and runs it headless once: the path every one-shot agent takes, so each records its
  * usage, its starting context, its requests, and a stop because the agent is down, the same way. Failures are
  * returned, not thrown.
  *  - route: run on this configuration rather than the role's routes; it still starts only when routeBlocked allows,
  *    else the result fails with why.
  *  - tools: fewer tools than the role's (a reviewer that only reads).
- *  - connectionEnv: the connection's environment, when its key comes from somewhere connectionEnv doesn't read. */
+ *  - connectionEnv: the connection's environment, when its key comes from somewhere connectionEnv doesn't read.
+ *  - private: the input is someone's data that must stay out of training: only configurations known not to train
+ *    on what they're sent run it (keepsPrivate), else the result fails with why. */
 export function runRole(
   c: AgentCtx,
   o: CompileOpts & {
@@ -122,13 +137,18 @@ export function runRole(
     route?: Route;
     tools?: Tool[];
     connectionEnv?: Record<string, string>;
+    private?: boolean;
   },
 ): RunResult & { contextTokens: number; ranOn: string } {
   const ctx = compile(c, o);
   const prompt = [ctx.prompt, o.input].filter(Boolean).join("\n\n");
   const tier = o.tier ?? ctx.role.tier;
   if (o.route && !c.harness) {
-    const why = installed(o.route.harness) ? routeBlocked(c, o.route) : `${adapter(o.route.harness).label} isn't installed`;
+    const why = !installed(o.route.harness)
+      ? `${adapter(o.route.harness).label} isn't installed`
+      : o.private && !keepsPrivate(c.cfg, o.route)
+        ? `${routeText(o.route)} isn't known not to train on what it's sent`
+        : routeBlocked(c, o.route);
     if (why)
       return {
         ok: false,
@@ -162,7 +182,11 @@ export function runRole(
           const legacy = r.from.startsWith("harness ");
           const usable = r.routes.filter((x) => legacy || installed(x.harness));
           // Switched-off layers never run; held or capped connections are skipped while another can take it.
-          const on = usable.filter((x) => !layerOff(c.cfg, x, { custom: modelInfo(x).custom, supported: modelInfo(x).efforts }));
+          const on = usable.filter(
+            (x) =>
+              !layerOff(c.cfg, x, { custom: modelInfo(x).custom, supported: modelInfo(x).efforts }) &&
+              (!o.private || keepsPrivate(c.cfg, x)),
+          );
           const free = on.filter((x) => !agentsFailing(c.db, nowMs(), accountOf(x)) && !budgetHold(c.db, c.cfg, accountOf(x)));
           return (free.length ? free : on.slice(0, 1)).map((x) => ({
             h: harnessByName(c.cfg, x.harness),
@@ -172,6 +196,17 @@ export function runRole(
             effort: effortFor(c.cfg, x, (o.effort ?? null) as EffortLevel | null, modelInfo(x).efforts),
           }));
         })();
+  if (!tries.length && o.private)
+    return {
+      ok: false,
+      text: "",
+      usage: { ...NO_USAGE },
+      model: null,
+      ms: 0,
+      error: `not run: ${privateBlocked(c, ctx.role.name) ?? "no configuration that keeps it private can run"}`,
+      contextTokens: ctx.tokens,
+      ranOn: "",
+    };
   if (!tries.length) throw new HarnessError(`no route for ${ctx.role.name} has its harness installed (radar models)`);
   let last: RunResult | null = null;
   let ranOn = tries[0]?.label ?? "";

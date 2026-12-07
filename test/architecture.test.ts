@@ -303,6 +303,23 @@ const RULES: Rule[] = [
       ),
   },
   {
+    name: "a service's folder is its own: only the service registry imports it, and services don't import each other",
+    why: "everything a service calls lives in src/services/<id>/; the rest of Radar reaches it through the Service contract (src/services/service.ts) and the registry (src/services/index.ts), so adding or removing one touches nothing else",
+    find: () => {
+      const svcOf = (p: string) => /^src\/services\/([^/]+)\//.exec(p)?.[1] ?? null;
+      return sources.flatMap((s) =>
+        (imports.get(s.path) ?? [])
+          .filter((i) => {
+            const to = svcOf(i.to);
+            if (!to) return false;
+            if (s.path === "src/services/index.ts") return false;
+            return svcOf(s.path) !== to;
+          })
+          .map((i) => ({ ...i, path: s.path })),
+      );
+    },
+  },
+  {
     name: "nothing outside src/cli/ imports src/cli/",
     why: "the CLI parses arguments and prints; what it calls is shared with the web UI and agents, so nothing may depend on it",
     find: () =>

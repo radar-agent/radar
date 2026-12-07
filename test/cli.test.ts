@@ -57,7 +57,14 @@ test("every help entry is placed in radar help exactly once, and every placement
   }
   for (const c of COMMANDS) {
     if (c.hidden) assert.equal(entries(c).length, 0, `${c.name} is hidden but has help`);
-    for (let i = 1; i <= entries(c).length; i++) assert.ok(placed.has(`${c.name}#${i}`), `${c.name}'s help entry ${i} isn't in radar help`);
+    if (c.group)
+      assert.ok(
+        SECTIONS.some((s) => s.id === c.group),
+        `${c.name}'s group ${c.group} is no section of radar help`,
+      );
+    else
+      for (let i = 1; i <= entries(c).length; i++)
+        assert.ok(placed.has(`${c.name}#${i}`), `${c.name}'s help entry ${i} isn't in radar help`);
   }
   assert.doesNotThrow(() => helpText(COMMANDS));
 });

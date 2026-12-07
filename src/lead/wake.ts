@@ -310,6 +310,9 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         at: r.at,
         text: `Radar broke one of its own rules (${p.invariant}): ${first(String(p.what ?? ""), 200)}. Tell the person; it's a Radar bug (radar eval invariants)`,
       });
+    } else if (r.kind === "service_news") {
+      // A service's news (src/services/): a send's outcome, a message for Radar. Its own words, whoever's actor.
+      items.push({ seq: r.seq, at: r.at, text: `${p.service}: ${String(p.text ?? "")}`, kind: r.kind });
     } else if (r.kind === "pr_create_failed") {
       items.push({ seq: r.seq, at: r.at, text: `opening ${r.ticket}'s PR failed: ${first(String(p.why ?? ""), 200)}` });
     } else if (r.kind === "meeting_read") {

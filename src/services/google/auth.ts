@@ -1,20 +1,18 @@
-// Google, for meeting notes (Drive) and the calendar.
+// Google's sign-in: OAuth 2.0 for installed apps, with the person's own OAuth client.
 //
 // Each person uses their own Google Cloud OAuth client (type "Desktop app"): a shared client would need Google's
 // verification for Drive scopes. In a Google Workspace an "Internal" consent screen needs no verification, and its
 // refresh tokens don't expire after a week as an external app's in testing do.
 //
-// Sign-in is OAuth 2.0 for installed apps: Google redirects to a one-off listener on 127.0.0.1, and PKCE proves the
-// code came back to the process that asked. The client id, client secret and refresh token live in the vault; access
-// tokens are fetched when needed and never stored.
+// Google redirects to a one-off listener on 127.0.0.1, and PKCE proves the code came back to the process that asked.
+// The client id, client secret and refresh token live in the vault; access tokens are fetched when needed and never
+// stored.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
-import type { Db } from "../data/db.ts";
-import { sourceOfDriveFile } from "../data/queries/services.ts";
-import { ingest } from "../ingest/ingest.ts";
-import type { Home } from "../lib/home.ts";
-import { readSecret, setSecret } from "../secrets/vault.ts";
-import type { Service as ServiceDef, Source as SourceDef } from "./service.ts";
+import type { Db } from "../../data/db.ts";
+import type { Home } from "../../lib/home.ts";
+import { readSecret, setSecret } from "../../secrets/vault.ts";
+import { ServiceError } from "../service.ts";
 
 export const GOOGLE_SECRETS = {
   clientId: "GOOGLE_CLIENT_ID",
@@ -25,14 +23,16 @@ export const GOOGLE_SCOPES = [
   "openid",
   "email",
   "https://www.googleapis.com/auth/drive.readonly",
+  // Creates files, and changes only the ones Radar created: enough to copy a template and fill in the copy.
+  "https://www.googleapis.com/auth/drive.file",
   "https://www.googleapis.com/auth/calendar.readonly",
 ];
 
-export class GoogleError extends Error {
+export class GoogleError extends ServiceError {
   override name = "GoogleError";
 }
 
-type Vault = { home: Home; db: Db };
+export type Vault = { home: Home; db: Db };
 const b64url = (b: Buffer) => b.toString("base64url");
 
 /** Runs the browser sign-in and stores the refresh token. `open` opens a URL in the person's browser. */
@@ -134,104 +134,14 @@ export async function accessToken(v: Vault): Promise<string> {
   return (await tokenRequest({ client_id: id, client_secret: secret, refresh_token: refresh, grant_type: "refresh_token" })).access_token;
 }
 
-export type DriveFile = { id: string; name: string; modifiedTime: string; mimeType: string; webViewLink?: string };
-
-/** Recent Gemini meeting notes in Drive: one request. */
-export async function recentMeetingNotes(v: Vault, o: { since?: string; limit?: number } = {}): Promise<DriveFile[]> {
-  const q = [
-    "trashed = false",
-    "(name contains 'Notes by Gemini' or name contains 'Transcript')",
-    o.since ? `modifiedTime > '${o.since}'` : "",
-  ]
-    .filter(Boolean)
-    .join(" and ");
-  const url = new URL("https://www.googleapis.com/drive/v3/files");
-  for (const [k, val] of Object.entries({
-    q,
-    orderBy: "modifiedTime desc",
-    pageSize: String(o.limit ?? 10),
-    fields: "files(id,name,modifiedTime,mimeType,webViewLink)",
-    supportsAllDrives: "true",
-    includeItemsFromAllDrives: "true",
-    corpora: "allDrives",
-  }))
-    url.searchParams.set(k, val);
-  const r = await fetch(url, { headers: { authorization: `Bearer ${await accessToken(v)}` } });
-  const j = (await r.json().catch(() => ({}))) as { files?: DriveFile[]; error?: { message?: string } };
-  if (!r.ok) throw new GoogleError(`Drive: ${j.error?.message ?? r.status}`);
-  return j.files ?? [];
+/** Google's error for a failed API call, saying what to do when the sign-in predates a scope or an API is off. */
+export async function apiError(what: string, r: Response): Promise<GoogleError> {
+  const j = (await r.json().catch(() => ({}))) as { error?: { message?: string; status?: string; details?: { reason?: string }[] } };
+  const msg = j.error?.message ?? String(r.status);
+  const reasons = (j.error?.details ?? []).map((d) => d.reason ?? "").join(" ");
+  if (/insufficient.*scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(`${msg} ${reasons}`))
+    return new GoogleError(`${what}: Radar's Google sign-in can't write to Drive yet; run radar connect google again to grant it`);
+  if (/SERVICE_DISABLED|has not been used in project|is disabled/i.test(`${msg} ${reasons}`))
+    return new GoogleError(`${what}: ${msg} (enable it in your Google Cloud project, then try again)`);
+  return new GoogleError(`${what}: ${msg}`);
 }
-
-const SETTLE_MS = 15 * 60_000; // Gemini keeps writing a meeting's notes for a while after it ends
-const BACKFILL_DAYS = 7; // the first poll reaches back this far
-
-/** A Google Doc as plain text: one request. */
-export async function docText(v: Vault, fileId: string): Promise<string> {
-  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=text/plain`, {
-    headers: { authorization: `Bearer ${await accessToken(v)}` },
-  });
-  if (!r.ok) throw new GoogleError(`Drive export of ${fileId}: ${r.status}`);
-  return r.text();
-}
-
-/** "The Daily Developer - 2026/11/27 09:26 PDT - Notes by Gemini" → "The Daily Developer". */
-export const meetingTitle = (name: string) =>
-  name
-    .replace(/\s+-\s+Notes by Gemini\s*$/i, "")
-    .replace(/\s+-\s+\d{4}\/\d{2}\/\d{2}\s+\d{1,2}:\d{2}(\s+[A-Z]{2,4})?\s*$/, "")
-    .trim() || name;
-
-const driveMeetings: SourceDef = {
-  id: "drive-meetings",
-  doc: "Gemini meeting notes in Google Drive, into the meeting pipeline (commitments, decisions, what was learned)",
-  everyMs: 60 * 60_000, // hourly, in working hours only (config serviceHours)
-  async poll(c, cursor, now) {
-    const v = { home: c.home, db: c.db };
-    const since = cursor ?? Temporal.Instant.fromEpochMilliseconds(now - BACKFILL_DAYS * 86_400_000).toString();
-    const files = (await recentMeetingNotes(v, { since, limit: 50 })).filter((f) => f.mimeType === "application/vnd.google-apps.document");
-    const settled = files
-      .filter((f) => now - Temporal.Instant.from(f.modifiedTime).epochMilliseconds > SETTLE_MS)
-      .sort((a, b) => a.modifiedTime.localeCompare(b.modifiedTime));
-    let found = 0;
-    let next = cursor;
-    for (const f of settled) {
-      const seen = sourceOfDriveFile(c.db, f.id);
-      if (!seen) {
-        const text = await docText(v, f.id);
-        const r = ingest(
-          { ...c, actor: "agent:ingester" },
-          {
-            text,
-            name: `${f.name}.txt`,
-            title: meetingTitle(f.name),
-            meta: { drive: f.id, url: f.webViewLink ?? null, from: "google-drive" },
-          },
-        );
-        if (!r.duplicate) found++;
-      }
-      next = f.modifiedTime;
-    }
-    return {
-      cursor: next,
-      found,
-      note: settled.length < files.length ? `${files.length - settled.length} still being written` : undefined,
-    };
-  },
-};
-
-/** Google as a Radar service: connected when the vault holds a client and a sign-in. */
-export const googleService: ServiceDef = {
-  id: "google",
-  name: "Google",
-  doc: "Meeting notes in Drive and the calendar, read-only, through your own OAuth client.",
-  secrets: [GOOGLE_SECRETS.clientId, GOOGLE_SECRETS.clientSecret, GOOGLE_SECRETS.refresh],
-  connect: "radar connect google",
-  async check(c) {
-    const r = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
-      headers: { authorization: `Bearer ${await accessToken({ home: c.home, db: c.db })}` },
-    });
-    const j = (await r.json().catch(() => ({}))) as { email?: string };
-    return r.ok ? { ok: true, account: j.email ?? null } : { ok: false, why: `Google: ${r.status}` };
-  },
-  sources: [driveMeetings],
-};

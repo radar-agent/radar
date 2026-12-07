@@ -20,9 +20,7 @@ import { decidedFindingRows, findingLedger, openFindingRows } from "../data/quer
 import * as findings from "../data/tables/findings.ts";
 import * as reviewRuns from "../data/tables/review-runs.ts";
 import { isAgentDown } from "../harness/down.ts";
-import type { Tool } from "../harness/harness.ts";
 import { parseJsonReply, routeBlocked, runRole } from "../harness/index.ts";
-import { connectionKeyEnv } from "../harness/kit.ts";
 import { adapter, installed } from "../harness/registry.ts";
 import { type Route, routesFor, routeText } from "../harness/routes.ts";
 import type { Config } from "../lib/config.ts";
@@ -35,7 +33,6 @@ import { nowMs } from "../lib/time.ts";
 import type { Repo } from "../pool/repos.ts";
 import { stackBase } from "../prs/prs.ts";
 import { loadRole } from "../roles/roles.ts";
-import { codexAuth } from "../services/codex.ts";
 import { riskOf } from "../tasks/risk.ts";
 import { createTicket, type Ticket } from "../tasks/tickets.ts";
 import { learnFromFindings } from "./learn.ts";
@@ -417,8 +414,7 @@ const modelOf = (r: Route) => `${r.harness}/${r.model ?? "default"}`;
 
 /** Reviews on the first two models in the code-reviewer's routes that can run. A route that's blocked, or whose
  *  review fails, gives its place to the next; a model reviews once. A model whose run stopped on the agent being down
- *  (a limit or cap hit mid-run) may still review on another connection. A place still open goes to the Codex service
- *  when it's set up and no Codex model has reviewed. */
+ *  (a limit or cap hit mid-run) may still review on another connection. */
 export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | null = null): { source: string; findings: Raw[] }[] {
   const role = "code-reviewer";
   const out: { source: string; findings: Raw[] }[] = [];
@@ -466,65 +462,6 @@ export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | 
         reviewed.add(model);
       } else if (!down) failed.add(model);
     }
-  if (out.length < 2 && ![...reviewed].some((m) => m.startsWith("codex/"))) {
-    const codex = codexReview(c, cwd, input, t);
-    if (codex) out.push({ source: "codex", findings: codex });
-  }
   if (out.length < 2) c.log.info("gate.reviewer", `${out.length} reviewer(s): no other route can run`);
   return out;
-}
-
-/** Why the second reviewer may not run on this configuration (the person's switches, the connection's hold and
- *  spending cap), or null when it may. */
-export const codexBlocked = (c: Pick<GateCtx, "db" | "cfg">, route: Route): string | null => routeBlocked(c, route);
-
-/** The second reviewer's tools: read-only, which also puts Codex in its read-only sandbox. */
-const CODEX_REVIEW_TOOLS: Tool[] = ["read", "grep", "find"];
-
-/** Codex as the second reviewer: the code-reviewer role, run by runRole on the configuration its sign-in fixes
- *  (codex/subscription on the ChatGPT plan, codex/api on the vault key), read-only and without the person's ~/.codex
- *  config. Null when it doesn't review. */
-export function codexReview(c: GateCtx, cwd: string, input: string, t: Ticket | null = null): Raw[] | null {
-  const auth = codexAuth(c);
-  if (!auth.via) {
-    c.log.info("gate.codex", `${auth.why}; the configured model reviews alone`);
-    return null;
-  }
-  const route: Route = { harness: "codex", connection: auth.via === "chatgpt" ? "subscription" : "api", model: null, effort: null };
-  const blocked = codexBlocked(c, route);
-  if (blocked) {
-    c.log.info("gate.codex", `Codex doesn't review: ${blocked}; the configured model reviews alone`);
-    return null;
-  }
-  const on = routeText(route);
-  try {
-    // The vault key goes only into this process's environment; on the ChatGPT plan, the connection's environment
-    // withholds any key the shell exports.
-    const keyed = auth.via === "key" ? adapter(route.harness).connections?.find((x) => x.id === route.connection) : undefined;
-    const r = runRole(c, {
-      role: "code-reviewer",
-      task: "Review this change.",
-      input,
-      cwd,
-      timeoutMs: REVIEW_TIMEOUT_MS,
-      ticket: t,
-      route,
-      tools: CODEX_REVIEW_TOOLS,
-      ...(auth.via === "key" && keyed ? { connectionEnv: connectionKeyEnv(keyed, auth.key) } : {}),
-    });
-    if (!r.ok) {
-      c.log.warn(
-        "gate.codex",
-        `Codex's review (${on}) failed: ${redact(r.error ?? "unknown").slice(0, 500)}; the configured model reviews alone`,
-      );
-      return null;
-    }
-    return parseJsonReply<{ findings: Raw[] }>(r.text).findings ?? [];
-  } catch (e) {
-    c.log.warn(
-      "gate.codex",
-      `Codex's review (${on}) wasn't usable: ${redact((e as Error).message).slice(0, 300)}; the configured model reviews alone`,
-    );
-    return null;
-  }
 }

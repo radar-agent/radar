@@ -97,7 +97,7 @@ export type HomeSummary = {
 
 /** Which inbox item matters most: a call only the person can make, then work handed back, then what failed, then the
  *  rest; within a kind, the one waiting longest. */
-const KIND_RANK: Record<Kind, number> = { ask: 0, review: 1, parked: 2, machine: 3, rule: 4, flag: 5 };
+const KIND_RANK: Record<Kind, number> = { ask: 0, outbox: 1, review: 2, parked: 3, machine: 4, rule: 5, flag: 6 };
 
 /** Local midnight `days` days from the day `ms` is in. */
 function midnight(ms: number, days = 0): number {

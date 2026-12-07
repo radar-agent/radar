@@ -1,6 +1,6 @@
 ---
 title: Tools and services
-description: Give Radar tools from MCP servers and Linear, read your meeting notes from Google, and let installs reach private package registries, with every credential kept out of the agents' reach.
+description: Give Radar tools from MCP servers and Linear, read your meeting notes from Google and write Google Docs, talk to Radar in Slack, triage customers' Intercom conversations, and let installs reach private package registries, with every credential kept out of the agents' reach.
 ---
 
 **Assumes** the [quickstart](/docs/quickstart). **Needs** whatever each service asks for: an MCP server's address or command, an API key, or a token for your package registry.
@@ -17,11 +17,16 @@ Each one takes a credential or runs a command on your machine, so the policy eng
 |---|---|---|
 | An MCP server, hosted or local | `radar mcp add` | its tools, to Radar |
 | Linear | `radar secret set LINEAR_API_KEY` | Linear's own MCP server, to Radar |
-| Google Drive and Calendar | `radar connect google` | your meeting notes, read into Radar's memory |
-| Codex | `radar services set codex --auth …` | a [review gate](/docs/automation/review-gate) reviewer when the code-reviewer's list leaves a place open |
+| Google Drive, Docs and Calendar | `radar connect google` | your meeting notes, read into Radar's memory, and Google Docs Radar writes for you |
+| Slack | `radar connect slack` | Radar as its own Slack app: you DM it, others mention it, and it reads the channels you choose for requests |
+| Intercom | `radar connect intercom` | customers' conversations, triaged for problems and requests, and replies to customers you approve |
 | A private package registry | `radar registry add` | its token, to the installs in your checkouts |
 
 The web UI's **Services** page shows the same list, with each service's switches and schedule.
+
+## What Radar knows about what's connected
+
+While a service is connected, Radar's briefing lists it: what it gives, the commands Radar may run on it (`radar google doc`, `radar google read`…) and any MCP tools it has. A service that isn't connected isn't mentioned, so Radar doesn't offer what it can't do. Workers don't reach services themselves: Radar puts what a worker needs from one in its brief. `radar help` lists every service's commands under **services**, and you can run them yourself.
 
 ## See what's connected
 
@@ -37,8 +42,6 @@ radar connect
 google   not connected: radar connect google
          read every 60 min, mon,tue,wed,thu,fri 8:00–18:00
          drive-meetings: Gemini meeting notes in Google Drive, into the meeting pipeline (commitments, decisions, what was learned)
-codex    connected as ChatGPT plan
-         sign in with: ChatGPT plan, else API key (radar services set codex --auth auto|chatgpt|key|off)
 linear   not connected: create a personal API key at linear.app/settings/account/security (with write access for changes), then radar secret set LINEAR_API_KEY
          the lead may: Read and change anything (radar services set linear --access full|read|off)
 ```
@@ -164,9 +167,9 @@ A tool counts as one that reads when its name, after the server's own prefix, st
 
 **What it did.** Every call to a tool that changes something is recorded in Radar's event log, with what it was sent, so you can see what Radar changed and when.
 
-## Linear, Google and Codex
+## Linear, Google, Slack and Intercom
 
-These three are built in, so there's nothing to add: connect each with its own credential.
+These are built in, so there's nothing to add: connect each with its own credential.
 
 ### Linear
 
@@ -182,7 +185,7 @@ Make a personal API key in Linear, at linear.app/settings/account/security (with
 radar connect google
 ```
 
-The first time, it walks you through making your own OAuth client in your Google Cloud project (about three minutes: enable the Drive and Calendar APIs, set up the consent screen, make a "Desktop app" client), then asks for the client ID and secret, and opens Google's sign-in in your browser. Run it in a terminal. Access is read-only. The sign-in goes in your vault, and Radar renews it as it needs to.
+The first time, it walks you through making your own OAuth client in your Google Cloud project (about three minutes: enable the Drive, Docs and Calendar APIs, set up the consent screen, make a "Desktop app" client), then asks for the client ID and secret, and opens Google's sign-in in your browser. Run it in a terminal. Radar may read Drive and Calendar, and may create files in Drive and change only the ones it created (Google's `drive.file` scope): it can't change or delete anything else of yours. The sign-in goes in your vault, and Radar renews it as it needs to.
 
 While the conductor runs, Radar reads new meeting notes from Drive every hour in your working hours (weekdays 8:00 to 18:00 by default), reaching back a week the first time. Each becomes commitments, decisions and what was learned, in [memory](/docs/using-radar/memory). Change when, or read now:
 
@@ -193,17 +196,95 @@ radar services read google
 
 `--every` is in minutes, 15 to 1440. Every service without a schedule of its own follows [`serviceHours`](/docs/reference/config#servicehours).
 
-### Codex, for the review gate
+### Google Docs Radar writes
 
-When Codex is installed and signed in, the review gate asks it to review each change too. Choose how it signs in, or turn it off:
+Ask Radar for a document and it can write it straight into your Drive:
 
 ```sh
-radar services set codex --auth chatgpt   # your ChatGPT plan only (auto: the plan, else an API key)
-radar services set codex --auth key       # OPENAI_API_KEY from the vault
-radar services set codex --auth off       # Codex never fills an open reviewer place
+radar google doc --title "Q4 update" --body update.md
+radar google doc --title "Letter to Acme" --body letter.txt --template "Letterhead" --folder https://drive.google.com/drive/folders/…
 ```
 
-[The review gate](/docs/automation/review-gate) covers what it does, and [Hosted models](/docs/integrations/hosted-models#keep-your-code-away-from-models-that-train-on-it) when the privacy switch rules it out.
+It prints the new Doc's link. Without a template, the body is Markdown, and headings, lists, emphasis, links and tables come through as Docs formatting. With `--template` (a Google Doc's exact name, its id or its URL), Radar copies it, puts the title where it says `{{title}}` and the body where it says `{{body}}` (or at its end if there's no `{{body}}`), as plain text. The Doc goes in `--folder`, or else next to the template, or in My Drive. `--body -` reads it from stdin.
+
+Radar can also read any Doc you can (`radar google read <url>`) and list your latest meeting notes (`radar google notes`). Only Radar (the lead) runs these; a worker hands its text to Radar instead. If you connected Google before Radar could write Docs, run `radar connect google` again and approve the new access, and enable the Google Docs API in your Cloud project if you use templates.
+
+### Slack
+
+```sh
+radar connect slack
+```
+
+Radar talks in Slack as its own app, never as you. The command opens Slack's page for making an app with Radar's name and permissions filled in from its manifest: pick your workspace, create it, install it, and paste the bot token (it starts `xoxb-`). It then asks for your email in Slack, so Radar knows which messages are yours. Run it in a terminal.
+
+While the conductor runs, Radar reads Slack every minute in your working hours. From the moment it's connected (never back through history), it reads:
+
+| What | What Radar does with it |
+|---|---|
+| Your DMs to Radar | Your direction, as if you'd typed it in Radar's tab. It answers in the DM. |
+| Anyone else's DM, or a mention of `@Radar` in a channel it's in | A request Radar weighs: it may file a ticket, answer, or decline with a reason. Nobody but you directs it. |
+| Replies in a thread Radar is in (for three days) | The same: yours are direction, others' are requests. |
+| Every message in a channel it watches | Read in batches by a triage pass, in the ingest tab: requests and problems become [proposals](/docs/using-radar/inbox#proposals) for Radar to queue or not, and promises ("I'll send it Friday") become [commitments](/docs/using-radar/memory). Each one quotes the message it came from. |
+
+Choose the channels it watches:
+
+```sh
+radar slack watch #support
+radar slack watch #eng --mentions-only
+radar slack unwatch #support
+radar slack channels
+```
+
+`watch` joins a public channel; for a private one, invite Radar first (`/invite @Radar`). `--mentions-only` keeps it in the channel to answer mentions without reading the rest. `radar slack thread <link>` prints a thread as text.
+
+Radar writes with `radar slack dm` (to you), `radar slack reply <link>` (in a message's thread) and `radar slack post #channel`. A DM to you goes at once; a reply or a post others will read waits for your OK first (below).
+
+### Intercom
+
+```sh
+radar connect intercom
+```
+
+Make a private app in your workspace's Developer Hub (New app, name it Radar), give it permission to read conversations and contacts (and to write conversations, for replies and notes), and paste its access token. Radar asks where your workspace is hosted (US, EU or Australia) and learns which teammate the token belongs to: replies and notes are written as them.
+
+While the conductor runs, Radar reads customers' new messages every 15 minutes in your working hours, from the moment it's connected. A conversation in which a customer wrote something new goes to the same triage pass as Slack's watched channels: problems and requests become proposals labelled `customer`, each quoting the conversation. A reply from your team alone isn't news.
+
+Customers' words are kept out of training and out of sight:
+
+- Before Radar stores a conversation, emails, phone numbers and card numbers in it are masked, and customers are named by their Intercom id.
+- The triage pass reads conversations only on a configuration known not to train on what it's sent: an API connection, or one you've marked with `radar models checked <connection>`. Until the triager's routes include one, conversations wait, and `radar ingest` says why.
+
+Radar (and a researcher it puts on a ticket) can look conversations up for context:
+
+```sh
+radar intercom search "csv export" --state open
+radar intercom conversation 1234567
+radar intercom customer 64f0c2…
+```
+
+`radar intercom reply <id> --body <file>` writes a reply to the customer; it appears as you, so it always waits for your OK in your inbox. `radar intercom note <id> --body <file>` writes an internal note only your team sees, and goes at once.
+
+## Messages Radar sends
+
+Anything a service sends in words has an audience, and that decides whether it goes at once or waits for you:
+
+| Audience | Examples | By default |
+|---|---|---|
+| You | a Slack DM to you | goes at once |
+| Your team, inside a tool | an internal note in Intercom | goes at once |
+| Other people | a Slack reply or channel post | waits for your OK |
+| Others, as you | a reply to a customer in Intercom | always waits for your OK |
+
+What waits lands in your [inbox](/docs/using-radar/inbox) under **Messages**, with what it answers and why Radar wrote it: send it, edit it and send it, send it back with a note, or drop it. Radar hears which, and what went. Your edits are kept, so Radar [learns](/docs/using-radar/memory#rules) how you'd have put it.
+
+Each command's choice is a grant, and only you can change one:
+
+```sh
+radar services set slack --grant post=auto
+radar services set slack --grant reply=never
+```
+
+`auto` sends at once, `ask` waits for you, `never` stops Radar using that command (and it's no longer offered to it). A message that would appear as you is always `ask`. What you run yourself always goes at once: it's yours.
 
 ## Private package registries
 

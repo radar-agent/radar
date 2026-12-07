@@ -5,7 +5,10 @@ import { DEFAULT_CONFIG } from "../src/lib/config.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { listSources } from "../src/memory/sources.ts";
 import { setSecret } from "../src/secrets/vault.ts";
-import { GOOGLE_SECRETS, googleService, meetingTitle } from "../src/services/google.ts";
+import { GOOGLE_SECRETS } from "../src/services/google/auth.ts";
+import { googleService } from "../src/services/google/index.ts";
+import { meetingTitle } from "../src/services/google/meetings.ts";
+import { sourceCtx } from "../src/services/pipelines.ts";
 import { inHours, pollServices, scheduleOf, serviceProblems, serviceRow, setSchedule } from "../src/services/service.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -67,7 +70,7 @@ test("Gemini meeting notes in Drive flow into the meeting pipeline: settled ones
     },
   ];
   const calls = fakeGoogle(files);
-  const c = { db: w.db, home: w.home, cfg: DEFAULT_CONFIG, log: consoleLogger("t", "off"), actor: "conductor" };
+  const c = sourceCtx({ db: w.db, home: w.home, cfg: DEFAULT_CONFIG, log: consoleLogger("t", "off"), actor: "conductor" });
   setSchedule(w.db, "human:me", googleService, { days: [1, 2, 3, 4, 5, 6, 7], from: 0, to: 24 }); // whatever the machine's time zone
   const first = await pollServices(c, [googleService], now);
   assert.equal(first.found, 1, "the settled document only: the shortcut is skipped and the 5-minute-old one is still being written");
@@ -97,6 +100,113 @@ test("meeting titles drop Gemini's date and suffix", () => {
   assert.equal(meetingTitle("Quarterly plan"), "Quarterly plan");
 });
 
+/** Google's write side, faked: records each request's method, URL and body; `answer` overrides a route. */
+function fakeGoogleWrites(answer: (url: string, body: string) => Response | undefined = () => undefined) {
+  const calls: { method: string; url: string; body: string }[] = [];
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = typeof init?.body === "string" ? init.body : init?.body ? String(init.body) : "";
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return Response.json({ access_token: "ya29.test", expires_in: 3600 });
+    calls.push({ method: init?.method ?? "GET", url, body });
+    const given = answer(url, body);
+    if (given) return given;
+    if (url.includes("/upload/drive/v3/files"))
+      return Response.json({ id: "doc-new", webViewLink: "https://docs.google.com/document/d/doc-new/edit" });
+    if (url.includes("/copy")) return Response.json({ id: "doc-copy" });
+    if (url.includes(":batchUpdate"))
+      return Response.json({ replies: [{ replaceAllText: { occurrencesChanged: 1 } }, { replaceAllText: {} }] });
+    if (url.startsWith("https://www.googleapis.com/drive/v3/files?")) return Response.json({ files: [{ id: "tmpl-letterhead" }] });
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  return calls;
+}
+
+test("radar google doc: markdown becomes a Doc in one upload; a template is copied, then filled in or added to", async () => {
+  const { createDoc } = await import("../src/services/google/docs.ts");
+  const { driveId } = await import("../src/services/google/drive.ts");
+  for (const n of Object.values(GOOGLE_SECRETS)) setSecret(w, "human:me", n, `test-${n.toLowerCase()}-value`);
+
+  let calls = fakeGoogleWrites();
+  const plain = await createDoc(w, {
+    title: "Q4 letter",
+    body: "# Dear team\n\n- one\n- two\n",
+    folder: "https://drive.google.com/drive/folders/fold3r-0123456789",
+  });
+  assert.equal(plain.url, "https://docs.google.com/document/d/doc-new/edit");
+  assert.equal(calls.length, 1, "one request");
+  assert.match(calls[0]?.url ?? "", /uploadType=multipart/);
+  assert.match(calls[0]?.body ?? "", /"mimeType":"application\/vnd\.google-apps\.document"/);
+  assert.match(calls[0]?.body ?? "", /"parents":\["fold3r-0123456789"\]/);
+  assert.match(calls[0]?.body ?? "", /content-type: text\/markdown[\s\S]*# Dear team/);
+
+  calls = fakeGoogleWrites();
+  const fromTemplate = await createDoc(w, { title: "Letter to Acme", body: "Hello.", template: "Letterhead" });
+  assert.equal(fromTemplate.url, "https://docs.google.com/document/d/doc-copy/edit");
+  assert.match(
+    new URL(calls[0]?.url ?? "").searchParams.get("q") ?? "",
+    /name = 'Letterhead' and mimeType = 'application\/vnd\.google-apps\.document'/,
+  );
+  assert.match(calls[1]?.url ?? "", /files\/tmpl-letterhead\/copy/);
+  assert.deepEqual(JSON.parse(calls[1]?.body ?? "{}"), { name: "Letter to Acme" });
+  assert.match(calls[2]?.body ?? "", /"\{\{title\}\}".*"\{\{body\}\}"/);
+  assert.match(
+    calls[3]?.body ?? "",
+    /"insertText":\{"endOfSegmentLocation":\{"segmentId":""\},"text":"\\nHello\."\}/,
+    "no {{body}}: added at the end",
+  );
+  assert.equal(calls.length, 4);
+
+  calls = fakeGoogleWrites((url) =>
+    url.includes(":batchUpdate")
+      ? Response.json({ replies: [{ replaceAllText: {} }, { replaceAllText: { occurrencesChanged: 1 } }] })
+      : undefined,
+  );
+  await createDoc(w, { title: "t", body: "b", template: "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit" });
+  assert.match(calls[0]?.url ?? "", /files\/1AbCdEfGhIjKlMnOpQrStUvWxYz012345\/copy/, "a URL needs no search");
+  assert.equal(calls.length, 2, "{{body}} filled: nothing added");
+
+  assert.equal(driveId("Letterhead"), null);
+  assert.equal(driveId("Q4 letter, draft"), null);
+
+  fakeGoogleWrites((url) =>
+    url.startsWith("https://www.googleapis.com/drive/v3/files?")
+      ? Response.json({
+          files: [
+            { id: "a", webViewLink: "https://x/a" },
+            { id: "b", webViewLink: "https://x/b" },
+          ],
+        })
+      : undefined,
+  );
+  await assert.rejects(
+    createDoc(w, { title: "t", body: "b", template: "Letterhead" }),
+    /2 Google Docs are named "Letterhead"[\s\S]*https:\/\/x\/a/,
+  );
+  fakeGoogleWrites((url) => (url.startsWith("https://www.googleapis.com/drive/v3/files?") ? Response.json({ files: [] }) : undefined));
+  await assert.rejects(createDoc(w, { title: "t", body: "b", template: "Nope" }), /no Google Doc named "Nope"/);
+
+  // A sign-in from before Radar could write, and the Docs API switched off, each say what to do.
+  fakeGoogleWrites(() =>
+    Response.json(
+      { error: { message: "Request had insufficient authentication scopes.", details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }] } },
+      { status: 403 },
+    ),
+  );
+  await assert.rejects(createDoc(w, { title: "t", body: "b" }), /run radar connect google again/);
+  fakeGoogleWrites((url) =>
+    url.includes(":batchUpdate")
+      ? Response.json(
+          { error: { message: "Google Docs API has not been used in project 1 before or it is disabled.", status: "PERMISSION_DENIED" } },
+          { status: 403 },
+        )
+      : undefined,
+  );
+  await assert.rejects(
+    createDoc(w, { title: "t", body: "b", template: "Letterhead" }),
+    /made https:\/\/docs\.google\.com\/document\/d\/doc-copy\/edit from the template, but couldn't fill it in: .*enable it/,
+  );
+});
+
 test("each service has its own schedule: working hours by default, the person's choice when set, outside it nothing runs", () => {
   assert.deepEqual(scheduleOf(w.db, DEFAULT_CONFIG, googleService), { days: [1, 2, 3, 4, 5], from: 8, to: 18, everyMins: 60 });
   setSchedule(w.db, "human:me", googleService, { everyMins: 120, days: [1, 3, 5] });
@@ -117,30 +227,24 @@ test("each service has its own schedule: working hours by default, the person's 
   assert.equal(inHours({ days: [1, 2, 3, 4, 5], from: 8, to: 18 }, wed20), false);
 });
 
-test("Codex's sign-in is the person's choice: off means Claude reviews alone and nothing needs fixing; a bad choice is refused", async () => {
-  const { codexAuth, codexProblem, codexService } = await import("../src/services/codex.ts");
+test("a service's options are the person's choice: a default until set, a bad choice or unknown option refused", async () => {
+  const { linearService } = await import("../src/services/linear/index.ts");
   const { optionOf, serviceView, setOption } = await import("../src/services/service.ts");
-  assert.equal(optionOf(w.db, codexService, "auth"), "auto");
-  assert.throws(() => setOption(w.db, "human:me", codexService, "auth", "password"), /auto, chatgpt, key, off/);
-  assert.throws(() => setOption(w.db, "human:me", codexService, "model", "x"), /no option model/);
-  setOption(w.db, "human:me", codexService, "auth", "off");
-  assert.equal(codexAuth({ db: w.db, home: w.home }).via, null);
-  const v = serviceView(w.db, DEFAULT_CONFIG, codexService);
+  assert.equal(optionOf(w.db, linearService, "access"), "full");
+  assert.throws(() => setOption(w.db, "human:me", linearService, "access", "admin"), /full, read, off/);
+  assert.throws(() => setOption(w.db, "human:me", linearService, "model", "x"), /no option model/);
+  setOption(w.db, "human:me", linearService, "access", "read");
   assert.deepEqual(
-    v.options.map((o) => [o.key, o.value]),
-    [["auth", "off"]],
+    serviceView(w.db, DEFAULT_CONFIG, linearService).options.map((o) => [o.key, o.value]),
+    [["access", "read"]],
   );
-  assert.deepEqual(v.sources, [], "it reads nothing on a schedule");
-  // Turned off on purpose isn't a problem (when the CLI is installed; without it, installing is the fix).
-  const p = codexProblem(w.db);
-  assert.ok(p === null || /install Codex/.test(p));
 });
 
 test("Linear comes from Linear's own MCP server, for the lead only; its key reaches Claude Code through a helper, never the conversation", async () => {
   const { handleHook } = await import("../src/hook/hook.ts");
   const { mcpServers } = await import("../src/services/service.ts");
   const { setOption } = await import("../src/services/service.ts");
-  const { linearAuthHeader, linearService } = await import("../src/services/linear.ts");
+  const { linearService } = await import("../src/services/linear/index.ts");
   const { ClaudeHarness } = await import("../src/harness/claude.ts");
   const { BUILT_IN: SERVICES } = await import("../src/services/index.ts");
   assert.deepEqual(mcpServers(w.db, SERVICES, "lead"), {}, "not connected: nothing");
@@ -150,7 +254,7 @@ test("Linear comes from Linear's own MCP server, for the lead only; its key reac
   assert.match(String(lead.linear?.headersHelper), /mcp-auth linear$/);
   assert.doesNotMatch(JSON.stringify(lead), /lin_api_/, "no key in the config");
   assert.deepEqual(mcpServers(w.db, SERVICES, "coder"), {}, "workers don't get it");
-  assert.deepEqual(linearAuthHeader(w), { Authorization: "Bearer lin_api_testkeyvalue0000000000000000000000" });
+  assert.deepEqual(linearService.mcp?.authHeader?.(w), { Authorization: "Bearer lin_api_testkeyvalue0000000000000000000000" });
   setOption(w.db, "human:me", linearService, "access", "read");
   assert.equal(mcpServers(w.db, SERVICES, "lead").linear?.url, "https://mcp.linear.app/mcp/readonly");
   setOption(w.db, "human:me", linearService, "access", "off");

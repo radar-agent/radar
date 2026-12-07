@@ -18,6 +18,7 @@ export type NewsEvent = Static<typeof NewsEvent>;
 /** The event kinds that can be news to the lead (`radar events --kinds` picks among them). */
 export const LEAD_NEWS_KINDS = [
   "released",
+  "service_news",
   "asked",
   "tool_denied",
   "deps_failed",

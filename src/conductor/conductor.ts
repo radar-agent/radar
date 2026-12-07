@@ -24,6 +24,7 @@ import { adapter, harnessLabel, installed as harnessOnPath, modelInfo } from "..
 import { accountOf, pickRoute, type Route, routesFor, routeText } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
+import { readyToTriage } from "../ingest/inbound.ts";
 import { dropsReady, unread } from "../ingest/ingest.ts";
 import { type Config, followConfig, type HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -186,11 +187,12 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   for (const id of requeueAnswered(c.db, actor))
     c.log.info("conductor.answers_in", `${id}: every ask is answered; back on the queue`, { task: id });
 
-  // 0c. Meetings to read (files in the drop folder, or stored but unread): an `ingest` tab does it, never this loop.
-  if (dropsReady(c.home, now).length || unread(c.db).length) {
+  // 0c. Meetings to read (files in the drop folder, or stored but unread) and messages from services to triage: an
+  // `ingest` tab does it, never this loop.
+  if (dropsReady(c.home, now).length || unread(c.db).length || readyToTriage(c).ids.length) {
     const last = jobRuns.find(c.db, { job: "ingest" }, { order: [["at", "desc"]] });
     if (!(last?.status === "started" && now - last.at < 30 * 60_000)) {
-      jobRuns.insert(c.db, { job: "ingest", at: now, status: "started", note: "meetings to read" });
+      jobRuns.insert(c.db, { job: "ingest", at: now, status: "started", note: "meetings or messages to read" });
       try {
         await c.launcher.start({
           label: "ingest",

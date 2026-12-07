@@ -32,11 +32,12 @@ const KIND: Record<Kind, { label: string; tab: string; tone: string }> = {
   ask: { label: "Decision", tab: "Decisions", tone: "text-primary" },
   review: { label: "Review", tab: "Reviews", tone: "text-info" },
   parked: { label: "Parked", tab: "Parked", tone: "text-warning" },
+  outbox: { label: "Message", tab: "Messages", tone: "text-primary" },
   rule: { label: "Rule", tab: "Rules", tone: "text-muted-foreground" },
   flag: { label: "Flag", tab: "Flags", tone: "text-warning" },
   machine: { label: "Machine offline", tab: "Machines", tone: "text-warning" },
 };
-const FILTERS = ["all", "ask", "review", "parked", "rule", "flag", "machine"] as const;
+const FILTERS = ["all", "ask", "outbox", "review", "parked", "rule", "flag", "machine"] as const;
 type Filter = (typeof FILTERS)[number];
 const SNOOZE = [
   ["hour", "For an hour"],
@@ -83,7 +84,7 @@ export function Inbox() {
   const [selIndex, setSelIndex] = useState(0);
   const [choice, setChoice] = useState<Record<string, number>>({});
   const [marked, setMarked] = useState<Set<string>>(new Set());
-  const [mode, setMode] = useState<"reply" | "ask">("reply");
+  const [mode, setMode] = useState<"reply" | "ask" | "edit">("reply");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [threads, setThreads] = useState<Record<string, Turn[]>>({});
   const [ctxOpen, setCtxOpen] = useState(false);
@@ -113,6 +114,10 @@ export function Inbox() {
   let at = items.findIndex((i) => keyOf(i) === sel);
   if (at < 0) at = Math.min(selIndex, items.length - 1);
   const cur = at >= 0 ? items[at] : undefined;
+  // Only a message waiting for the person's OK can be edited.
+  useEffect(() => {
+    if (mode === "edit" && !cur?.edit) setMode("reply");
+  }, [cur, mode]);
   const k = cur ? keyOf(cur) : "";
   const picked = cur ? choice[k] : undefined;
   const markedItems = all.filter((i) => marked.has(keyOf(i)));
@@ -136,8 +141,11 @@ export function Inbox() {
         });
   }, [all, marked]);
 
-  const act = useAction((b: { it: InboxItem; key?: string; reply?: string }) =>
-    api<{ message: string }>("/api/inbox/act", { method: "POST", body: { kind: b.it.kind, id: b.it.id, key: b.key, reply: b.reply } }),
+  const act = useAction((b: { it: InboxItem; key?: string; reply?: string; edit?: string }) =>
+    api<{ message: string }>("/api/inbox/act", {
+      method: "POST",
+      body: { kind: b.it.kind, id: b.it.id, key: b.key, reply: b.reply, edit: b.edit },
+    }),
   );
   const snooze = useAction((b: { it: InboxItem; until: string }) =>
     api<{ message: string }>("/api/inbox/snooze", { method: "POST", body: { kind: b.it.kind, id: b.it.id, until: b.until } }),
@@ -183,19 +191,21 @@ export function Inbox() {
     });
     act.mutate({ it, key: String(i + 1) });
   };
-  const focusComposer = (m: "reply" | "ask") => {
+  const focusComposer = (m: "reply" | "ask" | "edit") => {
     setMode(m);
     setTimeout(() => composer.current?.focus(), 0);
   };
 
   const draftKey = `${k}:${mode}`;
-  const draft = drafts[draftKey] ?? "";
+  // Editing starts from the message as it would go out.
+  const draft = drafts[draftKey] ?? (mode === "edit" ? (cur?.edit?.text ?? "") : "");
   const send = async () => {
     if (!cur) return;
     const text = draft.trim();
     if (!text) return composer.current?.focus();
     setDrafts((d) => ({ ...d, [draftKey]: "" }));
     if (mode === "reply") return act.mutate({ it: cur, reply: text });
+    if (mode === "edit") return act.mutate({ it: cur, edit: text });
     const key = k;
     setThreads((t) => ({ ...t, [key]: [...(t[key] ?? []), { q: text, html: null }] }));
     const settle = (patch: Partial<Turn>) =>
@@ -245,6 +255,7 @@ export function Inbox() {
       else if (key === "r" && cur.recommend != null) setChoice((c) => ({ ...c, [k]: cur.recommend as number }));
       else if (key === "Enter" && picked !== undefined) answer(cur, picked);
       else if (key === "t") focusComposer("reply");
+      else if (key === "e" && cur.edit) focusComposer("edit");
       else if (key === "c") focusComposer("ask");
       else if (key === "s") setSnoozeOpen(true);
       else if (key === "o") setCtxOpen((o) => !o);
@@ -630,7 +641,7 @@ export function Inbox() {
 
               <div className="flex flex-col gap-2 border-t pt-4">
                 <div className="flex gap-4 text-sm">
-                  {(["reply", "ask"] as const).map((m) => (
+                  {([...(cur.edit ? (["edit"] as const) : []), "reply", "ask"] as const).map((m) => (
                     <button
                       key={m}
                       type="button"
@@ -640,9 +651,13 @@ export function Inbox() {
                         mode === m && "border-primary text-heading",
                       )}
                     >
-                      {m === "reply" ? (
+                      {m === "edit" ? (
+                        "Edit and send"
+                      ) : m === "reply" ? (
                         cur.kind === "ask" ? (
                           "Answer in your own words"
+                        ) : cur.kind === "outbox" ? (
+                          "Send back with a note"
                         ) : (
                           "Reply"
                         )
@@ -651,14 +666,14 @@ export function Inbox() {
                           <SparklesIcon className="size-3.5" /> Ask Radar about this
                         </>
                       )}
-                      <Kbd>{m === "reply" ? "t" : "c"}</Kbd>
+                      <Kbd>{m === "edit" ? "e" : m === "reply" ? "t" : "c"}</Kbd>
                     </button>
                   ))}
                 </div>
                 <div className="relative">
                   <Textarea
                     ref={composer}
-                    rows={2}
+                    rows={mode === "edit" ? 8 : 2}
                     value={draft}
                     onChange={(e) => setDrafts((d) => ({ ...d, [draftKey]: e.target.value }))}
                     onKeyDown={(e) => {
@@ -667,7 +682,13 @@ export function Inbox() {
                         send();
                       }
                     }}
-                    placeholder={mode === "ask" ? "Why this option? What breaks if we wait? What would you do?" : `${cur.replyPrompt}…`}
+                    placeholder={
+                      mode === "ask"
+                        ? "Why this option? What breaks if we wait? What would you do?"
+                        : mode === "edit"
+                          ? `${cur.edit?.prompt ?? "Edit it"}…`
+                          : `${cur.replyPrompt}…`
+                    }
                     className="min-h-16 resize-none pr-11 text-[0.95rem]"
                   />
                   <Button
@@ -685,9 +706,17 @@ export function Inbox() {
                   <span>
                     <Kbd>⌘</Kbd> <Kbd>⏎</Kbd> to send
                   </span>
-                  <Button size="sm" variant={mode === "reply" ? "default" : "secondary"} onClick={send} disabled={!draft.trim()}>
-                    {mode === "reply" ? <SendIcon /> : <CircleHelpIcon />}{" "}
-                    {mode === "reply" ? (cur.kind === "ask" ? "Send answer" : "Send") : "Ask"}
+                  <Button size="sm" variant={mode === "ask" ? "secondary" : "default"} onClick={send} disabled={!draft.trim()}>
+                    {mode === "ask" ? <CircleHelpIcon /> : <SendIcon />}{" "}
+                    {mode === "edit"
+                      ? "Send your version"
+                      : mode === "reply"
+                        ? cur.kind === "ask"
+                          ? "Send answer"
+                          : cur.kind === "outbox"
+                            ? "Send back"
+                            : "Send"
+                        : "Ask"}
                   </Button>
                 </div>
               </div>
