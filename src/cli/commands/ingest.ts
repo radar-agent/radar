@@ -1,6 +1,7 @@
 // `radar ingest`: meetings in. A file (or several, or `-` for pasted text) is stored and read now; with no file, the
 // drop folder and anything stored but unread are handled (what the conductor's `ingest` tab runs; src/ingest/).
 import { readFileSync } from "node:fs";
+import { readyToTriage, triage } from "../../ingest/inbound.ts";
 import {
   clearExtractError,
   dropDir,
@@ -39,7 +40,7 @@ export default defineCommand({
   help: [
     `radar ingest <file>...           read now: ${FORMATS.join(" ")} (a copy is recognised and skipped)`,
     'radar ingest - --title "…"       pasted text from stdin       [--date YYYY-MM-DD] [--no-read: store only]',
-    "radar ingest                     the drop folder (~/.radar/drop) and anything stored but unread",
+    "radar ingest                     the drop folder (~/.radar/drop), anything stored but unread, and messages to triage",
     "radar ingest --retry <src-id>    read a meeting again after a failed read",
   ],
   context: { proc: "ingest", console: "info" },
@@ -62,11 +63,28 @@ export default defineCommand({
         for (const f of d.failed) lines.push(`couldn't use ${f.file} (moved to ${dropDir(c.home)}/failed): ${f.why}`);
         if (d.duplicates.length) lines.push(`already had: ${d.duplicates.join(", ")}`);
         const todo = unread(c.db);
-        if (!todo.length && !d.failed.length)
+        const ready = readyToTriage(c);
+        const messages = ready.ids;
+        if (ready.why) lines.push(`${ready.waiting} customer conversation(s) wait: ${ready.why}`);
+        if (!todo.length && !messages.length && !d.failed.length)
           lines.push(`Nothing to read. Drop meeting notes or transcripts in ${dropDir(c.home)}, or: radar ingest <file>`);
         for (const id of todo) {
           process.stdout.write(`reading ${id} ${getSource(c.db, id)?.title ?? ""}…\n`);
           lines.push(readOne(ic, id));
+        }
+        // Messages from services, a batch at a time; requests the triager finds are proposals, not the person's word.
+        for (let left = messages; left.length; left = readyToTriage(c).ids) {
+          process.stdout.write(`triaging ${Math.min(left.length, 40)} message(s)…\n`);
+          try {
+            const r = triage({ ...ic, actor: "agent:triager" }, left);
+            if (!r) break;
+            lines.push(
+              `triaged ${r.read} message(s): ${r.proposals.length ? `proposed ${r.proposals.join(", ")}` : "nothing to propose"}; ${r.commitments} commitment(s)`,
+            );
+          } catch (e) {
+            lines.push((e as Error).message);
+            break;
+          }
         }
       } catch (e) {
         status = "error";

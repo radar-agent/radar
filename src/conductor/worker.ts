@@ -246,7 +246,7 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
   beat(2 * REVIEW_TIMEOUT_MS + margin);
   const real = gateReviewers.make(c, t);
   const reviewers: Reviewers = {
-    // the configured reviewer, then Codex
+    // the first two models in the code-reviewer's routes that can run
     review: (o) => {
       beat(2 * REVIEW_TIMEOUT_MS + margin);
       return real.review(o);
@@ -281,9 +281,7 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
     });
     return true;
   }
-  process.stdout.write(
-    "\n\x1b[1mReviewing the change\x1b[0m (the configured model, plus Codex when it's set up; every finding verified)…\n",
-  );
+  process.stdout.write("\n\x1b[1mReviewing the change\x1b[0m (two models from the code-reviewer's list; every finding verified)…\n");
   let r: GateResult;
   try {
     r = gate(c, t, repo, cwd, reviewers);

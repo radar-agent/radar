@@ -13,7 +13,7 @@ import type { Config, McpServerDef } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { BIN, RADAR_CMD } from "../lib/self.ts";
 import { readSecret } from "../secrets/vault.ts";
-import { optionOf, type Service } from "./service.ts";
+import { optionOf, type Service, verbReads } from "./service.ts";
 
 /** Servers Radar knows how to reach, so `radar mcp add notion` needs nothing more. */
 export const PRESETS: Record<string, { def: McpServerDef; how: string }> = {
@@ -34,8 +34,7 @@ export const authOf = (m: McpServerDef): "none" | "header" | "oauth" => m.auth ?
  *  `<name>-`/`<name>_` prefix (notion-search, get_issue, list-pages). */
 export function mcpReads(m: Pick<McpServerDef, "name" | "reads">, tool: string): boolean {
   if (m.reads) return new RegExp(m.reads).test(tool);
-  const bare = tool.replace(new RegExp(`^${m.name}[-_]`, "i"), "");
-  return /^(get|list|search|find|read|fetch|extract|query|view|show|describe)([-_]|$)/i.test(bare);
+  return verbReads(tool.replace(new RegExp(`^${m.name}[-_]`, "i"), ""));
 }
 
 /** The header a hosted server gets, for `radar mcp-auth <name>`. */
@@ -119,6 +118,8 @@ export function customService(m: McpServerDef): Service {
       name: m.name,
       roles: m.roles ?? ["lead"],
       server: (db) => (optionOf(db, s, "access") === "off" ? null : serverConfig(m)),
+      reads: (tool) => mcpReads(m, tool),
+      ...(auth === "header" ? { authHeader: (v: { db: Db; home: Home }) => mcpAuthHeader(v, m) } : {}),
     },
     async check(c) {
       if (!m.url) return { ok: true, account: `runs \`${(m.command as string[]).join(" ")}\` on this machine` };

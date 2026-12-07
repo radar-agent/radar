@@ -60,11 +60,7 @@ Radar won't run a model that may train on what it's sent: only your servers, API
 
 A server you run counts as not trained on, so your local model still runs. Anything else that may train is skipped everywhere, Radar itself included.
 
-If Codex is installed and signed in on this machine, the review gate also asks it to review each change. This switch stops it on a ChatGPT plan, which may train, but an OpenAI API key's terms don't train, so on a key it would still run and send the diff to OpenAI. To keep everything on this machine, turn it off:
-
-```sh
-radar services set codex --auth off
-```
+The review gate's reviewers come from the code-reviewer's list, so with privacy on and only your server switched on, every review stays on this machine too.
 
 </Step>
 <Step>

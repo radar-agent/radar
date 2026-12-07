@@ -1,6 +1,8 @@
 // Every command `radar` has, statically: the dispatcher (src/cli/main.ts) resolves a command line against this list,
 // and `radar help` (src/cli/help.ts) is built from it. A new command is a file under commands/ and a line here.
+import { BUILT_IN } from "../../services/index.ts";
 import type { Command } from "../command.ts";
+import { serviceCommands } from "../services.ts";
 import answer from "./answer.ts";
 import askEscalate from "./ask/escalate.ts";
 import ask from "./ask.ts";
@@ -8,7 +10,6 @@ import block from "./block.ts";
 import claim from "./claim.ts";
 import classify from "./classify.ts";
 import conductor from "./conductor.ts";
-import connectGoogle from "./connect/google.ts";
 import connect from "./connect.ts";
 import context from "./context.ts";
 import create from "./create.ts";
@@ -98,6 +99,8 @@ import nodeWorkRun from "./node/work-run.ts";
 import node from "./node.ts";
 import note from "./note.ts";
 import now from "./now.ts";
+import outboxSend from "./outbox/send.ts";
+import outbox from "./outbox.ts";
 import patch from "./patch.ts";
 import peek from "./peek.ts";
 import poolDocker from "./pool/docker.ts";
@@ -225,7 +228,6 @@ export const COMMANDS: Command[] = [
   classify,
   conductor,
   connect,
-  connectGoogle,
   context,
   create,
   deleteCmd,
@@ -416,6 +418,8 @@ export const COMMANDS: Command[] = [
   trunkPushRebased,
   trunkRebaseOntoBase,
   trunkStatus,
+  outbox,
+  outboxSend,
   ui,
   unblock,
   usage,
@@ -428,4 +432,5 @@ export const COMMANDS: Command[] = [
   work,
   write,
 ];
+COMMANDS.push(...serviceCommands(BUILT_IN));
 COMMANDS.push(helpCommand(() => COMMANDS));

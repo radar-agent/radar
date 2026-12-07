@@ -22,6 +22,9 @@ type Common = {
   help?: string | string[];
   /** On purpose not in `radar help`: Radar runs it itself (a tab, a hook, a harness), or it's an alias. */
   hidden?: true;
+  /** A command made from a definition elsewhere (a service's action): `radar help` places its entries at the end of
+   *  the section with this id, instead of by name in SECTIONS. */
+  group?: string;
   /** When it's this command only if the words after its name fit (`radar ask escalate <ask-…>`); otherwise the
    *  shorter name runs them (`radar ask escalate this?` asks a question). */
   accepts?: (pos: string[]) => boolean;

@@ -1,12 +1,13 @@
-// `radar connect`: what Radar is connected to, and how each service is read (src/services/). `radar connect google` is
-// in connect/; `radar services` on its own shows the same.
+// `radar connect`: what Radar is connected to, and how each service is read (src/services/); `radar services` on its
+// own shows the same. `radar connect <id>` runs that service's own setup.
 import { local } from "../../lib/time.ts";
-import { allServices } from "../../services/index.ts";
+import { allServices, serviceById } from "../../services/index.ts";
 import { checkService, optionOf, scheduleOf } from "../../services/service.ts";
 import { UsageError } from "../args.ts";
 import { defineCommand } from "../command.ts";
 import type { Ctx } from "../context.ts";
 import { out } from "../output.ts";
+import { asUsage, serviceCtx, terminalIO } from "../services.ts";
 import { daysText } from "./services/shared.ts";
 
 /** Each service: whether it's connected, when it's read, its options. */
@@ -38,11 +39,25 @@ export async function printServices(c: Ctx): Promise<number> {
 
 export default defineCommand({
   name: "connect",
-  help: "radar connect                    what Radar is connected to (also: radar services)",
+  help: [
+    "radar connect                    what Radar is connected to (also: radar services)",
+    "radar connect <service>          connect one (google, slack, intercom…): walks you through it, then checks it",
+  ],
   context: { proc: "connect", console: "off" },
   run: async (c, a) => {
-    const service = a.pos[0];
-    if (!service) return await printServices(c);
-    throw new UsageError(`radar connect ${service}? Radar connects to: google (more to come)`);
+    const id = a.pos[0];
+    if (!id) return await printServices(c);
+    const s = serviceById(id, c.cfg);
+    if (!s)
+      throw new UsageError(
+        `radar connect ${id}? Radar connects to: ${allServices(c.cfg)
+          .map((x) => x.id)
+          .join(", ")}`,
+      );
+    if (!s.setup) return out(`${s.name}: ${s.connect}`);
+    const setup = s.setup;
+    const said = await asUsage(() => setup(serviceCtx(c), terminalIO));
+    const row = await checkService(serviceCtx(c), s);
+    return out(row.status === "error" ? `${said}\n\nBut its check failed: ${row.last_error}` : said);
   },
 });

@@ -50,6 +50,7 @@ import { loopMetrics } from "../review/learn.ts";
 import { createRole, listRoleInfo, type RolePatch, removeRole, restoreRole, roleHistory, setRole } from "../roles/edit.ts";
 import { RoleError } from "../roles/roles.ts";
 import { allServices, serviceById } from "../services/index.ts";
+import { sourceCtx } from "../services/pipelines.ts";
 import { checkService, pollServices, ServiceError, serviceView, setOption, setSchedule } from "../services/service.ts";
 import { GROUPS, SETTINGS } from "../settings/catalog.ts";
 import { listStyles, loadTokens, toCss, toThemeCss } from "../styles/tokens.ts";
@@ -438,10 +439,11 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         return json(
           res,
           200,
-          inboxItems(c).map(({ actions, reply, ...i }) => ({
+          inboxItems(c).map(({ actions, reply, edit, ...i }) => ({
             ...i,
             ...(i.markdown ? { detailHtml: markdown(i.detail) } : {}),
             replyPrompt: reply.prompt,
+            ...(edit ? { edit: { prompt: edit.prompt, text: edit.text } } : {}),
             actions: actions.map((a) => ({ key: a.key, label: a.label, confirm: a.confirm ?? null })),
           })),
         );
@@ -464,6 +466,11 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         if (typeof b.reply === "string") {
           if (!b.reply.trim()) throw new HttpError(400, "an empty reply");
           return json(res, 200, { message: item.reply.run(uc, b.reply.trim()) });
+        }
+        if (typeof b.edit === "string") {
+          if (!item.edit) throw new HttpError(400, "this item has nothing to edit");
+          if (!b.edit.trim()) throw new HttpError(400, "an empty message");
+          return json(res, 200, { message: item.edit.run(uc, b.edit.trim()) });
         }
         const act = item.actions.find((a) => a.key === b.key);
         if (!act) throw new HttpError(404, "no such action on this item");
@@ -517,7 +524,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
           return json(res, 200, serviceView(c.db, c.cfg, s));
         }
         if (req.method === "POST" && sm[2] === "read") {
-          const r = await pollServices(sc, [s], nowMs(), { force: true });
+          const r = await pollServices(sourceCtx(sc), [s], nowMs(), { force: true });
           return json(res, 200, {
             ...serviceView(c.db, c.cfg, s),
             message: r.found ? `Found ${r.found} new; Radar reads them next` : "Nothing new",

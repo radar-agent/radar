@@ -1,6 +1,6 @@
 # Plan: Slack, Intercom, and the loop from a customer's report to a shipped fix
 
-Status (2026-12-04): proposed, not built. Builds on [services.md](services.md) (its steps 6 and 8) and [trackers.md](trackers.md) (its step 2).
+Status (2026-12-07): steps 1 and 2 built, except cases: Slack in and out with approvals (grants and the outbox), Intercom read with redaction and the data-use gate, the triager over both, and Intercom replies after the person's yes (moved up from step 4) with internal notes sent at once. Next: cases (step 4), the Datadog preset, then the loop.
 
 ## What we want
 

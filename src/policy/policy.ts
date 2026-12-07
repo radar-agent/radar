@@ -234,6 +234,11 @@ const BASH_DENY: Rule[] = [
     reason:
       "removing repos or checkouts, and connecting tools, registries, servers and webhooks (which take credentials), are the person's",
   },
+  // Only what the person approved is sent, and only from their inbox (src/services/outbox.ts).
+  {
+    test: /\bradar(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+outbox(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+send\b/,
+    reason: "a held message goes out only when the person approves it in their inbox: tell them it's waiting",
+  },
   // Acknowledging a broken invariant takes it off the person's Home page, so an agent doing it would hide Radar's own
   // bugs. Matches flags between the words (`radar --json eval -- ack`); src/evals/acks.ts refuses an agent's actor too.
   {
@@ -450,7 +455,7 @@ const SETTINGS_CMD =
  *  environment, plus autonomy's ceiling and pins (the lead sets a stream's level only at or below the ceiling).
  *  setAutonomy refuses the same to any agent in code. */
 const PERSON_ONLY_CMD =
-  /\bradar\s+roles?\s+(new|create|set)\b[^\n]*--(tools|read-only)\b|\bradar\s+repo\s+(step|services)\b|\bradar\s+machines?\s+set\b|\bradar\s+patch\s+machines?\b[^\n]*--repos\b|\bradar\s+(patch\s+repos?|repo\s+set)\b[^\n]*--(steps|install|path|lockfiles)\b|\bradar\s+patch\s+config\b[^\n]*--(registries|mcpServers|forges|agentEnvPass|agentGithubToken|hubUrl|hubPort|uiPort|hookPort|autonomyMax|autonomyPinned)\b|\bradar\s+(streams?\s+(new|create|set)|(patch|create)\s+streams?)\b[^\n]*--(autonomy[-_]max|pin|unpin|pinned)\b/;
+  /\bradar\s+services?\s+set\b[^\n]*--grant\b|\bradar\s+roles?\s+(new|create|set)\b[^\n]*--(tools|read-only)\b|\bradar\s+repo\s+(step|services)\b|\bradar\s+machines?\s+set\b|\bradar\s+patch\s+machines?\b[^\n]*--repos\b|\bradar\s+(patch\s+repos?|repo\s+set)\b[^\n]*--(steps|install|path|lockfiles)\b|\bradar\s+patch\s+config\b[^\n]*--(registries|mcpServers|forges|agentEnvPass|agentGithubToken|hubUrl|hubPort|uiPort|hookPort|autonomyMax|autonomyPinned)\b|\bradar\s+(streams?\s+(new|create|set)|(patch|create)\s+streams?)\b[^\n]*--(autonomy[-_]max|pin|unpin|pinned)\b/;
 
 /** Git commands that change history, the index's commits or which branch is checked out. */
 const GIT_CHANGES = git(
@@ -631,7 +636,7 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
     // Radar's settings (src/settings/catalog.ts): the lead changes them for the person; no other agent does.
     if (PERSON_ONLY_CMD.test(cmd))
       return deny(
-        "that setting runs commands on the machine, hands agents credentials or its network, says what a role may do (its tools), or bounds how far agents act on their own (autonomy's ceiling and pins), so only the person changes it (the Settings, Repos, Roles or Workstreams page): tell them what to set",
+        "that setting runs commands on the machine, hands agents credentials or its network, says what a role may do (its tools), or bounds how far agents act on their own (autonomy's ceiling and pins, what Radar sends without asking), so only the person changes it (the Settings, Repos, Roles or Workstreams page): tell them what to set",
       );
     if (SETTINGS_CMD.test(cmd) && !role.configures.includes("settings"))
       return deny("Radar's settings, repos and workstreams are changed by the person or the lead: hand back, and say what should change");

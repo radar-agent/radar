@@ -35,6 +35,15 @@ import { landTicket, unlandedCommits } from "../pool/land.ts";
 import { findRepo } from "../pool/repos.ts";
 import { createPr, settledRefs, stackBase } from "../prs/prs.ts";
 import { type Ctx, perform } from "../resources/registry.ts";
+import {
+  approve as approveOutbox,
+  dropFailed,
+  drop as dropOutbox,
+  recentOutbox,
+  retryOutbox,
+  sendBack as sendBackOutbox,
+  waitingOutbox,
+} from "../services/outbox.ts";
 import { readContext } from "../tasks/context.ts";
 import { readDraft } from "../tasks/pr-draft.ts";
 import { acceptProposal, isProposal } from "../tasks/proposals.ts";
@@ -45,7 +54,7 @@ import { type Ask, answerAsk, getAsk, listAsks } from "./asks.ts";
  *  over (assignee cleared) or asks about it. */
 export const LEAD = "lead";
 
-export type Kind = "ask" | "review" | "parked" | "rule" | "flag" | "machine";
+export type Kind = "ask" | "review" | "parked" | "outbox" | "rule" | "flag" | "machine";
 export type Action = { key: string; label: string; confirm?: string; run: (c: Ctx) => string };
 export type Item = {
   kind: Kind;
@@ -68,12 +77,16 @@ export type Item = {
   links?: { label: string; url: string }[];
   actions: Action[];
   reply: { prompt: string; run: (c: Ctx, text: string) => string };
+  /** Text the person may change before it goes (a message waiting in the outbox): `e` in the pane, a prefilled box in
+   *  the web UI. */
+  edit?: { prompt: string; text: string; run: (c: Ctx, text: string) => string };
 };
 
 export const LABEL: Record<Kind, string> = {
   ask: "Asks: Radar needs your call",
   review: "Handed back for review",
   parked: "Parked after failing",
+  outbox: "Messages waiting for your OK",
   rule: "Rules waiting for you",
   flag: "Flags from the sleep pass",
   machine: "Worker machines offline",
@@ -403,6 +416,7 @@ function allItems(c: Ctx): Item[] {
         },
       },
     });
+  items.push(...outboxItems(c));
   for (const f of d.flags) {
     const p = f.payload as { why?: string; suggest?: string };
     items.push({
@@ -443,6 +457,56 @@ function allItems(c: Ctx): Item[] {
     });
   }
   return items;
+}
+
+/** Messages a service would send, waiting for the person's OK (src/services/outbox.ts), and approved ones that
+ *  failed to send. */
+function outboxItems(c: Ctx): Item[] {
+  const rows = [...waitingOutbox(c.db), ...recentOutbox(c.db, 50).filter((r) => r.status === "failed")];
+  return rows.map((r): Item => {
+    const failed = r.status === "failed";
+    return {
+      kind: "outbox",
+      id: r.id,
+      title: failed ? `Couldn't send ${r.target}` : `Send ${r.target}?`,
+      detail: [
+        ...(failed ? [`**It failed:** ${r.result ?? "unknown"}`, ""] : []),
+        ...(r.context ? ["**What it answers**", "", r.context.replace(/^/gm, "> "), ""] : []),
+        failed ? "**What you approved**" : "**What Radar would send**",
+        "",
+        r.text,
+      ].join("\n"),
+      markdown: true,
+      since: r.created_at,
+      by: r.asked_by,
+      ticket: r.ticket,
+      facts: [r.service],
+      ...(r.why ? { why: r.why } : {}),
+      ...(r.link ? { links: [{ label: `Open in ${r.service}`, url: r.link }] } : {}),
+      actions: failed
+        ? [
+            { key: "a", label: "try again", run: (cc) => retryOutbox(cc, r.id) },
+            { key: "x", label: "drop", run: (cc) => dropFailed(cc, r.id) },
+          ]
+        : [
+            { key: "a", label: "send", run: (cc) => approveOutbox(cc, r.id) },
+            { key: "x", label: "drop", run: (cc) => dropOutbox(cc, r.id) },
+          ],
+      ...(failed
+        ? {}
+        : {
+            edit: {
+              prompt: "Edit it, then send your version",
+              text: r.text,
+              run: (cc: Ctx, text: string) => approveOutbox(cc, r.id, text),
+            },
+          }),
+      reply: {
+        prompt: "Send it back to Radar with a note (it rewrites it and asks again)",
+        run: (cc, text) => sendBackOutbox(cc, r.id, text),
+      },
+    };
+  });
 }
 
 // --------------------------------------------------------------------------------------------- the full context (o)
@@ -718,6 +782,22 @@ const ago = (ms: number) => {
   return s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`;
 };
 
+/** Opens `text` in your editor (VISUAL, EDITOR, else vi) and returns what you saved, or null if it couldn't run. */
+function editInEditor(text: string): string | null {
+  const dir = mkdtempSync(join(tmpdir(), "radar-inbox-"));
+  const file = join(dir, "message.md");
+  writeFileSync(file, text);
+  const [cmd, ...args] = (process.env.VISUAL || process.env.EDITOR || "vi").split(/\s+/);
+  if (process.stdin.isTTY) process.stdin.setRawMode(false);
+  process.stdout.write("\x1b[?25h\x1b[H\x1b[2J");
+  const r = spawnSync(cmd as string, [...args, file], { stdio: "inherit" });
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  process.stdout.write("\x1b[?25l");
+  const out = r.status === 0 ? readFileSync(file, "utf8") : null;
+  rmSync(dir, { recursive: true, force: true });
+  return out;
+}
+
 /** Opens `text` in your pager (PAGER, else less), handing the terminal over and taking it back. */
 function page(text: string): void {
   const dir = mkdtempSync(join(tmpdir(), "radar-inbox-"));
@@ -732,7 +812,7 @@ function page(text: string): void {
   rmSync(dir, { recursive: true, force: true });
 }
 
-const KINDS: Kind[] = ["ask", "review", "parked", "rule", "flag", "machine"];
+const KINDS: Kind[] = ["ask", "review", "parked", "outbox", "rule", "flag", "machine"];
 
 const HELP: [string, string][] = [
   ["↑↓ or j k", "move"],
@@ -741,6 +821,7 @@ const HELP: [string, string][] = [
   ["r", "an ask: take Radar's recommendation (you confirm with y)"],
   ["a / x", "approve, accept, retry or mark done / cancel, retire or dismiss (depends on the item)"],
   ["t", "reply in your own words: answer an ask, send work back with a note, reword a rule, add a note"],
+  ["e", "a message waiting for your OK: edit it in your editor (EDITOR), then send your version"],
   ["c", "ask Radar about this item (it answers from the item's full context)"],
   ["o", "open the item's full context in your pager: brief, handoff, branch, evidence, linked files"],
   ["s", "snooze it: an hour, tomorrow morning, next week, or a duration you type"],
@@ -780,6 +861,7 @@ export async function inboxPane(c: Ctx): Promise<number> {
     return [
       ...(digits.length ? [key(`1-${digits.length}`, "choose")] : []),
       ...rest.map((a) => key(a.key, a.label)),
+      ...(it.edit ? [key("e", "edit and send")] : []),
       key("t", "reply"),
       key("c", "ask Radar"),
       key("o", "context"),
@@ -972,7 +1054,11 @@ export async function inboxPane(c: Ctx): Promise<number> {
       else if (name === "o" && cur) page(itemContext(c, cur.kind, cur.id));
       else if (name === "s" && cur) view = { name: "snooze", back };
       else if (name === "t" && cur) view = { name: "input", prompt: cur.reply.prompt, text: "", back, submit: (t) => cur.reply.run(c, t) };
-      else if (name === "c" && cur)
+      else if (name === "e" && cur?.edit) {
+        const edit = cur.edit;
+        const text = editInEditor(edit.text);
+        if (text?.trim()) act(() => edit.run(c, text));
+      } else if (name === "c" && cur)
         view = {
           name: "input",
           prompt: "Ask Radar about this",

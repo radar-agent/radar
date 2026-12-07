@@ -194,7 +194,7 @@ export const SECTIONS: Section[] = [
     title: "services",
     entries: [
       "connect",
-      "connect google",
+      "connect#2",
       "services set",
       "services set#2",
       "services read",
@@ -204,6 +204,8 @@ export const SECTIONS: Section[] = [
       "mcp add#3",
       "mcp remove",
       "services set#3",
+      "services set#4",
+      "outbox",
     ],
   },
 ];
@@ -216,13 +218,17 @@ function layout(commands: readonly Command[]): { section: Section; entries: { ow
   const byName = new Map(commands.map((c) => [c.name, c]));
   return SECTIONS.map((section) => ({
     section,
-    entries: section.entries.map((e) => {
-      if (typeof e !== "string") return { owner: null, text: indent(e.note) };
-      const [name = "", n = "1"] = e.split("#");
-      const text = entriesOf(byName.get(name) ?? ({ help: [] } as unknown as Command))[Number(n) - 1];
-      if (text === undefined) throw new Error(`radar help: no help entry ${e}`);
-      return { owner: name, text: indent(text) };
-    }),
+    entries: [
+      ...section.entries.map((e) => {
+        if (typeof e !== "string") return { owner: null, text: indent(e.note) };
+        const [name = "", n = "1"] = e.split("#");
+        const text = entriesOf(byName.get(name) ?? ({ help: [] } as unknown as Command))[Number(n) - 1];
+        if (text === undefined) throw new Error(`radar help: no help entry ${e}`);
+        return { owner: name, text: indent(text) };
+      }),
+      // Commands made from a definition elsewhere (a service's actions) go at the end of their group's section.
+      ...commands.filter((c) => c.group === section.id).flatMap((c) => entriesOf(c).map((text) => ({ owner: c.name, text: indent(text) }))),
+    ],
   }));
 }
 

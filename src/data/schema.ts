@@ -809,6 +809,31 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE streams ADD COLUMN held_all INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE streams ADD COLUMN held_by TEXT;
   `,
+  // 46: the outbox (src/services/outbox.ts): what a service would send that waits for the person's approval, and what
+  // came of it.
+  `
+  CREATE TABLE outbox (
+    id          TEXT PRIMARY KEY,   -- ob-…
+    service     TEXT NOT NULL,
+    action      TEXT NOT NULL,      -- the verb that sends it
+    target      TEXT NOT NULL,      -- where it goes, for people: "a reply to Dana (Acme) on Intercom"
+    context     TEXT,               -- what it answers, shown beside it
+    text        TEXT NOT NULL,      -- what goes out: Radar's, or the person's edit of it
+    original    TEXT NOT NULL,      -- what Radar wrote
+    payload     TEXT NOT NULL,      -- JSON: what the service needs to send it besides the text
+    link        TEXT,               -- where it is (the conversation, the thread)
+    why         TEXT,               -- Radar's note to the person
+    status      TEXT NOT NULL,      -- waiting | approved | sent | failed | returned | dropped
+    asked_by    TEXT NOT NULL,
+    ticket      TEXT,
+    created_at  INTEGER NOT NULL,
+    decided_by  TEXT,
+    decided_at  INTEGER,
+    note        TEXT,               -- the person's note when they sent it back
+    result      TEXT                -- sent: where it went; failed: why
+  );
+  CREATE INDEX outbox_status ON outbox (status, created_at);
+  `,
 ];
 
 let hashed: number | undefined;

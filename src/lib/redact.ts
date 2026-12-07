@@ -51,3 +51,22 @@ export function redactValue<T>(v: T): T {
 export function exposed(text: string): string[] {
   return known.filter(([v]) => text.includes(v)).map(([, n]) => n);
 }
+
+const PERSONAL: [RegExp, string | ((m: string) => string)][] = [
+  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "«email»"],
+  [/\b\d{3}-\d{2}-\d{4}\b/g, "«id number»"],
+  [/\b(?:\d{4}[ -]?){3}\d{1,7}\b/g, "«card»"],
+  // A phone number: nine digits or more, in groups; a date (2026-12-07) has too few.
+  [
+    /(?<![\w.+])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{1,4}\)[\s.-]?)?\d[\d\s.-]{5,}\d(?!\w|\.\d)/g,
+    (m) => (m.replace(/\D/g, "").length >= 9 ? "«phone»" : m),
+  ],
+];
+
+/** `text` with a person's contact details (emails, phone numbers, card and id numbers) masked, for someone's words
+ *  that a model will read (a customer's conversation). Secrets are masked too (`redact`). */
+export function redactPersonal(text: string): string {
+  let out = redact(text);
+  for (const [re, as] of PERSONAL) out = out.replace(re, as as string);
+  return out;
+}

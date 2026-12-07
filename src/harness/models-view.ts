@@ -41,8 +41,8 @@ export const ROLE_GROUPS: { name: string; about: string; roles: string[] }[] = [
   },
   {
     name: "Background",
-    about: "Reading meetings, learning rules from your edits, describing voices.",
-    roles: ["ingester", "consolidator", "voice-analyst"],
+    about: "Reading meetings, triaging messages from your services, learning rules from your edits, describing voices.",
+    roles: ["ingester", "triager", "consolidator", "voice-analyst"],
   },
 ];
 

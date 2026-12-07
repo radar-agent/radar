@@ -1,6 +1,6 @@
 # Plan: services and secrets
 
-Status: built: the vault, clean agent environments, the redactor and exposure detector, the clock and commitments, meetings from files (`radar ingest`, the drop folder, the web UI drop), the service framework and `radar connect`, Google (Drive meeting notes and the calendar), Linear through its hosted MCP server, and any MCP server you connect (`radar mcp add`). Next: Radar holding MCP sign-ins (a known issue today, see "MCP sign-ins belong to Radar"), then Slack with the first writes, subscriptions, a GitHub module and Gmail.
+Status: built: the vault, clean agent environments, the redactor and exposure detector, the clock and commitments, meetings from files (`radar ingest`, the drop folder, the web UI drop), the service framework and `radar connect`, Google (Drive meeting notes and the calendar), Linear through its hosted MCP server, any MCP server you connect (`radar mcp add`), services as modules (a folder each, `src/services/README.md`), Google Docs writes, Slack with the first writes (grants and the outbox), and Intercom. Next: cases (docs/plans/inbound.md), Radar holding MCP sign-ins (a known issue today, see "MCP sign-ins belong to Radar"), subscriptions, a GitHub module and Gmail.
 
 ## The problem
 

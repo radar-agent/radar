@@ -31,6 +31,7 @@ Read the doc for the system you're changing before you change it, and update it 
 | Plan: Radar on your phone (lead, inbox, work), pushes, usage limits before they're hit | `docs/plans/mobile.md` | |
 | Plan: getting work out of small models (a frontier planner first, code checks before review, moving early) | `docs/plans/small-models.md` | `src/conductor/small.ts` |
 | Plan: the team's issue tracker, and keeping Radar's ids out of everything pushed | `docs/plans/trackers.md` | |
+| Services: the contract, a folder per service, what Radar gives one (commands, connect, who may run what, the lead's briefing), adding one | `src/services/README.md` | `src/services/service.ts`, `src/services/<id>/`, `src/services/index.ts`, `test/services-contract.test.ts` |
 | Plan: Slack both ways, Intercom, and the loop from a customer's report to a shipped fix | `docs/plans/inbound.md` | `src/services/` |
 | Plan: the usage ledger and Insights page, workstreams (reserved workers), the web UI's look | `docs/plans/insights.md` | |
 | Plan: benchmarking and tuning (evals on your own work; limits, the frontier and weights; tuning roles) | `docs/plans/evals.md` | `src/evals/`, `src/stance/evals.ts` |

@@ -67,7 +67,7 @@ export function reloadStyle(): void {
 }
 
 // ------------------------------------------------------------------------------------------------- shapes
-export type Kind = "ask" | "review" | "parked" | "rule" | "flag" | "machine";
+export type Kind = "ask" | "review" | "parked" | "outbox" | "rule" | "flag" | "machine";
 export type Option = { choice: string; cost?: string; risk?: string };
 export type InboxItem = {
   kind: Kind;
@@ -82,6 +82,8 @@ export type InboxItem = {
   ticket?: string | null;
   by?: string;
   replyPrompt: string;
+  /** A message waiting for the person's OK: what goes out, for them to change before it does. */
+  edit?: { prompt: string; text: string };
   actions: { key: string; label: string; confirm: string | null }[];
   facts?: string[];
   links?: { label: string; url: string }[];

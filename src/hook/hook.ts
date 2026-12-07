@@ -16,9 +16,8 @@ import { nowMs } from "../lib/time.ts";
 import { type Decision, decide, normalizeAll } from "../policy/policy.ts";
 import { noteCall, noteResult } from "../policy/stuck.ts";
 import { loadRole, type Role } from "../roles/roles.ts";
-import { customService, mcpDef, mcpReads } from "../services/custom.ts";
-import { linearReads } from "../services/linear.ts";
-import { optionOf } from "../services/service.ts";
+import { serviceByMcp } from "../services/index.ts";
+import { optionOf, verbReads } from "../services/service.ts";
 import { classify, stanceHint } from "../stance/classify.ts";
 
 /** `messages`: on a worker machine, this run's waiting messages, already fetched from the hub; absent on the hub, where
@@ -94,14 +93,14 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
       d = decide(x, role, c.home, { attribution });
       if (!d.allow) break;
     }
-    // An MCP server set to read-only allows only its reading tools.
+    // A service's MCP server set to read-only allows only its reading tools.
     const mcp = /^mcp__(.+?)__(.+)$/.exec(call.name);
-    const def = mcp ? mcpDef(cfg, mcp[1] as string) : null;
-    const reads = mcp ? (def ? mcpReads(def, mcp[2] as string) : linearReads(mcp[2] as string)) : true;
-    if (d.allow && def && !reads && optionOf(c.db, customService(def), "access") === "read")
+    const svc = mcp ? serviceByMcp(mcp[1] as string, cfg) : null;
+    const reads = mcp ? (svc?.mcp?.reads ?? verbReads)(mcp[2] as string) : true;
+    if (d.allow && svc && !reads && svc.options?.some((o) => o.key === "access") && optionOf(c.db, svc, "access") === "read")
       d = {
         allow: false,
-        reason: `${def.name} is set to read-only for agents: ${mcp?.[2]} changes things there. Describe the change in your reply or handoff (the person can allow changes: radar services set ${def.name} --access full)`,
+        reason: `${svc.name} is set to read-only for agents: ${mcp?.[2]} changes things there. Describe the change in your reply or handoff (the person can allow changes: radar services set ${svc.id} --access full)`,
       };
     const ticket = c.env.RADAR_TICKET ?? null;
     const what =
