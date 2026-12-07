@@ -22,10 +22,11 @@ export const GOOGLE_SECRETS = {
 export const GOOGLE_SCOPES = [
   "openid",
   "email",
-  "https://www.googleapis.com/auth/drive.readonly",
-  // Creates files, and changes only the ones Radar created: enough to copy a template and fill in the copy.
-  "https://www.googleapis.com/auth/drive.file",
+  // Drive as the person has it: find, read, create, edit, move, share and trash their files. Covers Docs, Sheets and
+  // Slides too, whose APIs accept it.
+  "https://www.googleapis.com/auth/drive",
   "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/calendar.events",
 ];
 
 export class GoogleError extends ServiceError {
@@ -140,7 +141,7 @@ export async function apiError(what: string, r: Response): Promise<GoogleError> 
   const msg = j.error?.message ?? String(r.status);
   const reasons = (j.error?.details ?? []).map((d) => d.reason ?? "").join(" ");
   if (/insufficient.*scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(`${msg} ${reasons}`))
-    return new GoogleError(`${what}: Radar's Google sign-in can't write to Drive yet; run radar connect google again to grant it`);
+    return new GoogleError(`${what}: Radar's Google sign-in doesn't allow this yet; run radar connect google again to grant it`);
   if (/SERVICE_DISABLED|has not been used in project|is disabled/i.test(`${msg} ${reasons}`))
     return new GoogleError(`${what}: ${msg} (enable it in your Google Cloud project, then try again)`);
   return new GoogleError(`${what}: ${msg}`);
