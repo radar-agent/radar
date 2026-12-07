@@ -22,6 +22,9 @@ export default defineCommand({
   name: "events",
   help: "radar events [--wait] [--timeout 30m] [--kinds a,b | --skip-kinds a,b] [--peek]   what needs the lead since it last looked (workers back, failed, asking); --kinds/--skip-kinds choose what ends a wait",
   context: { proc: "events", console: "off" },
+  flags: ["wait", "timeout", "kinds", "skip-kinds", "peek"],
+  unknownFlag:
+    "It shows only what's new since the lead last looked; to search the event log, radar get event [--kind config_updated] [--actor …] [--ticket …]",
   run: async (c, a) => {
     const timeout = flag(a, "timeout");
     const until = timeout ? parseWhen(timeout.startsWith("P") ? timeout : `PT${timeout.toUpperCase()}`, "--timeout") : null; // 30m, 2h, or PT30M

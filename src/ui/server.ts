@@ -43,7 +43,7 @@ import { addMachine, hubAddresses, revokeMachine, TrustError } from "../machines
 import { allVitals, sampleHubSoon, vitalAlerts } from "../machines/vitals.ts";
 import { search } from "../memory/search.ts";
 import { health, listRepos, slotsOf } from "../pool/pool.ts";
-import { PrError, setShepherd } from "../prs/prs.ts";
+import { PrError, setShepherd, shepherdDefault, watchedNeedingWork } from "../prs/prs.ts";
 import { markdown } from "../render/markdown.ts";
 import { type Ctx, operations, perform, RESOURCES, type Record_, ResourceError } from "../resources/registry.ts";
 import { loopMetrics } from "../review/learn.ts";
@@ -746,6 +746,11 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       if (path === "/api/models/resume" && req.method === "POST") {
         event(c.db, uc.actor, "workers_resumed", null, {});
         return json(res, 200, { message: "Holds ended: work starts on every route again" });
+      }
+      if (path === "/api/prs/default" && req.method === "GET") {
+        // Whether new PRs start shepherded, who set it and when, and Radar's PRs left undone while they don't.
+        const d = shepherdDefault(c.db, loadConfig(c.home));
+        return json(res, 200, { ...d, idle: d.on ? 0 : watchedNeedingWork(c.db).length });
       }
       if (path === "/api/prs/shepherd" && req.method === "POST") {
         // The PRs page's bulk switch: every open PR Radar follows (optionally one repo's), or the ones named.

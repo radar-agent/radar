@@ -451,3 +451,13 @@ export function holdOverdueNoted(db: Db, stream: string, since: number): boolean
 export function batchDeclinedSince(db: Db, ticket: string, seq: number): boolean {
   return stmt(db, "SELECT 1 FROM events WHERE kind = 'batch_declined' AND ticket = ? AND seq > ?").get(ticket, seq) !== undefined;
 }
+
+/** The newest config_updated event that changed setting `key`: when, by whom, and its [from, to]. */
+export function lastSettingChange(db: Db, key: string): { at: number; actor: string; change: [unknown, unknown] } | undefined {
+  const r = stmt(
+    db,
+    `SELECT at, actor, json_extract(payload, '$.changes.' || ?) AS change FROM events
+     WHERE kind = 'config_updated' AND json_extract(payload, '$.changes.' || ?) IS NOT NULL ORDER BY seq DESC LIMIT 1`,
+  ).get(key, key) as { at: number; actor: string; change: string } | undefined;
+  return r ? { at: r.at, actor: r.actor, change: JSON.parse(r.change) as [unknown, unknown] } : undefined;
+}

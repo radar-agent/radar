@@ -19,6 +19,7 @@ import {
   releasesOf,
   repoBranchInfo,
   eventsOf as storedEventsOf,
+  searchEvents as storedSearch,
 } from "../data/queries/tickets.ts";
 import * as relations from "../data/tables/relations.ts";
 import * as repos from "../data/tables/repos.ts";
@@ -658,3 +659,6 @@ export type EventRow = { seq: number; ticket: string | null; actor: string; kind
 export function eventsOf(db: Db, id: string | null, limit = 200): EventRow[] {
   return storedEventsOf(db, id, limit);
 }
+
+/** Events matching every filter given, newest first; the filters apply before the limit. */
+export const searchEvents = (db: Db, f: Parameters<typeof storedSearch>[1]): EventRow[] => storedSearch(db, f);

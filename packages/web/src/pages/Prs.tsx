@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Empty, PageHeader, Skeleton } from "@/components/ui/misc";
 import { Switch } from "@/components/ui/switch";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { api, type HeldView, R, useAction, useApi } from "@/lib/api";
+import { WatchOnlyBanner } from "@/components/WatchOnlyBanner";
+import { api, type HeldView, R, useAction, useApi, type WatchOnly } from "@/lib/api";
 import { href } from "@/lib/router";
 import { ago, cn, when } from "@/lib/utils";
 
@@ -76,6 +77,7 @@ export function Prs() {
   const uid = useId();
   const prs = useApi<Pr[]>(R("prs"));
   const cfg = useApi<Config>(R("config", "config"));
+  const dflt = useApi<WatchOnly & { on: boolean }>("/api/prs/default");
   const [stage, setStage] = useState<Stage | "all" | "mine">("all");
   const [shepherd, setShepherd] = useState<(typeof SHEPHERD)[number][0]>("all");
   const [repo, setRepo] = useState("");
@@ -92,7 +94,10 @@ export function Prs() {
   );
   const defaults = useAction(
     (on: boolean) => api(R("config", "config"), { method: "PATCH", body: { prShepherd: on ? "on" : "off" } }),
-    (_r, on) => `New PRs will ${on ? "be shepherded" : "only be watched"}`,
+    (_r, on) =>
+      on
+        ? "PRs opened from now on will be shepherded"
+        : "PRs opened from now on will only be watched; the ones listed keep their own switch",
   );
 
   const all = prs.data ?? [];
@@ -121,11 +126,23 @@ export function Prs() {
         sub="Every open PR Radar follows. Shepherded ones get a worker whenever they need work (a failing check, a conflict, a review thread), or a drafted review when yours is requested. Switch one off and Radar only watches it: nothing is spent on it, nothing about it is news, and a round already queued goes back to the backlog."
       >
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" disabled={bulk.isPending || on === scope.length} onClick={() => bulk.mutate({ on: true })}>
-            All on{repo ? ` in ${repo}` : ""}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={bulk.isPending || on === scope.length}
+            onClick={() => bulk.mutate({ on: true })}
+            title="Shepherd every PR listed. PRs opened later follow “Shepherd PRs opened from now on”."
+          >
+            All listed on{repo ? ` in ${repo}` : ""}
           </Button>
-          <Button size="sm" variant="outline" disabled={bulk.isPending || on === 0} onClick={() => bulk.mutate({ on: false })}>
-            All off{repo ? ` in ${repo}` : ""}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={bulk.isPending || on === 0}
+            onClick={() => bulk.mutate({ on: false })}
+            title="Only watch every PR listed, so you can switch on the ones you want. PRs opened later follow “Shepherd PRs opened from now on”."
+          >
+            All listed off{repo ? ` in ${repo}` : ""}
           </Button>
         </div>
       </PageHeader>
@@ -186,11 +203,13 @@ export function Prs() {
             checked={cfg.data?.prShepherd !== "off"}
             disabled={!cfg.data || defaults.isPending}
             onCheckedChange={(v) => defaults.mutate(v)}
-            aria-label="Shepherd new PRs"
+            aria-label="Shepherd PRs opened from now on"
           />
-          Shepherd new PRs
+          Shepherd PRs opened from now on
         </label>
       </div>
+
+      {dflt.data && !dflt.data.on ? <WatchOnlyBanner w={dflt.data} className="mb-4" /> : null}
 
       {holds.length ? (
         <div className="mb-4 flex flex-col gap-2">

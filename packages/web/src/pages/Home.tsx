@@ -19,6 +19,7 @@ import { RadarPanel, STATE_LABEL, StateDot, useLead } from "@/components/RadarPa
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/misc";
 import { Tip } from "@/components/ui/tooltip";
+import { WatchOnlyBanner } from "@/components/WatchOnlyBanner";
 import { WorkerSidePanel } from "@/components/WorkerPanel";
 import type { Broken, HomeStream, HomeSummary, Lead } from "@/lib/api";
 import { api, useAction, useApi } from "@/lib/api";
@@ -542,6 +543,7 @@ export function Home() {
               </Section>
             ) : null}
             <Workers workers={h.workers} now={now} />
+            {h.prs.watchOnly ? <WatchOnlyBanner w={h.prs.watchOnly} link /> : null}
             <Prs p={h.prs} />
             <Machines m={h.machines} now={now} />
             <div className="flex flex-col gap-0.5">
