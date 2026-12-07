@@ -42,6 +42,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- New PRs being only watched can't go unnoticed. While **Shepherd new PRs** is off, a banner on Home and on the Pull requests page says who switched it off and when, names Radar's PRs that need work and get no rounds, and has a button to switch it back on. Radar's briefing says the same, and Radar asks you before switching it back on. On the Pull requests page, the controls now read **All listed on/off** (only the PRs shown) and **Shepherd PRs opened from now on**.
+- `radar get event` searches the whole event log: `--kind`, `--actor`, `--ticket` and `--since 7d` filter before the limit, so an old change behind newer events is found. A command given a flag it doesn't take refuses it and says what it does take: `radar events --since` points to `radar get event`, rather than being ignored.
 - Approved PRs are no longer announced "ready for you to merge" again after every push to their base: mergeability GitHub is still working out leaves a ready PR ready, and a PR is announced at most once per commit.
 - Answering a PR finding's "what should happen?" in your own words no longer buys it another round: only choosing "Try once more" does, and words alone go to Radar to act on.
 - An ask with the same question as one still open on the same ticket returns that ask instead of filing a second.

@@ -97,6 +97,24 @@ export function eventsOf(db: Db, id: string | null, limit: number): StoredEvent[
   ) as StoredEvent[];
 }
 
+/** Events matching every filter given, newest first, at most `limit`: the filters are applied before the limit, so a
+ *  rare kind is found however far back it is. `actor` matches any part of it (`via ui`, `human:`). */
+export function searchEvents(
+  db: Db,
+  f: { ticket?: string | null; kind?: string | null; actor?: string | null; since?: number | null; limit: number },
+): StoredEvent[] {
+  const where: string[] = [];
+  const args: (string | number)[] = [];
+  if (f.ticket) where.push("ticket = ?") && args.push(f.ticket);
+  if (f.kind) where.push("kind = ?") && args.push(f.kind);
+  if (f.actor) where.push("instr(actor, ?) > 0") && args.push(f.actor);
+  if (f.since != null) where.push("at >= ?") && args.push(f.since);
+  return stmt(db, `SELECT * FROM events${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ?`).all(
+    ...args,
+    f.limit,
+  ) as StoredEvent[];
+}
+
 export type Release = { seq: number; at: number; payload: Record<string, unknown>; quick: boolean | null };
 
 /** A ticket's releases up to event `seq` (every one, when null), newest first, at most `limit`: each one's payload,

@@ -39,7 +39,7 @@ import { capacity, slotOfTicket, slotsOf } from "../pool/pool.ts";
 import { credentialProblems } from "../pool/registries.ts";
 import { listRepos } from "../pool/repos.ts";
 import { prFollowThrough } from "../prs/closeout.ts";
-import { listPrs, PR_STAGES, prStage, prStatus, STAGE_WORDS } from "../prs/prs.ts";
+import { listPrs, PR_STAGES, prStage, prStatus, STAGE_WORDS, shepherdOffNote } from "../prs/prs.ts";
 import { briefLesson } from "../review/learn.ts";
 import { listRoleInfo } from "../roles/edit.ts";
 import { servicesBrief } from "../services/brief.ts";
@@ -325,6 +325,11 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
   lines.push(`- Rules: ${accepted} accepted (these reach agents), ${candidates} candidates learned but not yet proposed.`);
 
   // Pull requests.
+  const watchOnly = shepherdOffNote(db, c.cfg);
+  if (watchOnly)
+    lines.push(
+      `- **${watchOnly.text}.** A starved stream may be this. Switch on the PRs that should get rounds (\`radar pr shepherd on <o/r#n>…\`); the default is the person's choice, so ask them before switching it back on.`,
+    );
   const prs = listPrs(db, { open: true });
   if (prs.length) {
     const st = prs.map((r) => ({ r, s: prStatus(r) }));

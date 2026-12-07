@@ -28,7 +28,22 @@ type Common = {
   /** When it's this command only if the words after its name fit (`radar ask escalate <ask-…>`); otherwise the
    *  shorter name runs them (`radar ask escalate this?` asks a question). */
   accepts?: (pos: string[]) => boolean;
+  /** The flags it takes, when it says: the dispatcher refuses any other (besides --help and --profile), with this list
+   *  and `unknownFlag`'s pointer, so a flag it would ignore can't make its output look like an answer. */
+  flags?: readonly string[];
+  /** What to say about a flag it doesn't take: where that's done instead. */
+  unknownFlag?: string;
 };
+
+/** Why `a`'s flags don't fit command `c`, or null: only for a command that lists the flags it takes. */
+export function badFlags(c: Pick<Common, "name" | "flags" | "unknownFlag">, a: Args): string | null {
+  if (!c.flags) return null;
+  const known = new Set([...c.flags, "help", "profile"]);
+  const bad = [...a.flags.keys()].filter((k) => !known.has(k));
+  if (!bad.length) return null;
+  const takes = c.flags.length ? `it takes ${c.flags.map((f) => `--${f}`).join(", ")}` : "it takes no flags";
+  return `radar ${c.name} doesn't take ${bad.map((f) => `--${f}`).join(", ")}: ${takes}${c.unknownFlag ? `. ${c.unknownFlag}` : ""}`;
+}
 
 /** Opened before it runs. */
 type WithContext = Common & { context: Context; run: (c: Ctx, a: Args) => Result };

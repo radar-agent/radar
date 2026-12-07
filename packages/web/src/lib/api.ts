@@ -575,6 +575,8 @@ export type HomeWorker = {
   started: number;
   stream: string | null;
 };
+/** New PRs default to only watched: who switched it and when, and how many of Radar's PRs need work because of it. */
+export type WatchOnly = { at: number | null; by: string | null; idle: number };
 export type HomePr = { key: string; title: string; url: string; ticket: string | null; kind: "ours" | "review"; why: string };
 export type Broken = {
   kind: "invariant" | "hold-overdue" | "held" | "capped" | "failing";
@@ -595,7 +597,7 @@ export type HomeSummary = {
   broken: Broken[];
   streams: HomeStream[];
   workers: { running: number; max: number; byMachine: { machine: string; running: number }[]; list: HomeWorker[] };
-  prs: { open: number; yours: HomePr[]; fixing: number; waiting: number };
+  prs: { open: number; yours: HomePr[]; fixing: number; waiting: number; watchOnly: WatchOnly | null };
   machines: {
     total: number;
     online: number;

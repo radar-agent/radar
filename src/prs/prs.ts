@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type Actor, type Db, event, openDb } from "../data/db.ts";
+import { lastSettingChange } from "../data/queries/conductor.ts";
 import {
   alreadyDoneNoted,
   copyDatabase,
@@ -92,6 +93,40 @@ export const prStatus = (r: PrRow): PrStatus | null => {
   const s = JSON.parse(r.status) as Partial<PrStatus>;
   return s.snap ? (s as PrStatus) : null;
 };
+/** Whether Radar's new PRs start shepherded, and who (an actor) switched it to that and when; null when no change is
+ *  recorded. */
+export function shepherdDefault(db: Db, cfg: Pick<Config, "prShepherd">): { on: boolean; at: number | null; by: string | null } {
+  const ch = lastSettingChange(db, "prShepherd");
+  return { on: cfg.prShepherd !== "off", at: ch?.at ?? null, by: ch?.actor ?? null };
+}
+
+/** Who made a change, in words: the person, Radar, or the agent. */
+const whoSet = (actor: string) =>
+  / via lead$/.test(actor) || actor === "agent:lead" ? "Radar" : actor.startsWith("human:") ? "the person" : actor;
+
+/** Radar's own open PRs that have something a round would fix but are only watched: nothing is spent on them. */
+export const watchedNeedingWork = (db: Db): PrRow[] =>
+  listPrs(db, { open: true }).filter((r) => r.kind === "ours" && !r.shepherd && (prStatus(r)?.items.length ?? 0) > 0);
+
+/** While new PRs default to only watched: says so, since when and by whom, and what it leaves undone. Null while the
+ *  default is to shepherd. */
+export function shepherdOffNote(
+  db: Db,
+  cfg: Pick<Config, "prShepherd">,
+): { text: string; idle: PrRow[]; at: number | null; by: string | null } | null {
+  const d = shepherdDefault(db, cfg);
+  if (d.on) return null;
+  const idle = watchedNeedingWork(db);
+  const since = d.at && d.by ? ` (switched off by ${whoSet(d.by)}, ${local(d.at, "date")})` : "";
+  const what = idle.length
+    ? `: ${idle.length} of Radar's PRs need work and get no rounds (${idle
+        .slice(0, 5)
+        .map((r) => r.key.replace(/^[^/]+\//, ""))
+        .join(", ")}${idle.length > 5 ? ", …" : ""})`
+    : "";
+  return { text: `New PRs are only watched, not shepherded${since}${what}`, idle, at: d.at, by: d.by };
+}
+
 const ref = (r: { owner: string; name: string; number: number }): PrRef => ({ owner: r.owner, name: r.name, number: r.number });
 
 const BOTS = /\[bot\]$|^(coderabbitai|cursor|github-actions|codecov|sonarcloud|copilot-pull-request-reviewer)$/i;

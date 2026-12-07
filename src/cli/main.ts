@@ -6,7 +6,7 @@ import { RADAR_VERSION } from "../lib/version.ts";
 import { FORWARDED } from "../node/hub.ts";
 import { forwardCli } from "../node/node.ts";
 import { type Args, bool, flag, parse, UsageError } from "./args.ts";
-import { invoke, resolve } from "./command.ts";
+import { badFlags, invoke, resolve } from "./command.ts";
 import { COMMANDS, ROOT } from "./commands/index.ts";
 import { type Ctx, openCtx } from "./context.ts";
 import { helpFor, sectionText } from "./help.ts";
@@ -44,6 +44,8 @@ export async function main(argv: string[]): Promise<number> {
     // `radar <command> --help` shows what it does instead of doing it.
     if (bool(a, "help")) return out(helpFor(COMMANDS, command.name));
     const args: Args = { pos: found.pos, flags: a.flags };
+    const bad = badFlags(command, args);
+    if (bad) throw new UsageError(bad);
     return await invoke(command, args);
   } catch (e) {
     if (e instanceof UsageError) {

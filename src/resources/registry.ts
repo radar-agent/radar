@@ -55,7 +55,6 @@ import {
 import {
   createTicket,
   deleteTicket,
-  eventsOf,
   getTicket,
   listTickets,
   PROPOSED,
@@ -66,6 +65,7 @@ import {
   relate,
   STATUSES,
   type Status,
+  searchEvents,
   type Ticket,
   TicketError,
   TYPES,
@@ -635,7 +635,13 @@ const eventRes: Resource = {
   doc: "The append-only history of every change. Read-only by design: it's the audit trail.",
   id: "<seq>",
   columns: ["seq", "at", "actor", "kind", "ticket"],
-  filters: { ticket: "ticket id", kind: "event kind", limit: "how many (newest first, default 200)" },
+  filters: {
+    ticket: "ticket id",
+    kind: "event kind (config_updated, pr_shepherd, status…)",
+    actor: "any part of who did it (human:, via ui, agent:lead)",
+    since: "how far back: 7d, 24h, 90m, or a date",
+    limit: "how many (newest first, default 200); the other filters apply first, so old events are found",
+  },
   why: {
     create: "events are written by the changes they record",
     patch: "the event log is append-only",
@@ -650,7 +656,17 @@ const eventRes: Resource = {
     payload: { type: "json", access: "ro", doc: "what changed (field: [old, new] for updates)" },
   },
   list(c, f) {
-    const rows = eventsOf(c.db, f.ticket ?? null, Number(f.limit ?? 200)).filter((e) => !f.kind || e.kind === f.kind);
+    const ago = /^(\d+)([dhm])$/.exec(f.since ?? "");
+    const since = ago
+      ? nowMs() - Number(ago[1]) * { d: 86_400_000, h: 3_600_000, m: 60_000 }[ago[2] as "d" | "h" | "m"]
+      : parseWhen(f.since, "--since");
+    const rows = searchEvents(c.db, {
+      ticket: f.ticket ?? null,
+      kind: f.kind ?? null,
+      actor: f.actor ?? null,
+      since,
+      limit: Number(f.limit ?? 200),
+    });
     return rows.map((e) => ({ ...e, payload: JSON.parse(e.payload) }));
   },
   get(c, id) {

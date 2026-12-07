@@ -15,12 +15,12 @@ import { acksThrough } from "../evals/acks.ts";
 import { budgetHold } from "../harness/catalog.ts";
 import { agentsFailing } from "../harness/holds.ts";
 import { inboxItems, type Kind, LABEL } from "../inbox/inbox.ts";
-import type { Config } from "../lib/config.ts";
+import { type Config, loadConfig } from "../lib/config.ts";
 import { local, nowMs, systemZone } from "../lib/time.ts";
 import { healthRows } from "../machines/health.ts";
 import { LOCAL, listMachines } from "../machines/machines.ts";
 import { allVitals, vitalAlerts } from "../machines/vitals.ts";
-import { listPrs, prStatus } from "../prs/prs.ts";
+import { listPrs, prStatus, shepherdOffNote } from "../prs/prs.ts";
 import type { Ctx } from "../resources/registry.ts";
 import { holdOf, holdOverdue } from "../tasks/autonomy.ts";
 import { GENERAL, listStreams, streamOf } from "../tasks/streams.ts";
@@ -80,7 +80,14 @@ export type HomeSummary = {
   broken: Broken[];
   streams: HomeStream[];
   workers: { running: number; max: number; byMachine: { machine: string; running: number }[]; list: HomeWorker[] };
-  prs: { open: number; yours: HomePr[]; fixing: number; waiting: number };
+  /** watchOnly: new PRs default to only watched; why, and how many of Radar's need work because of it. */
+  prs: {
+    open: number;
+    yours: HomePr[];
+    fixing: number;
+    waiting: number;
+    watchOnly: { at: number | null; by: string | null; idle: number } | null;
+  };
   machines: {
     total: number;
     online: number;
@@ -184,6 +191,9 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
   let fixing = 0;
   let waiting = 0;
   const prs = listPrs(db, { open: true });
+  // The settings as they are now: the web UI changes config.json without changing the settings it started with.
+  const off = shepherdOffNote(db, c.home ? loadConfig(c.home) : cfg);
+  const watchOnly = off ? { at: off.at, by: off.by, idle: off.idle.length } : null;
   for (const r of prs) {
     const s = prStatus(r);
     if (!s) continue;
@@ -279,7 +289,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
       byMachine: [...perMachine].map(([machine, running]) => ({ machine, running })),
       list,
     },
-    prs: { open: prs.length, yours, fixing, waiting },
+    prs: { open: prs.length, yours, fixing, waiting, watchOnly },
     machines: {
       total: machines.length,
       online: machines.filter((m) => m.enabled && m.online).length,
