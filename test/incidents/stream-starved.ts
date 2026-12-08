@@ -12,7 +12,7 @@ export default {
   id: "stream-starved",
   incident:
     "2026-12-03: three workers sat free while nine todo tickets waited on a gate parked in backlog for three days and the ui stream's chain sat parked in backlog; the lead's news was all PR rounds, and nothing said what wasn't happening.",
-  start: { start: "2026-11-30T17:00:00Z", poolSize: 5, maxWorkers: 3 },
+  start: { start: "2026-11-30T17:00:00Z", poolSize: 5, maxWorkers: 3, autonomy: 2 }, // the lead plans (level 2)
   async run(sim) {
     createStream(sim.db, "human:sim", 3, "ui", {
       title: "The UI waves",

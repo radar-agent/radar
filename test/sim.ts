@@ -56,6 +56,8 @@ export class Sim {
     catalog?: import("../src/harness/catalog.ts").CatalogSettings;
     /** Scheduled jobs (none by default). */
     schedule?: import("../src/lib/config.ts").Config["schedule"];
+    /** General's level, and every stream's without its own (config autonomy). */
+    autonomy?: number;
   }) {
     setClock(Temporal.Instant.from(o.start).epochMilliseconds);
     setSystemOffset(o.systemOffsetMin === undefined ? null : o.systemOffsetMin);
@@ -69,6 +71,7 @@ export class Sim {
       ...(o.routes ? { routes: o.routes } : {}),
       ...(o.catalog ? { catalog: o.catalog } : {}),
       ...(o.schedule ? { schedule: o.schedule } : {}),
+      ...(o.autonomy !== undefined ? { autonomy: o.autonomy } : {}),
     };
     const log = consoleLogger("sim", "off");
     this.launcher = new HerdrLauncher(this.herdr, cfg.workspace, this.w.home.root, this.w.db);

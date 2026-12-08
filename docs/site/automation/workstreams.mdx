@@ -26,7 +26,7 @@ radar stream new catalog --title "Catalog wave 2" --base radar/catalog--trunk --
 
 ```text
 catalog  Catalog wave 2
-  autonomy: 2 (queue), ceiling 3
+  autonomy: 3 (plan), ceiling 3
   workers: 0 running · reserve 1
   checkouts: my-app 0/1 in use
   tickets: 0 open, 0 ready · matches base radar/catalog--trunk, label stream:catalog
@@ -71,12 +71,12 @@ radar stream
 
 ```text
 catalog  Catalog wave 2
-  autonomy: 2 (queue), ceiling 3
+  autonomy: 3 (plan), ceiling 3
   workers: 0 running · reserve 1
   checkouts: my-app 0/1 in use
   tickets: 1 open, 1 ready · matches base radar/catalog--trunk, label stream:catalog
 general  everything no stream matches
-  autonomy: 2 (queue), ceiling 3
+  autonomy: 3 (plan), ceiling 3
   workers: 0 running · 2 of 3 (the rest reserved)
   tickets: 0 open, 0 ready
 ```
@@ -153,7 +153,7 @@ The conductor watches for work that has stalled, and says so (in plain code: no 
 - **Parked planned work**: tickets Radar filed that have sat in backlog for a day with no blocker and no reason.
 - **A hold past its date.**
 
-Where each goes follows the stream's [autonomy level](/docs/automation/autonomy#what-else-a-level-changes): at 0 a line on its page, at 1 your inbox (as a question whose answer acts: queue the blocker, resume the stream, start the batch), at 2 Radar, which plans the next batch, queues or cancels the blocker, or holds the stream. A stream's starved news repeats only when something changes, and at most every 30 minutes; one wake carries every stream's news. `radar stream` shows a starved stream's news under it.
+Where each goes follows the stream's [autonomy level](/docs/automation/autonomy#what-else-a-level-changes): at 0 a line on its page, at 1 your inbox (as a question whose answer acts: queue the blocker, resume the stream, start the batch), at 2 Radar, which plans the next batch, queues or cancels the blocker, or holds the stream. At 3 (the default), a starved stream gets a [plan pass](/docs/automation/autonomy#when-a-stream-runs-dry-plan-passes) that queues its next batch without waiting for Radar; the rest goes to Radar as at 2. A stream's starved news repeats only when something changes, and at most every 30 minutes; one wake carries every stream's news. `radar stream` shows a starved stream's news under it.
 
 ## Backlog needs a reason
 

@@ -459,9 +459,9 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
       lines.push(
         `- HELD: everything is ${holdText(generalHold)}. No new work starts${generalHold.held_all ? ", nor rounds on open PRs (held with --all)" : " (rounds on open PRs still run)"} and you don't queue work; what's for later goes in backlog with --why, and the hold ends with radar stream resume general.`,
       );
-    if (a.effective !== 2 || a.pinned || a.max !== 3)
+    if (a.effective !== 3 || a.pinned || a.max !== 3)
       lines.push(
-        `- Autonomy: ${autonomyLine(a)} (0 off: only the person queues, what you file is a proposal; 1 ask: what you queue waits for the person's yes; 2 queue).`,
+        `- Autonomy: ${autonomyLine(a)} (0 off: only the person queues, what you file is a proposal; 1 ask: what you queue waits for the person's yes; 2 queue: you plan a stream that runs dry; 3 plan: a plan pass does, and you hear what it queued).`,
       );
   }
 

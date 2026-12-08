@@ -172,7 +172,7 @@ test("autonomy 1: the lead's batch waits for the person's yes in their inbox; th
   assert.deepEqual(ids("autonomy-respected"), []);
 });
 
-test("who sets what: the lead sets a level with a reason, lowers a pinned one but never raises it; the ceiling and pins are the person's; 3 and 4 aren't built", () => {
+test("who sets what: the lead sets a level with a reason, lowers a pinned one but never raises it; the ceiling and pins are the person's; 4 isn't built", () => {
   const lead = ctx(LEAD_IN_SESSION);
   assert.throws(() => setAutonomy(lead, LEAD_IN_SESSION, "ui", { level: 1 }), /say why/);
   setAutonomy(lead, LEAD_IN_SESSION, "ui", { level: 1, why: "the person wants to see each wave" });
@@ -187,7 +187,6 @@ test("who sets what: the lead sets a level with a reason, lowers a pinned one bu
   setAutonomy(lead, LEAD_IN_SESSION, "ui", { level: 0, why: "quiet week" });
   assert.equal(streamAutonomy(sim.db, sim.c.cfg, "ui").effective, 0, "lowering a pinned level is fine");
 
-  assert.throws(() => setAutonomy(ctx(PERSON), PERSON, "ui", { level: 3 }), /isn't built yet/);
   assert.throws(() => setAutonomy(ctx(PERSON), PERSON, "ui", { level: 4 }), /isn't built yet/);
   setAutonomy(ctx(PERSON), PERSON, "ui", { max: 1 });
   assert.throws(() => setAutonomy(ctx(PERSON), PERSON, "ui", { level: 2 }), /above stream ui's ceiling/);
@@ -218,7 +217,7 @@ test("General's autonomy is the config's: the person's patch pins it, the lead's
   assert.deepEqual([saved.autonomy, saved.autonomyPinned], [1, true]);
   assert.throws(() => patch(LEAD_IN_SESSION, { autonomy: 0 }), /--why/);
   assert.throws(() => patch(LEAD_IN_SESSION, { autonomyMax: 4 }), /person's/);
-  assert.throws(() => patch(PERSON, { autonomy: 3 }), /isn't built yet|0-2|at most/);
+  assert.throws(() => patch(PERSON, { autonomy: 4 }), /isn't built yet|0-3|at most/);
   assert.equal(kinds("autonomy_set").filter((e) => e.stream === null).length, 2, "General's level and pin, as events");
 });
 
@@ -314,5 +313,5 @@ test("a stream's goal, milestone and done-when are one line each, and shown with
   assert.deepEqual([s?.goal, s?.milestone, s?.done_when], ["Ship the new UI", "Header live", "the header PR is merged"]);
   assert.throws(() => perform(ctx(PERSON), "stream", "patch", { id: "ui", input: { goal: "two\nlines" } }), /one line/);
   const view = perform(ctx(PERSON), "stream", "get", { id: "ui" }) as Record<string, unknown>;
-  assert.deepEqual([view.level, view.level_name, view.ceiling], [2, "queue", 3]);
+  assert.deepEqual([view.level, view.level_name, view.ceiling], [3, "plan", 3]);
 });

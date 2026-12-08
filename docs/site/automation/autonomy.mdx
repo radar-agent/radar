@@ -5,7 +5,7 @@ description: Decide how far Radar takes each workstream's work forward without a
 
 **Assumes** the [quickstart](/docs/quickstart) and, for a stream of its own, a [workstream](/docs/automation/workstreams). **Needs** nothing else.
 
-By default Radar plans work and queues it, and the conductor starts it as soon as its blockers are done. That's what you want most of the time, but not always. Say the `catalog` stream touches billing, and this week you want to see each batch before any of it runs, while everything else carries on as usual. You set `catalog` to **ask**: Radar still plans and files the tickets, but they wait in your inbox until you say yes. Or the stream's new work should wait until a decision is made: you **hold** the stream, and it starts no new work until you resume it.
+By default Radar plans work and queues it, the conductor starts it as soon as its blockers are done, and a stream that runs dry plans its own next batch. That's what you want most of the time, but not always. Say the `catalog` stream touches billing, and this week you want to see each batch before any of it runs, while everything else carries on as usual. You set `catalog` to **ask**: Radar still plans and files the tickets, but they wait in your inbox until you say yes. Or the stream's new work should wait until a decision is made: you **hold** the stream, and it starts no new work until you resume it.
 
 Each workstream, and General (everything no stream matches), has its own **autonomy level**. You set the most it may have; Radar sets it for the task, within that, and says why.
 
@@ -15,14 +15,15 @@ Each workstream, and General (everything no stream matches), has its own **auton
 |---|---|---|
 | 0 | `off` | Only you queue the stream's work. What Radar files there becomes a proposal for you (in backlog, labelled `proposed`). |
 | 1 | `ask` | Radar plans and queues; each batch it queues waits in your inbox, and starts when you say yes. |
-| 2 | `queue` | Radar queues its planned work, and it starts on its own. The default. |
+| 2 | `queue` | Radar queues its planned work, and it starts on its own. When a stream runs dry, Radar is told and plans its next batch. |
+| 3 | `plan` | As 2, and when a stream runs dry, a short **plan pass** fills its queue without waiting for Radar (below). The default. |
 
-Levels 3 (`plan`: a planning pass fills the stream's queue when it runs dry) and 4 (`drive`: milestone to milestone toward the stream's goal) aren't built yet, and setting one is refused:
+Level 4 (`drive`: milestone to milestone toward the stream's goal) isn't built yet, and setting it is refused:
 
 <Output>
 
 ```text
-radar: autonomy 3 (plan) isn't built yet (plan passes, then drive, come next: docs/plans/driving.md); the highest today is 2 (queue)
+radar: autonomy 4 (drive) isn't built yet (drive comes next: docs/plans/driving.md); the highest today is 3 (plan)
 ```
 
 </Output>
@@ -166,8 +167,29 @@ A level also decides who hears when a stream's work stops moving. The conductor 
 - **0 (off)**: a line on the stream's page. Nothing wakes anyone; the stream waits for you.
 - **1 (ask)**: your inbox, as a question whose answer acts. "Should Radar plan its next batch?", "Queue rd-x1y2z3 now?" (the blocker), "Resume it?" (a hold past its date).
 - **2 (queue)**: Radar, which plans the next batch, queues or cancels the blocker, or holds the stream.
+- **3 (plan)**: a stream with nothing ready gets a plan pass (below). The other news goes to Radar, as at 2.
 
 At level 0, Radar can't move a ticket in the stream into todo at all, and what it files there goes to backlog as a proposal for you, saying why.
+
+## When a stream runs dry: plan passes
+
+At level 2, a stream that runs dry waits for Radar to hear about it and plan. Radar is one long conversation, and it can be busy with you, at a usage limit, or waiting on a message you started typing in its tab and haven't sent. Meanwhile nothing in the stream starts. At level 3 the stream doesn't wait for it.
+
+When a stream has had nothing ready or running for 10 minutes, the conductor files a **plan pass**: a short, read-only ticket ("Plan next: stream ui") on the `stream-planner` role, which runs on the stream's own workers. It reads the stream's goal and milestone, what's open, its planned backlog, workers' proposals and what was done lately, and hands back a batch of one to six items:
+
+- tickets from the stream's backlog, to queue;
+- proposals it accepts;
+- new tickets toward the stream's goal or milestone, filed into the stream;
+
+each with what it must wait for, where order matters. The conductor checks the batch before the pass ends: a ticket that isn't the stream's, isn't in backlog, or doesn't exist, or a new ticket without a brief, is refused, with every problem at once, and the planner fixes it. Then the batch goes into todo and starts as workers come free.
+
+- **Radar hears what was queued**, with its next news, without being woken for it.
+- **A pass that finds nothing worth starting** hands back an empty batch and says why. The stream isn't planned again until something changes (new backlog, a new proposal, a new milestone); Radar hears once that it needs a goal, a milestone or a decision.
+- **It needs something to plan from**: backlog, proposals, or a goal or milestone to plan toward. A stream with none of these goes to Radar instead, as at level 2.
+- **A plan pass that can't plan** (the stream needs a decision first) hands back a proposal, which goes to Radar like any other.
+- Plan passes run on the `stream-planner` role's configurations (`routes.stream-planner`, else your default ones), and their tokens count toward the stream.
+
+To keep a stream planned by Radar only, set it to 2: `radar stream set catalog --autonomy queue`.
 
 ## Hold a stream
 

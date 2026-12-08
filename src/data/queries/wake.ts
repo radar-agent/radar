@@ -57,6 +57,8 @@ export const LEAD_NEWS_KINDS = [
   "chain_dead",
   "parked_planned",
   "stream_hold_overdue",
+  "plan_applied",
+  "plan_failed",
 ] as const;
 
 /** Events after `after` of the kinds that can be news to the lead, in order, payloads as stored. */

@@ -32,8 +32,9 @@ import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { currentLeadHarness, DeliverState, deliverToLead, type LeadIO } from "./deliver.ts";
 
-/** One line of news; `kind` is the event kind it comes from (LEAD_NEWS_KINDS). */
-export type LeadItem = { seq: number; at: number; text: string; kind?: string };
+/** One line of news; `kind` is the event kind it comes from (LEAD_NEWS_KINDS). `quiet`: it reaches the lead with its
+ *  next news or turn, and never wakes it on its own. */
+export type LeadItem = { seq: number; at: number; text: string; kind?: string; quiet?: boolean };
 
 export { LEAD_NEWS_KINDS };
 
@@ -304,6 +305,24 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
     } else if (["stream_starved", "chain_dead", "parked_planned", "stream_hold_overdue"].includes(r.kind)) {
       // What isn't happening (src/tasks/drive.ts), when the stream's autonomy sends it to the lead.
       if (p.to === "lead") items.push({ seq: r.seq, at: r.at, text: String(p.text ?? "") });
+    } else if (r.kind === "plan_applied") {
+      // A plan pass filled a starved stream (src/tasks/planpass.ts): the lead hears what was queued, without a wake.
+      const ids = [...((p.queued as string[]) ?? []), ...((p.created as string[]) ?? [])];
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        quiet: true,
+        kind: r.kind,
+        text: ids.length
+          ? `plan pass ${r.ticket} queued ${ids.length} in ${p.stream === "general" ? "General" : `stream ${p.stream}`} (${p.why}): ${ids.map((id) => `${id} ${quote(title(id), 50)}`).join(", ")}`
+          : `plan pass ${r.ticket} found nothing to queue in ${p.stream === "general" ? "General" : `stream ${p.stream}`}: ${p.why}`,
+      });
+    } else if (r.kind === "plan_failed") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `plan pass ${r.ticket} for ${p.stream === "general" ? "General" : `stream ${p.stream}`} couldn't be applied: ${first(String(p.why ?? ""), 200)}. Plan that stream's next batch yourself`,
+      });
     } else if (r.kind === "invariant_broken") {
       items.push({
         seq: r.seq,
@@ -409,7 +428,7 @@ export class LeadWaker {
       return null;
     }
     const woken = cursors.get(this.c.db, WOKEN)?.seq ?? 0;
-    const fresh = items.filter((i) => i.seq > woken);
+    const fresh = items.filter((i) => i.seq > woken && !i.quiet);
     if (!fresh.length) return null;
     if (listenerAlive(this.c.db, now)) return null; // the lead's own listener delivers it
     if (now - (fresh[0] as LeadItem).at < LeadWaker.WAIT_MS) return null;

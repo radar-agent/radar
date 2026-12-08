@@ -15,6 +15,7 @@ import { headAddsNothing, noteSuperseded } from "../prs/superseded.ts";
 import { perform, type Record_ } from "../resources/registry.ts";
 import { openFindings } from "../review/gate.ts";
 import { type FinishTo, finish, handBackClaimed } from "../tasks/finish.ts";
+import { applyPlan, isPlanPass, planKey, planProblem } from "../tasks/planpass.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import { riskOf, riskyPaths, setRisk } from "../tasks/risk.ts";
 import { mustGet, type Ticket } from "../tasks/tickets.ts";
@@ -77,6 +78,24 @@ export function handBack(
     if (r === "asked") return { done: "asked" };
     if (!r) throw new Error(`${id} isn't in progress any more; nothing changed`);
     return { done: "finished", status: r.status, outcome: null };
+  }
+  // A plan pass's batch is checked while its run can still fix it, then applied as it closes (src/tasks/planpass.ts).
+  // One handed back as a proposal (it couldn't plan) goes to the lead like any other.
+  if (own && isPlanPass(t) && (!outcome || outcome === "proceed")) {
+    const problem = planProblem(c.db, t, o.handoff ?? "");
+    if (problem) return { done: "refused", why: problem };
+    const key = planKey(c.db, t);
+    const after = finish(c, c.actor, id, epoch, "done", { handoff: o.handoff });
+    if (!after) throw new Error(`${id}'s claim moved on (epoch ${epoch} is stale); nothing changed`);
+    try {
+      applyPlan(c.db, after, o.handoff ?? "", key);
+    } catch (e) {
+      event(c.db, c.actor, "plan_failed", id, {
+        stream: after.labels.find((l) => l.startsWith("stream:"))?.slice(7),
+        why: (e as Error).message,
+      });
+    }
+    return { done: "finished", status: after.status, outcome };
   }
   // A PR round's head test-merged onto the PR's base in the checkout the worker holds, before it goes back to the pool.
   const superseded = t.role === "shepherd" && t.claim_epoch === epoch ? roundSuperseded(c, t) : null;
