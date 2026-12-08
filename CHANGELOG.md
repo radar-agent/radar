@@ -4,6 +4,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - A workstream that runs dry plans its own next batch (autonomy 3, `plan`, now the default). After 10 minutes with nothing ready or running, the conductor files a short read-only **plan pass** on the new `stream-planner` role. It runs on the stream's own workers and picks up to six items: backlog tickets to queue, proposals to accept, and new tickets toward the stream's goal or milestone, with blockers where order matters. Radar checks the batch before the pass ends and refuses a bad one with every problem listed, so the planner fixes it. Radar hears what was queued without being woken. Planning no longer waits on Radar's own session, which a usage limit, a busy conversation or unsent text in its tab could hold up for hours. A pass that finds nothing isn't repeated until the stream changes. A stream with nothing to plan from (no backlog, proposals, goal or milestone) goes to Radar as before. To keep a stream planned by Radar only, run `radar stream set <name> --autonomy queue`.
