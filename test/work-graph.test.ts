@@ -140,7 +140,7 @@ test("a stream's page: counts, roles with their tickets, the agent working now, 
   assert.equal(list[0]?.running, 1);
   assert.equal(streamPage(w.db, "general").general, true);
   // The header's driving facts (docs/plans/driving.md): goal, milestone, autonomy, a hold.
-  assert.deepEqual(p.drive.autonomy, { level: 2, name: "queue", ceiling: 3, pinned: false });
+  assert.deepEqual(p.drive.autonomy, { level: 3, name: "plan", ceiling: 3, pinned: false });
   assert.equal(p.drive.held, null);
   patchStream(w.db, "human:t", 6, "cult", { goal: "Ship the cult", milestone: "Batch ids", done_when: "merged" });
   holdStream(w.db, "human:t", "cult", { why: "waiting on design" });

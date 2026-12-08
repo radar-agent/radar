@@ -151,7 +151,8 @@ export type Config = {
   askLeadMs: number;
   /** How far Radar drives General's work, and every stream's that has no level of its own (src/tasks/autonomy.ts):
    *  0 off (only you queue work), 1 ask (the lead's batches wait for your yes), 2 queue (the lead queues its own planned
-   *  work). 3 and 4 (plan, drive) aren't built yet. */
+   *  work), 3 plan (a starved stream gets a plan pass, which queues its next batch without the lead). 4 (drive) isn't
+   *  built yet. */
   autonomy: number;
   /** The ceiling on every stream's level unless the stream has its own (0-4). Only you change it. */
   autonomyMax: number;
@@ -239,7 +240,7 @@ export const DEFAULT_CONFIG: Config = {
   timeZone: "",
   leadWakeEveryMs: 3 * 60_000,
   askLeadMs: 20 * 60_000,
-  autonomy: 2,
+  autonomy: 3,
   autonomyMax: 3,
   autonomyPinned: false,
   generalHold: null,
@@ -363,11 +364,9 @@ function validate(c: Config, where: string): Config {
   if (!Number.isInteger(c.autonomyMax) || c.autonomyMax < 0 || c.autonomyMax > 4)
     throw new ConfigError(`${where}: autonomyMax is a level, 0 (off) to 4 (drive)`);
   if (!Number.isInteger(c.autonomy) || c.autonomy < 0 || c.autonomy > 4)
-    throw new ConfigError(`${where}: autonomy is a level, 0 (off), 1 (ask) or 2 (queue)`);
-  if (c.autonomy > 2)
-    throw new ConfigError(
-      `${where}: autonomy ${c.autonomy} isn't built yet (plan passes and drive come next): 0 (off), 1 (ask) or 2 (queue)`,
-    );
+    throw new ConfigError(`${where}: autonomy is a level, 0 (off), 1 (ask), 2 (queue) or 3 (plan)`);
+  if (c.autonomy > 3)
+    throw new ConfigError(`${where}: autonomy ${c.autonomy} (drive) isn't built yet: 0 (off), 1 (ask), 2 (queue) or 3 (plan)`);
   if (typeof c.autonomyPinned !== "boolean") throw new ConfigError(`${where}: autonomyPinned is true or false`);
   const h = c.generalHold;
   if (

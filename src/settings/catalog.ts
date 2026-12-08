@@ -380,14 +380,17 @@ export const SETTINGS: Setting[] = [
     kind: "number",
     unit: "count",
     min: 0,
-    max: 2,
-    summary: "How much Radar does without asking, for General and every workstream without a level of its own: 0 off, 1 ask, 2 queue.",
+    max: 3,
+    summary:
+      "How much Radar does without asking, for General and every workstream without a level of its own: 0 off, 1 ask, 2 queue, 3 plan.",
     detail:
-      "0 (off): only you queue work; the lead may propose. 1 (ask): the lead plans, and each batch it queues waits in your inbox for a yes. 2 (queue, the default): the lead queues its own planned work. Each workstream can have its own (radar stream set <name> --autonomy …). A level you set is pinned: the lead may lower it, not raise it. 3 (plan) and 4 (drive) come later.",
+      "0 (off): only you queue work; the lead may propose. 1 (ask): the lead plans, and each batch it queues waits in your inbox for a yes. 2 (queue): the lead queues its own planned work. 3 (plan, the default): as 2, and when a workstream runs dry, Radar files a short plan pass that queues its next batch (planned work, proposals it accepts, new tickets toward the goal) without waiting for the lead. Each workstream can have its own (radar stream set <name> --autonomy …). A level you set is pinned: the lead may lower it, not raise it. 4 (drive) comes later.",
     asks: [
       "only start work i queue",
       "ask me before starting work",
       "let the lead queue work",
+      "keep work moving without me",
+      "plan the next batch automatically",
       "stop the lead starting work",
       "more autonomy",
       "less autonomy",

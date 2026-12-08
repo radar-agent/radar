@@ -16,7 +16,7 @@ export default {
   id: "held-stream-pr-rounds",
   incident:
     "2026-12-07: the lead held a stream after starved nags; for over two days the rounds on its five open PRs (conflicts) and a step-back sat in todo, and the PRs page said only that there was something to fix.",
-  start: { start: "2026-12-04T15:00:00Z", poolSize: 4, maxWorkers: 3 },
+  start: { start: "2026-12-04T15:00:00Z", poolSize: 4, maxWorkers: 3, autonomy: 2 }, // the lead plans (level 2)
   async run(sim) {
     const ctx = (actor: string) => ({ db: sim.db, home: sim.w.home, cfg: sim.c.cfg, log: consoleLogger("t", "off"), actor });
     createStream(sim.db, PERSON, 3, "invariant", { title: "Invariant", match: { repos: ["clone"] } });

@@ -12,7 +12,8 @@
 //
 // Where each goes is the stream's autonomy (src/tasks/autonomy.ts): 0 a line on its page only (the event, to: page);
 // 1 the person's inbox, as an ask whose answer acts (yes queues the gate, resumes the hold, starts the batch); 2 the
-// lead's news. Every one is an event, whatever the level, so the invariants can check it was reported. Each stream's
+// lead's news. From 3, a starved stream gets a plan pass (src/tasks/planpass.ts, to: plan), which needs neither the
+// lead's session nor the person; the lead hears only when a pass found nothing to queue and nothing has changed since. Every one is an event, whatever the level, so the invariants can check it was reported. Each stream's
 // starved news repeats only after its state changes (a new spell of idleness, or different work to hand), and at most
 // once per REPEAT_MS; the lead hears everything one tick found in one wake (src/lead/wake.ts merges them).
 //
@@ -45,6 +46,7 @@ import type { Config } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { type Autonomy, approved, autonomyOf, type Hold, holdOf, holdOverdue, holdText, queuedBy } from "./autonomy.ts";
+import { filePlanPass, lastPlan, openPlanPass } from "./planpass.ts";
 import { isProposal } from "./proposals.ts";
 import { GENERAL, listStreams, type Stream, streamOf } from "./streams.ts";
 import { isLead, readyTickets } from "./tickets.ts";
@@ -58,9 +60,11 @@ export const PARKED_MS = 86_400_000;
 /** How long a blocker may wait on the person before its chain is dead. */
 export const PERSON_WAIT_MS = 86_400_000;
 
-export type Route = "page" | "inbox" | "lead";
+export type Route = "page" | "inbox" | "lead" | "plan";
 /** Where news goes at a level: 0 the stream's page, 1 the person's inbox, 2 and up the lead. */
 export const routeOf = (level: number): Route => (level <= 0 ? "page" : level === 1 ? "inbox" : "lead");
+/** Where a starved stream's news goes: from level 3, a plan pass; below, as routeOf. */
+export const starvedRoute = (level: number): Route => (level >= 3 ? "plan" : routeOf(level));
 
 /** "12 min", "3 h", "3 days". */
 const dur = (ms: number) => {
@@ -191,7 +195,7 @@ export function streamStates(
         proposals,
         blocked,
         milestone: s?.milestone ?? "",
-        to: routeOf(autonomy.effective),
+        to: starvedRoute(autonomy.effective),
       }),
     });
   }
@@ -237,14 +241,37 @@ export function driveTick(c: { db: Db; cfg: Config; log?: Logger }, now = nowMs(
     const last = lastOf(db, "stream_starved", "stream", st.name);
     const fresh = !last || last.at < (st.idleSince ?? 0) || last.p.key !== st.key;
     if (!fresh || (last && now - last.at < REPEAT_MS)) continue;
-    const to = routeOf(st.autonomy.effective);
+    let to = starvedRoute(st.autonomy.effective);
     const what = starvedText(st, cfg, now);
+    let plan: string | null = null;
+    // A plan pass needs something to plan from: backlog, or a goal or milestone to plan toward. Without, the lead hears.
+    if (to === "plan" && st.planned + st.proposals === 0 && !st.stream?.goal && !st.stream?.milestone) to = "lead";
+    if (to === "plan") {
+      const open = openPlanPass(db, st.name);
+      if (open) continue; // its plan pass is on the way
+      const last = lastPlan(db, st.name);
+      if (last && last.n === 0 && last.key === st.key)
+        to = "lead"; // it found nothing, and nothing has changed since
+      else plan = filePlanPass(db, st.stream, st.key, now).id;
+    }
+    if (to === "plan") {
+      record("stream_starved", to, `${what}: plan pass ${plan} filed`, {
+        stream: st.name,
+        key: st.key,
+        idle_since: st.idleSince,
+        level: st.autonomy.effective,
+        plan,
+      });
+      continue;
+    }
     const text =
       to !== "lead"
         ? what
-        : st.stream
-          ? `${what}. Plan its next batch into todo (blockers where order matters), or hold it (radar stream hold ${st.name} --why "…")`
-          : `${what}. Plan the next batch into todo (blockers where order matters), or leave the workers idle`;
+        : st.autonomy.effective >= 3 && st.planned + st.proposals > 0
+          ? `${what}. Its last plan pass found nothing to queue, and nothing has changed since: give it a goal or milestone (radar stream set ${st.name} --goal "…" --milestone "…"), file what should run, or hold it`
+          : st.stream
+            ? `${what}. Plan its next batch into todo (blockers where order matters), or hold it (radar stream hold ${st.name} --why "…")`
+            : `${what}. Plan the next batch into todo (blockers where order matters), or leave the workers idle`;
     record("stream_starved", to, text, { stream: st.name, key: st.key, idle_since: st.idleSince, level: st.autonomy.effective });
     if (to === "inbox")
       ask(

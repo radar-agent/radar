@@ -1,6 +1,8 @@
 # Plan: driving work forward (autonomy, goals, and news about what isn't happening)
 
-Status (2026-12-03): the first release is built: the replay (`test/incidents/stream-starved.ts`), cancelled checks, starved and dead-chain news (`src/tasks/drive.ts`), holds, goals and milestones, autonomy levels 0 to 2 with the ceiling and pins (`src/tasks/autonomy.ts`), backlog needing a reason, and the four invariants. Levels 3 and 4 are refused as not built yet; plan passes, budgets, the proposals threshold, the P0 cap and the spend-ratio news are next (see Later).
+Status (2026-12-03): the first release is built: the replay (`test/incidents/stream-starved.ts`), cancelled checks, starved and dead-chain news (`src/tasks/drive.ts`), holds, goals and milestones, autonomy levels 0 to 2 with the ceiling and pins (`src/tasks/autonomy.ts`), backlog needing a reason, and the four invariants. Level 3 (`plan`) and plan passes are built too (2026-12-08, `src/tasks/planpass.ts`, replay `test/incidents/lead-tab-draft-starves.ts`), and 3 is the default: the person chose to have them act from the start, not record-only, so record-only isn't built. Level 4, budgets, the proposals threshold, the P0 cap and the spend-ratio news are next (see Later).
+
+**Why level 3 came first (2026-12-07).** At level 2 every starved stream waits on the lead's session, and anything that holds that one tab stops planning everywhere: the person's unsent text in its input box (the waker rightly never types over it) left three streams starved with planned work for three and a half hours. A plan pass runs as its own ticket on the stream's workers, so planning no longer depends on the lead being reachable. What a plan pass may do: queue the stream's backlog tickets, accept proposals, and file new tickets toward the stream's goal, 1 to 6 items, checked in code at hand-back (a bad batch is refused while the planner can still fix it). It needs something to plan from (backlog, proposals, a goal or a milestone); a stream with none goes to the lead. A pass that finds nothing isn't repeated until the stream's state changes, and the lead hears once.
 
 ## The problem
 
@@ -111,7 +113,7 @@ Radar's prompt says that what the person says, anywhere, is its input, to turn i
 
 ## Later
 
-- Level 3 (`plan`) and plan passes, next after the first release, starting in record-only. Level 4 (`drive`) once plan passes' batches pass review at a good rate.
+- Level 4 (`drive`) once plan passes' batches pass review at a good rate.
 - Stream budgets dropping a stream to `ask`.
 - The spend-ratio news.
 - **Teams of leads.** Today Radar is the lead of every stream and every worker's lead. A **team lead** would lead one stream or project: its workers report to it, and it answers for that stream alone. Radar stays above every team lead, the one the person talks to and responsible for all of it, and the person stays above Radar. Because news, goals, holds, budgets and levels are all per stream, this needs one change: route each stream's news to that stream's team lead instead of to Radar. A team lead sets its own stream's level within the ceiling the person set; Radar sees every stream's digest and can override a team lead, but not the person. Worker prompts already say "your lead (today, Radar)", so they don't change.

@@ -5,8 +5,9 @@
 //
 //   0 off    only the person queues the stream's work; what the lead files there is a proposal
 //   1 ask    the lead plans and queues; each batch it queued waits in the person's inbox for a yes (src/tasks/drive.ts)
-//   2 queue  the lead queues its own planned work (the default)
-//   3 plan, 4 drive: plan passes, and milestone to milestone. Above BUILT: setting one is refused.
+//   2 queue  the lead queues its own planned work
+//   3 plan   as 2, and a starved stream gets a plan pass that queues its next batch (src/tasks/planpass.ts) (the default)
+//   4 drive: milestone to milestone. Above BUILT: setting one is refused.
 //
 // Who sets what. The person sets the ceiling (a stream's autonomy_max, else config autonomyMax) and pins. The lead sets
 // the level for the task, at or below the ceiling, with a reason. A level the person set is a pin: the lead may lower
@@ -29,7 +30,7 @@ import { isLead } from "./tickets.ts";
 
 export const LEVELS = ["off", "ask", "queue", "plan", "drive"] as const;
 /** The highest level that may be set. */
-export const BUILT = 2;
+export const BUILT = 3;
 /** How long a hold may last with no --until before the lead hears it's still on. */
 export const HOLD_NOTE_MS = 7 * 86_400_000;
 
@@ -64,7 +65,7 @@ export type Autonomy = {
 export function autonomyOf(cfg: Cfg, s: Stream | null): Autonomy {
   const own = s?.autonomy != null;
   const ownMax = s?.autonomy_max != null;
-  const level = own ? (s?.autonomy as number) : (cfg.autonomy ?? 2);
+  const level = own ? (s?.autonomy as number) : (cfg.autonomy ?? 3);
   const max = ownMax ? (s?.autonomy_max as number) : (cfg.autonomyMax ?? 3);
   const pinned = own ? Boolean(s?.pinned) : Boolean(cfg.autonomyPinned);
   return { stream: s?.name ?? null, level, max, pinned, effective: Math.min(level, max), own, ownMax };
@@ -99,7 +100,7 @@ export function setAutonomy(c: { db: Db; home: Home; cfg: Config }, actor: Actor
     throw new StreamError(`${label}'s ceiling and pin are the person's: ask them (radar ask), with the command as the recommended option`);
   if (ch.level !== undefined && ch.level > BUILT)
     throw new StreamError(
-      `autonomy ${levelText(ch.level)} isn't built yet (plan passes, then drive, come next: docs/plans/driving.md); the highest today is ${levelText(BUILT)}`,
+      `autonomy ${levelText(ch.level)} isn't built yet (drive comes next: docs/plans/driving.md); the highest today is ${levelText(BUILT)}`,
     );
   const max = ch.max ?? cur.max;
   if (ch.level !== undefined && ch.level > max)
