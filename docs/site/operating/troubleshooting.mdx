@@ -1,11 +1,40 @@
 ---
 title: Troubleshooting
-description: Find what you're seeing, then the fix. Start with radar doctor.
+description: When Radar isn't doing what you expect, find what you're seeing here and the fix. Start with radar doctor.
 ---
 
-Run `radar doctor` first. It compares the database with git and the disk (your tools, the disk budget, checkouts and leases) and says how to fix each problem it finds. `radar now` shows what's running, what starts next and what waits on you.
+When work isn't moving, or Radar says something went wrong, this page has the cause and the fix for each problem people run into, grouped by where you notice it. Most fixes are one command.
 
-## Installing
+For example: Sam comes back from lunch and nothing has started all afternoon. `radar now` says Claude Code hit its usage limit at 12:40 and is held until 15:00. Sam's plan had more usage to buy, so Sam buys it and runs `radar resume claude/subscription`, and the queued tasks start again.
+
+## Start here
+
+Three commands answer most questions:
+
+- `radar doctor` compares Radar's database with git and the disk (your tools, the free space Radar needs, its working copies of your code and who holds them) and says how to fix each problem it finds. `radar doctor --fix` repairs what's safe to repair; it never deletes a folder.
+- `radar now` says what's running, what starts next, what waits on you, and, under **Needs fixing**, what's broken.
+- `radar show <id>` says why one task is where it is: blocked, waiting to retry, parked after failing, or waiting on you.
+
+<Output title="radar doctor">
+
+```text
+✓ Node 26.13.1
+✓ git version 2.54.0 (Apple Git-157)
+✓ herdr 0.9.5 (server running)
+✓ agents run on pi; also available: Claude Code, Codex, Grok Build
+✓ 680 GiB free
+✓ trash is empty
+✓ the database matches its migrations
+✓ no stale claims
+✗ agents' gh runs with your login, which can write: GH_READ_TOKEN isn't in Radar's vault (radar secret set GH_READ_TOKEN). Make a fine-grained token with read-only permissions, then radar secret set GH_READ_TOKEN
+✓ agents don't get 1 credential-looking variable(s) your shell exports: ACME_API_TOKEN (move what Radar needs into its vault: radar secret set NAME)
+```
+
+</Output>
+
+To find out what happened and when (which agent did what, what it was refused, what it cost), every step is in Radar's event log and logs: `radar get event --ticket <id> --since 7d`, `radar logs --task <id>`, `radar logs --level warn`, and the web UI's **Activity** page. [The event log](/docs/insights/activity) shows how to read them.
+
+## Installing and upgrading
 
 ### `radar: command not found`
 
@@ -13,7 +42,7 @@ The global npm (or pnpm) folder isn't on your `PATH`. `npm prefix -g` shows wher
 
 ### Node is too old, or `Temporal is not defined`
 
-Radar needs Node 26 (it uses Node's built-in SQLite and Temporal). On an older Node, `radar` stops as it starts with `ReferenceError: Temporal is not defined`. Install Node 26 from [nodejs.org](https://nodejs.org), or `nvm install 26`, and check `node --version` in the terminal you run Radar from.
+Radar needs Node 26 (it uses Node's built-in SQLite and Temporal). On an older Node, `radar` stops as it starts and says it needs Node 26; a copy of Radar run some other way fails with `ReferenceError: Temporal is not defined`. Install Node 26 from [nodejs.org](https://nodejs.org), or `nvm install 26`, and check `node --version` in the terminal you run Radar from.
 
 ### `Herdr not found`
 
@@ -21,27 +50,63 @@ Radar's tabs live in Herdr, a terminal workspace. Install it from [herdr.dev](ht
 
 ### `no agent harness found`, or `harness … isn't installed`
 
-Install and log in to an agent: see step 1 of the [quickstart](/docs/quickstart). If you chose one with `--harness` and want another, run `radar init --harness <name>` again.
+A harness is the AI coding tool an agent runs in. Install and log in to one: see step 1 of the [quickstart](/docs/quickstart). If you chose one with `--harness` and want another, run `radar init --harness <name>` again.
 
 ### A different agent runs than the one you expected
 
 With more than one installed and none chosen, Radar picks pi, then Claude Code, then Codex, then Grok Build. Choose one: `radar init --harness claude` (or `pi`, `codex`, `grok`).
 
-## Tickets that don't start
+### After an upgrade, Radar still acts like the old version
 
-### A ticket never starts
+Each tab keeps running the version it started with. Run `radar stop`, then `radar`, so they all run the new one, and do the same with `radar node run` on each [worker machine](/docs/scaling/worker-machine). Running from a source checkout, pull, then `pnpm install` and `pnpm build:web`; if the checkout has a `dist/` folder, `radar` runs that instead of the source, so run `pnpm build` again or delete it ([Running Radar](/docs/operating/running-radar#install-and-upgrade)).
 
-`radar show <id>` says why: it may be blocked by another ticket, deferred after a failure, or parked in the backlog after three failed runs in a row (the error is shown; agents that died within seconds, nothing spent, never park a ticket). `radar status <id> todo` queues it again.
+An upgrade never changes a setting your `config.json` already has, so a new default (like autonomy 3 in 0.2.0) reaches only homes that never set it. The changelog says which ones are worth adopting by hand.
+
+## Tasks that don't start
+
+### A task never starts
+
+`radar show <id>` says why: it may be blocked by another task, waiting to retry after a failure, or parked in the backlog after three failed runs in a row (the error is shown). Runs whose agent was down (a usage limit, a lost login), or that died within seconds having spent nothing, never park a task. `radar status <id> todo` queues it again, with its attempts counted from zero.
 
 ### "all N slots are busy"
 
-The repo has as many agents working as its pool allows; the ticket starts when a checkout frees up. To allow more: `radar repo set my-app --pool 4`.
+The repo has as many agents working as it has checkouts (working copies of your code, reused from task to task); the task starts when one frees up. To allow more: `radar repo set my-app --pool 4`.
 
-A checkout can also be busy for a moment without an agent: Radar borrows one to push or open a PR, so the repo's pre-push hook runs with its tools. If that push is cut off (Radar restarted during the hook), Radar gives the checkout back on its next pass, and `radar doctor` lists any it finds.
+A checkout can also be busy for a moment without an agent: Radar borrows one to push or open a pull request, so the repo's pre-push hook runs with its tools. If the process that borrowed it dies first (Radar restarted during the hook, say), the conductor (the part of Radar that starts tasks) gives the checkout back on its next pass, and `radar doctor` names any it finds.
 
 ### Workers are "held"
 
-Radar stopped starting workers because the agent is down: a usage limit, a lost login, or agents dying as they start. `radar now` says which connection and until when. While Claude Code is held for a usage limit, Radar checks every five minutes whether it has lifted (a one-word request on the cheapest model) and starts work again as soon as one goes through, so a limit you reset or bought more of doesn't wait for its stated reset. Other connections try one worker each hour. To end a hold now: `radar resume claude/subscription` for one connection, or `radar resume` for all.
+Radar stopped starting agents on one connection (how it reaches a model and who pays, like `claude/subscription`) because the agent itself can't work. A hold costs no task an attempt, and other connections carry on: each role falls through to its next configuration, if it has one.
+
+`radar now` says which connection and until when (`claude/subscription held until 15:00:00 (limit)`), and so do `radar models` and the web UI's **Models** page, which has a **Resume now** button.
+
+<Screenshot src="models-held.webp" alt="The Models page with claude/subscription held until its usage limit resets, and a Resume now button" caption="A held connection on the Models page." />
+
+| What happened | How long it holds |
+|---|---|
+| A usage limit | Until the reset the agent's message states (half an hour if it states none). For a reset more than an hour away, one worker tries after an hour, and each hour after, in case it lifted early. For Claude Code, Radar also sends a one-word request on its cheapest model every five minutes and lifts the hold as soon as one goes through, so a limit you reset or bought more of doesn't wait |
+| A lost login | Ten minutes, then one worker tries. Log in again, then `radar resume` |
+| Three runs in a row that each died within 20 seconds having spent nothing | Ten minutes, then one worker tries |
+| A [spending cap](/docs/concepts/models) set with `--hold` (`radar models budget <connection> --day 20 --hold`) | Until the cap's day, week or month is over. `radar models` shows it as `OVER, held`; `radar resume` doesn't end it: raise the cap, or remove it with `radar models budget <connection> --clear` |
+
+After a hold, one worker goes first; more start once it has lasted past 20 seconds. To end a hold now:
+
+```sh
+radar resume claude/subscription    # that connection's hold only
+radar resume                        # every hold
+```
+
+Radar's own conversation is affected too: when its connection is held and it has another configuration, its tab moves to it at a quiet moment, and moves back once the limit has lifted ([Models](/docs/concepts/models)).
+
+### A workstream gets no new work
+
+A workstream is a named area of work with agents set aside for it ([Workstreams](/docs/automation/workstreams)). When one has had nothing ready or running for ten minutes, `radar stream` marks it `starved` and says what it has to work with. What happens next depends on its autonomy, how much it may decide for itself (`radar stream` shows it as `autonomy: 3 (plan)`):
+
+- **At 3 (`plan`)**, the conductor files a short read-only plan pass that picks the stream's next batch and queues it, without waiting on Radar or you. If nothing happens, the stream has nothing to plan from: give it a goal or milestone (`radar stream set ui --goal "…"`), or some backlog.
+- **At 2 (`queue`)**, the stream waits for Radar to plan its next batch. Radar is one long conversation, so anything that holds up its tab holds up every such stream: a usage limit, a long conversation with you, or text typed into its tab and never sent. Look at the **radar** tab: send or clear what's typed there, or finish the conversation. To stop depending on it, move the stream to 3: `radar stream set ui --autonomy plan` (General, and every stream without a level of its own: `radar stream set general --autonomy plan`). Homes set up before 0.2.0 are at 2 until you do.
+- **At 1 (`ask`)**, each batch Radar queues waits for your yes in your inbox.
+
+A stream also gets no work while it's held (`radar stream` says `HELD`, with why and until when; `radar stream resume ui` ends it), or while all its open work waits on you (pull requests handed back for your review or merge, questions to you): check `radar inbox`. [Autonomy](/docs/automation/autonomy) has the levels and plan passes in full.
 
 ### The disk budget refused a checkout
 
@@ -49,7 +114,7 @@ Radar won't create a checkout when free space is under the budget. Free some spa
 
 ### Docker ran out of disk
 
-Stacks that build images fill Docker's build cache, and Docker's disk fills up long before your machine's does. Every ten minutes while Radar runs, and when a checkout is released, it checks Docker's disk against the budget: past `budget.dockerMaxGB` used (80 GB by default), or under `budget.dockerMinFreeGB` free (10 GB), it prunes dangling images, then all unused build cache, until Docker is under `budget.dockerTargetGB` (60 GB) with the floor free. It never deletes tagged images, volumes or containers. While Docker has less than the floor free, no new work starts in a checkout on that machine (`radar now` says why); runs already going carry on. To see where Docker stands, or prune now:
+Stacks that build images fill Docker's build cache, and Docker's disk fills up long before your machine's does. Every ten minutes while Radar runs, and when a checkout is released, Radar checks Docker's disk against the budget: past `budget.dockerMaxGB` used (80 GB by default), or under `budget.dockerMinFreeGB` free (10 GB), it prunes dangling images, then all unused build cache, until Docker is under `budget.dockerTargetGB` (60 GB) with the floor free. It never deletes tagged images, volumes or containers. While Docker has less than the floor free, no new work starts in a checkout on that machine (`radar now` says why); runs already going carry on. To see where Docker stands, or prune now:
 
 ```sh
 radar pool docker
@@ -71,11 +136,15 @@ If Docker is still over after a prune, what's left is images, volumes and the ca
 radar patch config config --budget '{"minFreeGiB": 20, "minFreeInodePct": 5, "dockerMaxGB": 120, "dockerTargetGB": 90, "dockerMinFreeGB": 15}'
 ```
 
+### "my-app's up step failed on local" (or setup, or health)
+
+A repo's [checkout steps](/docs/scaling/checkout-setup) didn't get the checkout ready, so the agent didn't start. The task goes back without spending an attempt, and that machine gets no more of the repo's work for a while (ten minutes, doubling to four hours). `radar machine list` shows the end of what the step printed; `radar logs --task <id>` has all of it. Fix the step (`radar repo step <repo>`) or the machine (a port in use, Docker not running), then `radar machine recheck <machine>`.
+
 ## Agents
 
 ### An agent was blocked from doing something
 
-That's the policy engine, on purpose: a worker writes only in its own checkout, temp dirs and Radar's documents. No agent can change your setup (shell startup files, `~/.ssh`, git config, your agent tools' settings), push, open pull requests, clone repos, read `.env` files or change Radar's settings (only Radar changes settings, when you ask it to). `radar logs --level warn` shows every refusal and why; [Security](/docs/concepts/security) has the rest.
+That's the policy engine (a check on every action an agent takes, before it happens), on purpose: a worker writes only in its own checkout, temp folders and Radar's documents. No agent can change your setup (shell startup files, `~/.ssh`, git config, your agent tools' settings), push, open pull requests, clone repos, read `.env` files or change Radar's settings (only Radar changes settings, when you ask it to). `radar logs --level warn` shows every refusal and why; [Security](/docs/concepts/security) has the rest.
 
 ### An agent can't find a tool or token your shell has
 
@@ -83,29 +152,44 @@ Agents start without your shell's environment, so tokens your `.zshrc` exports d
 
 ### `radar doctor` says agents' `gh` runs with your login
 
-Agents get no read-only GitHub token yet, so a program an agent runs could use your own `gh` login, which can write. Make a fine-grained GitHub token with read-only permissions and store it: `radar secret set GH_READ_TOKEN` ([Give agents a read-only token](/docs/integrations/github#give-agents-a-read-only-token)). Radar's own pushes and pull requests still use your login.
+Agents get no read-only GitHub token until you give them one, so a program an agent runs could use your own `gh` login, which can write. Make a fine-grained GitHub token with read-only permissions and store it: `radar secret set GH_READ_TOKEN` ([Give agents a read-only token](/docs/integrations/github#give-agents-a-read-only-token)). Radar's own pushes and pull requests still use your login.
 
 ### A worker was "stopped: it was silent for 20 minutes"
 
-Its agent printed nothing and made no tool call for [`workerIdleMinutes`](/docs/reference/config#workeridleminutes) (20 by default): a command that never returned, a request retried over and over, or a prompt waiting for an answer. Radar stopped it so its checkout and its pane are freed; its commits stay on the branch, and the ticket goes back to `todo` as a failed attempt. An agent still running that long after it handed back is stopped too, and its hand-back goes on to review. A tool call still running doesn't count as silence: a test suite or build that prints nothing for half an hour is left to finish.
+Its agent printed nothing and made no tool call for [`workerIdleMinutes`](/docs/reference/config#workeridleminutes) (20 by default): a command that never returned, a request retried over and over, or a prompt waiting for an answer. Radar stopped it so its checkout and its pane are freed; its commits stay on the branch, and the task goes back to `todo` as a failed attempt. An agent still running that long after it handed back is stopped too, and its hand-back goes on to review. A tool call still running doesn't count as silence: a test suite or build that prints nothing for half an hour is left to finish.
 
 ### A worker was "stopped: its tool call `…` was still running after 90 minutes"
 
-One tool call ran longer than [`workerToolMinutes`](/docs/reference/config#workertoolminutes) (90 by default), usually a command that never returns. The run ends as a silent one does: commits kept, the ticket back in `todo` as a failed attempt. If your builds or test suites take longer, raise it: `radar patch config config --workerToolMinutes 180` (0 turns it off). Radar knows a call is still running only from a harness that reports when each call ends (Claude Code, Codex, Grok Build and pi all do); with one that doesn't, a long silent call is stopped at `workerIdleMinutes` instead.
+One tool call ran longer than [`workerToolMinutes`](/docs/reference/config#workertoolminutes) (90 by default), usually a command that never returns. The run ends as a silent one does: commits kept, the task back in `todo` as a failed attempt. If your builds or test suites take longer, raise it: `radar patch config config --workerToolMinutes 180` (0 turns it off). Radar knows a call is still running only from a harness that reports when each call ends (Claude Code, Codex, Grok Build and pi all do); with one that doesn't, a long silent call is stopped at `workerIdleMinutes` instead.
 
 ### Old worker panes stay open
 
-A finished worker's pane closes a minute after a clean hand-back, and a quarter of an hour after a failure, so you can read what went wrong ([`tabGraceMs`](/docs/reference/config#tabgracems), [`failedTabGraceMs`](/docs/reference/config#failedtabgracems)). The conductor closes only panes Radar opened itself, and only once Herdr confirms it; if Herdr doesn't answer, it tries again. Panes you opened in the workspace are never touched. One that stays much longer: `radar eval invariants --only pane-has-live-owner` says which and why.
+A finished worker's pane closes a minute after a clean hand-back, and a quarter of an hour after a failure, so you can read what went wrong ([`tabGraceMs`](/docs/reference/config#tabgracems), [`failedTabGraceMs`](/docs/reference/config#failedtabgracems)). The conductor closes only panes Radar opened itself, and only once Herdr confirms it; if Herdr doesn't answer, it tries again. Panes you opened in the workspace are never touched. For one that stays much longer, `radar eval invariants --only pane-has-live-owner` says which and why.
 
 ### A checkout is `broken`
 
-`radar doctor --fix` repairs clean ones. One with uncommitted changes: `radar pool repair <repo> <n> --save` commits them to a salvage ref (`refs/radar/salvage/slot-<repo>-<n>/<time>`, on no branch), then cleans and frees the checkout. It prints the ref; `git log -p <ref>` shows what was kept. Radar runs it too.
+`radar doctor --fix` repairs clean ones. For one with uncommitted changes, `radar pool repair <repo> <n> --save` commits them to a salvage ref (`refs/radar/salvage/slot-<repo>-<n>/<time>`, on no branch), then cleans and frees the checkout. It prints the ref; `git log -p <ref>` shows what was kept. Radar runs it too.
 
-### "my-app's up step failed on local" (or setup, or health)
+## Services and tools
 
-A repo's [checkout steps](/docs/scaling/checkout-setup) didn't get the checkout ready, so the agent didn't start. The ticket goes back without spending an attempt, and that machine gets no more of the repo's work for a while. `radar machine list` shows the end of what the step printed; `radar logs --task <id>` has all of it. Fix the step (`radar repo step <repo>`) or the machine (a port in use, Docker not running), then `radar machine recheck <machine>`.
+### A service "isn't working"
 
-## Tools and services
+When Radar can't read a connected service (Google, Slack, Intercom, Linear), `radar now` lists it under **Needs fixing** (`Slack isn't working: … (fix: radar connect slack)`), and `radar connect` shows `not working:` with the service's own error. Radar keeps trying on its schedule and picks up from the last read that worked, so nothing said meanwhile is lost once it's fixed. `radar services read <id>` tries again now.
+
+### Slack says `channel_not_found`
+
+Slack won't show Radar that channel: it's private and Radar was never invited, it was archived or deleted, Radar was removed from it, or the name or id is wrong. The error names the Slack call that failed (`Slack conversations.info: channel_not_found`).
+
+- `radar slack channels` lists the channels Radar is in, and which it reads.
+- For a private channel, type `/invite @Radar` in it, then `radar slack watch #channel` again. A public one, `radar slack watch` joins by itself.
+- Name a channel by `#name` as Slack shows it, or by its id (it starts with `C` or `G`, in the channel's details).
+- If the failing call is `conversations.replies`, it's a thread Radar is following in a channel it can no longer see. Invite Radar back, or wait: Radar stops following a thread three days after the last message to it or from it there. Until then each Slack read ends in that error, and Slack shows as not working.
+
+[Tools and services](/docs/integrations/tools-and-services#slack) has how Slack is set up.
+
+### A Google command is refused for permission after an upgrade
+
+A new version can ask Google for more access than your sign-in granted. Run `radar connect google` again to grant it, and enable any API the changelog names in your Google Cloud project (0.2.0 needs the Docs, Sheets and Slides APIs).
 
 ### An install fails with 401 or 403
 
@@ -125,6 +209,17 @@ A known issue. A server that signs in with OAuth keeps its sign-in in the harnes
 
 `radar doctor` says, for each repo, which host its remote is on and whether Radar follows its pull requests there. On GitHub, the GitHub CLI must be logged in (`gh auth login`). On Forgejo or Gitea, the server must be connected: `radar forge list` shows which are, and [Use a self-hosted git server](/docs/integrations/self-hosted-git) how to connect one. GitLab merge requests aren't followed yet.
 
+### A pull request gets no rounds
+
+A round is a run of an agent on the pull request's own branch, to answer a review, fix a failing check or resolve a conflict. `radar pr show --pr <o/r#n>` (or the **Pull requests** page) says what it waits on. The usual reasons:
+
+- **It isn't shepherded** (Radar only reads and shows it). While **Shepherd new PRs** is off, a banner on Home and the Pull requests page says so, with a button to switch it back on. `radar pr shepherd on <o/r#n>` turns it on for one.
+- **Its finding is of a kind it doesn't act on.** [`prShepherdOn`](/docs/reference/config#prshepherdon) (reviews, checks, conflicts, all three by default), or the PR's own list (`radar pr shepherd on <o/r#n> --on reviews,checks`), says which start a round.
+- **Its stream is held with `--all`.** Its waiting text starts with `held:`, and `radar stream resume <name>` ends it.
+- **Radar is waiting for you to decide**: a round said the work is already done, or the change is already on its base (merged another way, or superseded by another PR). Your inbox asks whether to close it.
+
+[Pull requests](/docs/automation/pull-requests) has the rest.
+
 ### "the token was refused"
 
 The API token for a Forgejo or Gitea server is wrong or expired, or lacks access to the repo. Make a new one in the server, then `radar secret set <NAME>` and `radar forge test <host>`.
@@ -134,6 +229,8 @@ The API token for a Forgejo or Gitea server is wrong or expired, or lacks access
 Radar reads every minute anyway, so nothing is lost. To find why: the conductor listens only after a restart once the first webhook is set up (`radar stop`, then `radar`); port 7422 must be reachable from the server; and Forgejo and Gitea only send to addresses on your own network when their `app.ini` has `[webhook] ALLOWED_HOST_LIST = private`. The server's webhook settings show each delivery and its answer: a 401 means the secret differs (run `radar forge hook <host>` again and paste the new one).
 
 ## Pushes and trunks
+
+A trunk is a local branch that collects finished work before it goes to your git host as one pull request.
 
 ### A trunk push says the remote is ahead, or has diverged
 
@@ -159,8 +256,8 @@ It runs another version of Radar than the hub. `radar machine list` says which; 
 
 ### A worker machine went offline mid-run
 
-Its runs stopped themselves once their leases would have lapsed, and their tickets came back to the queue with their commits already on the hub. Work they hadn't committed reaches the hub once the machine is back, at `refs/radar/salvage/<ticket>/<run>`; Radar tells you. Start `radar node run` again: it cleans up what the old one left.
+Its runs stopped themselves once their leases would have lapsed, and their tasks came back to the queue with their commits already on the hub. Work they hadn't committed reaches the hub once the machine is back, at `refs/radar/salvage/<ticket>/<run>`; Radar tells you. Start `radar node run` again: it cleans up what the old one left.
 
 ## Still stuck
 
-[Open an issue](https://github.com/radar-agent/radar/issues/new/choose) with the output of `radar doctor`.
+[Open an issue](https://github.com/radar-agent/radar/issues/new/choose) with the output of `radar doctor`, and what `radar now` says.

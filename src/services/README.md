@@ -32,7 +32,7 @@ A service is something outside the code that Radar connects to for the person: G
    - `mcp`: a hosted MCP server it brings, with `reads` and, for a vault credential, `authHeader`.
 3. A pipeline a source needs that doesn't exist yet goes in `Pipelines` (`service.ts`) and `pipelines.ts`, not in the service.
 4. Test it against fakes (`test/services.test.ts` fakes Google's endpoints with `globalThis.fetch`). `test/services-contract.test.ts` checks every built-in service keeps the contract.
-5. Document it on the docs site (`docs/site/integrations/tools-and-services.mdx`) and in `CHANGELOG.md`.
+5. Document it on the docs site: a page of its own in `docs/site/integrations/` (listed in that folder's `meta.json`), a row in the overview on `tools-and-services.mdx`, and a row in "Where your data goes" (`docs/site/insights/your-data.mdx`); then `CHANGELOG.md`.
 
 ## Rules
 

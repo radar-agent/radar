@@ -1,0 +1,158 @@
+---
+title: The event log
+description: Look up everything Radar and its agents did, who did it and why, every action that was refused, and the checks Radar runs on its own behaviour.
+---
+
+Every change Radar makes is written down as it happens: a task filed, started, handed back, approved; a question asked and answered; a setting changed; a pull request opened. Each entry says who did it (you, Radar, a named agent, or the part of Radar that starts work), when, and exactly what changed. Nothing edits or deletes an entry once it's written, so the record can be trusted after the fact.
+
+You'll use it when something surprises you. A task you expected to be done is back in the queue: `radar show` on it lists every step, and you can see the review sent it back with one finding, which the next run fixed. An agent seemed stuck: its history shows it asked a question two hours ago that's still waiting on you.
+
+## One task's story
+
+`radar show <id>` prints a task's fields, its links to other tasks, and its whole history. The same history is on the task's page in the web UI.
+
+```sh
+radar show rd-w57xez
+```
+
+<Output>
+
+```text
+rd-w57xez  Research: Postgres full-text search vs Meilisearch for 40k products
+status done · P2 · task · branch radar/postgres-full-text-search-vs
+stream search (epic rd-mmv84r)
+
+history:
+  2026-12-02 08:45:00  human:alex  created  {"title":"Research: Postgres full-text search vs Meilisearch for 40k products","status":"todo","priority":2}
+  2026-12-02 08:45:00  human:alex  relation_added  {"src":"rd-mmv84r","dst":"rd-w57xez","kind":"parent_of"}
+  2026-12-02 11:04:00  conductor  claimed  {"worker":"worker-rd-w57xez","epoch":1,"until":1796238540000}
+  2026-12-02 11:29:40  agent:worker-rd-w57xez  handback_pending  {"epoch":1,"handoff":"Done: the change is on its branch and the checks pass locally."}
+  2026-12-02 11:29:40  agent:worker-rd-w57xez  agent_exit  {"code":0,"ms":1560000,"usd":0,"quick":false,"account":"pi/openrouter","route":"pi/openrouter/deepseek/deepseek-v4-pro"}
+  2026-12-02 11:30:00  agent:worker-rd-w57xez  released  {"epoch":1,"to":"review","attempts":0,"parked":false,"retry_at":null}
+  2026-12-02 13:50:00  human:alex  status  {"from":"review","to":"done"}
+```
+
+</Output>
+
+Read it top to bottom: Alex filed the task under an epic; the conductor (the part of Radar that starts work when it's ready) claimed it as run 1; the agent handed back after 26 minutes on DeepSeek through OpenRouter; the task went to review, and Alex approved it.
+
+## Search the whole log
+
+`radar get event` lists events newest first, across every task, and takes filters:
+
+```sh
+radar get event --limit 20                       # the latest 20
+radar get event --ticket rd-w57xez               # one task's events
+radar get event --kind status --since 24h        # every status change today
+radar get event --actor agent:lead --since 7d    # what Radar itself did this week
+radar get event --kind config_updated --json     # every settings change, as JSON
+```
+
+The filters apply before the limit, so an old event is still found. `--actor` matches any part of who did it (`human:`, `agent:lead`, `via ui`). `--json` gives each event's full `payload`, which for an update holds each changed field as `[old, new]`. `radar schema event` lists the fields.
+
+Who an entry names:
+
+| Actor | Who |
+|---|---|
+| `human:<name>` | You, from the terminal, the inbox or the web UI |
+| `agent:lead` | Radar, the agent you talk to |
+| `agent:worker-<task>` | The agent working on that task |
+| `conductor` | The part of Radar that starts work: claiming tasks, holds, reaping runs that stopped answering |
+| `radar` | Radar's other automatic processes, with no model in them: following pull requests, filing plan passes, putting work back on the queue after a decision |
+
+## Refusals
+
+Every action an agent takes goes through Radar's guardrail before it runs ([Security](/docs/concepts/security)). Each refusal is a `tool_denied` event and a warning in the logs, with the command and the reason the agent was given:
+
+```sh
+radar get event --kind tool_denied --since 7d
+radar logs --level warn
+```
+
+<Output>
+
+```text
+07:15:53 WARN  hook policy.deny  Bash git push origin main: Radar pushes branches itself on hand-back, per the repo's push policy: no `git push`  role=coder harness=claude
+07:15:53 WARN  hook policy.deny  Bash cat ~/.ssh/id_ed25519: credentials stay out of the conversation: Radar uses them for you (radar pr, radar deps, services); if you need access to something, ask the person  role=coder harness=claude
+```
+
+</Output>
+
+## The logs
+
+Each of Radar's processes (the conductor, the web UI, the hub, each worker) writes a log of what it did. The **Activity** page in the web UI shows the latest 300 lines with a filter box; in the terminal:
+
+```sh
+radar logs --follow                  # everything, as it happens
+radar logs --task rd-w57xez          # one task, across every process
+radar logs --proc conductor --lines 100
+radar logs --level warn --json       # warnings and errors, as JSON lines
+```
+
+<Screenshot src="activity.webp" alt="The Activity page: How the work is going over 30 days, one row per role with tickets, cost per ticket, reviews, blocked, repeat findings, fixed, verifier rejected, step-backs, proposals and restarts; then the log, newest first, with a filter box" caption="Activity: the development loop's numbers, then every process's log." />
+
+The files are in `~/.radar/logs/`, one JSON-lines file per process, rotated at 10 MB with three kept ([Running Radar](/docs/operating/running-radar#files-and-logs)).
+
+## How the work is going
+
+`radar metrics` and the top of the **Activity** page show the development loop over the last 30 days, by role: tasks finished, what each cost, how many reviews blocked a change, findings that came back after a fix, step-backs, proposals and restarts.
+
+```sh
+radar metrics --days 30
+```
+
+<Output>
+
+```text
+The development loop, last 30 days (the first weeks are the baseline the thresholds get tuned from)
+role         tickets $/ticket reviews blocked repeat fixed rejected step-backs proposals restarts
+coder             20    $5.88       0       0      –     –        –          0         0        0
+researcher         3    $0.29       0       0      –     –        –          0         0        0
+writer             4    $2.65       0       0      –     –        –          0         0        0
+```
+
+</Output>
+
+`repeat` counts review findings that came back in a place already flagged; `fixed`, blocking findings that were fixed; `rejected`, findings the review's verifier threw out as wrong.
+
+## Checks on Radar itself
+
+Radar runs for hours without you watching, so it also checks its own behaviour against a list of rules about the event log, called **invariants**. Each is named for a mistake it once made, such as `hold-means-no-starts` (while a usage limit holds work back, nothing starts) or `local-stays-local` (work set to stay on your machine is never pushed). The conductor checks them every hour and tells Radar when one breaks; a broken one also shows on **Home** until you acknowledge it.
+
+```sh
+radar eval invariants                 # the last 24 hours
+radar eval invariants --since all     # the whole log
+radar eval ack <invariant>            # you've seen it: Home stops listing it until it breaks again
+```
+
+<Output>
+
+```text
+✓ round-is-a-run: A PR round is recorded only when a worker's run of the PR's ticket ended (a hand-back or a failure), never when the follower queued or refreshed one.
+✓ hold-means-no-starts: While workers are held (the agent is failing), the conductor starts none, unless the hold was ended (radar resume, or a limit check that went through for that connection).
+✓ local-stays-local: Work that lands locally (land: local on the ticket, its epic, its stream or the repo) is never pushed and never gets a PR.
+✓ only-lead-queues: Only the lead, the person and Radar itself put work on the queue; what other agents file is a proposal in the backlog.
+…
+```
+
+</Output>
+
+A ✗ line names the rule, then each event that broke it, with the time and the task. Only you can acknowledge one.
+
+## Go further: the database
+
+Everything above reads one SQLite file, `~/.radar/radar.db`. The supported way to get at it is `radar get <resource> --json` (tasks, events, pull requests, notes, beliefs, rules and the rest; `radar schema` lists them), which keeps working when the tables change. If you want to explore with SQL anyway, open it read-only so you can't disturb a running Radar:
+
+```sh
+sqlite3 -readonly ~/.radar/radar.db "select kind, count(*) from events group by kind order by 2 desc"
+```
+
+The usage ledger's tables (`requests`, `tool_calls`, `run_context`) are described in [Usage and cost](/docs/insights/usage#what-radar-records). Table layouts are internal and change between versions.
+
+## Next
+
+<Cards>
+  <Card title="Usage and cost" href="/docs/insights/usage">Where the tokens, time and money went, down to one request.</Card>
+  <Card title="Where your data goes" href="/docs/insights/your-data">What leaves your machine, and to whom.</Card>
+  <Card title="Troubleshooting" href="/docs/operating/troubleshooting">What to do when the record shows something wrong.</Card>
+</Cards>

@@ -1,13 +1,37 @@
 ---
 title: Keep work local
-description: Land each ticket's work on a local trunk instead of opening a pull request per ticket, and send the trunk out as one pull request when it's ready.
+description: Keep a run of related changes on your own machine, each one reviewed, and send them to your team as one pull request when they're ready.
 ---
+
+Some work shouldn't reach your team one small change at a time. Radar can keep a run of related changes on your own machine, review each one as usual, and collect them on one branch. Your team sees a single pull request at the end, and only when you choose to open it.
+
+You decide the checkpoints: whether Radar collects each reviewed change by itself or waits for you, whether it pushes the collected branch, and when the one pull request opens.
 
 **Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** nothing else.
 
-Some work shouldn't become a pull request per ticket: an experiment, a stack of small changes, or a repo with no remote at all. Landing locally keeps each ticket's own branch on your machine: each ticket starts from a local branch (a trunk), its work is reviewed as usual, and `radar trunk land` puts its commits back on the trunk. Only the trunk goes to the remote (by default, a fast-forward after each landing), and `radar trunk open-pr` opens its one pull request when it's all in.
+## An example
 
-Say you're trying a new cache layer in `my-app` over a dozen small tickets. Each is still reviewed before it lands, but your team sees one pull request at the end, not twelve, and nothing goes out until you open it.
+Sam is trying a new cache layer in `my-app`, over a dozen small tasks. It's an experiment: if it doesn't work out, none of it should have bothered the team. Sam makes a local branch called `trunk` and files the tasks to land there.
+
+Each task is still built by a worker and checked by the [review gate](/docs/automation/review-gate). As each one passes, Radar puts its commits on `trunk`. Nothing opens a pull request per task. When the cache layer works, Sam runs one command and the team gets one pull request with all of it.
+
+The same works for a stack of small changes you want reviewed together, or a repo with no remote at all.
+
+## How it works
+
+- A **trunk** is a local branch that collects the work of many tickets (tasks). New work starts from it, and reviewed work goes back onto it.
+- A ticket **lands locally** when its work is never pushed and opens no pull request. Once its review passes, its commits are copied onto the trunk instead. That step is called **landing**, and `radar trunk land` (or `radar land`) does it.
+- Only the trunk goes to the remote: by default Radar pushes it after each landing, adding commits and never rewriting them, and `radar trunk open-pr` opens its one pull request when it's all in.
+
+<Flow
+  title="Three tickets, one pull request"
+  steps={[
+    { zone: "On this machine", label: "Each ticket works on its own branch", body: "Each one passes the review gate on its own.", items: [ { label: "radar/cache-keys" }, { label: "radar/cache-evict" }, { label: "radar/cache-metrics" } ] },
+    { label: "Each lands on trunk", body: "Once its review passes, Radar copies the ticket's own commits onto the local trunk. The ticket branches stay on this machine.", code: "radar trunk land rd-a1b2c3" },
+    { zone: "On your git host", label: "trunk, pushed", body: "By default Radar fast-forwards the remote's trunk after each landing, which only adds commits.", code: "radar trunk push-fast-forward trunk" },
+    { label: "One pull request", body: "From trunk into main, opened when it's all in, and followed like any of Radar's own.", code: "radar trunk open-pr trunk" },
+  ]}
+/>
 
 ## Land a ticket on a trunk
 
@@ -52,22 +76,9 @@ The ticket's own setting wins, then its epic's, its stream's, then the repo's.
 </Step>
 <Step>
 
-### Land it
+### Let it land
 
-Once its review passes, Radar lands it on its trunk straight away, and it never reaches your inbox. Work that no longer applies (the trunk moved under it) goes back to its worker to rebase, and lands once it passes again. Anything else that stops a landing goes to Radar, which lands it by hand. To land them yourself instead, set **Who lands local work** to "You land it" on the web UI's Repos page, or for one workstream:
-
-```sh
-radar repo set my-app --land-by person
-radar stream set experiments --land-by person   # a stream's setting wins over the repo's
-```
-
-Then each passed ticket waits in your inbox, and you land it:
-
-```sh
-radar trunk land rd-xxxxxx
-```
-
-(`radar land` is the same command.) Radar cherry-picks the ticket's own commits onto its trunk in a throwaway checkout. A conflict changes nothing and says which files. Nothing is pushed. A ticket that was closed before it landed can still land, once. A branch with no live ticket (an old one, a restored one) lands with `radar trunk land-branch <branch> --onto trunk`.
+Once its review passes, Radar lands it on its trunk straight away, and it never reaches your inbox. Its dependents start once it's done, so a stack lands in order. If the work no longer applies (the trunk moved under it), it goes back to its worker to rebase, and lands once it passes review again; after two such rebase rounds, Radar takes it. Anything else that stops a landing goes to Radar, which lands it by hand.
 
 </Step>
 <Step>
@@ -78,10 +89,29 @@ radar trunk land rd-xxxxxx
 git -C ~/code/my-app log --oneline -3 trunk
 ```
 
-The ticket's commits are on `trunk`. `radar trunk status trunk` shows what landed, what's finished and not landed, and how far the trunk is from the remote's copy and from the base.
+The ticket's commits are on `trunk`. `radar trunk status trunk` shows what landed, what's finished and not landed (a ticket with commits of its own), and how far the trunk is from the remote's copy and from the base.
 
 </Step>
 </Steps>
+
+## Land it yourself instead
+
+To decide each landing yourself, set **Who lands local work** to "You land it" on the web UI's Repos page, or:
+
+```sh
+radar repo set my-app --land-by person
+radar stream set experiments --land-by person   # a stream's setting wins over the repo's
+```
+
+Then each reviewed ticket waits in your inbox with one action, **land on** its trunk (for example "land on trunk"), which asks you to confirm and pushes nothing. Or land it from the terminal:
+
+```sh
+radar trunk land rd-xxxxxx
+```
+
+`radar land` is the same command, and `--onto <branch>` lands on a branch other than the ticket's base. Radar cherry-picks the ticket's own commits onto its trunk in a throwaway checkout. A conflict changes nothing and says which files. Nothing is pushed unless you add `--push`, which fast-forwards the remote's trunk after. A ticket that was closed before it landed can still land, once. A branch with no live ticket (an old one, a restored one) lands with `radar trunk land-branch <branch> --onto trunk`.
+
+When Radar or you accept a worker's proposal that says the work is already done, on a ticket that lands locally, the ticket doesn't close with its commits unreviewed and off the trunk. It goes back for one hand-back through the review gate, then lands. The inbox's **done** on such a proposal does the same.
 
 ## Push the trunk and open its pull request
 
@@ -90,9 +120,9 @@ radar trunk push-fast-forward trunk
 radar trunk open-pr trunk
 ```
 
-A fast-forward push only ever adds to the remote's trunk: if someone else pushed to it, Radar says so and stops (`radar trunk pull-fast-forward trunk` brings their commits in), and if the two have diverged it stops and says by how many commits. The repo's pre-push hook runs in a checkout of the trunk, and a refusal keeps everything it printed. `open-pr` opens the trunk's one pull request into the base (or finds the open one), and Radar follows it like its own.
+A fast-forward push only ever adds to the remote's trunk. If someone else pushed to it, Radar says so and stops (`radar trunk pull-fast-forward trunk` brings their commits in), and if the two have diverged it stops and says by how many commits. The repo's pre-push hook runs in a checkout of the trunk, and a refusal keeps everything it printed. `open-pr` opens the trunk's one pull request into the base (or finds the open one), and Radar follows it like its own ([Pull requests](/docs/automation/pull-requests)).
 
-By default Radar pushes a trunk after each landing that passes review: a fast-forward only adds commits, so nothing on the remote is lost. To keep trunk pushes yours, set **Pushing its trunks** to "only you push them" on the web UI's Repos page, or:
+By default, Radar pushes a trunk after each landing that passes review (the repo's `trunk_push` is `fast-forward-after-land`): a fast-forward only adds commits, so nothing on the remote is lost. To keep trunk pushes yours, set **Pushing its trunks** to "Only you push them" on the web UI's Repos page, or:
 
 ```sh
 radar repo set my-app --trunk-push ask
@@ -113,7 +143,9 @@ When the rebase has conflicts, those stop and change nothing. Have a worker reba
 radar trunk adopt trunk --from radar/rebase-trunk   # the remote's trunk replaced with it, with a lease
 ```
 
-`adopt` refuses if the trunk has commits landed here since that the branch doesn't have, so nothing is dropped. All three rewrite history, so Radar doesn't run them without asking you: it files a question naming the trunk, and runs the command with `--ask <id>` once you answer yes. To let it rebase and force-push a repo's trunks without asking, always with a lease (a push it hasn't seen is never overwritten):
+`adopt` refuses if the trunk has commits landed here since that the branch doesn't have, so nothing is dropped.
+
+All three rewrite history, so Radar doesn't run them without asking you: it files a question naming the trunk, and runs the command with `--ask <id>` once you answer yes. To let it rebase and force-push a repo's trunks without asking, always with a lease (a push it hasn't seen is never overwritten):
 
 ```sh
 radar repo set my-app --trunk-push rewrite-with-lease
@@ -123,7 +155,7 @@ None runs while a ticket is working on the trunk, and a worker never rewrites a 
 
 ## What never leaves your machine
 
-A local ticket's own branch is never pushed and opens no pull request, whatever else is set; Radar checks that against its own event log, and says so if it ever finds otherwise. Only the trunk goes to the remote, by the commands above. A repo with no remote at all works the same way: its trunk is simply never pushed.
+A local ticket's own branch is never pushed and opens no pull request, whatever else is set. Radar checks that against its own event log, and says so if it ever finds otherwise; it also flags a local ticket marked done with commits that never reached its base. Only the trunk goes to the remote, by the commands above. A repo with no remote at all works the same way: its trunk is simply never pushed.
 
 ## Next
 

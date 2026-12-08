@@ -95,6 +95,8 @@ const LEVEL_SAYS = [
   "only you queue its work; what the lead files is a proposal",
   "what the lead queues waits for your yes",
   "the lead queues its planned work",
+  "the lead queues its planned work, and when it runs dry a plan pass queues the next batch",
+  "drives milestone to milestone toward its goal",
 ];
 
 /** The header's driving facts: a hold, the goal and milestone, the autonomy level, and the latest news about it. */

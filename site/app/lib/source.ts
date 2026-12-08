@@ -1,8 +1,9 @@
 import { llms, loader } from "fumadocs-core/source";
 import { defineDocs } from "fumadocs-mdx/macro";
-import { BookOpen, Cpu, FlaskConical, Lightbulb, MessagesSquare, Plug, Rocket, Server, Workflow, Wrench } from "lucide-react";
+import { BookOpen, ChartColumn, Cpu, FlaskConical, Lightbulb, MessagesSquare, Plug, Rocket, Server, Workflow, Wrench } from "lucide-react";
 import { createElement } from "react";
 import harnesses from "../../.generated/harnesses.json";
+import { explainers } from "../components/mdx";
 import { docsRoute, markdownUrlOf, siteUrl, tagline } from "./shared";
 
 // The pages live in the repo's docs/site/, beside the code, so a change and its docs land in one pull request.
@@ -18,7 +19,7 @@ export const docs = defineDocs({
 
 /** The sidebar sections' icons, named by `icon` in each folder's meta.json. Imported one by one (not lucide's whole
  *  set), so the page carries only these. */
-const ICONS = { BookOpen, Cpu, FlaskConical, Lightbulb, MessagesSquare, Plug, Rocket, Server, Workflow, Wrench };
+const ICONS = { BookOpen, ChartColumn, Cpu, FlaskConical, Lightbulb, MessagesSquare, Plug, Rocket, Server, Workflow, Wrench };
 
 export const source = loader({
   source: docs.toFumadocsSource(),
@@ -57,7 +58,7 @@ export const docsLlms = llms(source, {
 
 Source: ${siteUrl}${page.url}
 
-${page.data.description ? `> ${page.data.description}\n\n` : ""}${toAgentMarkdown(await page.data.getText("processed"))}
+${page.data.description ? `> ${page.data.description}\n\n` : ""}${toAgentMarkdown(await page.data.getText("processed", { components: explainers }))}
 `,
   // Links in llms.txt point at each page's Markdown at its clean URL (scripts/postbuild.ts puts it there).
   renderUrl: (item) => (/^\/.*\.(md|txt)$/.test(item.url) ? `${siteUrl}${item.url}` : `${siteUrl}${markdownUrlOf(item.url)}`),

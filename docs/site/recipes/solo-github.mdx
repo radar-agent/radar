@@ -1,9 +1,19 @@
 ---
 title: One machine with GitHub
-description: The setup most people want. One machine, your subscription first with a hosted model behind it, pull requests on GitHub followed to merge.
+description: The setup most people want. One computer, your AI subscription first with a pay-as-you-go model behind it, and pull requests on GitHub seen through to merge.
 ---
 
-**You get:** agents working your GitHub repos in parallel on your subscription, falling through to a hosted model when it hits a usage limit, each change reviewed before you see it, and its pull request opened and worked through checks and review threads until you merge.
+**You get:** AI agents working on your GitHub project several at a time, on the subscription you already pay for. When the subscription hits its usage limit, work moves to a pay-as-you-go model with a monthly cap you set. Each change is checked by a reviewer agent before you see it, then becomes a pull request (a proposed change on GitHub) that Radar keeps fixing until you merge it. Merging stays yours.
+
+## An example
+
+Sam has `acme/app` on GitHub and a Claude subscription. Sam files three tasks before lunch. Three agents work on them at once, each in its own copy of the code. Two pass review and open pull requests; on one, the automated tests fail, and Radar fixes it and pushes again. At 3pm the subscription runs out, so the third task finishes on DeepSeek through OpenRouter, which has spent $4 of its $30 this month. By evening Sam has three pull requests to read and merge.
+
+## How it works
+
+- **The review gate**: when an agent hands back work, a reviewer agent reads it first, and real problems go back as another round.
+- **Pull request follow-through**: once a pull request is open, failing checks, conflicts and review comments each come back as a round of work, until it's merged and the build of the merge passes.
+- **A list of models per job**, best first. A model whose connection (how Radar reaches it, and who pays) hits a usage limit or a spending cap is held, and work moves to the next one on the list until the hold ends.
 
 This recipe puts five pages in order. Each step links to its page for the details.
 
@@ -14,7 +24,7 @@ This recipe puts five pages in order. Each step links to its page for the detail
 
 ### Install and try it
 
-Follow the [quickstart](/docs/quickstart) with the agent you pay for. Five minutes, and you've watched one fix a bug.
+Follow the [quickstart](/docs/quickstart) with the AI tool you pay for. Five minutes, and you've watched an agent fix a bug.
 
 </Step>
 <Step>
@@ -25,7 +35,7 @@ Follow the [quickstart](/docs/quickstart) with the agent you pay for. Five minut
 radar repo add ~/code/my-app --pool 3 --install "pnpm install --frozen-lockfile --prefer-offline"
 ```
 
-Three checkouts, so up to three agents work on it at once. [Your first repo](/docs/getting-started/first-repo) covers tickets, blockers and reviewing the work.
+Three checkouts (working copies), so up to three agents work on it at once. At most three agents run at once across every repo by default ([`maxWorkers`](/docs/reference/config#maxworkers)). [Your first repo](/docs/getting-started/first-repo) covers tickets, blockers and checking the work.
 
 </Step>
 <Step>
@@ -38,7 +48,9 @@ radar secret set GH_READ_TOKEN
 radar doctor
 ```
 
-Once the GitHub CLI is logged in, Radar opens each ticket's pull request when its review passes, and works it through checks and review threads. `GH_READ_TOKEN` is a fine-grained, read-only token, so what agents run reads GitHub without your login. [GitHub](/docs/integrations/github) covers the token's permissions, how much Radar may do on its pull requests (`prPowers`), and pushing branches earlier.
+Once the GitHub CLI is logged in, Radar opens each ticket's pull request when its review passes, and works it through checks and review threads. `GH_READ_TOKEN` is a fine-grained, read-only token you make on GitHub, so commands agents run read GitHub without your login; `radar secret set` asks for it at a hidden prompt and keeps it in your keychain (or a file only you can read). `radar doctor` flags it with ✗ until it's set.
+
+[Use GitHub](/docs/integrations/github) covers the token's permissions, how much Radar may do on its pull requests ([`prPowers`](/docs/reference/config#prpowers)), opening them as drafts or not at all until you say ([`prOpen`](/docs/reference/config#propen)), and pushing branches earlier.
 
 </Step>
 <Step>
@@ -54,7 +66,25 @@ radar models route '*' claude/subscription/opus pi/openrouter/deepseek/deepseek-
 radar models budget pi/openrouter --month 30 --hold
 ```
 
-This needs pi installed for the OpenRouter connection. On another subscription, put its configuration first instead (`codex/subscription/<model>` for a ChatGPT plan; `radar models list` shows them): Radar skips a harness that isn't installed, so this list would go straight to OpenRouter. [Hosted models](/docs/integrations/hosted-models) and [Several harnesses](/docs/integrations/multiple-harnesses) cover the rest.
+<Output>
+
+```text
+pi/openrouter/deepseek/deepseek-v4-pro: on.
+*: claude/subscription/opus → pi/openrouter/deepseek/deepseek-v4-pro
+pi/openrouter: $30 a month, holding the connection when reached. The provider's own limits still apply.
+```
+
+</Output>
+
+- `radar models key openrouter` asks for your OpenRouter key at a hidden prompt and saves it for pi. This connection needs pi installed.
+- `route '*'` sets the list for every role (job) that has no list of its own.
+- `--hold` stops OpenRouter work once $30 is spent in a calendar month, until the 1st; without it, Radar only warns.
+
+On another subscription, put its configuration first instead (`codex/subscription/<model>` for a ChatGPT plan; `radar models list` shows them). Radar skips a configuration whose tool isn't installed, so with this list and no Claude Code, work would go straight to OpenRouter. [Use more models](/docs/integrations/hosted-models) and [Run several harnesses](/docs/integrations/multiple-harnesses) cover the rest.
+
+<Callout title="Reviews use the first two models">
+The review gate's two reviewers are the first two models in the code-reviewer's list that can run. With this list, every change is reviewed once on your subscription and once on OpenRouter, which counts toward the cap. To keep reviews on the subscription, give the code-reviewer a list of its own: `radar models route code-reviewer claude/subscription/opus claude/subscription/sonnet`.
+</Callout>
 
 </Step>
 <Step>
@@ -68,12 +98,18 @@ radar pr list    # once a ticket has been reviewed: its pull request
 
 `radar models` lists every role with your subscription first and OpenRouter second, and `pi/openrouter` with `$0.00/$30 this month`.
 
+<Screenshot src="models.webp" alt="The Models page, Who runs what: each role's configurations in order, Claude Opus first and a Codex model as the fallback, with runs and cost for each" caption="The Models page in the web UI shows the same lists, best first." />
+
 </Step>
 </Steps>
 
 ## What happens next
 
-File work the way you like: `radar new "…" --repo my-app`, or tell Radar what you want and let it plan the tickets. Each ticket runs in its own checkout, is reviewed by the [review gate](/docs/automation/review-gate), and becomes a pull request that Radar [follows to merge](/docs/automation/pull-requests). When your subscription hits its limit, work carries on on OpenRouter until it resets, and stops for the month at $30.
+File work the way you like: `radar new "…" --repo my-app`, or tell Radar what you want and let it plan the tickets. Each ticket runs in its own checkout, is reviewed by the [review gate](/docs/automation/review-gate), and becomes a pull request that Radar [follows to merge](/docs/automation/pull-requests). Its ticket waits in review while the pull request is open, and closes once it's merged and the build of the merge on your base branch passes; a failing build goes to Radar with the failing checks named.
+
+When your subscription hits its limit, Radar holds that connection and work carries on on OpenRouter until the limit resets; the ticket that ran into it loses no attempt. Radar tries the connection every 5 minutes and lifts the hold once a request goes through; `radar resume claude/subscription` lifts it at once. Once OpenRouter reaches $30 for the month, it's held too, and work waits for whichever comes back first.
+
+Every run is recorded with its model, tokens and cost: [Usage and cost](/docs/insights/usage) shows where the money went, by ticket, role, model or day.
 
 ## How this recipe is kept working
 
@@ -82,7 +118,7 @@ Every command on this page is checked against Radar's code on every change, and 
 ## Next
 
 <Cards>
-  <Card title="Workstreams" href="/docs/automation/workstreams">Give a project its own workers and checkouts.</Card>
-  <Card title="Checkout services" href="/docs/scaling/checkout-setup">Tests that need a database or other services.</Card>
-  <Card title="Usage and insights" href="/docs/scaling/usage">Where the tokens and money went.</Card>
+  <Card title="Workstreams" href="/docs/automation/workstreams">Give a project a goal and agents of its own.</Card>
+  <Card title="Start services for each checkout" href="/docs/scaling/checkout-setup">Tests that need a database or other services.</Card>
+  <Card title="Usage and cost" href="/docs/insights/usage">Where the tokens and money went.</Card>
 </Cards>

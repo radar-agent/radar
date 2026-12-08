@@ -1,22 +1,42 @@
 ---
 title: Autonomy and holds
-description: Decide how far Radar takes each workstream's work forward without asking you, and stop a stream, or every worker, when work should wait.
+description: Choose where you want to say yes before work starts and where Radar may go ahead on its own, for each workstream, and stop work when it should wait.
 ---
+
+You choose where a person decides, and Radar drives everything else. Each workstream has an **autonomy level**: how much it may decide for itself, from "only I start work here" to "plan and start your own next batch". When work has to stop, you **hold** it, and it starts nothing new until you say so.
 
 **Assumes** the [quickstart](/docs/quickstart) and, for a stream of its own, a [workstream](/docs/automation/workstreams). **Needs** nothing else.
 
-By default Radar plans work and queues it, the conductor starts it as soon as its blockers are done, and a stream that runs dry plans its own next batch. That's what you want most of the time, but not always. Say the `catalog` stream touches billing, and this week you want to see each batch before any of it runs, while everything else carries on as usual. You set `catalog` to **ask**: Radar still plans and files the tickets, but they wait in your inbox until you say yes. Or the stream's new work should wait until a decision is made: you **hold** the stream, and it starts no new work until you resume it.
+## An example
 
-Each workstream, and General (everything no stream matches), has its own **autonomy level**. You set the most it may have; Radar sets it for the task, within that, and says why.
+By default, Radar plans work and queues it, the conductor (the part of Radar that starts tasks when they're ready) starts it as soon as what it waits on is done, and a stream that runs dry plans its own next batch. That's what Sam wants most of the time.
+
+This week the `catalog` stream touches billing, and Sam wants to see each batch before any of it runs. Sam sets `catalog` to `ask`. Radar still plans and files the tasks, but they wait in Sam's inbox as one question until Sam says yes. Everything else carries on as usual.
+
+On Thursday the team is waiting on a decision about the loans API. Sam holds `catalog` until Monday, with that reason. Nothing new starts there, the reason shows wherever the stream does, and its open pull requests still get their conflicts and failing checks fixed.
+
+## How it works
+
+Every workstream, and General (everything no stream matches), has three settings:
+
+- **A level**, 0 to 3, that says how far Radar takes the stream's work without asking you.
+- **A ceiling**: the highest level that may apply. Only you set it.
+- **A pin**: when you set the level yourself, Radar may lower it but not raise it.
+
+The conductor enforces each level in code, not in Radar's instructions. A level only governs work Radar queues: tickets (tasks) you queue yourself start as usual, and so do the rounds Radar queues on a pull request.
+
+A **hold** is separate from the level. It stops a stream (or General) starting new work, whatever its level, until you or Radar resume it.
 
 ## The levels
 
-| Level | Name | What happens |
-|---|---|---|
-| 0 | `off` | Only you queue the stream's work. What Radar files there becomes a proposal for you (in backlog, labelled `proposed`). |
-| 1 | `ask` | Radar plans and queues; each batch it queues waits in your inbox, and starts when you say yes. |
-| 2 | `queue` | Radar queues its planned work, and it starts on its own. When a stream runs dry, Radar is told and plans its next batch. |
-| 3 | `plan` | As 2, and when a stream runs dry, a short **plan pass** fills its queue without waiting for Radar (below). The default. |
+| Level | Name | What happens | What you notice |
+|---|---|---|---|
+| 0 | `off` | Only you queue the stream's work. What Radar files there becomes a proposal for you (in backlog, labelled `proposed`). | Nothing starts until you queue it. |
+| 1 | `ask` | Radar plans and queues. Each batch it queues waits in your inbox, and starts when you say yes. | One question per batch in your inbox. |
+| 2 | `queue` | Radar queues its planned work, and it starts on its own. When a stream runs dry, Radar is told and plans its next batch. | Work starts without you. |
+| 3 | `plan` | As 2, and when a stream runs dry, a short **plan pass** fills its queue without waiting for Radar ([below](#when-a-stream-runs-dry-plan-passes)). The default. | Work keeps coming, even while Radar is busy. |
+
+<AutonomyDial />
 
 Level 4 (`drive`: milestone to milestone toward the stream's goal) isn't built yet, and setting it is refused:
 
@@ -28,12 +48,28 @@ radar: autonomy 4 (drive) isn't built yet (drive comes next: docs/plans/driving.
 
 </Output>
 
-The conductor enforces each level in code, not in Radar's instructions. A level only governs work Radar queues: tickets you queue yourself start as usual, and so do the rounds Radar queues on a pull request.
+## Every checkpoint, and where to set it
+
+The level is one of several places you choose to decide. Everything not on this list runs without you.
+
+| Checkpoint | What you choose | Where |
+|---|---|---|
+| A stream's batches | Start on their own, wait for your yes, or only you queue them | The level, on this page |
+| Stop a stream | Hold it: new work only, or everything | [Hold a stream](#hold-a-stream) |
+| Code before you see it | Two agents review it first, or it comes to you as the worker left it | [`gate`](/docs/reference/config#gate) ([The review gate](/docs/automation/review-gate)) |
+| How a pull request opens | Ready for review, as a draft, or waiting in your inbox | [`prOpen`](/docs/reference/config#propen) ([GitHub](/docs/integrations/github)) |
+| What a PR's worker may do on your git host | Push and reply, push only, or nothing outward | [`prPowers`](/docs/reference/config#prpowers) |
+| Fixing pull requests | Which kinds of problem start a round of fixes, and which PRs Radar works on | [`prShepherd`](/docs/reference/config#prshepherd), [`prShepherdOn`](/docs/reference/config#prshepherdon), each PR's switch ([Pull requests](/docs/automation/pull-requests)) |
+| Reviews you're asked for | A drafted review waits for you, or is posted for you | [`prReviews`](/docs/reference/config#prreviews), [`postReviews`](/docs/reference/config#postreviews) |
+| Approving and merging | Always yours: Radar has no command to merge, and an approving review always waits for you | [What stays yours](/docs/automation/pull-requests#what-stays-yours) |
+| Local work landing on its trunk | Radar lands it, or it waits in your inbox | `--land-by` ([Keep work local](/docs/automation/land-locally)) |
+| Pushing or rewriting a trunk | Radar fast-forwards it, only you push, or Radar may also rebase it | `--trunk-push` ([Keep work local](/docs/automation/land-locally)) |
+| Messages others will read | Wait for your OK, go at once, or never | `radar services set <id> --grant` ([Tools and services](/docs/integrations/tools-and-services)) |
 
 ## Who sets what
 
-- **You set the ceiling.** No level above it applies, whatever is set. A stream's own is `--autonomy-max`; for General, and every stream without its own, it's [`autonomyMax`](/docs/reference/config#autonomymax) (default 3). No agent can change a ceiling.
-- **Radar sets the level** for the task, at or below the ceiling, and has to say why (`--why`). Every change, by anyone, is an `autonomy_set` event in the event log, with the reason.
+- **You set the ceiling.** No level above it applies, whatever is set. A stream's own is `--autonomy-max`. For General, and every stream without its own, it's [`autonomyMax`](/docs/reference/config#autonomymax) (default 3). No agent can change a ceiling.
+- **Radar sets the level** for the task, at or below the ceiling, and has to say why (`--why`). Every change, by anyone, is an `autonomy_set` event in the event log (the record of everything that happened), with the reason.
 - **A level you set is pinned.** Radar may then lower it, but not raise it, until you unpin it. Pins are yours too.
 
 ```sh
@@ -52,12 +88,22 @@ catalog  Catalog wave 2
   autonomy: 1 (ask), ceiling 2, pinned by the person
   workers: 0 running · reserve 1
   checkouts: my-app 0/1 in use
-  tickets: 0 open, 0 ready · matches base radar/catalog--trunk, label stream:catalog
+  tickets: 1 open, 1 ready · matches base radar/catalog--trunk, label stream:catalog
 ```
 
 </Output>
 
-General's level, ceiling and pin are the config's [`autonomy`](/docs/reference/config#autonomy), [`autonomyMax`](/docs/reference/config#autonomymax) and [`autonomyPinned`](/docs/reference/config#autonomypinned), and the web UI's Settings page shows them.
+A level above the ceiling is refused, with how to raise it:
+
+<Output>
+
+```text
+radar: autonomy 3 (plan) is above stream catalog's ceiling (2): only the person raises it (radar stream set catalog --autonomy-max N)
+```
+
+</Output>
+
+General's level, ceiling and pin are the config's [`autonomy`](/docs/reference/config#autonomy), [`autonomyMax`](/docs/reference/config#autonomymax) and [`autonomyPinned`](/docs/reference/config#autonomypinned), and the web UI's Settings page shows them. The default level is 3. A `config.json` written before 3 was the default keeps the level it has: `radar stream set general --autonomy plan` moves General, and every stream without a level of its own, to 3.
 
 ## Approve a batch before it starts
 
@@ -164,27 +210,27 @@ The `batch_approved` line is your yes, and the tickets start as workers and chec
 
 A level also decides who hears when a stream's work stops moving. The conductor checks for this itself, with no agent woken to look: a stream with nothing ready, a chain of tickets blocked by one that isn't moving, planned work parked in backlog, a hold past its date ([Workstreams](/docs/automation/workstreams#news-about-what-isnt-happening) lists each). Where that news goes follows the level:
 
-- **0 (off)**: a line on the stream's page. Nothing wakes anyone; the stream waits for you.
-- **1 (ask)**: your inbox, as a question whose answer acts. "Should Radar plan its next batch?", "Queue rd-x1y2z3 now?" (the blocker), "Resume it?" (a hold past its date).
-- **2 (queue)**: Radar, which plans the next batch, queues or cancels the blocker, or holds the stream.
-- **3 (plan)**: a stream with nothing ready gets a plan pass (below). The other news goes to Radar, as at 2.
+- **0 (`off`)**: a line on the stream's page. Nothing wakes anyone; the stream waits for you.
+- **1 (`ask`)**: your inbox, as a question whose answer acts: "Should Radar plan its next batch?", "Queue rd-x1y2z3 now?" (the blocker), "Resume it?" (a hold past its date).
+- **2 (`queue`)**: Radar, which plans the next batch, queues or cancels the blocker, or holds the stream.
+- **3 (`plan`)**: a stream with nothing ready gets a plan pass (below). The other news goes to Radar, as at 2.
 
-At level 0, Radar can't move a ticket in the stream into todo at all, and what it files there goes to backlog as a proposal for you, saying why.
+At level 0, Radar can't move a ticket in the stream into todo at all. What it files there goes to backlog as a proposal for you, saying why.
 
 ## When a stream runs dry: plan passes
 
 At level 2, a stream that runs dry waits for Radar to hear about it and plan. Radar is one long conversation, and it can be busy with you, at a usage limit, or waiting on a message you started typing in its tab and haven't sent. Meanwhile nothing in the stream starts. At level 3 the stream doesn't wait for it.
 
-When a stream has had nothing ready or running for 10 minutes, the conductor files a **plan pass**: a short, read-only ticket ("Plan next: stream ui") on the `stream-planner` role, which runs on the stream's own workers. It reads the stream's goal and milestone, what's open, its planned backlog, workers' proposals and what was done lately, and hands back a batch of one to six items:
+When a stream has had nothing ready or running for 10 minutes, the conductor files a **plan pass**: a short, read-only ticket ("Plan next: stream catalog") on the `stream-planner` role, which runs on the stream's own workers. It reads the stream's goal and milestone, what's open, its planned backlog, workers' proposals and what was done lately, and hands back a batch of one to six items:
 
 - tickets from the stream's backlog, to queue;
 - proposals it accepts;
-- new tickets toward the stream's goal or milestone, filed into the stream;
+- new tickets toward the stream's goal or milestone, filed into the stream.
 
-each with what it must wait for, where order matters. The conductor checks the batch before the pass ends: a ticket that isn't the stream's, isn't in backlog, or doesn't exist, or a new ticket without a brief, is refused, with every problem at once, and the planner fixes it. Then the batch goes into todo and starts as workers come free.
+Each item says what it must wait for, where order matters. The conductor checks the batch before the pass ends. A ticket that isn't the stream's, isn't in backlog or doesn't exist, or a new ticket without a brief, is refused, with every problem listed at once, and the planner fixes it. Then the batch goes into todo and starts as workers come free.
 
-- **Radar hears what was queued**, with its next news, without being woken for it.
-- **A pass that finds nothing worth starting** hands back an empty batch and says why. The stream isn't planned again until something changes (new backlog, a new proposal, a new milestone); Radar hears once that it needs a goal, a milestone or a decision.
+- **Radar hears what was queued** with its next news, without being woken for it.
+- **A pass that finds nothing worth starting** hands back an empty batch and says why. The stream isn't planned again until something changes (new backlog, a new proposal, a new milestone), and Radar hears once that it needs a goal, a milestone or a decision.
 - **It needs something to plan from**: backlog, proposals, or a goal or milestone to plan toward. A stream with none of these goes to Radar instead, as at level 2.
 - **A plan pass that can't plan** (the stream needs a decision first) hands back a proposal, which goes to Radar like any other.
 - Plan passes run on the `stream-planner` role's configurations (`routes.stream-planner`, else your default ones), and their tokens count toward the stream.
@@ -193,41 +239,24 @@ To keep a stream planned by Radar only, set it to 2: `radar stream set catalog -
 
 ## Hold a stream
 
-To stop a stream's work on purpose, hold it, rather than parking a gate ticket in backlog for everything to wait on:
+To stop a stream's work on purpose, hold it, instead of parking a gate ticket in backlog for everything to wait on:
 
 ```sh
-radar stream hold catalog --why "waiting on the loans API decision" --until 2026-12-10
+radar stream hold catalog --why "waiting on the loans API decision" --until 2026-12-20
 ```
 
 <Output>
 
 ```text
 catalog  Catalog wave 2
-  HELD: held since 2026-12-04 07:11:04 (waiting on the loans API decision), until 2026-12-10 00:00:00 (radar stream resume catalog)
+  HELD: held since 2026-12-08 09:56:25 (waiting on the loans API decision), until 2026-12-20 00:00:00 (radar stream resume catalog)
   autonomy: 1 (ask), ceiling 2, pinned by the person
   workers: 0 running · reserve 1
   checkouts: my-app 0/1 in use
-  tickets: 3 open, 3 ready · matches base radar/catalog--trunk, label stream:catalog
+  tickets: 1 open, 1 ready · matches base radar/catalog--trunk, label stream:catalog
 ```
 
 </Output>
-
-- `--why` is required: it's shown wherever the hold is. `--until` is optional, and a date in the past is refused. Holding a held stream again changes why, until and scope, not since when.
-- A held stream starts no new work. A run already going finishes. If the stream lends, its idle workers and checkouts go to other work meanwhile.
-- A hold stops new work, not follow-through on PRs already open: rounds on its open PRs (a conflict, a failing check, a review thread), reviews of PRs you were asked to review, and step-backs on them still start, so a hold doesn't leave a PR conflicting for days. To stop those too, hold it with `--all`: `radar stream hold catalog --why "release freeze" --all`. Each PR whose rounds wait then says so first in its waiting text ("held: stream catalog until 00:00 — release freeze"), in `radar pr list`, `radar pr show` and on the Pull requests page.
-- Radar can't queue work in a held stream: moving a ticket there into todo, or filing one into todo, is refused with the hold's reason. What should wait for the hold goes in backlog with a reason. You can still queue work there yourself; it starts once the hold ends.
-- The hold shows in `radar stream` and Radar's briefing (`radar now`), and in the web UI as a banner on the home page, the stream's page and the Pull requests page (when it holds a PR's work), and a badge on the Workstreams list and on each PR it holds. Each says HELD, why, who held it, since when, until when (or until resumed), whether it stops everything or new work only, and has a Resume button. When it lasts past `--until`, or a week without one, the home page shows it as overdue and the news goes where the stream's level says, once.
-- Radar may hold and resume streams too.
-
-General can be held the same way. When only some streams' work should run ("only the catalog and billing work for now"), hold General: nothing that no stream matches starts, and nothing asks Radar to plan General's next batch.
-
-```sh
-radar stream hold general --why "only catalog and billing this week"
-```
-
-Its rounds on open PRs keep running unless you add `--all`.
-
-General's hold is kept in the config as [`generalHold`](/docs/reference/config#generalhold); `radar stream hold general` and `radar stream resume general` are how it's set and ended.
 
 Resume it, and its ready tickets start again:
 
@@ -235,13 +264,36 @@ Resume it, and its ready tickets start again:
 radar stream resume catalog
 ```
 
+What a hold does, exactly:
+
+- **`--why` is required**: it's shown wherever the hold is. `--until` is optional, and a date in the past is refused. Holding a held stream again changes why, until and scope, not since when. Each hold records who held it.
+- **A held stream starts no new work.** A run already going finishes. If the stream lends, its idle workers and checkouts go to other work meanwhile.
+- **Open pull requests keep moving, unless you say `--all`.** A hold stops new work, not follow-through on PRs already open: rounds on its open PRs (a conflict, a failing check, a review thread), reviews of PRs you were asked to review, and step-backs on them still start, so a hold doesn't leave a PR conflicting for days. To stop those too, hold it with `--all`: `radar stream hold catalog --why "release freeze" --all`. Each PR whose rounds wait then names the hold first in what it waits on (`held: stream catalog until 00:00 — release freeze`), in `radar pr list`, `radar pr show` and on the Pull requests page.
+- **Radar can't queue work in a held stream.** Moving a ticket there into todo, or filing one into todo, is refused with the hold's reason and how it ends. What should wait for the hold goes in backlog with a reason. You can still queue work there yourself; it starts once the hold ends.
+- **You can't miss it.** The hold shows in `radar stream` and Radar's briefing (`radar now`). In the web UI it's a banner on Home, on the stream's page and on the Pull requests page (when it holds a PR's work), and a badge on the Workstreams list and on each PR it holds. Each says HELD, why, who held it, since when, until when (or until resumed), whether it stops everything or new work only, and has a Resume button.
+- **A hold that runs long is news.** When it lasts past `--until`, or a week without one, Home shows it as overdue and the news goes where the stream's level says, once.
+- Radar may hold and resume streams too. Other agents can't.
+
+<Screenshot src="home-held.webp" alt="Home with a HELD banner: search is held, waiting on the Meilisearch upgrade, by you, since today, until Monday at 9:00, new work only: rounds on open pull requests still run. A Resume button beside it" caption="A hold, on Home: why, who, since, until, and what it stops." />
+
+### Hold General
+
+General can be held the same way. When only some streams' work should run ("only the catalog and billing work for now"), hold General: nothing that no stream matches starts, and nothing asks Radar to plan General's next batch.
+
+```sh
+radar stream hold general --why "only catalog and billing this week"
+```
+
+Its rounds on open PRs keep running unless you add `--all`. General's hold is kept in the config as [`generalHold`](/docs/reference/config#generalhold); `radar stream hold general` and `radar stream resume general` are how it's set and ended, and it shows in `radar stream`, Radar's briefing and General's page.
+
 ## When the agent itself is down
 
-A stream hold is a choice. The conductor also holds work on its own when the agent can't work, whatever the ticket: a usage limit, a lost login, or three runs in a row that died within seconds having spent nothing. Without it, each of those deaths would spend one of a ticket's tries, and a bad few minutes would park dozens of tickets.
+A stream hold is your choice. The conductor also holds work on its own when the agent can't work, whatever the ticket: a usage limit, a lost login, or three runs in a row that died within 20 seconds having spent nothing (a **quick death**). Without this, each of those failures would spend one of a ticket's tries ([`maxAttempts`](/docs/reference/config#maxattempts), 3 by default), and a bad few minutes would park dozens of tickets.
 
-- **It's per connection.** A usage limit on `claude/subscription` holds only that connection: work moves to the next configuration each role has, and other connections carry on ([Models](/docs/concepts/models)).
-- **It ends on its own.** A usage limit holds until the reset it states (half an hour if it doesn't say). Meanwhile, where the harness supports it (Claude Code does), Radar sends the connection a one-word request on its cheapest model every five minutes, and lifts the hold as soon as one goes through, so a limit you reset or bought more of doesn't wait; otherwise one worker tries each hour. A lost login or a run of quick deaths holds for ten minutes.
-- **Then one worker goes first.** After a hold, one worker starts on that connection, and more start once it has lasted past the first 20 seconds. An agent being down never costs the ticket a try.
+- **It's per connection.** A connection is how Radar reaches a model and who pays (`claude/subscription`, `pi/openrouter`). A usage limit on `claude/subscription` holds only that connection: work moves to the next configuration each role has, and other connections carry on ([Models](/docs/concepts/models)).
+- **It ends on its own.** A usage limit holds until the reset it states (half an hour if it doesn't say). Meanwhile, where the harness supports it (Claude Code does), Radar sends the connection a one-word request on its cheapest model every five minutes, and lifts the hold as soon as one goes through, so a limit you reset or bought more of doesn't wait. Otherwise one worker tries each hour. A lost login or a run of quick deaths holds for ten minutes.
+- **Then one worker goes first.** After a hold, one worker starts on that connection (the **probe**), and more start once it has lasted past the first 20 seconds.
+- **It costs the ticket nothing.** An agent being down never costs a ticket a try. A single quick death does; one right after another on the same connection doesn't, and quick deaths alone never park a ticket.
 - **You can end it now**, once you've logged in again or bought more usage:
 
 ```sh
@@ -256,5 +308,5 @@ radar resume                        # every hold
 <Cards>
   <Card title="Workstreams" href="/docs/automation/workstreams">Set workers and checkouts aside for a project, and give it a goal.</Card>
   <Card title="Inbox" href="/docs/using-radar/inbox">Questions, proposals and approvals: everything that waits on you.</Card>
-  <Card title="The review gate" href="/docs/automation/review-gate">What happens to a ticket's work before you see it.</Card>
+  <Card title="The review gate" href="/docs/automation/review-gate">What happens to a worker's code before you see it.</Card>
 </Cards>

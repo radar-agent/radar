@@ -1,13 +1,19 @@
 ---
 title: Local models
-description: Run Radar's agents on a model you serve yourself (Ollama, LM Studio, llama.cpp or vLLM) through pi.
+description: Run Radar's agents on an AI model on your own computer or network (Ollama, LM Studio, llama.cpp or vLLM), so your code never leaves your machines.
 ---
 
 **Assumes** the [quickstart](/docs/quickstart). **Needs** pi (`npm install -g @earendil-works/pi-coding-agent`) and a model server with an OpenAI-compatible API, serving a model that can call tools.
 
-A coding model on your own GPU costs nothing per token and never sends your code anywhere. Point Radar at the server, and research, reviews or all the work can run there, with a hosted model behind it for when the local one isn't up to a task. Nothing but the agent's own traffic to your server leaves your machine, and a server you run counts as **not trained on** for the [privacy switch](/docs/integrations/hosted-models#keep-your-code-away-from-models-that-train-on-it).
+An AI model running on your own computer costs nothing per use and never sends your code anywhere. Point Radar at it, and research, reviews or all the work can run there. Keep a hosted model behind it, and Radar moves a task to the hosted one when the local model isn't up to it.
 
-Local models run through **pi**: Claude Code, Codex and Grok Build can't reach a server you run.
+Say you have a desktop with a good graphics card running Ollama. You add it to Radar, test it on a small task, and give it all the research. Coding stays on your Claude subscription. A month later your research has cost nothing, and none of it left the building.
+
+## How it works
+
+Local models run through **pi**, one of the AI coding tools (harnesses) Radar can run its agents in. Claude Code, Codex and Grok Build can't reach a server you run. You add your model server to Radar once; its models become configurations named `pi/<server>/<model>`, such as `pi/ollama/qwen3-coder:30b`, and you put them in a role's list like any other ([Hosted models](/docs/integrations/hosted-models#the-words-on-this-page) explains the words).
+
+Nothing but the agent's own traffic to your server leaves your machine, and a server you run counts as **not trained on** for the [privacy switch](/docs/integrations/hosted-models#keep-your-code-away-from-models-that-train-on-it).
 
 ## Servers that work
 
@@ -52,7 +58,7 @@ Saved ollama. Its models are pi/ollama/<model>, switched on; check one: radar mo
 
 </Output>
 
-`--model <id>:<context>` names a model and its context window (32768 tokens if you leave it out); repeat it for more. `--key` gives a server that wants an API key its key, and `--name` a display name. The server goes into pi's own `models.json` (`~/.pi/agent/`), so pi on its own can use it too.
+`--model <id>:<context>` names a model and its context window, in tokens (how much it can read at once): 32768 if you leave it out, and at least 4096. Repeat it for more models. `--key` gives a server that wants an API key its key, and `--name` a display name. The server's id is lowercase letters, digits and dashes, and can't be one of pi's hosted providers (`openai`, `openrouter`…). The server goes into pi's own `models.json` (`~/.pi/agent/`), so pi on its own can use it too.
 
 </Step>
 <Step>
@@ -111,14 +117,20 @@ Building
 
 </Output>
 
-The server's models are switched on, and each role lists them first. The next ticket's tab says it started on `pi`, with your server's model.
+The server's models are switched on, and each role lists them first. The next task's tab says it started on `pi`, with your server's model.
 
 </Step>
 </Steps>
 
 ## When a local model isn't enough
 
-A small model can loop or stall on a task a frontier model finishes in minutes. Radar treats a model on your own server as small: before it codes, a frontier model writes the plan it carries out, and a run that lasts past [`smallRunMinutes`](/docs/reference/config#smallrunminutes) (25 minutes by default) is stopped and the ticket moves to a frontier configuration. Keeping a hosted model in the list, as above, is what gives it somewhere to go.
+A small model can loop or stall on a task a frontier model (the largest hosted models) finishes in minutes. Radar treats a model on your own server as small, and gives it narrower work:
+
+1. **A frontier model plans first.** Before a small model codes, a read-only pass on a frontier model writes the plan: the files, the change, the test, and roughly how big it should be. The small model carries it out.
+2. **Code checks before review.** Radar checks that the commits are on the task's branch and that the change stays inside the plan's files and near its size. A miss goes straight back with the reason, without spending a reviewer.
+3. **It moves early.** A run that lasts past [`smallRunMinutes`](/docs/reference/config#smallrunminutes) (25 minutes by default; 0 for no limit), a second failed check, or one blocked review moves the task to a frontier configuration. The task is labelled `escalated` and doesn't run on a small model again.
+
+Keeping a hosted model in the list, as above, is what gives it somewhere to go. If your server runs a model you trust with bigger work, tag it `frontier` and Radar treats it like any other: `radar models note pi/vllm/big-model "strong enough for whole features" --tag frontier`. A hosted model tagged `small` gets the small-model treatment.
 
 ## A GPU on another computer
 

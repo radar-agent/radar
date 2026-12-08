@@ -1,38 +1,117 @@
 ---
 title: Glossary
-description: The words Radar uses, each in one exact sense, in its commands, its logs and these docs.
+description: Every word Radar uses, first in plain words, then in the exact sense its commands, logs and these docs use it.
 ---
 
-| Word | Means |
-|---|---|
-| **Agent down** | The agent itself can't work: a usage limit, a lost login. It costs the ticket no attempt. |
-| **Checkout** (slot) | One of a repo's reusable git worktrees in the pool. A ticket works in one; it goes back to the pool when the ticket is handed back. |
-| **Checkout steps** | A repo's `setup`, `up`, `health` and `down`: what readies a checkout beyond the install (services, migrations) before the agent starts, and tears it down after. |
-| **Conductor** | The queue loop: plain code, no model, that starts ready tickets and watches them. |
-| **Configuration** | What an agent runs on: `harness/connection/model@effort`, such as `claude/subscription/opus@high`. See [Models](/docs/concepts/models). |
-| **Connection** | How a harness reaches models and who pays: `claude/subscription`, `pi/openrouter`, a server you run. Holds and spending caps belong to a connection. |
-| **Fast-forward** | A push or pull that only adds commits on top of what's there, never rewriting history. Radar's `push-fast-forward` commands refuse anything else. |
-| **Finding** | On a pull request: one check, one review thread, or one reviewer's requested changes. From the review gate: one problem it found and checked. |
-| **Git host** (forge) | Where a repo's pull requests live: GitHub, GitHub Enterprise, Forgejo or Gitea. github.com works through the GitHub CLI; others are connected with `radar forge add`. |
-| **Harness** | The agent program Radar drives: Claude Code, pi, Codex or Grok Build. |
-| **Hold** | Radar starting no workers on a connection because its agent is down or failing. It ends at the limit's reset, after a while, with `radar resume`, or for one connection with `radar resume <connection>` or a limit check that goes through. |
-| **Hub** | The machine with Radar's database, when other machines run workers for it. |
-| **Lands locally** | A ticket whose work is never pushed and opens no pull request: `radar land` puts its commits on its base, usually a local trunk. |
-| **Lead** | Radar itself, by its role: the agent you talk to in the radar tab. It plans, files tickets and decides proposals; it hands longer work to workers. A worker's lead is who it reports to, today always Radar. See [Talk to Radar](/docs/using-radar/talk-to-radar). |
-| **Machine** | Where a worker runs: this one (`local`) or a worker machine. Each has a switch, a worker cap and labels. |
-| **Node** | A worker machine: another computer running `radar node run`, taking work from the hub. |
-| **Probe** | After a hold, one worker going first; the rest start once it has lasted. |
-| **Proposal** | A ticket filed by an agent other than the lead. It waits in the backlog, labelled `proposed`, until the lead or you queue it. |
-| **Rewrite** | A push or rebase that changes commits already there (`push-rebased`, `rebase-onto-base`, `adopt`). On a trunk it needs your yes; a worker may rewrite its own pull request's branch, with a lease. |
-| **Round** | On a pull request: one run of its own ticket that ended. Queuing or refreshing a round isn't one. |
-| **Ruling** | A standing instruction from you ("always run the linter before committing") that every agent in its scope follows. |
-| **Run** | A worker's claim of a ticket, from the moment it's claimed to the moment it's released. |
-| **Salvage** | Work a worker machine hadn't committed when it lost the hub, pushed to the hub later at `refs/radar/salvage/<ticket>/<epoch>` (the run's number). |
-| **Shepherded** | A pull request Radar spends workers on. One that isn't is only read and shown. |
-| **Step-back** | A read-only pass that proposes what to do instead, filed in place of another round when rounds aren't converging: on a pull request, or in the review gate. |
-| **Switched on** | Allowed by you at every layer: harness, connection, model and effort. Nothing starts on a configuration that isn't. |
-| **Ticket** | A unit of work, with a status, a priority and blockers. |
-| **Trunk** | A local branch that collects tickets' landed work and goes to the remote as one pull request. Moved only by `radar trunk` commands (and `radar land`). |
-| **Webhook** | A git host telling Radar a pull request changed, so it reads at once instead of within the minute. |
-| **Worker** | An agent working one ticket, in its own checkout and tab. |
-| **Workstream** (stream) | A named group of tickets with workers and checkouts set aside for them. Everything no stream matches is **General**. See [Workstreams](/docs/automation/workstreams). |
+Radar uses each of these words in one sense only, everywhere it appears: its commands, its logs, its web UI and these docs.
+
+## Who's who
+
+| Word | In plain words | Exactly |
+|---|---|---|
+| **Radar** | The AI agent you talk to | The agent in charge of the whole operation, answerable to you for every project, workstream and pull request it drives. Its role is `lead` (`agent:lead` in the event log), so commands and logs say "lead". See [Talk to Radar](/docs/using-radar/talk-to-radar). |
+| **The person** (you) | You | The human Radar works for, named on the `me` note (`human:<you>` in the event log). What you say anywhere is direction Radar turns into the system's state: goals, holds, tickets, settings, rules. Only you set the limits (autonomy ceilings, pins, person-only settings). |
+| **Lead** | Who an agent reports to | Radar's role name. A worker's lead is who it reports to, files proposals with and asks first; today that's always Radar. |
+| **Team lead** | A lead for one area (not built yet) | A planned lead for one workstream or project, reporting to Radar. |
+| **Role** | A kind of agent, like coder or researcher | A prompt, skills, the tools it may use, and whether it may change anything. Worker roles are what Radar hands tickets to; system roles are Radar's own (the review gate's reviewers, the triager, the stream planner, the step-back). See [Roles](/docs/using-radar/roles). |
+| **Worker** | An agent working on one task | An agent running one ticket, in its own checkout and pane. |
+
+## Organizing work
+
+| Word | In plain words | Exactly |
+|---|---|---|
+| **Ticket** | A task | One unit of work: a title, a brief, acceptance checks, a priority (0 is the highest) and the tickets it waits for. It moves `backlog → todo → in_progress → review → done`, or `cancelled`. |
+| **Blocked**, **ready** | Waiting on something, or free to start | Worked out each time from a ticket's blockers, never stored. Ready means in `todo`, not blocked, not deferred, and not claimed. |
+| **Epic** | A folder of related tasks | A ticket of type `epic` that groups tickets under it. It's never work: it stays in backlog, never starts, and closes once its children are done. |
+| **Proposal** | A task an agent suggests | A ticket filed by an agent other than Radar. It waits in the backlog, labelled `proposed`, until Radar or you queue it. |
+| **Workstream** (stream) | One area of work that keeps moving on its own | A named group of tickets with workers (`reserve`) and checkouts set aside for it. Which stream a ticket is in is worked out when it's read, never stored. Everything no stream matches is **General**. See [Workstreams](/docs/automation/workstreams). |
+| **Lent** | Borrowed by another area | A stream's worker or checkout used by another stream's ticket, or General's: only while the owner lends and has nothing ready. |
+| **Autonomy** | How much a workstream may decide for itself | A level per stream, 0 `off`, 1 `ask`, 2 `queue` or 3 `plan` (the default), never above the ceiling you set. A level you set is pinned: Radar may lower it, not raise it. See [Autonomy](/docs/automation/autonomy). |
+| **Plan pass** | Radar planning a quiet workstream's next steps | At autonomy 3, a read-only run on the `stream-planner` role, filed when a stream has had nothing ready or running for 10 minutes. It picks up to six items, and Radar checks the batch before queuing it. |
+| **Hold** (on a workstream) | A pause on a workstream | A stream (or General) that starts no new work until it's resumed (`radar stream hold`). Rounds on its open pull requests still run unless it's held with `--all`. |
+| **Ask** | A question waiting for an answer | A question an agent can't decide, with options and a recommendation. A worker's goes to Radar first; Radar's own, and ones it passes on, go to your inbox. |
+| **Inbox** | What's waiting on you | Questions for you, work handed back for review, messages waiting to be sent, rules to accept, and parked tickets. See [The inbox](/docs/using-radar/inbox). |
+
+## Running the work
+
+| Word | In plain words | Exactly |
+|---|---|---|
+| **Conductor** | The part of Radar that starts tasks when they're ready | A loop of plain code, no model, that starts ready tickets, watches them, and records what isn't happening. |
+| **Run** | One go at a task | A worker's claim of a ticket, from the moment it's claimed to the moment it's released. Nothing else is a run. |
+| **Checkout** (slot) | A working copy of your code | One of a repo's reusable git worktrees. A ticket works in one; it goes back to the pool when the ticket is handed back. |
+| **Checkout pool** | The set of working copies, reused | A fixed number of checkouts per repo (`pool_size`), created only when all are busy, never more. |
+| **Checkout steps** | Setting up a working copy before the agent starts | A repo's `setup`, `up`, `health` and `down`: what readies a checkout beyond the install (services, migrations) and tears it down after. |
+| **Machine** | A computer that runs agents | Where a worker runs: this one (`local`) or a worker machine. Each has a switch, a worker cap and labels. |
+| **Hub** | The main computer | The machine with Radar's database, when other machines run workers for it. |
+| **Node** | A helper computer | A worker machine: another computer running `radar node run`, taking work from the hub. |
+| **Salvage** | Work saved from a computer that dropped out | Work a worker machine hadn't committed when it lost the hub, pushed to the hub later at `refs/radar/salvage/<ticket>/<epoch>`. |
+
+## Models
+
+| Word | In plain words | Exactly |
+|---|---|---|
+| **Harness** | The AI coding tool an agent runs in | The agent program Radar starts: Claude Code (`claude`), pi, Codex or Grok Build (`grok`). |
+| **Connection** | How Radar reaches a model, and who pays | A harness's way to models: `claude/subscription`, `pi/openrouter`, a server you run. Holds and spending caps belong to a connection. |
+| **Configuration** | Which AI model a task runs on, and how it's paid for | `harness/connection/model@effort`, such as `claude/subscription/opus@high`. The code calls it a route; a role's routes are its configurations, best first. See [Models](/docs/concepts/models). |
+| **Switched on** | Allowed by you | Allowed at every layer: harness, connection, model and effort. Nothing starts on a configuration that isn't. |
+| **Small model** | A cheaper, weaker model | One tagged `small`, or any on a server you run unless tagged `frontier`. Its code work is planned first, checked before review, and moved to a frontier model early. |
+| **Agent down** | The AI tool itself can't work | A usage limit, a provider's credit error, a lost login, known by its message whatever the ticket. It costs the ticket no attempt. |
+| **Quick death** | An agent that failed straight away | A run that failed within seconds having spent nothing. Evidence the agent is failing, not proof of why. |
+| **Hold** (on a connection) | A pause on one way of reaching models | The conductor starting no workers on a connection because its agent is down or failing. It ends at the limit's reset, after a while, with `radar resume`, or for one connection with `radar resume <connection>` or a limit check that goes through. |
+| **Probe** | Trying one before the rest | After a hold, one worker going first; the rest start once it has lasted past the quick-death window. |
+
+## Checkpoints and review
+
+| Word | In plain words | Exactly |
+|---|---|---|
+| **Review gate** | Another agent checks the work before you see it | Two reviewers on different models read a worker's change, and a verifier checks each problem they report against the code. Only verified correctness or security problems go back as a round. See [The review gate](/docs/automation/review-gate). |
+| **Finding** | One problem to deal with | On a pull request: one check, one review thread, or one reviewer's requested changes. From the review gate: one problem it found and checked. |
+| **Round** | Another go at fixing something | On a pull request: one run of its own ticket that ended. Queuing or refreshing a round isn't one. |
+| **Step-back** | A fresh look when fixes aren't working | A read-only pass that recommends what to do instead, filed in place of another round when rounds aren't converging: on a pull request, or in the review gate. |
+| **Shepherded** | A pull request Radar works on | A pull request Radar spends workers on: rounds for failing checks, conflicts and review threads. One that isn't is only read and shown. |
+| **Stage** | Where a pull request stands | `ready`, `approved_blocked`, `feedback`, `needs_review` or `other`: the tabs on the Pull requests page and `radar pr list --stage`. |
+| **Messages** (outbox) | Messages waiting for your OK | What Radar would send that other people read, held in your inbox to send, edit, send back or drop. Anything that would appear as you always waits. |
+| **Grant** | Whether Radar may send without asking | Per service action: `auto` (sends at once), `ask` (waits for you) or `never`. Set only by you, with `radar services set <id> --grant`. |
+| **Policy engine** (guardrail) | A check on every action an agent takes, before it happens | Plain code that every tool call goes through (`radar hook pre-tool`), the same rules on every harness. It fails closed. See [Security](/docs/concepts/security). |
+| **Hook** | Where the check plugs in | The step each harness calls before (and after) every tool call, which asks the policy engine and delivers messages to the agent. |
+| **Person-only setting** | A setting only you can change | One that runs commands on your machine, hands agents credentials or network access, says what a role may do, or bounds how far agents act on their own. `radar settings` marks each one. |
+
+## Getting work out
+
+| Word | In plain words | Exactly |
+|---|---|---|
+| **Git host** (forge) | Where your code and pull requests live online | GitHub, GitHub Enterprise, Forgejo or Gitea. github.com works through the GitHub CLI; others are connected with `radar forge add`. |
+| **Lands locally** | Work kept on your computer instead of a pull request | A ticket whose work is never pushed and opens no pull request: `radar land` puts its commits on its base, usually a local trunk. |
+| **Trunk** | A local branch that collects finished work | A local branch that gathers tickets' landed work and goes to the remote as one pull request. Moved only by `radar trunk` commands and `radar land`. |
+| **Fast-forward** | Adding on top, never changing what's there | A push or pull that only adds commits, never rewriting history. Radar's `push-fast-forward` commands refuse anything else. |
+| **Rewrite** | Changing work already pushed | A push or rebase that changes commits already there (`push-rebased`, `rebase-onto-base`, `adopt`). On a trunk it needs your yes; a worker may rewrite its own pull request's branch, with a lease. |
+| **Webhook** | The git host telling Radar right away | A git host's message that a pull request changed, so Radar reads it at once instead of within the minute. |
+
+## Knowledge
+
+| Word | In plain words | Exactly |
+|---|---|---|
+| **Memory** | What Radar knows about your world | Notes, beliefs, rules, commitments and meetings, kept in Radar's database. See [What Radar remembers](/docs/using-radar/memory). |
+| **Note** | A page about someone or something | A note about a person, project or topic. The `me` note is about you. |
+| **Belief** | Something Radar thinks is true, and why | A claim with how Radar knows it and its evidence, flagged stale when what it rests on stops being true. Read from a document or a meeting, it's only ever *reported*. |
+| **Rule** (ruling) | How you like things done | A standing instruction ("always run the linter before committing") that every agent in its scope follows. Rules Radar learns are only proposed until you accept them. |
+| **Commitment** | A promise someone made | Something a person said they'd do, read from a meeting or a message, citing its line. |
+| **Service** | An outside tool Radar connects to | Slack, Google, Intercom, Linear or an MCP server you connected (`radar connect`). See [Tools and services](/docs/integrations/tools-and-services). |
+| **Triage pass** | Sorting incoming messages | A run on the `triager` role that reads new messages from watched Slack channels and Intercom and turns requests and problems into proposals, and promises into commitments, each quoting its message. |
+| **Masked** | Personal details hidden | Emails, phone, card and ID numbers replaced before a model reads someone else's words; secrets and tokens replaced before anything is logged. |
+
+## Visibility
+
+| Word | In plain words | Exactly |
+|---|---|---|
+| **Event log** | The record of everything that happened, in order | Every change, with who acted, when and what changed. Append-only: nothing edits or deletes an entry. `radar get event` searches it. See [The event log](/docs/insights/activity). |
+| **Usage ledger** | The record of every model request and tool call | One row per model request and per tool call, with tokens, time and cost, tagged by ticket, stream, role, configuration and more. Insights and `radar usage` read it. See [Usage](/docs/insights/usage). |
+| **Invariant** | A rule Radar checks its own behaviour against | A rule about the event log that must never be broken, checked every hour (`radar eval invariants`). A break shows on Home until you acknowledge it. |
+
+## Next
+
+<Cards>
+  <Card title="How Radar works" href="/docs/concepts/how-radar-works">The whole picture, and how these pieces fit.</Card>
+  <Card title="Commands" href="/docs/reference/cli">Every `radar` command.</Card>
+  <Card title="Settings" href="/docs/reference/config">Every setting, its default and what it does.</Card>
+</Cards>

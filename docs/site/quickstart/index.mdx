@@ -1,13 +1,23 @@
 ---
 title: Quickstart
-description: Install Radar and watch an agent fix a bug in a demo project, in about five minutes.
+description: Install Radar and watch an AI agent find and fix a bug in a small demo project, in about five minutes.
 ---
 
-One machine, your agent's default model, and a demo project with a bug in it. Nothing is pushed anywhere. Choose the agent you use, and the steps below show only what it needs:
+In five minutes you'll install Radar on your computer, give it a tiny project with a bug in it, and watch an AI agent find the bug, fix it and hand the fix back for you to approve. Nothing is published anywhere: the only thing that leaves your computer is the agent's conversation with its AI model.
+
+You'll type a few commands in a terminal (on a Mac, the **Terminal** app). Choose the AI coding tool you use, and the steps below show only what it needs:
 
 <HarnessPicker />
 
-The five minutes start once Node 26, git, Herdr and your agent are installed; step 1 has a command for each.
+## What you'll see
+
+- **A task**, which Radar calls a ticket: "Fix the failing test". The demo files two, and the second waits for the first.
+- **The conductor**: the part of Radar that starts a task as soon as it's ready. It needs no AI model, so it costs nothing.
+- **An agent**: one AI working on one task, in your chosen tool (the harness). It gets its own working copy of the code (a checkout), so it can't trip over anything else.
+- **A review** before you see the work: a second agent checks the fix first ([The review gate](/docs/automation/review-gate)).
+- **Your approval.** The task is done when you say so, and the waiting task starts then.
+
+The five minutes start once Node 26, git, Herdr and your AI tool are installed; step 1 has a command for each.
 
 <Steps>
 <Step>
@@ -20,7 +30,7 @@ The five minutes start once Node 26, git, Herdr and your agent are installed; st
 | git | `git --version` | usually already there |
 | Herdr, the terminal workspace Radar's tabs live in | `herdr --version` | [herdr.dev](https://herdr.dev) |
 
-And your agent, installed and logged in once:
+And your AI tool, installed and logged in once:
 
 <HarnessTabs>
 <Harness name="claude">
@@ -84,7 +94,7 @@ The npm package is `radar-agent`; the command, and everything else, is `radar`.
 
 ### Check your setup
 
-`radar init` creates `~/.radar`, where your config, memory and work live, and checks everything in step 1. `--harness` says which agent Radar's agents run on, and `--no-meet` skips the five-minute get-to-know-you for now.
+`radar init` makes Radar's home folder, `~/.radar`, where your settings, what Radar learns and all its work are kept. Then it checks everything in step 1. `--harness` says which AI tool Radar's agents run in, and `--no-meet` skips the five-minute get-to-know-you conversation for now (`radar meet` has it later).
 
 <HarnessTabs>
 <Harness name="claude">
@@ -185,7 +195,7 @@ Ready. Next:  radar meet   (get to know each other, ~5 min)
 </Harness>
 </HarnessTabs>
 
-A line with ✗ comes with the command that fixes it. If you have other agents installed too, the last ✓ line lists them; they stay available for later.
+A line with ✗ comes with the command that fixes it. If you have other AI tools installed too, the last ✓ line names them ("also available: …"); they stay available for later. Without `--harness`, Radar picks the first one installed: pi, then Claude Code, then the rest.
 
 </Step>
 <Step>
@@ -214,7 +224,7 @@ own checkout. Watch it find the bug, run the test and hand back. Then:
 
 </Output>
 
-A tiny project where `sum(2, 3)` returns `-1`, and a test that says so. The second ticket waits for the first. Your ticket ids will differ.
+The project is a few lines of JavaScript where `sum(2, 3)` returns `-1`, and a test that says so. The second ticket waits for the first. Your ticket ids will differ.
 
 </Step>
 <Step>
@@ -225,7 +235,7 @@ A tiny project where `sum(2, 3)` returns `-1`, and a test that says so. The seco
 radar
 ```
 
-This opens Radar's workspace in Herdr. The **conductor** tab picks up the ready ticket, takes a checkout from the pool and opens a tab for it. In the ticket's tab the agent works one step per line, then says what it did:
+This opens Radar's workspace in Herdr, a window of named tabs. The **conductor** tab picks up the ready ticket, takes a checkout and opens a tab for the agent. In that tab the agent shows each step on its own line, then says what it did:
 
 ```text title="The ticket's tab (the agent's steps and words vary by model)"
 starting a coder on claude in pool.noindex/demo/slot-1 (804 tokens of starting context, headless)
@@ -239,7 +249,9 @@ The ticket is fixed, and `npm test` now passes (1 pass, 0 fail).
 agent exited with 0  (15 s, $0.08)
 ```
 
-The workspace also has a **radar** tab, where you talk with Radar, an **inbox** of what waits on you, the **logs**, and the **web UI**.
+`radar done` is the agent handing the work back. A reviewer agent then reads the change before it's yours to approve.
+
+The workspace has other tabs too: **radar**, where you talk with Radar itself; **inbox**, what waits on you; **logs**; and **ui**, which serves the web UI.
 
 </Step>
 <Step>
@@ -254,7 +266,7 @@ radar status rd-fo9ghh done    # approve it: "Document the fix" becomes ready an
 radar pool                     # one checkout, reused for both tickets
 ```
 
-The work is a commit on the branch `radar/fix-failing-test` (a few words of the ticket's title) in `~/.radar/demo`. Nothing was pushed.
+The fix is a commit on the branch `radar/fix-failing-test` (a few words of the ticket's title) in `~/.radar/demo`. Nothing was pushed.
 
 </Step>
 <Step>
@@ -265,16 +277,20 @@ The work is a commit on the branch `radar/fix-failing-test` (a few words of the 
 radar stop
 ```
 
-The conductor stops first, then the workers; anything in progress is saved as a work-in-progress commit on its branch. `radar` brings it all back.
+The conductor stops first, so nothing new starts, then the agents. Anything unfinished is saved as a work-in-progress commit on its branch, and its ticket goes back to the queue without counting as a failed try. Tabs you opened yourself stay. `radar` brings it all back; `radar stop --server` also stops Herdr.
 
 </Step>
 </Steps>
 
+## What was recorded
+
+Everything you just watched is written down on your machine, in `~/.radar`. `radar show <id>` is one ticket's story; [Insights](/docs/insights) shows every step, what each agent spent, and where your data went.
+
 ## Next
 
 <Cards>
-  <Card title="Your first repo" href="/docs/getting-started/first-repo">Point Radar at your own code, file real tickets, and connect GitHub.</Card>
-  <Card title="Choose your setup" href="/docs/getting-started/choose-your-setup">More models, a local model, another git host, more machines.</Card>
+  <Card title="Your first repo" href="/docs/getting-started/first-repo">Point Radar at your own code, file real tasks, and connect GitHub.</Card>
+  <Card title="Choose your setup" href="/docs/getting-started/choose-your-setup">More models, a model on your own computer, Slack and Google, another git host, more machines.</Card>
   <Card title="How Radar works" href="/docs/concepts/how-radar-works">What you just watched, piece by piece.</Card>
   <Card title="Troubleshooting" href="/docs/operating/troubleshooting">If a step above didn't do what it said.</Card>
 </Cards>

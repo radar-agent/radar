@@ -8,7 +8,8 @@
     "dev": "pnpm generate && react-router dev",
     "build": "pnpm generate && react-router build && node scripts/postbuild.ts",
     "preview": "wrangler dev",
-    "typecheck": "pnpm generate && react-router typegen && tsc --noEmit"
+    "typecheck": "pnpm generate && react-router typegen && tsc --noEmit",
+    "screenshots": "node scripts/screenshots.ts"
   },
   "packageManager": "pnpm@12.23.0",
   "dependencies": {
@@ -34,6 +35,7 @@
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "playwright-core": "1.65.2",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "vite": "8.4.0",

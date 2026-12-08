@@ -1,13 +1,15 @@
 ---
 title: GitHub
-description: Have Radar open a pull request for each reviewed ticket and follow it through checks and review threads until you merge.
+description: Have Radar open a pull request on GitHub for each finished task, and follow it through checks and review comments until you merge it.
 ---
 
-**Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** the [GitHub CLI](https://cli.github.com), and a clone whose remote is on github.com.
+**Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** the [GitHub CLI](https://cli.github.com) (`gh`), and a clone whose remote is on github.com.
 
-You file "Fix the login redirect" on `acme/app` and go to lunch. A worker fixes it, the review gate passes it, and Radar opens a pull request from `radar/fix-the-login-redirect`. CI fails on a lint rule, so a worker runs a round on the pull request's branch and pushes the fix; a teammate asks for a test, and the next round adds it and replies in the thread. When you're back, the pull request is green and waiting for your approval. Approving and merging are always yours.
+When your code lives on GitHub, Radar hands its work to you there, the way a teammate would. Each finished task becomes a pull request (a proposed change your team reviews before it goes in). If the automatic checks fail or a reviewer asks for something, Radar fixes it and answers in the review. You decide what gets merged: Radar never merges.
 
-Once `gh` is logged in, a repo whose remote is on GitHub gets this loop by default. To keep some work off GitHub instead, see [Keep work local](/docs/automation/land-locally).
+You file "Fix the login redirect" on `acme/app` and go to lunch. An agent fixes it, a second agent checks the work, and Radar opens a pull request from the branch `radar/fix-the-login-redirect`. The automatic checks (CI) fail on a lint rule, so an agent runs a round of fixes on the pull request's branch and pushes them. A teammate asks for a test; the next round adds it and replies in the thread. When you're back, the pull request is green and waiting for your approval.
+
+Once `gh` is logged in, every repo whose remote is on GitHub works this way by default. To keep some work off GitHub instead, see [Keep work local](/docs/automation/land-locally).
 
 ## Set it up
 
@@ -28,7 +30,7 @@ radar doctor
 
 ### Give agents a read-only token
 
-Radar opens, updates and answers pull requests with your login. Agents only read GitHub, and they should read it with a token that can't write: otherwise a script an agent runs could use your login, out of the policy engine's sight.
+Radar opens, updates and answers pull requests with your login. The agents doing the work only read GitHub, and they should read it with a token that can't write: otherwise a script an agent runs could use your login, out of sight of Radar's guardrail (the check that runs before every action an agent takes).
 
 Make a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for the repos Radar works on, with **read-only** access to Metadata, Contents, Pull requests, Issues, Actions, Commit statuses, Deployments, Environments, Code scanning alerts and Dependabot alerts. Leave out Secret scanning alerts (they carry the leaked values) and Secrets. Then:
 
@@ -37,33 +39,35 @@ radar secret set GH_READ_TOKEN
 radar doctor
 ```
 
-Every agent's `gh`, and git over HTTPS to github.com, now use it; `radar` commands an agent runs (`radar pr …`) still act with your login, as Radar always does. It guards against accidents, like a test script calling the real API: an agent set on getting round it could still reach your login, which is what the policy engine is for. A fine-grained token can't read check runs, so `gh pr checks` fails for agents; they read a pull request's checks with `radar pr show`. To store the token under another name, set [`agentGithubToken`](/docs/reference/config#agentgithubtoken).
+Every agent's `gh`, and git over HTTPS to github.com, now use it. `radar` commands an agent runs (`radar pr …`) still act with your login, as Radar always does. The token guards against accidents, like a test script calling the real API: an agent set on getting round it could still reach your login, which is what the guardrail is for. A fine-grained token can't read check runs, so `gh pr checks` fails for agents; they read a pull request's checks with `radar pr show`. To store the token under another name, set [`agentGithubToken`](/docs/reference/config#agentgithubtoken).
 
 </Step>
 <Step>
 
 ### Choose when branches are pushed (optional)
 
-By default a ticket's branch (`radar/<title words>`) goes to the repo's remote when its pull request opens. To push it as soon as its worker hands it back, so you can look at it before the review finishes:
+By default a task's branch (`radar/<title words>`) goes to the repo's remote when its pull request opens. To push it as soon as its agent hands it back, so you can look at it before the review finishes:
 
 ```sh
 radar repo set my-app --push-remote origin --push-on review
 ```
 
-`--push-on done` waits until you close the ticket. Pushes are never forced: a rejected push is logged on the ticket and nothing is overwritten. To fetch from one remote and push to another (`upstream` and your fork), add `--fetch-remote upstream`.
+`--push-on done` waits until you close the task. Pushes are never forced: a rejected push is logged on the task and nothing is overwritten. To fetch from one remote and push to another (`upstream` and your fork), add `--fetch-remote upstream`.
 
 </Step>
 <Step>
 
 ### Check it worked
 
-File a small ticket, let it run, and once it's reviewed:
+File a small task, let it run, and once it's reviewed:
 
 ```sh
 radar pr list
 ```
 
 The new pull request is listed, with what it's waiting on. The web UI's **Pull requests** page shows the same.
+
+<Screenshot src="prs.webp" alt="The Pull requests page: three pull requests, one ready to merge, one with two things to fix and one waiting on your review, each with what it waits on and what starts its next round" caption="The Pull requests page: each PR by stage, and what it waits on." />
 
 </Step>
 </Steps>
@@ -82,11 +86,17 @@ By default Radar works its own pull requests end to end: it opens them, pushes f
 radar patch config config --prPowers push    # if you'd rather post replies yourself
 ```
 
-[`prOpen`](/docs/reference/config#propen) decides how a pull request opens once the review gate passes: `ready` (the default), `draft`, or `off` (it waits in your inbox until you open it). [`prWatch`](/docs/reference/config#prwatch) `off` stops Radar reading pull requests at all: it opens them and never looks again. Each is on the web UI's **Settings** page too, under Pull requests.
+More settings, each also on the web UI's **Settings** page under Pull requests:
+
+- [`prOpen`](/docs/reference/config#propen) decides how a pull request opens once the review gate (a second agent checking the work) passes: `ready` (the default), `draft`, or `off` (it waits in your inbox until you open it).
+- [`prShepherdOn`](/docs/reference/config#prshepherdon) decides what starts a round of fixes: failing checks, review comments and requested changes, and conflicts with the base branch. All three by default.
+- [`prWatch`](/docs/reference/config#prwatch) `off` stops Radar reading pull requests at all: it opens them and never looks again.
+
+Merging, approving and closing other people's pull requests stay yours. Radar has no command to merge.
 
 ## What Radar does with a pull request
 
-Once a pull request is open, Radar reads it once a minute and turns failing checks, conflicts and review threads into rounds of fixes on its branch, until it's green and approved or the rounds stop converging. [Pull requests](/docs/automation/pull-requests) explains rounds, whose comments become work, step-backs, the shepherd switch and the reviews it drafts for you.
+Once a pull request is open, Radar reads it once a minute and turns failing checks, conflicts and review threads into rounds of fixes on its branch, until it's green and approved. If the rounds stop converging, Radar files a step-back (a read-only look at why) instead of another round. Before an agent starts on anything tied to a pull request, Radar asks GitHub whether it's still open, so no work is spent on one that merged or closed. A pull request whose changes already reached the base another way gets no more rounds: Radar asks you once whether to close it. After you merge, Radar follows the build of the merge commit on the base branch until it's green, and tells you if it goes red. [Pull requests](/docs/automation/pull-requests) explains rounds, whose comments become work, step-backs, the shepherd switch and the reviews it drafts for you.
 
 ## Several accounts, or GitHub Enterprise
 
@@ -100,6 +110,8 @@ Repos owned by `my-company` then go through `my-work-account`; the rest through 
 
 A GitHub Enterprise server works once the GitHub CLI is logged in to it (`gh auth login -h ghe.example.com`); `radar doctor` says which host each repo is on.
 
+<Screenshot src="git-hosts.webp" alt="The Git hosts page: github.com through the gh login with the repos that use it, and a self-hosted Forgejo host with its token in the vault, Test and Remove buttons and webhook setup" caption="The Git hosts page: each host, how Radar signs in to it, and the repos that use it." />
+
 ## Webhooks
 
 Radar reads GitHub once a minute, in one batched request. A webhook makes it read as soon as a pull request changes, if GitHub can reach this machine (it's on the internet, or behind a tunnel):
@@ -109,7 +121,9 @@ radar forge add github.com --kind github
 radar forge hook github.com
 ```
 
-It prints the address and secret to paste into the repo's webhook settings (content type `application/json`), and which events to tick. Radar listens on port 7422 ([`hookPort`](/docs/reference/config#hookport)), plain HTTP, and accepts only deliveries signed with that secret; restart Radar (`radar stop`, then `radar`) after setting up the first one. Most setups don't need one: a minute is fast enough, and nothing is missed without it.
+It prints the address and secret to paste into the repo's webhook settings (content type `application/json`), and which events to tick: pull requests, pull request reviews and their comments, check runs and statuses. Radar listens on port 7422 ([`hookPort`](/docs/reference/config#hookport)), plain HTTP, and accepts only deliveries signed with that secret. Restart Radar (`radar stop`, then `radar`) after setting up the first one. Most setups don't need one: a minute is fast enough, and nothing is missed without it.
+
+`radar forge add`, `remove` and `hook` are yours alone: the guardrail refuses them to every agent, Radar included.
 
 ## Next
 

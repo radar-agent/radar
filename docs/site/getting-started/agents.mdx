@@ -3,9 +3,13 @@ title: Set Radar up for someone
 description: For a coding agent asked to install and configure Radar on a person's machine. The exact commands, the defaults you may apply, and what to ask first.
 ---
 
-This page is written for you, an agent such as Claude Code, asked by a person to "set up Radar". Follow it in order. Radar runs other agents on this person's code and can push to their repositories, so the rule is simple: **set up the safe default yourself; ask before anything that reaches outside this machine, costs money, or changes what they review.**
+If you use an AI coding tool such as Claude Code, you can ask it to set Radar up for you: tell it "set up Radar, following radar-agent.dev/docs/getting-started/agents". It installs Radar, checks your computer, shows you the demo, and adds your projects, asking you before anything that costs money, reaches outside your computer or changes what you review. The rest of this page is written to that agent.
 
-One more thing to know: Radar didn't start you, so its guardrails don't apply to you, and every `radar` command you run counts as the person's own. That's why the limits below matter. For what Radar's own agents may and may not do, see [Security](/docs/concepts/security).
+## For the agent
+
+You've been asked by a person to "set up Radar". Follow this page in order. Radar runs other agents on this person's code and can push to their repositories, so the rule is: **set up the safe default yourself; ask before anything that reaches outside this machine, costs money, or changes what they review.**
+
+Radar didn't start you, so its guardrails (the check it runs on every action its own agents take) don't apply to you, and every `radar` command you run counts as the person's own. That's why the limits below matter. For what Radar's own agents may and may not do, see [Security](/docs/concepts/security).
 
 ## 1. Check the machine
 
@@ -22,7 +26,7 @@ If Node 26 or Herdr is missing, tell the person what to install and stop; don't 
 
 Ask these before going further, in one message:
 
-1. **Which agent should Radar run on?** Offer the ones installed: `claude` (Claude Code), `pi`, `codex`, `grok` (Grok Build). If only one is installed, say you'll use it.
+1. **Which agent should Radar run on?** Offer the ones installed: `claude` (Claude Code), `pi`, `codex`, `grok` (Grok Build). If only one is installed, say you'll use it. Without a choice, Radar takes the first installed: pi, then Claude Code, then the rest.
 2. **Which repos?** Paths on this machine, or "just the demo for now".
 
 Don't ask about anything else yet.
@@ -43,6 +47,8 @@ radar demo
 radar doctor
 ```
 
+`radar doctor` compares Radar's records with git and the disk. If the GitHub CLI is logged in, it also flags `GH_READ_TOKEN` missing: that's a read-only GitHub token for agents, which the person makes and stores themselves ([Ask first](#ask-first)).
+
 Then tell the person to run `radar` in their own terminal to watch the demo: it opens a workspace of tabs, which you can't see from here. Don't run `radar` yourself.
 
 ## 5. Add their repos
@@ -54,7 +60,7 @@ radar repo add <path> --pool 2
 radar repo show <name>
 ```
 
-Ask before adding `--install "<command>"` (which runs their package manager in each checkout); suggest the command their lockfile implies. If the repo's tests need services (a compose file, a database), suggest `radar repo services <repo> compose` or `radar repo step` ([Start services for each checkout](/docs/scaling/checkout-setup)) for the person to run: an agent can't set steps.
+Ask before adding `--install "<command>"` (which runs their package manager in each checkout); suggest the command their lockfile implies. If the repo's tests need services (a compose file, a database), suggest `radar repo services <repo> compose` or `radar repo step` ([Start services for each checkout](/docs/scaling/checkout-setup)) for the person to run: a repo's install and steps are person-only settings, refused to Radar's own agents, and you leave them to the person too.
 
 ## Safe defaults
 
@@ -65,30 +71,36 @@ Apply these without asking. They're Radar's defaults, so usually that means chan
 | Machines | this one only | No network listener, no join codes |
 | Models | the harness's default | No new spending |
 | [`push_remote`](/docs/reference/records#repo) on a repo | unset | A branch goes up only when its pull request opens, after the review passes |
-| [`gate`](/docs/reference/config#gate) | `on` | Two reviewers check every change before the person sees it |
-| [`autonomy`](/docs/reference/config#autonomy) | `2` (queue) | Radar queues the work it plans with the person; `autonomyMax` is the person's alone |
-| [`prPowers`](/docs/reference/config#prpowers) | `push-reply` | Radar works its own pull requests (on GitHub once `gh` is logged in); it never approves or merges |
+| [`gate`](/docs/reference/config#gate) | `on` | A reviewer agent checks every change before the person sees it (two when the code-reviewer's list has two models that can run) |
+| [`autonomy`](/docs/reference/config#autonomy) | `3` (plan) | Radar queues the work it plans, and a workstream with nothing to do plans its own next batch. `autonomyMax` (3) is the person's alone |
+| [`prOpen`](/docs/reference/config#propen) | `ready` | A change that passes review opens as a pull request ready for review |
+| [`prPowers`](/docs/reference/config#prpowers) | `push-reply` | Radar works its own pull requests (on GitHub once `gh` is logged in); it never approves or merges them |
+| [`prShepherdOn`](/docs/reference/config#prshepherdon) | reviews, checks, conflicts | What starts a round of fixes on a pull request |
 | `trunk_push` on a repo | `fast-forward-after-land` | A trunk only ever gains commits; a rewrite needs the person |
 | Git hosts (`radar forge`) | none connected | github.com works through the GitHub CLI; nothing else is reached |
-| [`postReviews`](/docs/reference/config#postreviews) | `false` | Reviews are drafts until the person posts them |
+| Services (`radar connect`) | none connected | Radar reads no mail, chat or files |
+| Messages Radar sends | wait for the person's OK | A message others will read waits in the inbox under **Messages**; only a DM to the person, or a note only their team reads, goes at once |
+| [`postReviews`](/docs/reference/config#postreviews) | `false` | Reviews of others' pull requests are drafts until the person posts them |
 | [`attribution`](/docs/reference/config#attribution) | `false` | Commits carry no AI attribution |
 
 ## Ask first
 
-- **Pushing or pull requests**: `radar repo set <name> --push-remote …`, `postReviews`, and logging in the GitHub CLI (from then on Radar opens and works pull requests on that account). If they'd rather Radar did less there: `radar patch config config --prPowers push` (or `none`), and `radar repo set <name> --trunk-push ask`. Suggest a read-only GitHub token for agents ([Use GitHub](/docs/integrations/github)).
+- **Pushing or pull requests**: `radar repo set <name> --push-remote …`, `postReviews`, and logging in the GitHub CLI (from then on Radar opens and works pull requests on that account). If they'd rather Radar did less there: `radar patch config config --prOpen off` (reviewed work waits in their inbox), `radar patch config config --prPowers push` (or `none`), and `radar repo set <name> --trunk-push ask`. Suggest a read-only GitHub token for agents ([Use GitHub](/docs/integrations/github)).
+- **Autonomy**: if they want to approve each batch of planned work, or have Radar plan only when asked, suggest `radar stream set general --autonomy ask` (or `queue`) for them to choose ([Autonomy](/docs/automation/autonomy)).
 - **A self-hosted git server** (Forgejo, Gitea) for pull requests: the person makes the API token, sets it with `radar secret set NAME`, and runs `radar forge add <host> --kind forgejo --secret NAME` (or uses the Git hosts page). Suggest `radar forge add`, and `radar forge hook` for a webhook, for the person to run.
+- **Services**: Google, Slack and Intercom connect with `radar connect <service>`, which walks the person through a sign-in or an app of their own; Linear takes an API key in `radar secret set LINEAR_API_KEY`; an MCP server is `radar mcp add` ([Tools and services](/docs/integrations/tools-and-services)). Each reads the person's data, so it's their call, and their sign-in.
 - **Anything that costs money**: an API key (`radar models key`, `radar secret set`), switching on a hosted model (`radar models enable`), a spending cap, a role's list of models.
 - **Privacy**: `radar models privacy on`, which rules out models whose provider may train on the code.
 - **Other machines**: `radar machine add`, `radar hub` (the person runs them; then `radar node join` and `radar node run` on the other computer, which must have the same Radar version). See [Add a worker machine](/docs/scaling/worker-machine).
 
 ## Never
 
-- **Never put a key or token in the conversation, a command line or a file.** The person types it themselves: `radar secret set NAME` prompts without echoing. (Suggest they run it with `!` in Claude Code.)
+- **Never put a key or token in the conversation, a command line or a file.** The person types it themselves: `radar secret set NAME` and `radar models key <provider>` prompt without echoing. (Suggest they run it with `!` in Claude Code.)
 - **Never edit `~/.radar/config.json` by hand.** Use `radar patch config config --<setting> <value>`: it validates the change and refuses an unknown setting.
-- **Never change a person-only setting** (`autonomyMax`, registries, MCP servers, git hosts, a repo's install or steps, what a role's tools are) unless the person asked for that exact change.
+- **Never change a person-only setting** unless the person asked for that exact change: `autonomyMax` and stream pins, registries, MCP servers, git hosts, agents' GitHub token and environment, ports, a repo's install, steps, path or lockfiles, a machine's settings, what a role's tools are, and whether Radar sends a service's messages without asking (`radar services set <id> --grant`).
 - **Never run `radar` (the workspace), `radar ui`, `radar stop --server`, or `radar trash empty`** on their behalf.
 - **Never delete anything in `~/.radar`.**
 
 ## When you're done
 
-Tell the person, in a few lines: which agent Radar runs on, which repos it has, that nothing is pushed, and the two commands they need: `radar` to open the workspace, and `radar new "<title>" --repo <name>` to file work. Point them to [radar-agent.dev/docs/quickstart](/docs/quickstart) for the rest, and to [Your first repo](/docs/getting-started/first-repo) for their first real tickets.
+Tell the person, in a few lines: which agent Radar runs on, which repos it has, that nothing is pushed until a change passes review (or that nothing is pushed at all, if that's how you left it), and the two commands they need: `radar` to open the workspace, and `radar new "<title>" --repo <name>` to file work (or they can tell Radar what they want in its tab). Point them to [radar-agent.dev/docs/quickstart](/docs/quickstart) for the rest, and to [Your first repo](/docs/getting-started/first-repo) for their first real tickets.

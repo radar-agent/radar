@@ -14,7 +14,7 @@ import { out } from "../../output.ts";
 
 const list = (a: Args, k: string) => (flag(a, k) === "none" ? [] : flags(a, k));
 
-/** How far it drives its own work: --autonomy (0-2 or off|ask|queue) with --why; the person's --autonomy-max, --pin,
+/** How far it drives its own work: --autonomy (0-3 or off|ask|queue|plan) with --why; the person's --autonomy-max, --pin,
  *  --unpin. */
 export function autonomyInput(a: Args): Record_ {
   const i: Record_ = {};

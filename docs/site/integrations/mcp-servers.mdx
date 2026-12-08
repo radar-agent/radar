@@ -1,0 +1,168 @@
+---
+title: Linear, Notion and MCP
+description: Give Radar the tools of Linear, Notion or any MCP server, so it can look things up and make changes there for you, with every change recorded and your tokens kept out of the agents' reach.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** whatever the tool asks for: a Linear API key, a Notion sign-in, or an MCP server's address or command and its token.
+
+Many tools your team uses can hand their features to an AI agent: Linear's issues, Notion's pages, your company's internal catalog. Connect one and Radar can use it while you talk: look up the spec for a feature, file an issue in Linear, update a Notion page. You can let Radar change things there, or only read. Every change it makes is recorded, and it never holds the tool's token.
+
+Say Sam's team tracks bugs in Linear and keeps specs in Notion. Sam runs two commands, restarts Radar, and asks: "file the CSV export bug in Linear, link it to the spec in Notion." Radar finds the spec page, files the Linear issue with a link to it, and tells Sam the issue's id. Both changes show in Radar's event log.
+
+## What MCP is
+
+**MCP** (the Model Context Protocol) is a standard way for a tool to offer its features to AI agents. A tool that has an **MCP server** lists its actions (search issues, create a page) as tools an agent can call. Linear and Notion run hosted MCP servers; many other tools do too, and some run as a program on your own computer.
+
+Radar gives a server's tools to **Radar itself** (the agent you talk to), never to workers. A worker that needs something from one asks Radar, and Radar puts what it needs in the worker's brief.
+
+## Linear
+
+```sh
+radar secret set LINEAR_API_KEY
+```
+
+Make a personal API key in Linear, at linear.app/settings/account/security (with write access if Radar may change things), and paste it at the hidden prompt. Radar then gets the tools of Linear's own MCP server: issues, projects, cycles, comments and documents. `radar connect` shows Linear connected, and as whom.
+
+To let Radar only read Linear, or not use it at all:
+
+```sh
+radar services set linear --access read
+radar services set linear --access off
+```
+
+With `read`, Radar connects to Linear's read-only server instead, which offers only reading tools. Linear's tools work when Radar runs on Claude Code (see [Which harnesses get the tools](#which-harnesses-get-the-tools)).
+
+## Notion
+
+```sh
+radar mcp add notion
+```
+
+Notion's hosted server is built in. It signs in with OAuth: start Radar, run `/mcp` in Radar's tab once, and pick `notion`. On a Notion Business or Enterprise plan, a workspace owner can instead make an MCP token (Notion's developer portal, **New MCP token**): `radar secret set NOTION_MCP_TOKEN`, then `radar mcp add notion --secret NOTION_MCP_TOKEN`.
+
+## Add any other MCP server
+
+<Steps>
+<Step>
+
+### Choose how it runs
+
+A **hosted** server is an address (`--url`, `https://`; plain `http://` only on this machine). It signs in with nothing, with a token from Radar's vault sent as a header (`--secret`), or with OAuth that the agent runs itself (`--oauth`). A **local** server is a command (`--command`) that runs on this machine; with `--secret NAME` it starts with that secret in its environment, under the same name.
+
+</Step>
+<Step>
+
+### Put its token in the vault
+
+Skip this for a server that needs no token or signs in with OAuth.
+
+```sh
+radar secret set CATALOG_TOKEN
+```
+
+The value is typed at a hidden prompt. The config stores only the vault name, never the token.
+
+</Step>
+<Step>
+
+### Add it
+
+A local server:
+
+```sh
+radar mcp add catalog --command "npx -y @acme/catalog-mcp" --secret CATALOG_TOKEN --doc "Product records in the catalog service"
+```
+
+<Output>
+
+```text
+catalog: npx -y @acme/catalog-mcp, for lead. To finish: radar secret set CATALOG_TOKEN
+The secret is read from the vault (CATALOG_TOKEN) each time it connects, never written into a config.
+Agents started from now on get its tools (restart the lead to give it them now). What it changes is recorded (radar events); radar services set catalog --access read limits it to reading.
+```
+
+</Output>
+
+That's the output before the secret was set; once it is, the first line says the server works. A hosted one:
+
+```sh
+radar mcp add specs --url https://mcp.acme.example/mcp --secret SPECS_TOKEN
+```
+
+The token goes in `Authorization: Bearer …` unless you say otherwise: `--header X-Api-Key` puts it in another header (with no prefix), and `--prefix` sets what goes before it. `--doc` is the line Radar reads about what the server is for. Radar checks the entry's shape before saving it, then tries the server and says what it answered.
+
+</Step>
+<Step>
+
+### Restart Radar
+
+Agents get a server's tools when they start, so the Radar you're talking to doesn't have them until it starts again: `radar stop`, then `radar`. Your conversation carries on where it was.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar mcp
+```
+
+<Output>
+
+```text
+catalog    npx -y @acme/catalog-mcp
+           signs in: CATALOG_TOKEN from the vault; for lead; agents may: full; works (runs `npx -y @acme/catalog-mcp` on this machine)
+```
+
+</Output>
+
+Then ask Radar to use it ("look up the spec for the checkout page").
+
+</Step>
+</Steps>
+
+`radar mcp remove catalog` takes it away from agents started after that. Its token stays in the vault until you `radar secret rm CATALOG_TOKEN`.
+
+## Let Radar change things, or only read
+
+Each server, Linear included, has a switch:
+
+```sh
+radar services set catalog --access read    # only its tools that read
+radar services set catalog --access off     # not at all
+radar services set catalog --access full    # every tool (the default)
+```
+
+A tool counts as one that reads when its name, after the server's own prefix, starts with `get`, `list`, `search`, `find`, `read`, `fetch`, `extract`, `query`, `view`, `show` or `describe`. If the server names its tools otherwise, give it a pattern: `radar mcp add catalog … --reads '^(lookup|browse)'`. With `read`, Radar's guardrail (the check that runs before every action an agent takes) refuses a call to any other tool, and Radar is told to describe the change instead. Radar may change this switch when you ask it to.
+
+Every call to a tool that changes something is recorded in the event log, with what it was sent, so you can see what Radar changed and when.
+
+## Which harnesses get the tools
+
+Radar gets a server's tools when the AI coding tool it runs in (its harness) can take them:
+
+| Harness | MCP servers |
+|---|---|
+| Claude Code | every one |
+| Codex | every one except those that sign in with a token from the vault through a header (Codex can't fetch the header), which includes Linear. A local server with `--secret` works. An OAuth server signs in once with `codex mcp login <name>` |
+| pi, Grok Build | none yet |
+
+Only the servers you added with `radar mcp` (and Linear) reach Radar's agents. The MCP servers in your own Claude Code or Codex settings stay out.
+
+<Callout title="Known issue: OAuth sign-ins don't survive a switch of harness">
+A server that signs in with OAuth (`--oauth`, and the built-in `notion`) keeps its sign-in in the harness, not in Radar: Claude Code holds it for Claude Code, Codex for Codex. So when Radar switches harness (a usage limit moves it from Claude Code to another agent, and back), the server can ask you to sign in again, and on pi or Grok Build it isn't there at all. Servers that sign in with a token from the vault (`--secret`) aren't affected. The fix, Radar holding the sign-in itself and giving it to every harness, is on the [roadmap](https://github.com/radar-agent/radar/blob/main/docs/ROADMAP.md).
+</Callout>
+
+## How tokens stay out of reach
+
+- A hosted server's token is fetched when the agent connects: Claude Code runs `radar mcp-auth <name>` for the header, so the token is never in a config file, an argument or the agent's environment.
+- A local server starts through `radar mcp-run <name>`, which adds its secret to that process alone.
+- The guardrail refuses an agent that runs either command itself, and refuses `radar mcp add|remove` to every agent: adding a server is yours.
+
+## Next
+
+<Cards>
+  <Card title="Tools and services" href="/docs/integrations/tools-and-services">Everything you can connect, and what waits for your OK.</Card>
+  <Card title="Security" href="/docs/concepts/security">What agents can and can't reach, and why credentials stay with Radar.</Card>
+  <Card title="Talk to Radar" href="/docs/using-radar/talk-to-radar">Use what you connected: ask Radar to look something up or file it.</Card>
+</Cards>
