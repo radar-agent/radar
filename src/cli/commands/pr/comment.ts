@@ -1,24 +1,20 @@
-// `radar pr comment "<text>" | --file f`: a comment on the PR (needs prPowers push-reply).
+// `radar pr comment "<text>" | --file f`: a comment on the PR (needs prPowers push-reply). Markdown links to local
+// screenshots and recordings are uploaded to the repo (src/forge/media.ts).
 import { readFileSync } from "node:fs";
-import { forgeFor } from "../../../forge/router.ts";
-import { ownPr, PrError } from "../../../prs/prs.ts";
+import { commentPr } from "../../../prs/prs.ts";
 import { flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
-import { PR_CONTEXT, scoped } from "./shared.ts";
+import { mediaBase, PR_CONTEXT, prCtx, scoped } from "./shared.ts";
 
 export default defineCommand({
   name: "pr comment",
   context: PR_CONTEXT,
   run: (c, a) => {
-    const gh = forgeFor(c);
-    const row = scoped(c, a);
-    ownPr(row);
-    if (c.cfg.prPowers !== "push-reply") throw new PrError(`Radar isn't allowed to comment on PRs (prPowers is ${c.cfg.prPowers})`);
     const f = flag(a, "file");
     const text = f ? readFileSync(f, "utf8") : a.pos.filter(Boolean).join(" ");
-    if (!text.trim()) throw new UsageError('say something: radar pr reply <thread> "<text>" (or --file f)');
-    gh.comment(row.node_id as string, text);
+    if (!text.trim()) throw new UsageError('say something: radar pr comment "<text>" (or --file f)');
+    commentPr(prCtx(c), c.actor, scoped(c, a), text, mediaBase(a));
     return out("commented");
   },
 });

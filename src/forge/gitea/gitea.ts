@@ -28,6 +28,7 @@ import {
   type Review,
   type Thread,
 } from "../forge.ts";
+import { MEDIA_BRANCH, MEDIA_COMMIT } from "../media.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: the forge's JSON, read loosely field by field
 type J = Record<string, any>;
@@ -350,6 +351,20 @@ export class GiteaForge implements Forge {
       patch.title = WIP.test(cur) ? `WIP: ${o.title}` : o.title;
     }
     if (Object.keys(patch).length) this.api("PATCH", `/repos/${p.owner}/${p.name}/pulls/${p.number}`, patch);
+  }
+  /** The file is committed onto the repo's media branch (cut from the default branch the first time) and linked there.
+   *  Its name is unique by content, so a file already on the branch is the same file. */
+  attach(repo: { owner: string; name: string }, file: { name: string; bytes: Buffer }): string {
+    const r = `/repos/${repo.owner}/${repo.name}`;
+    const url = `${this.base}/${repo.owner}/${repo.name}/raw/branch/${MEDIA_BRANCH}/${file.name}`;
+    if (this.api("GET", `${r}/contents/${file.name}?ref=${MEDIA_BRANCH}`, undefined, { ok404: true })) return url;
+    const there = this.api("GET", `${r}/branches/${MEDIA_BRANCH}`, undefined, { ok404: true });
+    this.api("POST", `${r}/contents/${file.name}`, {
+      content: file.bytes.toString("base64"),
+      message: MEDIA_COMMIT,
+      ...(there ? { branch: MEDIA_BRANCH } : { new_branch: MEDIA_BRANCH }),
+    });
+    return url;
   }
 }
 

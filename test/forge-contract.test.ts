@@ -39,6 +39,7 @@ const METHODS: (keyof Forge)[] = [
   "closePr",
   "readyPr",
   "editPr",
+  "attach",
 ];
 
 function walk(dir: string): string[] {

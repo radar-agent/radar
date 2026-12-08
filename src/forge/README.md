@@ -15,6 +15,7 @@ Connecting a host, for people: `docs/site/automation/pull-requests.mdx` and `rad
 - **Read a merged PR's build on its base.** `mergeBuild(pr)` returns the commit the merge left on the base (merge, squash or rebased commit) and the checks reported on it so far, with one light request; null when the PR isn't merged. The follower asks it until the base build of a shepherded PR's merge is green or red.
 - **Say who it is there.** `who(o)` reaches the host and returns the account's name, or throws with why (`radar forge test`, and adding a host, which tests before it saves).
 - **Name its webhook events.** `hookEvents`, in the forge's own words, for `radar forge hook`. Signature checks are core's (`hooks.ts`), for every forge's headers.
+- **Host a file.** `attach(repo, {name, bytes})` puts a screenshot or recording on the repo's `MEDIA_BRANCH` (one commit per file, with `MEDIA_COMMIT` as its message, kept apart from every PR's commits) and returns a URL that shows it to whoever can read the repo. Use the forge's own upload where it has one that needs no PR. GitHub commits through its git data API and links by commit; Forgejo and Gitea through the contents API.
 - **Mark trust.** Anyone can comment on a public repo's PR. Set `trusted` on each comment and review from what the forge says about the author's standing (an owner, member, collaborator, or app installed on the repo), so a stranger's text is shown and never turned into work. Leave it off only when the forge doesn't say.
 
 ## What an adapter may also do
@@ -36,6 +37,7 @@ The `Forge` it builds also declares `caps`: replying in a thread, resolving one 
 - **Routing.** `forgeRepoOf` reads a repo's fetch remote the way git and ssh do (`remote.ts`: insteadOf rewrites, ssh aliases), finds the entry you connected for that host and owner, or an adapter that knows the host unasked, and gives the repo its kind. `ForgeRouter` sends each repo's calls to its host's Forge, polls each host only about its own repos, merges what they say, and prefixes a non-default host's ids (`git.home.lan@<id>`) so an action comes back to the right one.
 - **Tokens.** For a `token` adapter, core reads the entry's secret from the vault and passes it to `connect` and `who`; a token pasted on the Git hosts page is tested before it's stored. The token is never written anywhere else.
 - **What goes out.** Every title, body, reply, comment and review passes `outbound()` before any adapter sees it.
+- **Screenshots and recordings.** Markdown links to local media files are found, checked by their bytes and rewritten by core (`media.ts`); the adapter's `attach` only hosts the bytes it's given, under the name it's given, on `MEDIA_BRANCH`, and returns the URL to link.
 - **Failures.** A host Radar can't connect to (no token, an adapter that doesn't follow PRs) gets a Forge whose every call fails with why, and the other hosts carry on.
 
 ## Adding an adapter

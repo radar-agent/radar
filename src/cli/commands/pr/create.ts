@@ -1,6 +1,7 @@
 // `radar pr create --title "…" --body "…"|--file f|--from-draft …`: push a ticket's branch and open its PR. A worker
 // opens one for its own ticket; the person or the lead name one (--ticket), e.g. one back from review.
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { event } from "../../../data/db.ts";
 import { slotOfTicket, withCheckout } from "../../../pool/pool.ts";
 import { listRepos } from "../../../pool/repos.ts";
@@ -12,7 +13,7 @@ import { bool, flag, need, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { poolCtx } from "../../context.ts";
 import { out } from "../../output.ts";
-import { PR_CONTEXT, prCtx } from "./shared.ts";
+import { mediaBase, PR_CONTEXT, prCtx } from "./shared.ts";
 
 export default defineCommand({
   name: "pr create",
@@ -35,8 +36,10 @@ export default defineCommand({
     const body = prepared ? prepared.body : flag(a, "file") ? readFileSync(flag(a, "file") as string, "utf8") : (flag(a, "body") ?? "");
     const title = prepared?.title ?? need(flag(a, "title"), '--title "what the PR does"');
     const pcx = prCtx(c);
+    // A draft's links to screenshots resolve beside the draft; a --file's beside that file.
+    const media = prepared ? dirname(draftPath(c.home, id)) : mediaBase(a);
     const open = (cwd: string) =>
-      createPr(pcx, c.actor, { ticket, repo, cwd, title, body, draft: bool(a, "draft"), base: flag(a, "base") });
+      createPr(pcx, c.actor, { ticket, repo, cwd, title, body, draft: bool(a, "draft"), base: flag(a, "base"), mediaBase: media });
     let r: ReturnType<typeof createPr>;
     try {
       // A worker pushes from its own checkout; anyone else from a checkout of the ticket's branch, borrowed from the

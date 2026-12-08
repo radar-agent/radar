@@ -5,7 +5,7 @@ import { submitReview } from "../../../prs/prs.ts";
 import { flag, need, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
-import { PR_CONTEXT, prCtx, scoped } from "./shared.ts";
+import { mediaBase, PR_CONTEXT, prCtx, scoped } from "./shared.ts";
 
 export default defineCommand({
   name: "pr review",
@@ -23,6 +23,6 @@ export default defineCommand({
       if (!m) throw new UsageError(`--comment "path:line: text" (got ${raw.slice(0, 40)})`);
       return { path: m[1] as string, line: Number(m[2]), body: m[3] as string };
     });
-    return out(submitReview(prCtx(c), c.actor, scoped(c, a), { event, body, comments }));
+    return out(submitReview(prCtx(c), c.actor, scoped(c, a), { event, body, comments }, mediaBase(a)));
   },
 });
