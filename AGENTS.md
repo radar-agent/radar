@@ -102,7 +102,7 @@ Don't hard-wrap prose. Write each paragraph, list item and blockquote as one lin
 
 ## The user docs (docs/site/)
 
-The pages at radar-agent.dev live in `docs/site/`, so a change and its docs land in one pull request. Update them in the same commit when you change anything a user types or sees: a command or flag, a setting or its default, a record field, a harness, connection or provider, a port, path or file Radar creates, or output a page shows as expected. The command and config reference are generated from the code (`scripts/docs/generate.ts`); don't hand-write either. `node scripts/docs/check-snippets.ts` fails on a `radar` command, setting or config example in the docs that no longer exists. To see the site: `pnpm --dir site install && pnpm --dir site dev`.
+The pages at radar-agent.dev live in `docs/site/`, so a change and its docs land in one pull request. Write and edit them with the `writing-docs` skill (`.claude/skills/writing-docs/SKILL.md`): plain words first for someone new, exact detail after for a developer, every claim checked against the code. Update them in the same commit when you change anything a user types or sees: a command or flag, a setting or its default, a record field, a harness, connection or provider, a port, path or file Radar creates, or output a page shows as expected. The command and config reference are generated from the code (`scripts/docs/generate.ts`); don't hand-write either. `node scripts/docs/check-snippets.ts` fails on a `radar` command, setting or config example in the docs that no longer exists. To see the site: `pnpm --dir site install && pnpm --dir site dev`.
 
 ## Done means
 

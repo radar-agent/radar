@@ -1,13 +1,39 @@
 ---
 title: Workstreams
-description: Give a project its own workers and checkouts, so it never waits behind the rest of the queue, and a goal Radar plans toward.
+description: Keep one area of work moving on its own, with a goal you set and agents set aside for it, so it never waits behind everything else.
 ---
+
+A workstream keeps one area of work moving on its own, so a project that matters doesn't stall behind everything else. You give it a goal and set some of Radar's agents aside for it. Radar keeps it supplied with tasks, plans its next batch when it runs dry, and tells you when it stalls.
+
+You decide what each workstream is for and where you want a say: whether its plans wait for your yes, whether it may plan for itself, and when it should stop ([Autonomy and holds](/docs/automation/autonomy)). Radar drives the work inside those limits.
 
 **Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** nothing else.
 
-Everything Radar works on shares the same workers ([`maxWorkers`](/docs/reference/config#maxworkers)) and each repo's checkouts. That's fine until one project matters more than the rest: a stack of long tickets can hold every checkout while the work you're waiting on sits in the queue. A **workstream** is a named group of work with workers and checkouts set aside for it. Everything that no stream matches is **General**, which gets whatever the streams don't reserve.
+## An example
 
-Say the catalog's second wave is the work that matters this month. You make a `catalog` stream, reserve it a worker and a checkout of `my-app`, and give it a goal. Its tickets never wait behind General's pull request rounds, Radar plans its next batch toward that goal when it runs dry, and the stream's page shows who worked on what.
+Sam's team is building the second wave of a product catalog in `my-app`, and it's the work that matters this month. Radar is also fixing small bugs and answering review comments on other pull requests. Without a workstream, a run of long bug fixes can take every agent, and the catalog work waits in the queue.
+
+Sam makes a `catalog` workstream, sets one agent and one working copy of `my-app` aside for it, and gives it a goal: "Customers can browse the catalog". From then on, catalog tasks never wait behind the rest. When the catalog runs out of planned tasks, Radar plans the next few toward the goal. The workstream's page in the web UI shows who worked on what, and what it cost.
+
+## How it works
+
+A few words, as Radar uses them:
+
+- A **ticket** is one task: a title, a brief saying what to do, a status, and what it waits on.
+- A **worker** is an AI agent working on one ticket. [`maxWorkers`](/docs/reference/config#maxworkers) caps how many run at once on this machine (3 unless you change it).
+- A **checkout** is a working copy of a repo that workers reuse from task to task. Each repo has a few (`radar repo add --pool`, 2 by default).
+- The **conductor** is the part of Radar that starts tickets when they're ready. It reads every workstream's settings each time it looks.
+
+A **workstream** (stream, for short) is a named group of tickets, plus what you set aside for them and what they're for:
+
+- which tickets are in it: by branch, epic, repo, title or label;
+- workers and checkouts reserved for it, that nothing else may use;
+- a goal, a milestone and how to tell the milestone is met;
+- an [autonomy level](/docs/automation/autonomy), and a hold when you want it stopped.
+
+Everything that no stream matches is **General**. General gets whatever workers and checkouts the streams don't reserve, and has an autonomy level and a hold of its own.
+
+<StreamShares stream="catalog" workers={3} reserve={1} repo="my-app" checkouts={2} reserved={1} />
 
 ## Make one
 
@@ -16,7 +42,7 @@ Say the catalog's second wave is the work that matters this month. You make a `c
 
 ### Create the stream
 
-Say every ticket on the `radar/catalog--trunk` trunk is one project, and you want one worker and one checkout of `my-app` always free for it:
+Say every ticket on the `radar/catalog--trunk` branch is one project, and you want one worker and one checkout of `my-app` always free for it:
 
 ```sh
 radar stream new catalog --title "Catalog wave 2" --base radar/catalog--trunk --reserve 1 --checkouts my-app=1
@@ -39,17 +65,17 @@ catalog  Catalog wave 2
 
 ### File work into it
 
-A ticket on its trunk is in it:
+A ticket on that branch is in the stream:
 
 ```sh
 radar new "Catalog filters" --repo my-app --base radar/catalog--trunk
-radar show rd-icbg10
+radar show rd-h1dfgg
 ```
 
 <Output>
 
 ```text
-rd-icbg10  Catalog filters
+rd-h1dfgg  Catalog filters
 status todo · P2 · task · repo my-app
 stream catalog (base radar/catalog--trunk)
 ```
@@ -83,27 +109,52 @@ general  everything no stream matches
 
 </Output>
 
-Each stream with its workers running and reserved, its checkouts in use, its open and ready tickets and what it matches; then General, with the workers left to it.
+Each stream shows its workers running and reserved, its checkouts in use, its open and ready tickets, and what it matches. General comes last, with the workers left to it.
 
 </Step>
 </Steps>
 
-Change one with `radar stream set catalog --reserve 2`. A list flag replaces that list, and `none` clears it: `radar stream set catalog --repo none`. `radar stream rm catalog` puts its tickets back in General, and its checkouts as they free up.
+Change a stream with `radar stream set catalog --reserve 2`. A list flag replaces that list, and `none` clears it: `radar stream set catalog --repo none`. `radar stream rm catalog` puts its tickets back in General, and its checkouts as they free up.
 
 ## Which stream a ticket is in
 
-`--base`, `--epic`, `--repo` and `--title-match` (a regular expression) on `radar stream new` or `set` say which tickets are in a stream: a ticket that matches any of them is. A `stream:<name>` label always puts a ticket in, and `radar new … --stream <name>` does it by hand.
+You say what belongs in a stream, and Radar sorts each ticket in as it reads it. A stream matches by any of these, given to `radar stream new` or `radar stream set`:
 
-When more than one could apply, the first match wins: the ticket's own `--stream`; for a pull request's rounds, the PR's branches; its epic; a `stream:<name>` label, then a title match; its base branch; its repo; else General. It's worked out each time it's read, so a stream you add or change applies to tickets already filed.
+- `--base <branch>`: tickets that start from that branch (often a trunk: a branch that collects a project's work, see [Keep work local](/docs/automation/land-locally));
+- `--epic <id>`: an epic and every ticket under it;
+- `--repo <name>`: every ticket in a repo;
+- `--title-match "<regex>"`: tickets whose title matches (case doesn't matter).
+
+A `stream:<name>` label always puts a ticket in, and `radar new … --stream <name>` puts one in by hand.
+
+When more than one could apply, the first match wins, in this order: the ticket's own `--stream`; for a pull request's rounds, the PR's branches; its epic (and the epics above it); a `stream:<name>` label; a title match; its base branch; its repo; else General. When two streams match by the same rule, the one with the higher `--priority` wins. It's worked out each time it's read, never stored, so a stream you add or change applies to tickets already filed.
+
+An **epic** is a ticket that groups others under it. It's a container, not work: it's always filed in backlog, never starts, and closes once its children are done. Moving an epic to todo is refused, with the children to queue instead.
+
+## Give it a goal
+
+A stream can say where it's going, so Radar plans toward it instead of working down the backlog:
+
+```sh
+radar stream set catalog --goal "Customers can browse the catalog" --milestone "Wave 2 merged" --done-when "the wave 2 PR is merged and deployed"
+```
+
+- `--goal`: what the stream is for.
+- `--milestone`: the next step you can check.
+- `--done-when`: how anyone can tell that step is met.
+
+Each is one line, and `none` clears one. Radar's briefing shows each stream with its goal, its milestone, what's ready, running and blocked, and its free workers. The stream's page shows them in its header. A milestone that isn't met is a reason for the stream to be working, so a stream with one is reported when it stalls ([below](#news-about-what-isnt-happening)).
 
 ## Reserve, cap and lend
 
+These decide how much of your machine a stream gets, and whether it shares:
+
 - `--reserve N`: workers only its tickets may use.
 - `--checkouts repo=N`: checkouts in a repo only its tickets may lease. Reserve both for repo work: a reserved worker still waits when the repo's checkouts are all busy, and Radar warns you.
-- `--cap N`: the most workers it may use at once, its reserve included. Without one it may also use General's free workers.
-- `--lend`: other work may use its idle workers and checkouts while it has nothing ready. A borrowed one finishes its run and comes back when that ends.
-- `--priority N`: which stream's tickets start first when they compete for General's workers.
-- `--land local`: its work lands on its trunk instead of opening pull requests ([Keep work local](/docs/automation/land-locally)); `--land-by person` sends its passed local work to your inbox, instead of Radar landing it.
+- `--cap N`: the most workers it may use at once, its reserve included, on every machine. Without a cap it may also use General's free workers.
+- `--lend`: other work may use its idle workers and checkouts while it has nothing ready. A borrowed worker finishes its run and comes back when that run ends.
+- `--priority N`: when streams compete for General's workers, the higher number starts first.
+- `--land local`: its work lands on its trunk instead of opening a pull request per ticket ([Keep work local](/docs/automation/land-locally)). `--land-by person` sends its reviewed local work to your inbox, instead of Radar landing it.
 
 Radar refuses settings that leave General no worker, or no checkout in a repo:
 
@@ -115,45 +166,50 @@ radar: the streams reserve 4 of 3 workers: leave General at least one (fewer res
 
 </Output>
 
+Reserves count this machine's workers. A [worker machine](/docs/scaling/worker-machine) takes any ticket it can run, whatever its stream, up to the stream's cap.
+
 When a ticket can't start, the conductor's log says why, such as "stream catalog is at its cap (2 running)": `radar logs --task <id>`.
+
+## Decide how far it goes on its own
+
+Each stream has an **autonomy level**: how much it may decide for itself. At the default, `plan`, Radar queues the work it plans and a stream that runs dry plans its own next batch. Lower it and Radar's batches wait for your yes, or only you queue the stream's work. You can also **hold** a stream, so it starts no new work until you resume it. Both are on [Autonomy and holds](/docs/automation/autonomy).
 
 ## See them
 
 <Screenshot src="stream.webp" alt="A workstream's page: its goal, milestone and autonomy, ticket counts, its team by role, and the work graph" caption="A workstream's page: its goal and milestone, its team, and its work graph." />
 
-In the web UI (`radar ui`), **Workstreams** in the sidebar lists the streams, and each has its own page, in four parts under its header (its hold, goal, milestone and autonomy) and its counts:
+In the web UI (`radar ui`), **Workstreams** in the sidebar lists the streams, with a badge on any that's held. Each stream has its own page. Its header shows its hold (as a banner with a Resume button), goal, milestone, autonomy and counts. Under it are four parts:
 
-- **Team.** Radar as the stream's captain: whether it's working, what it filed, queued, answered and told in the window, and what waits on you, if anything (one line when nothing does). Under it, a progress bar with a segment per ticket, coloured by where each stands; then the workers by role, failed or waiting ones first, each with its configuration, what it's working on, and its tickets as chips, grouped by who handed them out (Radar, you, or another agent's proposal). Beside them, the stream's dependency graph. Pointing at a segment or a chip lights that ticket's chain in the graph.
-- **Agents.** You, then Radar, then each worker that ran in the window (6 hours to 7 days), as a card with its tokens, time, steps and context used against its model's window. A running worker's context is live: its harness reports it as it works (Claude Code and pi do; a harness that doesn't shows its last finished request's).
+- **Team.** Radar as the stream's lead: whether it's working, what it filed, queued, answered and told in the window, and what waits on you, if anything (one line when nothing does). Under it, a progress bar with a segment per ticket, coloured by where each stands. Then the workers by role, failed or waiting ones first, each with its configuration (the model it runs on), what it's working on, and its tickets as chips, grouped by who handed them out (Radar, you, or another agent's proposal). Beside them, the stream's dependency graph. Pointing at a segment or a chip lights that ticket's chain in the graph.
+- **Agents.** You, then Radar, then each worker that ran in the window (6 hours to 7 days), as a card with its tokens, time, steps and context used against its model's window. A running worker's context is live where its harness reports it as it works (Claude Code and pi do). A harness that doesn't shows its last finished request's.
 - **Who did what with whom.** One lane each for you, Radar and every worker, on one clock: runs as bars, and markers for each claim, ask, answer, message, hand-back, PR round and review gate. An arrow runs from Radar's lane to a worker's where Radar filed or queued a ticket that worker then claimed. **Sequence** spaces the events evenly instead, for a busy hour. A marker opens the event.
-- **Usage**: where its tokens and time went ([Usage](/docs/scaling/usage)).
+- **Usage**: where its tokens and time went ([Usage](/docs/insights/usage)).
 
-Any running ticket, wherever it shows (a chip, a graph card, a card in Agents, a lane), opens its **worker panel** at the side: what it runs on (harness, connection, model and effort), the machine it's on, its run, its context against its window, its last step, its pull request and rounds, and its output as it works. A worker on a worker machine shows the same, through the hub. The box at the bottom sends it a message, as `radar tell` does: it reads it after its current step and goes on (Enter sends, Shift+Enter starts a new line, Esc closes the panel). A running ticket's own page shows the same panel.
+<Screenshot src="fleet.webp" alt="A workstream's Agents and Who did what with whom: five workers with their tokens and steps, then one lane each for Radar and every worker over 24 hours, with arrows from Radar to the worker that claimed what it filed" caption="Agents, and who did what with whom." />
 
-The **Work graph** page shows every ticket, or one stream's (`#/graph?scope=stream:catalog`, or `epic:<id>`, `repo:<name>`), coloured by where each stands, and the **Board** filters by stream.
+Any running ticket, wherever it shows (a chip, a graph card, a card in Agents, a lane), opens its **worker panel** at the side. It shows what the worker runs on (harness, connection, model and effort), the machine it's on, its run, its context against its window, its last step, its pull request and rounds, and its output as it works. A worker on a worker machine shows the same, through the hub. The box at the bottom sends it a message, as `radar tell` does: it reads it after its current step and goes on. Enter sends, Shift+Enter starts a new line, and Esc closes the panel. A running ticket's own page shows the same panel.
 
-## Say what it's for
-
-A stream can say where it's going, so Radar plans toward it rather than down the backlog:
-
-```sh
-radar stream set catalog --goal "Customers can browse the catalog" --milestone "Wave 2 merged" --done-when "the wave 2 PR is merged and deployed"
-```
-
-Each is one line, and `none` clears one. Radar's briefing shows each stream as its goal, its milestone, what's ready, running and blocked, and its free workers; the stream's page shows them in its header.
-
-Each stream also has an autonomy level, which decides whether Radar's batches start on their own or wait for your yes, and can be held to start no new work (or with `--all`, nothing at all) until you resume it: [Autonomy and holds](/docs/automation/autonomy).
+The **Work graph** page shows every ticket, or one stream's (`#/graph?scope=stream:catalog`, or `epic:<id>`, `repo:<name>`), coloured by where each stands. The **Board** filters by stream.
 
 ## News about what isn't happening
 
-The conductor watches for work that has stalled, and says so (in plain code: no agent is woken to look):
+The conductor watches for work that has stalled, and says so. It's plain code, with no agent woken to look. It reports four things:
 
-- **Starved**: a stream with workers reserved or a milestone has had nothing of its own ready or running for 10 minutes, and isn't held. What its lent workers are doing for General doesn't count. General is starved when it has nothing ready or running, isn't held, and a worker is idle. A stream whose open work all waits on you (PRs handed back for your review or merge, questions to you) isn't starved: Radar has nothing to start there. The news says what the stream has to work with: planned tickets in its backlog, proposals, blocked tickets, its milestone.
-- **Dead chain**: todo tickets wait on a blocker that isn't moving: in backlog, or waiting on you for over a day. Only tickets it still holds up count: a chain through a done or cancelled ticket ends there.
+- **Starved**: a stream with workers reserved or a milestone not met has had nothing of its own ready or running for 10 minutes, and isn't held. What its lent workers are doing for General doesn't count. General is starved when it has nothing ready or running, isn't held, and a worker is idle. A stream whose open work all waits on you (PRs handed back for your review or merge, questions to you) isn't starved: there's nothing for Radar to start. The news says what the stream has to work with: planned tickets in its backlog, proposals, blocked tickets, its milestone.
+- **Dead chain**: todo tickets wait on a blocker that isn't moving, because it's in backlog or has waited on you for over a day. Only tickets it still holds up count: a chain through a done or cancelled ticket ends there.
 - **Parked planned work**: tickets Radar filed that have sat in backlog for a day with no blocker and no reason.
-- **A hold past its date.**
+- **A hold past its date**: past its `--until`, or a week old without one.
 
-Where each goes follows the stream's [autonomy level](/docs/automation/autonomy#what-else-a-level-changes): at 0 a line on its page, at 1 your inbox (as a question whose answer acts: queue the blocker, resume the stream, start the batch), at 2 Radar, which plans the next batch, queues or cancels the blocker, or holds the stream. At 3 (the default), a starved stream gets a [plan pass](/docs/automation/autonomy#when-a-stream-runs-dry-plan-passes) that queues its next batch without waiting for Radar; the rest goes to Radar as at 2. A stream's starved news repeats only when something changes, and at most every 30 minutes; one wake carries every stream's news. `radar stream` shows a starved stream's news under it.
+Where each goes follows the stream's [autonomy level](/docs/automation/autonomy#what-else-a-level-changes):
+
+| Level | Where the news goes |
+|---|---|
+| 0 (`off`) | A line on the stream's page. Nothing wakes anyone. |
+| 1 (`ask`) | Your inbox, as a question whose answer acts: queue the blocker, resume the stream, start the batch. |
+| 2 (`queue`) | Radar, which plans the next batch, queues or cancels the blocker, or holds the stream. |
+| 3 (`plan`, the default) | A starved stream gets a [plan pass](/docs/automation/autonomy#when-a-stream-runs-dry-plan-passes) that queues its next batch without waiting for Radar. The rest goes to Radar, as at 2. |
+
+A stream's starved news repeats only when something changes, and at most every 30 minutes. One wake carries every stream's news. `radar stream` shows a starved stream's news under it.
 
 ## Backlog needs a reason
 
@@ -162,7 +218,7 @@ Planned work goes in todo, chained with `--blocked-by` where order matters: it s
 ## Next
 
 <Cards>
-  <Card title="Autonomy and holds" href="/docs/automation/autonomy">How far Radar drives a stream's work without asking, and holding it.</Card>
+  <Card title="Autonomy and holds" href="/docs/automation/autonomy">Choose where you decide in a stream, and stop it when work should wait.</Card>
   <Card title="Keep work local" href="/docs/automation/land-locally">A stream whose work lands on a local trunk, with one pull request at the end.</Card>
-  <Card title="Usage" href="/docs/scaling/usage">Where a stream's tokens and time went.</Card>
+  <Card title="Usage" href="/docs/insights/usage">Where a stream's tokens and time went.</Card>
 </Cards>

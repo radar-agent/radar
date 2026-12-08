@@ -1,9 +1,20 @@
 ---
 title: Everything on this machine
-description: A local model, models that may train on your code ruled out, and work that's never pushed. Nothing leaves your machine.
+description: Run Radar on an AI model on your own computer, refuse every model that may train on your code, and keep all the work off the internet.
 ---
 
-**You get:** agents running on a model you serve yourself, Radar refusing every model whose provider may train on your code, and work that lands on a local trunk instead of a remote. With no hosted model in the list and the review gate's Codex reviewer off, nothing leaves your machine at all.
+**You get:** AI agents running on a model you run yourself, Radar refusing every model whose provider may train on what it's sent, and finished work collected on a branch on your computer instead of being pushed anywhere. With only your own model switched on and nothing else connected, your code and your conversations with Radar never leave your computer.
+
+## An example
+
+Sam works on code a client wants kept in-house. Sam runs a coding model with Ollama on a desktop with a large graphics card, and points Radar at it. Every agent, the reviewer and Radar itself run on that model. Each finished task lands on a local branch called `trunk`; nothing is pushed. When the work is done, Sam reads the trunk and pushes it by hand.
+
+## How it works
+
+- **pi** is the AI coding tool that can talk to a model on your own computer. Radar runs every agent in it here.
+- **A model server** (Ollama, LM Studio, llama.cpp, vLLM) runs the model and answers on a local address. Radar adds it to pi as a connection of its own.
+- **The privacy switch** makes Radar refuse every configuration whose provider may train on what it's sent. A server you run counts as not trained on.
+- **A trunk** is a local branch that collects finished work. Each task starts from it and, once its review passes, Radar puts the task's commits back on it ([Keep work local](/docs/automation/land-locally)).
 
 This recipe puts four pages in order. Each step links to its page for the details.
 
@@ -39,7 +50,12 @@ Saved ollama. Its models are pi/ollama/<model>, switched on; check one: radar mo
 
 </Output>
 
-The test runs one small task that needs a tool call; if it prints `not tested: <reason>`, the configuration is switched off. [Local models](/docs/integrations/local-models) covers Ollama, LM Studio, llama.cpp and vLLM, and what to do when the test fails.
+- `--model qwen3-coder:30b:65536` is the model's name on the server, then its context window in tokens (at least 4096; 32768 or more for real work).
+- `radar models server add` writes the server into pi's own settings (`~/.pi/agent/models.json`), keeping everything else there.
+- `radar models test` runs one small task that needs a tool call, and prints its time and cost; if it prints `not tested: <reason>`, the configuration is switched off.
+- `route '*'` puts every role (job) on your model: the agents, the reviewers and Radar itself.
+
+[Use a local model](/docs/integrations/local-models) covers Ollama, LM Studio, llama.cpp and vLLM, and what to do when the test fails.
 
 </Step>
 <Step>
@@ -58,9 +74,9 @@ Radar won't run a model that may train on what it's sent: only your servers, API
 
 </Output>
 
-A server you run counts as not trained on, so your local model still runs. Anything else that may train is skipped everywhere, Radar itself included.
+A server you run counts as not trained on, so your local model still runs. Anything else that may train is skipped everywhere, Radar itself included. Turning privacy on also tells pi to ask OpenRouter, on every request, only for providers that don't train.
 
-The review gate's reviewers come from the code-reviewer's list, so with privacy on and only your server switched on, every review stays on this machine too.
+The review gate's reviewers come from the code-reviewer's list, which here holds only your model, so every review runs on it too: one reviewer, since a model reviews a change once.
 
 </Step>
 <Step>
@@ -69,8 +85,7 @@ The review gate's reviewers come from the code-reviewer's list, so with privacy 
 
 ```sh
 radar repo add ~/code/my-app --pool 2
-radar patch repo my-app --land local
-radar repo set my-app --trunk-push ask
+radar repo set my-app --land local --trunk-push ask
 radar trunk create trunk --repo my-app
 ```
 
@@ -82,7 +97,13 @@ my-app: made trunk at f2abc410e. Work that lands on it: radar new … --base tru
 
 </Output>
 
-File tickets with `--base trunk` (`radar new "…" --repo my-app --base trunk`). Once a ticket's review passes, Radar lands its commits on the trunk. Nothing is pushed: with `--trunk-push ask`, the trunk stays on this machine until you push it yourself (without it, Radar fast-forwards the remote's trunk after each landing). A repo with no remote at all works too. [Keep work local](/docs/automation/land-locally) has the details.
+File tickets with `--base trunk` (`radar new "…" --repo my-app --base trunk`). Once a ticket's review passes, Radar lands its commits on the trunk by itself.
+
+- `--land local`: the repo's tickets are never pushed and open no pull request.
+- `--trunk-push ask`: only you push the trunk. Without it, Radar fast-forwards the remote's copy of the trunk after each landing.
+- To land each one yourself from your inbox instead, add `--land-by person`.
+
+A ticket filed without `--base` lands on the repo's base branch (`main`) in your clone, still unpushed. A repo with no remote at all works too. [Keep work local](/docs/automation/land-locally) has the details.
 
 </Step>
 <Step>
@@ -103,20 +124,24 @@ pi asks OpenRouter for providers that don't train: yes
 
   claude/subscription      setting   your Claude plan's setting decides (Free, Pro and Max train only if you allow it; Team and Enterprise don't) (https://claude.ai/settings/data-privacy-controls)
   pi/ollama                no        runs on a server you run: nothing leaves it
+  …
 ```
 
 </Output>
+
+The list shows every connection your installed tools have. One marked `setting`, `may` or `unknown` is skipped while privacy is on, unless you've checked your account's setting and said so with `radar models checked <connection>`.
 
 </Step>
 </Steps>
 
 ## What still reaches the network
 
-- **Your model server**, if it isn't on this machine (a GPU box on your network).
+- **Your model server**, if it isn't on this computer (a machine with a graphics card elsewhere on your network).
 - **Installs.** A repo's install command (`pnpm install`, say) fetches packages as it would for you.
-- **Anything you connect.** An MCP server, Google, Linear or a git host from [Tools and services](/docs/integrations/tools-and-services) or [GitHub](/docs/integrations/github) talks to its service. This recipe connects none.
+- **Fetching your repo's base.** Before each ticket, Radar fetches the base branch from the repo's remote, if it has one (`radar repo add … --no-fetch` turns it off).
+- **Anything you connect.** A git host, Google, Slack, Intercom, Linear or an MCP server talks to its service ([Tools and services](/docs/integrations/tools-and-services), [Use GitHub](/docs/integrations/github)). This recipe connects none.
 
-Radar itself sends nothing anywhere: no telemetry, no update checks.
+Radar itself sends nothing anywhere: no telemetry, no update checks. [Where your data goes](/docs/insights/your-data) lists who receives what in any setup.
 
 ## How this recipe is kept working
 
@@ -125,7 +150,7 @@ Every command on this page is checked against Radar's code on every change. Runn
 ## Next
 
 <Cards>
-  <Card title="Local models" href="/docs/integrations/local-models">Other servers, a model on another machine, and when a local model isn't enough.</Card>
+  <Card title="Use a local model" href="/docs/integrations/local-models">Other servers, a model on another machine, and when a local model isn't enough.</Card>
   <Card title="Keep work local" href="/docs/automation/land-locally">Trunks, landing by hand, and opening one pull request when it's all in.</Card>
-  <Card title="Security" href="/docs/concepts/security">What agents can and can't do on your machine.</Card>
+  <Card title="Where your data goes" href="/docs/insights/your-data">Who receives what, and how to control each.</Card>
 </Cards>

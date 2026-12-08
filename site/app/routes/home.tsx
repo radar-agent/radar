@@ -1,6 +1,7 @@
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 import { useState } from "react";
 import { Link } from "react-router";
+import { FourIdeas } from "@/components/four-ideas";
 import { HARNESSES, SupportBadge } from "@/components/harness";
 import { baseOptions } from "@/lib/layout.shared";
 import { appName, githubUrl, siteUrl, tagline } from "@/lib/shared";
@@ -9,7 +10,7 @@ import type { Route } from "./+types/home";
 export function meta(_: Route.MetaArgs) {
   const title = `${appName}: ${tagline}`;
   const description =
-    "File the work and Radar runs it: a queue in plain code starts each ticket when it is ready, on Claude Code, pi or Codex, on this machine or your others, and a reviewer checks the work before you see it. It remembers what you decide and learns how you like things done.";
+    "Radar organizes your projects into work that AI agents move forward. You choose where a person decides; agents on Claude Code, Codex, pi or Grok Build plan, build, review and follow through everywhere else. It learns your world as it goes, and records every step on your machine.";
   return [
     { title },
     { name: "description", content: description },
@@ -101,7 +102,7 @@ const SHOTS = [
     src: "home.webp",
     title: "Everything that needs you, on one screen",
     body: "What's waiting on you, each workstream's progress, every worker running right now, and Radar to talk to on the side.",
-    alt: "Radar's Home page: seven things waiting, three workstreams with progress bars, six running workers, and a conversation with Radar",
+    alt: "Radar's Home page: nine things waiting, three workstreams with progress bars, six running workers, and a conversation with Radar",
   },
   {
     tab: "Workstreams",
@@ -128,7 +129,7 @@ const SHOTS = [
     tab: "Insights",
     src: "insights.webp",
     title: "Where every token and minute goes",
-    body: "Runs, tokens, cache hits, cost and time, by day, role, model and workstream, from a ledger of every request and tool call.",
+    body: "Runs, tokens, cache hits, cost and time, by day, role, model and workstream, from a local ledger of every request and tool call. Click any number to go deeper, down to one request.",
     alt: "The Insights page: totals for runs, tokens, cost and cache hits, an eight-week activity heatmap and tokens by day",
   },
   {
@@ -203,28 +204,29 @@ function Showcase() {
 
 const DIFFERENT: { title: string; body: string; link?: { href: string; text: string } }[] = [
   {
-    title: "A work graph, not a chat",
-    body: "Tickets with priorities and blockers. A queue in plain code starts what’s ready, best first, retries what fails, and parks it for you after three tries instead of looping.",
+    title: "Organized, then moving",
+    body: "Projects become workstreams, and workstreams become tasks that say what they wait for. A scheduler in plain code starts what’s ready, best first, retries what fails, and parks it for you after three tries instead of looping.",
   },
   {
-    title: "Any agent, any machine",
-    body: "Claude Code, pi or Codex, on a subscription, an API key or a model you run. Each role has a list of models that falls through on a usage limit, and other computers can take the work.",
+    title: "Checkpoints where you want them",
+    body: "Choose how far each workstream may decide for itself, from asking about every batch to planning its own next work. Merges, and messages to other people, wait for your yes.",
   },
   {
     title: "Reviewed before you see it",
-    body: "A fresh-eyes review gate checks each worker’s code and verifies every finding. Pull requests on GitHub are followed through checks, conflicts and review threads to merge.",
+    body: "Reviewer agents read each change with fresh eyes, on up to two different models, and a verifier checks every problem they report against the code. Pull requests are followed through failing checks, conflicts and review threads to merge.",
   },
   {
-    title: "It learns how you work",
-    body: "Notes and decisions, each with its evidence. Rules learned from how you edit its work, accepted only by you. It raises its strongest concern once, with evidence, then does it your way.",
+    title: "It learns your world",
+    body: "Notes and decisions with their evidence, rules learned from how you edit its work (accepted only by you), and what your meetings, Slack and customers say. It raises its strongest concern once, with evidence, then does it your way.",
   },
   {
-    title: "Roles you build and hone",
-    body: "Coders, researchers, writers and reviewers ship with it; write your own for the tasks you do. Each is a small file: its prompt, tools, skills, context and the models it runs on.",
+    title: "Every step on the record",
+    body: "An event log of every change and a ledger of every model request and tool call, on your machine. See what any task cost, what an agent was refused, and what left your computer.",
+    link: { href: "/docs/insights", text: "Insights" },
   },
   {
-    title: "Guardrails and a bounded pool",
-    body: "A policy engine decides every tool call before it runs, on every agent. Checkouts come from a fixed pool per repo and are reused, so a task never multiplies copies of your repo or its dependencies.",
+    title: "Any agent, any model, guardrails on all",
+    body: "Claude Code, Codex, pi or Grok Build, on a subscription, an API key or a model you run, on this machine or your others. Every action an agent takes is checked by plain code before it runs.",
     link: { href: `${githubUrl}/blob/main/docs/ARCHITECTURE.md`, text: "The architecture" },
   },
 ];
@@ -251,9 +253,10 @@ export default function Home() {
               </div>
               <p className="max-w-xl text-2xl leading-snug text-[#e1e7e3] md:text-[1.7rem]">{tagline}</p>
               <p className="max-w-xl text-base leading-relaxed text-radar-mist/90">
-                File the work and say what blocks what. Radar’s queue starts each ticket when it’s ready, on Claude Code, pi or Codex, on
-                this machine or your others, and a reviewer checks the work before you see it. It remembers what you decide and learns how
-                you like things done. Your attention goes to the decisions; the herding is Radar’s.
+                Organize your projects into workstreams and tasks. Choose where a person decides: reviews, merges, anything that goes out to
+                other people. Everywhere else, AI agents plan the work, do it, check it and follow it to done, on Claude Code, Codex, pi or
+                Grok Build. Radar learns your world as it goes, comes back to you with a recommendation when a decision is yours, and
+                records every step so you can see what it did and where your data went.
               </p>
               <CopyCommand />
               <div className="flex flex-wrap gap-3">
@@ -281,6 +284,8 @@ export default function Home() {
           </div>
         </section>
 
+        <FourIdeas />
+
         <Showcase />
 
         <section className="border-y border-fd-border bg-fd-card/40">
@@ -305,7 +310,7 @@ export default function Home() {
         <section className="mx-auto w-full max-w-6xl px-6 py-20">
           <p className="plot-label text-fd-primary">Why Radar is different</p>
           <h2 className="mt-3 max-w-3xl text-3xl font-bold text-fd-foreground md:text-4xl">
-            Your attention goes to what matters; Radar handles the rest.
+            You decide what matters and where you sign off. Radar handles the rest.
           </h2>
           <p className="mt-4 max-w-2xl text-fd-muted-foreground">
             Everything that doesn’t need judgment (the queue, git, scheduling, retrieval, the guardrails) is plain code, so agents spend

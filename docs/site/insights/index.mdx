@@ -1,0 +1,44 @@
+---
+title: Insights
+description: See everything Radar does on your behalf, from a one-line summary down to a single model request, and where your data goes.
+---
+
+When AI agents work for you, you should be able to see what they did, what it cost and what they saw. Radar keeps a record of all of it on your own machine, and lets you look at it at whatever depth you like: a glance at Home, a chart of the week, or the exact request where a run's context filled up.
+
+Say a workstream finished slower than you expected. Insights shows its agents spent a third of their time waiting on one slow test suite. Click into one run and you'll see the step where it happened, what that step cost, and that the agent had to read the same 2,000 lines of rules on every request. That's enough to fix the test, trim the rules, and check next week that it helped.
+
+<Screenshot src="insights.webp" alt="The Insights page: runs, tokens, estimated cost, cache hits, tool calls and active time, an eight-week activity heatmap, and tokens by day" caption="Insights in the web UI (radar ui): every number can be clicked into, filtered and shared as a link." />
+
+## Three records, one database
+
+Everything here comes from three records Radar writes as it works, all in the database in your Radar folder (`~/.radar/radar.db`). Nothing is sent anywhere to build them.
+
+| Record | What it holds | Where you see it |
+|---|---|---|
+| **The event log** | Every change, in order: a task filed, started, handed back, reviewed; a question asked and answered; a setting changed; an action an agent was refused. Who did it, when, and what changed. It's append-only: nothing edits or deletes it. | A task's **history**, the **Activity** page, `radar get event`, `radar show <id>` |
+| **The usage ledger** | Every model request and tool call an agent made: tokens in and out, cache use, time, which tool and program, tagged with the task, workstream, role, model and machine. Numbers only, never the prompt or the output. | The **Insights** page, a task's **Runs**, `radar usage` |
+| **The logs** | What each of Radar's own processes did, line by line, including every refusal by the guardrail. | The **Activity** page, `radar logs` |
+
+## Ask a question, get the view
+
+| You want to know | Look at |
+|---|---|
+| What's happening right now, and what's waiting on me? | **Home**, or `radar now` |
+| Where did this week's tokens and money go? | **Insights**, or `radar usage --by stream --since 7d` ([Usage and cost](/docs/insights/usage)) |
+| Why is this kind of task slow or expensive? | `radar usage --by program --role coder`, `--by section` ([Usage and cost](/docs/insights/usage#break-it-down)) |
+| What did one run actually do, step by step? | A task's page, **Runs**: its context timeline and every request ([One run, step by step](/docs/insights/usage#one-run-step-by-step)) |
+| What spent tokens and produced nothing? | `radar usage --by waste` ([What bought nothing](/docs/insights/usage#what-bought-nothing)) |
+| Who did what to this task, and when? | `radar show <id>`, or the task's history ([The event log](/docs/insights/activity)) |
+| Did an agent try something it wasn't allowed to? | `radar get event --kind tool_denied`, `radar logs --level warn` ([The event log](/docs/insights/activity#refusals)) |
+| Is Radar itself behaving as designed? | `radar eval invariants` ([The event log](/docs/insights/activity#checks-on-radar-itself)) |
+| How well is the work going: rounds, repeats, cost per task? | **Activity**, or `radar metrics` ([The event log](/docs/insights/activity#how-the-work-is-going)) |
+| What does Radar believe, and why? | `radar trace <belief>` ([Memory](/docs/using-radar/memory)) |
+| What leaves my machine, and who receives it? | [Where your data goes](/docs/insights/your-data) |
+
+## Pages in this section
+
+<Cards>
+  <Card title="Usage and cost" href="/docs/insights/usage">Tokens, time and money, by role, workstream, model, tool or the parts of an agent's starting context, down to one request.</Card>
+  <Card title="The event log" href="/docs/insights/activity">Every change Radar and its agents made, who made it and why, every refusal, and the checks Radar runs on its own behaviour.</Card>
+  <Card title="Where your data goes" href="/docs/insights/your-data">What stays on your machine, what each model provider, git host and service receives, and how you control each.</Card>
+</Cards>

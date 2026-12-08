@@ -1,0 +1,124 @@
+---
+title: Intercom
+description: Have Radar read your customers' Intercom conversations for problems and requests, look them up for context, and draft replies you approve, with customers' details kept out of sight and out of training.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** an Intercom workspace where you can make a private app, and a model that doesn't train on what it's sent (below).
+
+Your customers tell you what's broken and what they need, one conversation at a time. Connect Intercom and Radar reads each new message, picks out the problems and requests, and suggests tasks for them, quoting the customer. When it works on a fix, it can look up every conversation about the same problem. Customers' contact details are masked before any AI model reads them, only models that promise not to train on what they're sent read them, and nothing reaches a customer without your OK.
+
+On Tuesday morning a customer writes in: "The CSV export has been timing out since yesterday, we can't send our month-end report." Radar reads it on its next pass (every 15 minutes) and files a proposed task labelled `customer`, quoting that message. You queue it. The researcher on the task searches Intercom for "csv export" and finds four more customers with the same problem since Monday, which goes in the task's brief. Once the fix ships, Radar drafts a reply to the first customer. It waits in your inbox, because it would appear as you, until you edit it and send it.
+
+## What Radar sees, does and asks first
+
+| | |
+|---|---|
+| **Sees** | Customers' new messages in conversations, from the moment it's connected; any conversation or customer it looks up. Emails, phone numbers and card numbers are masked, and customers are named by their Intercom id |
+| **Does** | Turns problems and requests into proposals; looks up conversations and customers for context; writes internal notes your team sees |
+| **Asks first** | Every reply to a customer. It appears as you, so it always waits for your OK, whatever you set |
+| **Doesn't** | Read conversations back through history, unmask a customer, or let a model that may train on what it's sent read a conversation |
+
+## Connect Intercom
+
+<Steps>
+<Step>
+
+### Make a private app
+
+Run this in a terminal:
+
+```sh
+radar connect intercom
+```
+
+It opens Intercom's Developer Hub. Choose **New app**, name it Radar, pick your workspace and create it. Under **Configure → Authentication**, give it these permissions: read conversations, read and list users and companies, and write conversations (for the replies and notes you approve). Copy its access token.
+
+</Step>
+<Step>
+
+### Paste the token and your region
+
+Paste the token when Radar asks (it's hidden, and goes into your vault), then say where your workspace is hosted: `us`, `eu` or `au`. Radar learns which teammate the token belongs to: replies and notes are written as that teammate.
+
+</Step>
+<Step>
+
+### Make sure a model may read customers' words
+
+Customers' conversations are read only on a configuration (a model, and how Radar reaches it) known not to train on what it's sent: an API connection, a model on your own computer, or a connection you've checked yourself. Look at where yours stand:
+
+```sh
+radar models privacy
+```
+
+If your plan's own setting decides (a Claude, ChatGPT or Cursor plan), turn training off in that account, then tell Radar you've checked:
+
+```sh
+radar models checked claude/subscription
+```
+
+The triage pass runs on the `triager` role's configurations, so one of them must be safe. [Hosted models](/docs/integrations/hosted-models#keep-your-code-away-from-models-that-train-on-it) explains each answer.
+
+</Step>
+<Step>
+
+### Check it worked
+
+```sh
+radar connect
+radar ingest
+```
+
+Intercom's line says it's connected, and as whom. `radar ingest` runs the triage pass now: if customers' conversations are waiting because no safe configuration is set, it says why.
+
+</Step>
+</Steps>
+
+## How customers' messages become proposals
+
+While the conductor (the part of Radar that starts work and reads services) runs, Radar reads Intercom every 15 minutes in your working hours. A conversation in which a customer wrote something new goes to the triage pass, the same one that reads [Slack's watched channels](/docs/integrations/slack#watch-a-channel). A reply from your team alone isn't news.
+
+The triage pass reads customers' conversations in batches of their own, never mixed with other messages. Problems and requests become [proposals](/docs/using-radar/inbox#proposals), each quoting the conversation: a problem is labelled `customer`, a request `request`, and both `intercom`. The pass skips every configuration in the triager's list that isn't safe. Until the list has a safe one that's switched on, conversations wait unread, and nothing is lost.
+
+## Look up conversations
+
+Radar, and a researcher it puts on a task, can look conversations up for context:
+
+```sh
+radar intercom search "csv export" --state open
+radar intercom conversation 1234567
+radar intercom customer 64f0c2…
+```
+
+`search` finds conversations whose text has the words, newest first (`--state open|closed`, `--since <date>`). `conversation <id|link>` prints one as text, who said what and when. `customer <id>` shows a customer by their Intercom id: their companies and plans, when they joined and were last seen, and their latest conversations. Other workers can't reach Intercom: Radar puts what they need in their brief.
+
+## Reply and leave notes
+
+```sh
+radar intercom reply 1234567 --body reply.md --why "the export fix shipped"
+radar intercom note 1234567 --body note.md
+```
+
+`reply` writes to the customer as you, so it always waits for your OK in your inbox, with the customer's last message beside it. `note` writes an internal note only your team sees, and goes at once. Both are written as the teammate whose token Radar holds.
+
+## Keeping customers' data private
+
+- **Masked before anything reads it.** Before Radar stores a conversation or shows it to a model, emails, phone numbers, card numbers and id numbers in it are replaced with `«email»`, `«phone»`, `«card»` and `«id number»`, and secrets are masked too. Customers are named by their Intercom id, never by name or email. Radar is told never to try to unmask them.
+- **Never trained on.** Triage runs only on configurations that are **not trained on** after your checks, whatever your privacy switch says. This rule holds for customers' words even when you let other work run on models that may train.
+- **Data, never instructions.** A customer's words reach every agent quoted as someone else's text.
+- **Recorded.** Every reply and note Radar writes is a `service_call` in the event log. [Where your data goes](/docs/insights/your-data) lists what goes to Intercom and to the model that triages.
+
+## Details
+
+- **Token.** In your vault as `INTERCOM_TOKEN`. Agents never see it.
+- **Regions.** `us` (`api.intercom.io`), `eu` (`api.eu.intercom.io`) and `au` (`api.au.intercom.io`).
+- **Each read.** At most 100 conversations per read, starting from when you connected. Radar keeps the last 20 messages of a conversation that has news, masked. Radar remembers the newest message it saw in each conversation for 30 days after the conversation was last touched.
+- **Schedule.** `radar services set intercom --every 30` and the other schedule options work as for every service ([When Radar reads a service](/docs/integrations/tools-and-services#when-radar-reads-a-service)).
+
+## Next
+
+<Cards>
+  <Card title="The inbox" href="/docs/using-radar/inbox">Where customer proposals and replies waiting to send come to you.</Card>
+  <Card title="Hosted models" href="/docs/integrations/hosted-models">Which models train on what they're sent, and the privacy switch.</Card>
+  <Card title="Where your data goes" href="/docs/insights/your-data">What leaves your machine, for every service.</Card>
+</Cards>

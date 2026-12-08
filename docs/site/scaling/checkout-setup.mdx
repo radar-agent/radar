@@ -1,24 +1,29 @@
 ---
 title: Checkout services
-description: Run a repo's setup, start its services and wait for a health check before an agent works in a checkout, then take them down after. On this machine and on worker machines.
+description: Give each agent its own copy of the database and other services your project needs, started before it begins and cleared away after.
 ---
 
-**Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** whatever your repo's services need (Docker, say) on each machine that runs its work.
+Many projects can't run their tests on code alone: they need a database, a queue or a settings file in place first. Checkout services set that up for each agent before it starts, and take it down when it's done, so agents can check their own work and never read each other's data.
 
-Radar keeps a pool of checkouts per repo and reinstalls dependencies only when a lockfile changes. Some repos need more before an agent can run their tests: migrations, a `.env`, a database or a queue. Say `my-app`'s tests need Postgres and Redis from its compose file. With one command, each of three workers gets its own database on its own ports, started and healthy before its agent begins, and dropped when the checkout is released, so no worker ever reads another's data or fights over port 5432.
+Say Sam's project, `my-app`, needs Postgres and Redis for its tests, and Radar runs three agents on it at once. With one command, each agent gets its own Postgres and Redis on its own ports, started and healthy before the agent begins, and deleted when it finishes. No agent sees another's test data, and none of them fights over port 5432.
 
-## The four steps
+**Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** whatever your services need (Docker, say) on each machine that runs the repo's work.
 
-A repo can have four steps, each a command with a timeout:
+## How it works
 
-| Step | When | For | Timeout |
+Each agent works in a **checkout**: a working copy of your code that Radar keeps in a pool and reuses from task to task, reinstalling dependencies only when a lockfile changes ([Your first repo](/docs/getting-started/first-repo)). When Radar hands a checkout to an agent, it can run up to four **steps** of your choosing, each a command with a time limit:
+
+| Step | When it runs | What it's for | Time limit |
 |---|---|---|---|
-| `setup` | every time a checkout is leased, after the install | migrations, generated files, a `.env` from `.env.example` | 600 s |
-| `up` | after setup | starting the checkout's services | 300 s |
-| `health` | after up, run until it passes | the gate: the agent starts only once it passes | 120 s |
-| `down` | when the checkout is released | stopping the services, dropping their data | 120 s |
+| `setup` | every time a checkout is handed out, after the install | migrations, generated files, a `.env` from `.env.example` | 600 s |
+| `up` | after `setup` | starting the checkout's services | 300 s |
+| `health` | after `up`, run until it passes | the gate: the agent starts only once it passes | 120 s |
+| `down` | when the agent is done and the checkout goes back to the pool | stopping the services, dropping their data | 120 s |
 
-Each checkout gets its own `COMPOSE_PROJECT_NAME` (`radar-<repo>-s<n>`) and a block of 20 ports starting at `RADAR_PORT_BASE`, so the services of two checkouts never collide. Use them in your compose file or scripts (`"${RADAR_PORT_BASE:-5432}:5432"`, say).
+To keep two checkouts' services apart, Radar gives every checkout its own names and ports, and your compose file or scripts use them:
+
+- `COMPOSE_PROJECT_NAME` is `radar-<repo>-s<n>` (`radar-my-app-s2`), so Docker Compose keeps each checkout's containers and volumes separate.
+- `RADAR_PORT_BASE` is the first of a block of 20 ports that belongs to that checkout alone (20000 plus 20 for each checkout). Map your services onto it: `"${RADAR_PORT_BASE:-5432}:5432"` for Postgres, say, and `RADAR_PORT_BASE + 1` for the next one.
 
 ## Set them up
 
@@ -39,7 +44,7 @@ my-app: each checkout starts its compose services before the agent (docker compo
 
 </Output>
 
-Each checkout runs `docker compose up --detach --wait` before its agent starts (compose waits for each service's own healthcheck) and `docker compose down --volumes --remove-orphans` when it's released. Radar doesn't do this on its own just because a repo has a compose file: one meant for deploying would start on every checkout. `radar repo services my-app none` turns it off.
+Each checkout runs `docker compose up --detach --wait --wait-timeout 240` before its agent starts (Compose waits for each service's own healthcheck, so `up` is the gate) and `docker compose down --volumes --remove-orphans` when it's released. Radar doesn't do this on its own just because a repo has a compose file, since one meant for deploying would then start in every checkout. `radar repo services my-app none` turns it off.
 
 </Step>
 <Step>
@@ -53,7 +58,7 @@ radar repo step my-app health "pg_isready -h localhost -p \$((RADAR_PORT_BASE + 
 radar repo step my-app down "./scripts/services.sh down"
 ```
 
-A command runs through the shell; a JSON list (`'["make", "up"]'`) runs as it is. Pointing a step at a script the repo keeps (`./scripts/radar-setup.sh`) lets your team change it in a pull request. `radar repo step my-app up --clear` removes one.
+A command runs through the shell (`sh -c`); a JSON list (`'["make", "up"]'`) runs as it is. `--timeout` takes 1 to 3600 seconds. Pointing a step at a script the repo keeps (`./scripts/radar-setup.sh`) lets your team change it in a pull request. `radar repo step my-app up --clear` removes one step.
 
 </Step>
 <Step>
@@ -75,30 +80,32 @@ down    sh -c ./scripts/services.sh down  (120s)
 
 </Output>
 
-Then queue a ticket on the repo and watch its worker's tab (or `radar peek <ticket>`): the steps print before the agent starts.
+Then queue a ticket on the repo and watch its worker's pane in the **workers** tab (or `radar peek <ticket>`): the steps print before the agent starts.
 
 </Step>
 </Steps>
 
 ## When a step fails
 
-A failed `setup`, `up` or `health` (or one past its timeout) stops the run before the agent starts. That's the machine's problem, not the ticket's, so:
+A failed `setup`, `up` or `health` step (or one past its time limit) stops the run before the agent starts. Radar treats that as a problem with the machine, not with the task, so:
 
-- the ticket goes back on the queue without spending an attempt, and runs on another machine if there is one;
-- that machine gets no more of that repo's work for ten minutes (doubling each time, up to four hours), then tries again;
-- Radar tells you which step failed, where, and the end of what it printed. `radar now` and `radar machine list` show it too.
+- the ticket goes back on the queue without spending one of its attempts, and runs on another machine if there is one;
+- that machine gets no more of that repo's work for ten minutes, then twice as long after each further failure, up to four hours, then tries again;
+- Radar tells you which step failed, on which machine, and the end of what it printed. `radar now`, `radar machine list` and the web UI's **Machines** page show it too, and `radar logs --task <id>` has all of it.
 
-`radar machine recheck <machine>` tries again now. A failed `down` never holds up a release: Radar logs it, and stops any `radar-*` compose project no checkout holds the next time the conductor or a worker machine starts.
+Fix the step (`radar repo step <repo>`) or the machine (a port in use, Docker not running), then `radar machine recheck <machine>` to try again now instead of waiting. The next run that gets its checkout ready clears the failure by itself.
+
+A failed `down` never holds up a release. Radar logs it, and the next time the conductor (the part of Radar that starts tasks when they're ready) or a worker machine starts, it stops any `radar-*` compose project that no checkout holds.
 
 ## What's cleaned up, and what isn't
 
-With a `down` step or without one, a released checkout's compose projects go down too: any project started from the checkout's files, whatever your scripts named it (a stack named for the ticket, say). Projects started from your own clone, or anywhere outside the pool, are never touched.
+With a `down` step or without one, when a checkout is released its compose projects go down too: any project started from the checkout's files, whatever your scripts named it (a stack named for the ticket, say). Projects started from your own clone, or anywhere outside the pool, are never touched.
 
-Each step runs in its own process group with the checkout's environment and none of your shell's tokens. On its timeout it's stopped, along with everything it started. Images that steps build count against Docker's disk budget, which Radar keeps in check ([Troubleshooting](/docs/operating/troubleshooting#docker-ran-out-of-disk)).
+Each step runs in its own process group with the checkout's environment and none of your shell's tokens. At its time limit it's stopped (a polite signal, then a forced one five seconds later), along with everything it started. Images that steps build count against Docker's disk budget, which Radar keeps in check ([Troubleshooting](/docs/operating/troubleshooting#docker-ran-out-of-disk)).
 
 ## On worker machines
 
-A [worker machine](/docs/scaling/worker-machine) runs the repo's steps in its own checkouts. When one differs there (its Docker is Podman, say), give that machine its own:
+A [worker machine](/docs/scaling/worker-machine) (another computer that runs agents for this one) runs the repo's steps in its own checkouts. When a step needs to differ there (its Docker is Podman, say), give that machine its own:
 
 ```sh
 radar machine set box --step my-app.up="podman compose up -d"
@@ -108,12 +115,12 @@ An empty value (`--step my-app.up=`) goes back to the repo's.
 
 ## Only you set steps
 
-Steps run commands on your machines, so Radar refuses `radar repo step`, `radar repo services` and `radar machine set` from every agent, Radar included. Ask Radar and it tells you the command to run.
+Steps run commands on your machines, so Radar refuses `radar repo step`, `radar repo services` and `radar machine set` from every agent, Radar included. Ask Radar to change one and it tells you the command to run.
 
 ## Next
 
 <Cards>
-  <Card title="Worker machines" href="/docs/scaling/worker-machine">More machines to run checkouts, each with its own services.</Card>
-  <Card title="Your first repo" href="/docs/getting-started/first-repo">Pool size and the install command, if you haven't set them.</Card>
+  <Card title="Worker machines" href="/docs/scaling/worker-machine">More computers to run checkouts, each with its own services.</Card>
+  <Card title="Your first repo" href="/docs/getting-started/first-repo">How many checkouts a repo keeps, and its install command.</Card>
   <Card title="Troubleshooting" href="/docs/operating/troubleshooting">A step that keeps failing, or Docker's disk filling up.</Card>
 </Cards>

@@ -1,6 +1,6 @@
 # Vision
 
-Radar is a configurable metaharness. It puts agents to work on the tasks that matter most to you, wherever those agents run and whatever models they run on. It learns how you work and lines its work up with yours. And you build agent roles for every kind of task you do, then hone them until they work the way you want.
+Radar is a place to organize what you're working on, and a team of AI agents that moves it forward. You set the direction (your projects, the workstreams inside them, what matters most) and put checkpoints where a person should decide; agents drive the work everywhere else. As it goes, Radar builds a knowledge base of the world you work in (your code, your decisions, your team, your customers, your tools) so its agents make informed decisions, and it records every step so you can see what it did and where your data went. Under the hood it's a configurable metaharness: it runs agents wherever they run and on whatever models they use, and you build agent roles for every kind of task you do, then hone them until they work the way you want.
 
 Coding is one of those tasks. Research, writing, triage, meetings, planning and review are others. Radar is the hub for all of it: the work, the agents doing it, the machines they run on and the models they use.
 

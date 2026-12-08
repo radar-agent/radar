@@ -1,11 +1,22 @@
 ---
 title: Your first repo
-description: Point Radar at your own code, file two tickets where one waits for the other, review the work, then connect GitHub so pull requests open themselves.
+description: Point Radar at your own code, file two tasks where one waits for the other, check the work, then connect GitHub so pull requests open by themselves.
 ---
 
 **Assumes** the [quickstart](/docs/quickstart). **Takes** about fifteen minutes, most of it the agent working.
 
-The demo showed one agent fixing one bug. This page does the same on your own code, with what makes Radar more than a launcher: a ticket that waits for another, a review before you see the work, and (if your repo is on GitHub) a pull request that opens once the review passes. At the end you'll have a branch with a `/health` endpoint, a second ticket that started by itself once the first was done, and a pull request Radar is following.
+Here you hand Radar real work on your own code and see what it does beyond running one agent: it keeps tasks in order, has each change checked before you see it, and, if your code is on GitHub, turns finished work into a pull request (a proposed change your team can review and merge) and sees it through.
+
+## An example
+
+Sam's project, `my-app`, needs a `/health` page that monitoring tools can check, and the README should mention it. Sam files both tasks and says the README task waits for the first. An agent builds the endpoint and a test in its own copy of the code. A reviewer agent reads the change, and it lands in Sam's inbox to look at. Sam approves it, and the README task starts by itself. Once GitHub is connected, the next change becomes a pull request that Radar keeps working on until Sam merges it.
+
+## How it works
+
+- **A repo** is your project's folder, as git knows it. Agents never edit the files in it: each works in a checkout, a separate working copy that shares the repo's branches (a git worktree), reused from task to task.
+- **A ticket** is one task. It can wait for another (a blocker), and it starts the moment nothing blocks it.
+- **The review gate**: when an agent hands work back, a reviewer agent reads it first. A real correctness or security problem goes back to the agent as another round; the rest is noted for you.
+- **Your checkpoint**: you approve the work (or, on GitHub, merge its pull request). Radar never merges.
 
 <Steps>
 <Step>
@@ -19,7 +30,15 @@ radar repo add ~/code/my-app --pool 2 --install "pnpm install --frozen-lockfile 
 - `--pool 2`: at most two agents work on this repo at once. Radar creates checkouts as they're needed, up to two, and reuses them from then on. It never makes more.
 - `--install`: runs in a checkout only when your lockfile changes, so `node_modules` and build caches stay between tickets. Leave it out if the repo needs no install.
 
-Radar works from your repo's default branch (`main` below; `--base <branch>` picks another). `radar repo show my-app` shows what it set. If the repo is on GitHub and the GitHub CLI is already logged in, Radar pushes a ticket's branch and opens its pull request once the review passes (step 5). To keep this first run on local branches, set the repo to land locally: `radar repo set my-app --land local` ([Keep work local](/docs/automation/land-locally)).
+Radar works from your repo's default branch (`main` below; `--base <branch>` picks another). `radar repo show my-app` shows what it set.
+
+If the repo is on GitHub and the GitHub CLI (`gh`) is already logged in, Radar will push a ticket's branch and open its pull request as soon as the review passes. To look at this first run yourself before anything goes to GitHub, make that a checkpoint for now:
+
+```sh
+radar patch config config --prOpen off
+```
+
+Reviewed work then waits in your inbox, where **open for review** or **open as draft** pushes the branch and opens its pull request when you choose. Step 5 switches it back.
 
 </Step>
 <Step>
@@ -58,7 +77,9 @@ rd-9zvdvp  P2  todo         Document /health in the README  ([my-app]; blocked b
 
 </Output>
 
-`radar ready` lists only the first: the second starts when the first is done. `--brief` is what the agent reads as the task, and each `--accept` is a check it must meet before it hands back.
+`radar ready` lists only the first: the second starts when the first is done. `--brief` is what the agent reads as the task, and each `--accept` is a check it must meet before it hands back. Priorities run from 0 (most urgent) to 4; the default is 2.
+
+You don't have to file tickets by hand. In Radar's tab, say what you want ("add a health check endpoint, then document it"), and Radar files the tickets, with blockers where order matters.
 
 </Step>
 <Step>
@@ -69,12 +90,14 @@ rd-9zvdvp  P2  todo         Document /health in the README  ([my-app]; blocked b
 radar
 ```
 
-The conductor starts the ready ticket in its own checkout and tab. When the agent hands back, a reviewer with fresh eyes checks the work before you see it; a real correctness or security problem goes back to the agent as another round ([The review gate](/docs/automation/review-gate)). If the agent needs a decision, it asks, and Radar answers what it can; the rest reaches your inbox.
+The conductor (the part of Radar that starts work when it's ready) starts the ready ticket in its own checkout and tab. When the agent hands back, the review gate checks the work before you see it ([The review gate](/docs/automation/review-gate)). Reviewers are the first two models in the code-reviewer's list that can run; with only your tool's default model, one reviews.
+
+If the agent needs a decision, it asks. Radar answers what it can, and a question it can't answer, or doesn't within 20 minutes, reaches your inbox.
 
 </Step>
 <Step>
 
-### Review and approve
+### Check the work and approve it
 
 ```sh
 radar show rd-a2pgpu                                  # what it did, its handoff, its branch
@@ -83,7 +106,11 @@ git -C ~/code/my-app diff main...radar/add-health-endpoint
 radar status rd-a2pgpu done                           # approve: the README ticket starts next
 ```
 
-Not happy with it? `radar note rd-a2pgpu "…"` adds to the ticket for its next run, and `radar status rd-a2pgpu todo` sends it back. Edits you make yourself on its branch are recorded, and Radar learns from them.
+`radar inbox` (or the inbox tab, or the web UI's **Inbox**) lists reviewed work waiting for you, with the agent's handoff (what it did, in its own words).
+
+<Screenshot src="inbox.webp" alt="Radar's inbox: nine things waiting, sorted into decisions, messages, reviews, parked tasks and rules, with a decision open showing two options and Radar's pick" caption="The inbox. Your reviewed task is under Reviews." />
+
+Not happy with it? `radar note rd-a2pgpu "…"` adds to the ticket for its next run, and `radar status rd-a2pgpu todo` sends it back. If you change its branch yourself before you close it, Radar records what you changed, and repeated patterns become proposed rules for you to accept ([What Radar remembers](/docs/using-radar/memory)).
 
 </Step>
 <Step>
@@ -96,13 +123,23 @@ If your repo is on GitHub, log in the GitHub CLI once:
 gh auth login
 ```
 
-That's all: once a ticket's review passes, Radar pushes its branch and opens its pull request. (If you set the repo to land locally in step 1, set it back first: `radar repo set my-app --land pr`.) Without a git host Radar knows, the work stays on its branch, which you merge yourself.
+That's all: once a ticket's review passes, Radar pushes its branch and opens its pull request. If you set `prOpen` to `off` in step 1, set it back:
 
-- [`prPowers`](/docs/reference/config#prpowers) is how much Radar does on its own pull requests. By default it pushes fixes and replies to review threads; `push` has you answer reviewers instead, and `none` prepares fixes for you to push.
-- [`prOpen`](/docs/reference/config#propen) decides what happens once the review gate passes: the pull request opens ready for review (the default), as a draft, or waits in your inbox.
-- To also push each branch when it's handed back for review (before the review gate), add `radar repo set my-app --push-remote origin --push-on review`. Radar pushes; agents never do.
+```sh
+radar patch config config --prOpen ready
+```
 
-From then on, Radar follows its pull requests: a failing check, a conflict or a review thread comes back as a round of work, until you merge ([Pull requests](/docs/automation/pull-requests)). [Use GitHub](/docs/integrations/github) has the details, including a read-only token for agents. On a Forgejo or Gitea server, connect it first ([Use a self-hosted git server](/docs/integrations/self-hosted-git)); the rest is the same.
+Without a git host Radar knows, the work stays on its branch, which you merge yourself.
+
+From then on, Radar follows its pull requests until they're merged and the build of the merge on `main` passes. A failing check, a conflict or a review thread comes back as a round of work (another run of an agent on the pull request's branch). Its ticket waits in review meanwhile, then closes by itself. [Pull requests](/docs/automation/pull-requests) has the details.
+
+| Setting | Default | What it decides |
+|---|---|---|
+| [`prOpen`](/docs/reference/config#propen) | `ready` | Once the review passes: open the pull request ready for review, as a `draft`, or `off` (it waits in your inbox) |
+| [`prPowers`](/docs/reference/config#prpowers) | `push-reply` | On its own pull requests, Radar pushes fixes and replies to review threads; `push` leaves replies to you, `none` prepares fixes for you to push |
+| [`prShepherdOn`](/docs/reference/config#prshepherdon) | reviews, checks, conflicts | Which findings start a round of fixes; the rest are shown and left to you |
+
+To also push each branch when it's handed back (before the review gate), run `radar repo set my-app --push-remote origin --push-on review`. Radar pushes; agents never do. [Use GitHub](/docs/integrations/github) has the rest, including a read-only token for agents. On a Forgejo or Gitea server, connect it first ([Use a self-hosted git server](/docs/integrations/self-hosted-git)); the rest is the same.
 
 </Step>
 <Step>
@@ -115,7 +152,7 @@ File another small ticket and let it run. Once it's handed back and reviewed:
 radar pr list
 ```
 
-lists the pull request Radar opened, with its checks and whether Radar is working on it. If you kept the repo local, `radar show` on each ticket shows where its work went instead.
+lists the pull request Radar opened: where it stands (ready to merge, waiting on feedback, needing a reviewer…), whether Radar is working on it, and what it waits on. The web UI's **Pull requests** page shows the same, with a tab for each stage.
 
 </Step>
 </Steps>
@@ -126,7 +163,7 @@ Teach it how you work: tell Radar in its tab "from now on, always run the linter
 
 <Cards>
   <Card title="What Radar remembers" href="/docs/using-radar/memory">Rules, notes and beliefs: how Radar learns how you work, and how you check what it learned.</Card>
+  <Card title="Workstreams" href="/docs/automation/workstreams">Give a project a goal and agents of its own, and let it plan its next work.</Card>
   <Card title="Use more models" href="/docs/integrations/hosted-models">API keys, more models, and fallback when one hits a usage limit.</Card>
   <Card title="Start services for each checkout" href="/docs/scaling/checkout-setup">Tests that need a database or other services.</Card>
-  <Card title="Workstreams" href="/docs/automation/workstreams">Give a project its own workers and checkouts.</Card>
 </Cards>

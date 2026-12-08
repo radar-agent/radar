@@ -1,13 +1,32 @@
 ---
 title: Pull requests
-description: How Radar follows a pull request once it's open, turns failing checks, conflicts and review threads into rounds of fixes, and steps back when they don't converge.
+description: Have Radar follow each pull request after it opens, fix failing checks, conflicts and review comments, and bring it to you ready to merge.
 ---
+
+A pull request (a proposed change, waiting for someone to approve it and merge it into the main code) isn't done when it opens. Tests fail on a system nobody tried, a teammate leaves three comments, and the main branch moves on until the change no longer fits. Radar follows each pull request and does that work for you, until it's approved and every check passes. Merging stays yours.
+
+You choose how much of this Radar does: which pull requests it works on, which kinds of problem start a fix, and whether it replies to reviewers. Everything else it follows through on its own.
 
 **Assumes** [GitHub set up](/docs/integrations/github) (or a [self-hosted git server](/docs/integrations/self-hosted-git)) and a repo added with `radar repo add`. **Needs** nothing else.
 
-A pull request isn't done when it opens. CI fails on a platform you didn't test, a teammate leaves three review comments, a bot flags a missing null check, and `main` moves on until the branch conflicts. Radar follows each pull request it opened, or that you handed it, and does that work for you: each thing that needs fixing becomes a **round** of work on the PR's own branch, by a worker that fixes it, pushes, and replies on the thread. Rounds go on until the PR is green and approved, or until they stop converging, when Radar steps back instead of trying the same thing again. Merging stays yours.
+## An example
 
-How a pull request opens (when the review gate passes, ready or as a draft), and what Radar may do on GitHub in your name, are set up in [GitHub](/docs/integrations/github).
+Radar opens a pull request for Sam's cart fix in `acme/app`. Overnight, three things happen: the test suite fails on Windows, a teammate, Priya, asks for a clearer name in two places, and someone merges a change to `main` that conflicts with it.
+
+On its next read, Radar sees all three and starts one round of work on the pull request's own branch. A worker rebases onto `main`, reproduces and fixes the Windows failure, renames what Priya asked for, pushes, and replies on each of her comments with what it changed. The checks pass. When Priya approves, the pull request moves to **Ready to merge**, and Radar tells Sam once. Sam merges it. Radar then waits for the build of the merge on `main` to pass before it calls the work done.
+
+## How it works
+
+How a pull request opens (once the [review gate](/docs/automation/review-gate) passes, ready or as a draft), and what Radar may do on your git host in your name, are set up in [GitHub](/docs/integrations/github).
+
+Once one is open, Radar reads it on a schedule and works out what needs fixing. A few words, as Radar uses them:
+
+- A **finding** is one thing on a pull request that needs work: a failing check, a conflict with its base branch, an unresolved review thread, or a reviewer's requested changes.
+- A **round** is one run of a worker on the pull request's own branch, fixing what its findings say. A round counts once its run ends. Queuing a round, or refreshing the brief of one that hasn't run yet, isn't a round, and nothing counts it as one.
+- A pull request is **shepherded** when Radar spends workers on it. One that isn't is only read and shown.
+- A **step-back** is a read-only look at a pull request whose rounds aren't converging, filed instead of another round.
+
+Rounds go on until the pull request is green and approved, or until they stop converging, when Radar steps back instead of trying the same thing again.
 
 ## Which pull requests Radar follows
 
@@ -15,19 +34,13 @@ Radar reads your git host once a minute ([`prPollMs`](/docs/reference/config#prp
 
 - **Its own**: pull requests from its branches (`radar/…`) in your repos.
 - **Ones you hand it**: `radar pr adopt <url>`, for a pull request on any branch, yours included.
-- **Ones that ask for your review**: it reads them, and drafts a review for you (below).
+- **Ones that ask for your review**: it reads them, and drafts a review for you ([below](#reviews-youre-asked-for)).
 
 [`prWatch`](/docs/reference/config#prwatch) `off` stops all of it: Radar opens pull requests but never reads them again.
 
-## Merged or closed
-
-When a pull request is merged or closed, everything Radar holds open for it closes too: its own ticket and any ticket working its branch (done if it merged, cancelled if it closed), its step-backs and Radar's reviews of it (cancelled, saying why), and any question about it still in your inbox or Radar's (withdrawn). A worker still running finishes first. Follow-up work that a ticket turned up (related to it, or discovered from it) stays. Radar checks this on every read, so nothing is left behind even when a read of your git host fails half-way.
-
-Before a worker starts on anything tied to a pull request (a round, a step-back, a review, or work stacked on its branch), Radar asks your git host once whether the pull request is still open. If it was merged or closed in the meantime, no worker starts: the ticket goes to Radar's backlog for it to decide (cancel it, or re-brief it onto another base), and the attempt isn't counted. If the git host doesn't answer, the work starts anyway.
-
 ## Where each one stands
 
-From each read, Radar also sorts every pull request into one of five piles, checked in this order. The **Pull requests** page has a tab for each, with a count, and `radar pr list --stage <stage>` lists one (Radar's lead sees the counts in its briefing):
+From each read, Radar sorts every pull request into one of five stages, checked in this order. The **Pull requests** page in the web UI has a tab for each, with a count, and `radar pr list --stage <stage>` lists one. Radar sees the counts in its briefing, and `radar pr show` names a pull request's stage.
 
 | Stage | Tab | What it means |
 |---|---|---|
@@ -37,26 +50,30 @@ From each read, Radar also sorts every pull request into one of five piles, chec
 | `needs_review` | Needs review | Green, no conflict, nothing open, and no approval yet: it needs a reviewer. |
 | `other` | Everything else | Failing or conflicting with no approval, drafts, and pull requests whose checks are still running. |
 
-Threads count as they do for rounds (below): resolved and outdated ones don't, and neither do threads opened by outside accounts. It works the same on every git host.
+Threads count as they do for rounds (below): resolved and outdated ones don't, and neither do threads opened by outside accounts. It works the same on every git host. A pull request whose mergeability your git host hasn't worked out yet waits on "the git host is still working out mergeability".
 
 The **Your review** tab lists the pull requests asking for your review right now: requested from you by name (not through a team), as your git host's own list has it. Once you review one, the host drops the request and it leaves the tab, though Radar still follows it. `radar pr list --review` lists the same.
 
+<Screenshot src="prs.webp" alt="The Pull requests page: stage tabs with counts (your review, ready to merge, approved but blocked, feedback, needs review), and each pull request with what it waits on and what starts its next round" caption="The Pull requests page." />
+
 ## Rounds
 
-Each read, Radar works out what on the pull request needs a worker:
+On each read, Radar works out what on a pull request needs a worker:
 
 - **A failing check.** A check run that was cancelled isn't a failure: Radar ignores it when a newer run of the same check replaced it, and otherwise shows the check as pending, so it neither queues a round nor makes the pull request look green.
-- **A conflict with the base**, or being behind a base that must be up to date to merge: rebase onto it (never merge it in).
+- **A conflict with the base**, or being behind a base that must be up to date to merge: the worker rebases onto it (never merges it in).
 - **An unresolved review thread**, unless it's outdated or its latest comment is from your account (Radar's replies go out under it, so the thread then waits for the reviewer).
 - **Changes requested** in a review.
 
-Each of these is a **finding**, of one of three kinds: **reviews** (threads and requested changes), **checks**, and **conflicts** (with being behind). A round starts only on the kinds checked in [`prShepherdOn`](/docs/reference/config#prshepherdon) (all three by default; Settings, **Pull requests**), or a pull request's own choice (below). A finding of an unchecked kind is still shown, as left to you, and nothing is spent on it: no round, step-back or question.
+Findings come in three kinds: **reviews** (threads and requested changes), **checks**, and **conflicts** (being behind included). A round starts only on the kinds checked in [`prShepherdOn`](/docs/reference/config#prshepherdon) (all three by default; Settings, **Pull requests**, "What starts a round"), or a pull request's own choice ([below](#shepherded-or-only-read)). A finding of an unchecked kind is still shown, as left to you, and nothing is spent on it: no round, step-back or question.
 
-When there are any of the checked kinds, Radar queues the pull request's own ticket (role `shepherd`, on the PR's branch), with a brief listing exactly what needs doing now. Its worker reproduces and fixes each failing check, rebases, fixes or answers each thread, pushes, and hands back; Radar's next read decides whether another round is needed. One round runs at a time: anything new while it runs waits for the next.
+When there are findings of the checked kinds, Radar queues the pull request's own ticket (role `shepherd`, on the PR's branch), with a brief listing exactly what needs doing now. Its worker reproduces and fixes each failing check, rebases, fixes or answers each thread, pushes, and hands back. Radar's next read decides whether another round is needed. One round runs at a time: anything new while it runs waits for the next.
 
-A **round** is a run of the PR's own ticket that ended. Queuing one, or refreshing the brief of one that hasn't run yet, isn't a round, and nothing counts it as one. A run that stopped because the agent was down (a usage limit, a lost login) isn't a round either.
+A run that stopped because the agent was down (a usage limit, a lost login) isn't a round. Before a worker starts on anything tied to a pull request (a round, a step-back, a review, or work stacked on its branch), Radar asks your git host once whether the pull request is still open. If it was merged or closed in the meantime, no worker starts: the ticket goes to Radar's backlog for it to decide (cancel it, or re-brief it onto another base), and no attempt is spent. If the git host doesn't answer, the work starts anyway.
 
 The worker answers what it fixed on each thread. It resolves a bot's thread once it's fixed, and leaves a person's thread for them to resolve. A finding it doesn't accept gets a reply with its reasons, and is skipped from then on. Rounds aren't put through the [review gate](/docs/automation/review-gate): the PR's own checks and reviewers judge them.
+
+A [stream hold](/docs/automation/autonomy#hold-a-stream) doesn't stop rounds on a stream's open pull requests, unless it's held with `--all`. A pull request whose rounds a hold stops names the hold first in what it waits on.
 
 ### Whose comments become work
 
@@ -64,19 +81,24 @@ Only comments and reviews from the repo's owner, its members and collaborators, 
 
 ## When rounds don't converge
 
-Two safeguards stop Radar spending rounds on the same thing:
+Radar stops spending rounds on the same thing in five ways:
 
-- **A finding that survives two rounds comes to you.** Your inbox asks what should happen: "Try once more" (pick it, adding any guidance, and that finding gets one more round) or "Leave it for me to handle" (recommended). An answer in your own words alone goes to Radar to act on (closing the PR, re-briefing it), not to another round. Until you answer, rounds leave it alone.
-- **A PR with nothing left beyond its base gets no rounds.** When a pull request's branch has no changes the base lacks (its fix landed on the base another way), no round can help: Radar stops queuing them and asks you once whether to close it.
-- **A round that finds nothing left to do goes to Radar.** When a round's worker reports the work is already done, that's a proposal for Radar to decide, and no round runs on the pull request until it's decided. The findings that round had aren't handed to another round, even once Radar agrees: a new commit or a new comment is new work. Shepherding stays on.
+- **A finding that survives two rounds comes to you.** Your inbox asks what should happen: "Try once more" (pick it, adding any guidance, and that finding gets one more round) or "Leave it for me to handle" (recommended). An answer in your own words alone goes to Radar to act on (closing the PR, re-briefing it), not to another round. Until you answer, rounds leave that finding alone.
+- **A pull request with nothing left beyond its base gets no rounds.** When its branch has no changes the base lacks (its fix landed on the base another way), no round can help: Radar stops queuing rounds and step-backs, and asks you once per commit whether to close it.
 - **A superseded pull request asks you.** When another pull request or commit already put the change on the base, the worker says so (`superseded by #124`), or Radar finds it by test-merging the pull request onto its base in the worker's checkout: the merge changes nothing. Radar asks you once whether to close it, and runs no rounds on it until you answer.
+- **A round that finds nothing left to do goes to Radar.** When a round's worker reports the work is already done, that's a proposal for Radar to decide, and no round runs on the pull request until it's decided. The findings that round had aren't handed to another round, even once Radar agrees: a new commit or a new comment is new work. Rejecting the case puts them back. Shepherding stays on.
 - **A step-back, when the rounds as a whole aren't converging.** Radar files one when a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer requests changes again), when the same check still fails after two rounds on it, or after three rounds. A step-back is a read-only look, in a fresh context, at the brief, every finding and what became of it, and the handoffs: what was tried, why it isn't converging, two or three ways forward with their cost, and a recommendation. It comes back as a proposal for Radar to decide. No more rounds go to the pull request until it's decided; then the count starts again.
 
 A round you or Radar queue by hand, with its own brief, is a deliberate choice, not Radar trying again: it doesn't count toward a step-back. Radar's later reads are added to its brief for reference, without replacing it.
 
 ## Shepherded or only read
 
-Each pull request has a switch. **Shepherded**, Radar spends workers on it until it's merged and the build of its merge on the base is green: rounds of fixes, or a drafted review. Radar never turns it off by itself. **Off**, it isn't followed: it's still read and shown, marked "not followed" with what it's waiting on, but it costs nothing and Radar says nothing about it: no rounds, step-backs, escalations, questions or reviews, no "ready to merge" news, and no news when it merges. A queued round goes back to the backlog, and its ticket is done once its work is handed back. Turn it back on with the same switch.
+Each pull request has a switch:
+
+- **Shepherded**: Radar spends workers on it until it's merged and the build of its merge on the base is green: rounds of fixes, or a drafted review. Radar never turns it off by itself.
+- **Off**: it isn't followed. It's still read and shown, marked "not followed" with what it's waiting on, but it costs nothing and Radar says nothing about it: no rounds, step-backs, escalations, questions or reviews, no "ready to merge" news, and no news when it merges. A queued round goes back to the backlog, and its ticket is done once its work is handed back.
+
+New pull requests start at a setting for their kind: [`prShepherd`](/docs/reference/config#prshepherd) (default `on`) for the ones Radar opens or you hand it, [`prReviews`](/docs/reference/config#prreviews) (default `draft`) for ones that ask for your review. `radar pr create` finding the pull request already open leaves its switch as it was.
 
 A shepherded pull request can also have its own choice of what starts a round, with `--on` (`default` goes back to the setting):
 
@@ -87,21 +109,27 @@ radar pr shepherd on acme/app#124 --on reviews,conflicts
 radar pr shepherd on acme/app#124 --on default
 ```
 
-The web UI's **Pull requests** page has the same switch on each, and checkboxes for what starts its rounds.
+The web UI's **Pull requests** page has the same switch on each, and checkboxes for what starts its rounds. **All listed on** and **All listed off** switch only the pull requests shown, and **Shepherd PRs opened from now on** is `prShepherd`.
+
+While **Shepherd PRs opened from now on** is off, new pull requests are only watched, and Radar makes sure you know. A banner on Home and on the Pull requests page says who switched it off and when, names Radar's own pull requests that need work and get no rounds, and has a button to switch it back on. Radar's briefing says the same, and Radar asks you before switching it back on.
 
 ### After it merges
 
-A shepherded pull request's ticket stays open after the merge, waiting on the build of the merge commit on the base. Green, the ticket is done. Red, it goes to Radar, naming the failing checks and the commit, to file a fix or revert: no rounds run on a merged pull request. A build that hasn't passed or failed within 24 hours (no checks reported, or still running) closes the ticket anyway, saying so. New pull requests start at a setting for their kind: [`prShepherd`](/docs/reference/config#prshepherd) for the ones Radar opens or you hand it, [`prReviews`](/docs/reference/config#prreviews) for ones that ask for your review.
+A shepherded pull request's ticket stays open after the merge, waiting on the build of the merge commit on the base. Green, the ticket is done. Red, it goes to Radar's backlog, naming the failing checks and the commit, to file a fix or a revert: no rounds run on a merged pull request. A build that hasn't passed or failed within 24 hours (no checks reported, or still running) closes the ticket anyway, saying so.
+
+### Merged or closed
+
+When a pull request is merged or closed, everything Radar holds open for it closes too: its own ticket and any ticket working its branch (done if it merged, cancelled if it closed), its step-backs and Radar's reviews of it (cancelled, saying why), and any question about it still in your inbox or Radar's (withdrawn). A worker still running finishes first. Follow-up work that a ticket turned up (related to it, or discovered from it) stays. Radar checks this on every read, so nothing is left behind even when a read of your git host fails half-way.
 
 ## Reviews you're asked for
 
 When a pull request asks for your review, Radar's `pr-reviewer` reads the change against its purpose, runs what proves it, and writes one review: what must change (with file and line), what's worth a look, and what's good. It works on a throwaway branch of its own, so nothing lands on the author's branch, and it reviews again when new commits arrive.
 
-With `prReviews` at `draft` (the default), the review waits in your inbox, where you post it, edit it or drop it. [`postReviews`](/docs/reference/config#postreviews) `true` posts it under your account instead, except an approval, which always waits for you. Reviewing never starts rounds of fixes on someone else's pull request; to have Radar take one over the line, hand it over with `radar pr takeover <url>`.
+With `prReviews` at `draft` (the default), the review waits in your inbox, where you post it, edit it or drop it. [`postReviews`](/docs/reference/config#postreviews) `true` posts it under your account instead, except an approval, which always waits for you. Reviewing never starts rounds of fixes on someone else's pull request. To have Radar take one over the line, hand it over with `radar pr takeover <url>`.
 
 ## What stays yours
 
-- **Approving and merging.** Radar has no command to merge, and a review that approves is always a draft for you to post, whatever `postReviews` says. When a pull request is green and approved, `radar pr list` says "approved and green: ready for you to merge", and Radar tells you once for that commit: GitHub working out mergeability again after a push to the base, or a check re-run, doesn't announce it again.
+- **Approving and merging.** Radar has no command to merge, and a review that approves is always a draft for you to post, whatever `postReviews` says. When a pull request is green and approved, `radar pr list` says "approved and green: ready for you to merge", and Radar tells you once for that commit. Your git host working out mergeability again after a push to the base, or a check re-run, doesn't announce it again.
 - **What goes out.** A worker pushes only with `radar pr push-fast-forward` (new commits on top), or `radar pr push-rebased` after a rebase (a force-push with a lease on what Radar last read); agents can't run `git push`. Each `radar pr` command acts only on the worker's own pull request, and only as far as [`prPowers`](/docs/reference/config#prpowers) allows ([GitHub](/docs/integrations/github) explains each value).
 - **Radar's own ids.** Ticket, ask and finding ids (`rd-…`, `ask-…`, `f-…`) mean nothing to your team, so Radar refuses to send them: in a pull request's title or body, a reply, a comment or review, a new branch's name, or the message of a new commit it pushes. Branches are named from the ticket's title instead (`radar/fix-login`, then `radar/fix-login-2`). Commits that already went out, or were written before this check began, aren't refused when a rebase pushes them again.
 
@@ -116,7 +144,7 @@ With `prReviews` at `draft` (the default), the review waits in your inbox, where
 radar pr adopt https://github.com/acme/app/pull/123
 ```
 
-The repo must be one of Radar's (`radar repo add` its clone). Radar follows it from now on like its own: rebasing, fixing checks and findings, replying, and pushing to its branch. A branch on someone's fork can be pushed to only if they allow edits from maintainers.
+The repo must be one of Radar's (`radar repo add` its clone). Radar follows it from now on like its own: rebasing, fixing checks and findings, replying, and pushing to its branch. A branch on someone's fork can be pushed to only if they allow edits from maintainers. Forgejo and Gitea links (`…/pulls/<n>`) work too.
 
 </Step>
 <Step>
@@ -138,7 +166,7 @@ Without this, the next read is within a minute. `radar pr sync --dry-run` shows 
 radar pr show acme/app#123
 ```
 
-The pull request as Radar last read it, without calling GitHub: its branch and head, mergeability and review state, what it's waiting on, its checks with the failing ones, what needs work, and every open review thread. If it's shepherded and anything needs work, its round is already queued.
+The pull request as Radar last read it, without calling your git host: its stage, branch and head, mergeability and review state, what it's waiting on, its checks with the failing ones, what needs work, and every open review thread. If it's shepherded and anything needs work, its round is already queued.
 
 </Step>
 <Step>
@@ -160,12 +188,12 @@ This queues a round with your brief as its scope.
 radar pr list
 ```
 
-Every pull request Radar follows, by stage: its stage, whether it's shepherded, its ticket, and what each is waiting on: "1 thing(s) to fix", "checks still running", "stepping back (rd-…)", "green and mergeable: waiting for a review". `radar pr list --off` lists only the ones that aren't shepherded.
+Every pull request Radar follows, by stage: its stage, whether it's shepherded, its ticket, and what each is waiting on, such as "1 thing(s) to fix", "checks still running", "stepping back (rd-…)", or "green and mergeable: waiting for a review". `radar pr list --off` lists only the ones that aren't shepherded, and `--all` adds closed ones.
 
 </Step>
 </Steps>
 
-`radar pr drop <url>` stops following one altogether. The rest of `radar pr` is what a round's worker uses on its own pull request (`reply`, `resolve`, `comment`, `rerun`, `skip`, `edit`, `ready`, `label`); the [command reference](/docs/reference/cli) lists them all.
+`radar pr drop <url>` stops following one altogether. The rest of `radar pr` is what a round's worker uses on its own pull request (`reply`, `resolve`, `comment`, `rerun`, `skip`, `edit`, `ready`, `label`, `close`); the [command reference](/docs/reference/cli) lists them all.
 
 ## Next
 

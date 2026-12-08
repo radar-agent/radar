@@ -1,0 +1,83 @@
+---
+title: Where your data goes
+description: What stays on your machine, what each AI model provider, git host and connected service receives, what waits for your OK, and how to control each one.
+---
+
+Radar keeps what it knows in one folder on your computer. Data leaves it only to go to places you set up: the AI model your agents run on, the git host your code lives on, and the services you connect, such as Slack or Google Drive. Radar itself sends nothing to its makers or anyone else: no telemetry, no usage statistics, no update checks.
+
+So the honest answer to "who sees my code?" is: whoever provides the model you chose. If that's a model running on your own computer, nobody else does. If it's a hosted model, that provider does, under its terms, and Radar tells you for each one whether those terms let it train on what it's sent.
+
+<DataFlow />
+
+## What stays on your machine
+
+Everything Radar keeps is in `~/.radar` (or the folder `RADAR_HOME` names): the database (tasks, memory, rules, the event log, the usage ledger), the logs, the working copies of your code, the documents Radar writes, and the meeting notes it has read. [Running Radar](/docs/operating/running-radar#files-and-logs) lists every file.
+
+Secrets (API keys, tokens) aren't in that folder on macOS: they're in your keychain. Elsewhere they're in `~/.radar/vault.env`, readable only by your user. Agents can't read either: the guardrail refuses it, and Radar uses a credential for them when they need one ([Security](/docs/concepts/security#read-secrets)). `radar secret list` shows the names, where each lives, its last four characters and when it was last used.
+
+The web UI listens on `127.0.0.1` only, so other computers can't reach it, and asks for a token.
+
+## What leaves it, and to whom
+
+| Goes to | What it receives | When | You control it with |
+|---|---|---|---|
+| **The model provider** of each configuration (Anthropic, OpenAI, xAI or Cursor for Grok Build, any of pi's hosted providers, or a server you run) | The agent's conversation: Radar's instructions for its role, the rules and memory that apply, the task's brief, and everything the agent reads or runs while working (your code, command output) | Every run, through the agent's own tool (Claude Code, Codex, pi or Grok Build) | Which connections, models and providers are switched on ([Models](/docs/concepts/models)); the privacy switch below |
+| **Your git host** (GitHub, Forgejo, Gitea, or any git remote) | The branches Radar pushes, pull requests it opens, its replies on them | When work passes review, if the repo is set to push ([Pull requests](/docs/automation/pull-requests)) | Each repo's push setting; work set to land locally is never pushed |
+| **Slack** | Messages Radar sends as its own Slack app | When you connect it ([Slack](/docs/integrations/slack)) | What it may send without asking (below) |
+| **Intercom** | Replies and internal notes | When you connect it | Replies to customers always wait for your OK |
+| **Google** (Drive, Docs, Sheets, Slides, Calendar) | Files Radar creates or edits, sharing, invitations | When you connect it ([Google](/docs/integrations/google)) | Sharing and invitations wait for your OK |
+| **Linear**, and MCP servers you add | Whatever Radar asks through their tools | When you connect them ([Linear, Notion and MCP](/docs/integrations/mcp-servers)) | `radar services set <name> --access full\|read\|off` |
+| **Package registries** | Requests for your private packages, for worker machines' installs | Only with worker machines and registries you set up | `radar registry` |
+| **Your worker machines** | Repos and tasks, over HTTPS with a certificate each machine pins | Only if you join other computers ([Worker machines](/docs/scaling/worker-machine)) | Which machines you join |
+
+Connected services also bring data in: Slack messages to Radar and channels it watches, customers' Intercom conversations, Gemini meeting notes from Drive. Radar reads them on a schedule (`radar connect` shows each one's), files what matters as proposals or notes, and keeps them in the database like everything else.
+
+## Training on your data
+
+Every model on the **Models** page says whether its provider may train on what Radar sends it:
+
+| Answer | Means |
+|---|---|
+| no | Not trained on: a server you run, or a provider's commercial API terms (the Anthropic API, the OpenAI API), or OpenRouter when Radar asks it for providers that don't train |
+| setting | Your account's own setting decides, and Radar can't read it: a Claude or ChatGPT plan, your OpenRouter privacy settings. Turn training off there, then mark the connection checked |
+| may | The provider may train on it |
+| unknown | Radar doesn't know this provider's terms |
+
+Turn on the privacy switch and Radar never runs anything that isn't a "no" (or a checked "setting" or "unknown"):
+
+```sh
+radar models privacy on
+```
+
+The answers come from each provider's published terms, with links on the Models page; read them for anything that matters to you.
+
+Customers' Intercom messages get extra care: contact details (emails, phone and card numbers) are masked before a model reads them, a customer is named only by their Intercom id, and they're triaged only on configurations known not to train ([Intercom](/docs/integrations/intercom)).
+
+## What waits for your OK
+
+Anything Radar would send where other people will read it waits in your inbox under **Messages**, with what it answers: send it, edit and send, send it back with a note, or drop it. A direct message to you, or a note only your team reads, goes at once. Anything that would appear as you (a reply to a customer, a share from your Drive) always asks.
+
+```sh
+radar outbox                                       # what's waiting, and what came of the latest
+radar services set slack --grant post=ask          # make Slack posts wait for you
+```
+
+`--grant <verb>=auto|ask|never` is yours alone to set: Radar and its agents can't change it.
+
+Agents can't send data out on their own either. The guardrail refuses a command that sends data to an outside service (`curl -d @notes.txt https://…`) and tells the agent to ask you; `radar get event --kind tool_denied` lists every refusal ([The event log](/docs/insights/activity#refusals)).
+
+## Check it yourself
+
+- `radar connect` lists every service, whether it's connected, and when it's read.
+- The **Models** page shows every connection, its data-use answer and where to read the terms.
+- `radar usage --by connection --since 7d` shows how much went to each connection.
+- `radar get event --kind config_updated` lists every settings change, who made it and when.
+- Close Radar's tabs (`radar stop`) and nothing of it is running: it has no background service.
+
+## Next
+
+<Cards>
+  <Card title="Security" href="/docs/concepts/security">What agents can't do, who may change what, and what Radar doesn't protect against.</Card>
+  <Card title="Models" href="/docs/concepts/models">Choose what each kind of work runs on, including models on your own computer.</Card>
+  <Card title="Tools and services" href="/docs/integrations/tools-and-services">Connect Slack, Intercom, Google and more, and what each may do.</Card>
+</Cards>

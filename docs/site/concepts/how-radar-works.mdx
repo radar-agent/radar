@@ -1,128 +1,188 @@
 ---
 title: How Radar works
-description: Every piece of Radar, what each does for you, and how a ticket becomes reviewed work on a branch.
+description: The whole picture in plain words, then every piece and how they fit, from an idea you mention to finished, checked work.
 ---
 
-Radar is a handful of pieces around one database on your machine. You talk to Radar, which turns what you say into tickets; plain code starts each ticket when it's ready, in a checkout of its own; a reviewer checks the work; and Radar takes it from there to a pull request or a local branch. This page walks through every piece in a paragraph, so you can see how they fit, and links to the page that covers each in full.
+Radar is a place to organize what you're working on, and a team of AI agents that moves it forward. You set the direction and choose the moments where a person has to decide. Everywhere else, the agents plan the work, do it, check it and follow it through to done. As they go, Radar learns the world you work in, and it writes down every step, so you can always look up what happened and where your data went.
 
-<Diagram src="/diagrams/how-radar-works.svg" alt="You talk to the lead and file tickets into Radar's database. The conductor, plain code, starts ready tickets: it leases a checkout from the pool and starts a worker, which runs on Claude Code, pi, Codex or Grok Build and calls your model provider. Every tool call the worker makes goes through the policy engine first. The worker hands back with radar done; the review gate checks the work before it reaches you; branches land locally, are pushed, or become a pull request on GitHub." />
+## The big picture
+
+Four ideas carry the whole product:
+
+1. **Organize.** Your ideas, projects and workstreams, broken into tasks, with what has to happen before what. You see where everything stands in one place.
+2. **Checkpoints.** You choose where a person decides: reviewing work, merging it, approving a message before it reaches a customer, how much a workstream may plan for itself. Everything else runs without you.
+3. **Knowledge.** Radar keeps notes about your people, projects and decisions, the rules you've set, and what it believes, each with its evidence. Its agents act on what's true in your world, not on a guess.
+4. **Visibility.** Every task, decision, model request and message is recorded. Nothing happens that you can't look up afterwards.
+
+## A day with Radar
+
+Sam runs a small web app, `acme/app`. Over coffee she tells Radar: "Customers say the export button times out. Fix it, and add a health page for the uptime monitor."
+
+Radar turns that into two tasks and starts an agent on each, in its own copy of the code. Twenty minutes later both agents hand their work back. Before Sam sees anything, a second agent reviews each change. It finds one real bug in the export fix, so the first agent fixes it and the change is reviewed again. Then Radar opens two pull requests on GitHub. One fails a check, and Radar sends an agent back to fix it without asking. Sam reads both, merges them, and Radar watches the build after the merge until it's green.
+
+Meanwhile a customer writes in about the same timeout. Radar reads the message with the customer's email and phone number masked, and files it as a suggested task. Sam asks Radar to answer the customer. Its reply waits in her inbox: she changes one word and sends it. At the end of the day she opens **Insights** to see what the agents cost, and the export task's page to see every step its agents took.
+
+## The pieces
+
+<Diagram src="/diagrams/how-radar-works.svg" alt="You talk to Radar, which files tasks into its database. The conductor, plain code with no AI, starts each task when it's ready: it lends the task a working copy of your code from the checkout pool and starts a worker, one agent per task on Claude Code, pi, Codex or Grok Build, which calls the AI model you chose. A guardrail checks every action a worker takes before it runs. When the worker hands the work back, the review gate has another agent check it before it reaches you for your OK. Branches land locally, are pushed, or become a pull request on your git host. Radar reads your connected services (Slack, Google, Intercom, Linear) and sends messages through them with your OK." />
 
 <details>
 <summary>The same diagram as text</summary>
 
 ```mermaid
 flowchart LR
-  you([You]) -- talk, rule --> lead[Lead: the radar tab]
-  you -- tickets --> db[(Database: tickets, memory, rules)]
-  lead -- files --> db
-  db -- ready --> conductor[Conductor: plain code]
-  conductor -- lease --> pool[Checkout pool]
-  conductor -- start --> worker[Worker: Claude Code, pi, Codex or Grok Build]
-  worker -- each tool call --> policy{Policy engine}
-  worker -- calls --> provider[Model provider]
+  you([You]) -- talk, decide --> lead[Radar: the agent you talk to]
+  you -- tasks --> db[(Database: tasks, memory, rules, every step)]
+  lead -- files tasks --> db
+  lead <-- reads; sends with your OK --> services[Services: Slack, Google, Intercom, Linear]
+  db -- ready --> conductor[Conductor: plain code, no AI]
+  conductor -- lends a copy --> pool[Checkout pool: working copies of your code]
+  conductor -- start --> worker[Workers: Claude Code, pi, Codex or Grok Build]
+  worker -- every action --> policy{Guardrail}
+  worker -- calls --> provider[AI models: subscription, API key or your own server]
   worker -- works in --> pool
-  worker -- radar done --> gate[Review gate]
-  gate -- your review --> you
-  pool -- branches --> git[Git host: local, any remote, GitHub]
+  worker -- hands the work back --> gate[Review gate]
+  gate -- your OK --> you
+  pool -- land, push or open a PR --> git[Git host: local branch or pull request]
 ```
 
 </details>
 
-## From ticket to reviewed work
+Radar's own word for each piece is in bold where it first appears, and the [glossary](/docs/reference/glossary) has them all.
 
-1. **You ask.** You tell Radar what you want in its tab, or file a ticket yourself with `radar new`. Radar files planned work as tickets, chained with blockers where order matters.
-2. **It becomes ready.** A ticket is ready once it's queued and everything blocking it is done. Nobody marks it: Radar works it out each time it looks.
-3. **The conductor starts it.** Within seconds, the conductor claims the ticket, leases a checkout from the repo's pool, picks a configuration for the ticket's role, and starts a worker in its own tab.
-4. **The worker works.** It reads the brief, changes code in its checkout, runs the tests and commits on the ticket's own branch. Every tool call it makes is checked by the policy engine first. If it needs a decision, it asks, and the ticket waits.
-5. **It hands back.** The worker runs `radar done` with a handoff: what it did, and what's left. Its checkout goes back to the pool.
-6. **The review gate checks it.** Two reviewers read the change with fresh eyes, and a verifier checks each finding against the code. A real correctness or security problem goes back to the worker as another round.
-7. **The work leaves the checkout.** Once the review passes, Radar pushes the branch and opens a pull request, or lands the commits on a local trunk, and follows it from there. Tickets the finished one was blocking become ready and start.
+### Radar, the agent you talk to
 
-## Radar, the lead
+**Radar** is the AI agent you talk to, in the **radar** tab of its workspace or the Radar panel on the web UI's home page. Its role is called `lead`, so commands and logs say "lead". It plans with you, files tasks, answers questions from what Radar knows, steers the agents doing the work, and decides which follow-ups they suggest are worth doing. It hands anything longer than a few steps to another agent, so it stays free to talk. It hears what happens (an agent finished, a run failed, a question came up) as news, even while you're away. On Claude Code it can also publish a page to claude.ai (a report, a plan, where the work stands), private to you until you share it. [Talk to Radar](/docs/using-radar/talk-to-radar)
 
-**Radar** is the agent you talk to, in the **radar** tab of its workspace or the Radar panel on the web UI's home page. Its role is `lead`, so these docs sometimes call it the lead. It plans with you, files tickets, answers what Radar knows, steers the workers, and decides which follow-ups that workers propose go on the queue. It hands anything longer than a few steps to a worker, so it stays free to talk. It hears what happens (a worker back, a run failed, a question) as news, even when you're not there. On Claude Code it can also publish a page to claude.ai (a report, a plan, where the work stands), private to you until you share it. [Talk to Radar](/docs/using-radar/talk-to-radar)
+**Questions go up a chain.** An agent that needs a decision asks, and its task waits. The question goes to Radar first: it knows the brief, the code, your rules and your past decisions, so it answers most of them. Only the ones that are really your call reach your **inbox**, with Radar's recommendation. Any it hasn't handled within 20 minutes come to you by themselves ([`askLeadMs`](/docs/reference/config#askleadms); 0 sends you every question). Once a task's questions are answered, it goes back in the queue by itself. [The inbox](/docs/using-radar/inbox)
 
-**Questions go up a chain.** A worker that needs a decision asks, and its ticket waits. The question goes to Radar first: it knows the brief, the code, your rules and your past decisions, so it answers most of them. Only the ones that are really your call reach your inbox, with Radar's recommendation, and any it hasn't handled within 20 minutes come to you by themselves ([`askLeadMs`](/docs/reference/config#askleadms); 0 sends you every question). Once a ticket's questions are answered it goes back on the queue by itself. [The inbox](/docs/using-radar/inbox)
+### Tasks, and what blocks what
 
-## Tickets and the queue
+A task is called a **ticket**. It has a title, a brief, checks that say when it's done, a priority (0 is the highest), and the tickets it waits for. It moves `backlog → todo → in_progress → review → done`. Whether it's blocked or ready is worked out each time from its blockers, never stored, so it can't drift out of date.
 
-### Tickets
+- An **epic** (`--type epic`) groups tickets under it (`--parent`). It's a container, not work: it stays in backlog, never starts, and closes once its children are done.
+- A **proposal** is a ticket that an agent other than Radar filed. It waits in the backlog, labelled `proposed`, until Radar or you queue it.
 
-A **ticket** is one piece of work: a title, a brief, acceptance checks, a priority (0 is the highest), and the tickets it waits for. It moves `backlog → todo → in_progress → review → done`. Whether it's blocked or ready is worked out each time from its blockers, never stored, so it can't drift. Work that an agent other than Radar files is a **proposal**: it waits in the backlog until Radar or you queue it. An **epic** (`--type epic`) groups tickets under it (`--parent`): it's a container, not work, so it stays in backlog, never starts, and closes once its children are done. Every change is an event in an append-only log, so `radar show <id>` and `radar logs` can say what happened and why. [`radar new`](/docs/reference/cli) and the [records reference](/docs/reference/records#ticket) list every field.
+[`radar new`](/docs/reference/cli) and the [records reference](/docs/reference/records#ticket) list every field.
 
 ### The conductor and workers
 
-The **conductor** is plain code, no model. Every few seconds it finds tickets that are ready, claims one as a lease (so two processes can never run the same ticket), leases a checkout and starts a **worker**: one agent on one ticket, in its own tab. A ticket that fails to start three times parks for you instead of looping. When an agent hits a usage limit, loses its login or keeps dying within seconds, the conductor holds that connection (not the ticket's attempts) and moves the work to the next configuration. [`maxWorkers`](/docs/reference/config#maxworkers) caps how many run at once.
+The **conductor** is the part of Radar that starts tasks when they're ready. It's plain code, with no AI in it. Every few seconds it finds tickets that are ready, claims one (so two processes can never run the same ticket), lends it a working copy of the code and starts a **worker**: one agent on one ticket, in a pane of its own. [`maxWorkers`](/docs/reference/config#maxworkers) (3 by default) caps how many run at once.
 
-## Where the work happens
+When something fails, the conductor doesn't loop:
 
-### The checkout pool
+- A ticket whose runs fail three times in a row parks in the backlog for you ([`maxAttempts`](/docs/reference/config#maxattempts)).
+- When an agent hits a usage limit, loses its login or keeps dying within seconds, the conductor **holds** that connection: it starts nothing more on it (for a usage limit, until the reset), and moves the work to the next configuration on the role's list. That costs the ticket no attempt. `radar resume` lifts the hold early.
 
-The **checkout pool** is a fixed number of git worktrees per repo, reused from ticket to ticket. Each ticket works on its own branch, `radar/<a few words of its title>` (`radar/add-health-endpoint`). Dependencies reinstall only when the lockfile changes, and a disk budget is checked before anything is created. This is what keeps a busy week from filling your disk. A repo whose tests need a database or a queue can start them for each checkout. [Start services for each checkout](/docs/scaling/checkout-setup)
+### Working copies of your code
+
+Each worker gets a **checkout**: a working copy of your repo (a git worktree), borrowed from the repo's **checkout pool**, a fixed number of copies reused from ticket to ticket. Each ticket works on its own branch, `radar/<a few words of its title>` (`radar/add-health-endpoint`). Dependencies reinstall only when the lockfile changes, and a disk budget is checked before anything is created, so a busy week doesn't fill your disk. A repo whose tests need a database or a queue can start them for each checkout. [Start services for each checkout](/docs/scaling/checkout-setup)
 
 ### Roles and models
 
-Every agent runs as a **role**: coder, researcher, analyst, writer, reviewer, and Radar's own (the lead, the gate's reviewers, the step-back). A role is a prompt, skills, the tools it may use, and whether it may change anything. You can change any of them or add your own. [Roles](/docs/using-radar/roles)
+Every agent runs as a **role**: coder, researcher, analyst, writer and reviewer for the work Radar hands out, and Radar's own for its internal jobs (the lead, the review gate's reviewers, the triager that reads incoming messages, the stream planner, the step-back). A role is a prompt, skills, the tools it may use, and whether it may change anything. You can change any of them or add your own. [Roles](/docs/using-radar/roles)
 
-Each role runs on a list of **configurations**, best first: `harness/connection/model@effort`, such as `claude/subscription/opus@high`. The harness is the agent program (Claude Code, pi, Codex or Grok Build), the connection is how it reaches a model and who pays. You decide what may be used; Radar picks the first in the list that can run now. [Models](/docs/concepts/models)
+Each role runs on a list of **configurations**, best first. A configuration says which AI coding tool the agent runs in, how it reaches a model and who pays, which model, and how hard it thinks: `claude/subscription/opus@high`. You decide what may be used; Radar picks the first in the list that can run now. [Models](/docs/concepts/models)
 
 ### Machines
 
-Workers run on this machine by default. **Worker machines** are other computers that run workers for this one, with their own checkouts, agents and logins, while this machine (the hub) keeps the database, the conductor, the review gate and your credentials. Tickets go where the labels they need are. [Add a worker machine](/docs/scaling/worker-machine)
+Workers run on this computer by default. **Worker machines** are other computers that run workers for this one, with their own checkouts, agents and logins. This machine (the **hub**) keeps the database, the conductor, the review gate and your credentials. A ticket goes to a machine that has the labels it needs. [Add a worker machine](/docs/scaling/worker-machine)
 
 ### The guardrail
 
-Every tool call a worker makes goes through Radar's **policy engine** before it runs, on every harness. Agents can't push, open pull requests, change Radar's settings, write outside their checkout or read your credentials, and the check fails closed. It's a guardrail, not a sandbox. [Security](/docs/concepts/security)
+Every action a worker takes (a command, a file it writes) goes through Radar's **policy engine** before it runs, on every harness. Agents can't push, open pull requests, send data out, change Radar's settings, write outside their checkout or read your credentials, and the check fails closed: if Radar can't answer, the action doesn't run. It's a guardrail, not a sandbox. [Security](/docs/concepts/security)
 
-## Before the work reaches you
+## Checkpoints: where you decide
+
+You choose where a person signs off. Radar's defaults put you at the points that are hard to undo: a merge, a message to someone outside, a rule every agent will follow.
+
+<TicketJourney />
 
 ### The review gate
 
-The **review gate** reviews a worker's code with fresh eyes before you see it, and a verifier checks each finding against the code. Only verified correctness or security problems go back to the worker as a round; the rest is advice in the handoff. Reviewers read the ticket's whole brief, and what was decided about each earlier finding, so a finding already filed as its own ticket doesn't block again. When rounds don't converge, a read-only **step-back** proposes what to do instead. [`gate`](/docs/reference/config#gate) turns it off. [The review gate](/docs/automation/review-gate)
+The **review gate** checks a worker's code before you see it. Two reviewers, on different models, read the change without seeing how it was made, and a third agent, the verifier, checks each problem they report against the code. Only verified correctness or security problems go back to the worker as another **round**; the rest is advice in the handoff. When rounds don't converge, a read-only **step-back** recommends what to do instead. [`gate`](/docs/reference/config#gate) turns it off. [The review gate](/docs/automation/review-gate)
 
-### Pull requests
+### Pull requests, followed to the end
 
-Once the review passes, Radar pushes the ticket's branch and opens its pull request on GitHub, Forgejo or Gitea, then follows it: a failing check, a conflict or a review thread comes back as a **round** of work on the PR's own branch, until you merge. It also follows pull requests you hand it, and drafts reviews of ones that ask for yours. [Pull requests](/docs/automation/pull-requests), [Use GitHub](/docs/integrations/github)
+Once the review passes, Radar pushes the ticket's branch and opens its pull request on GitHub, Forgejo or Gitea, then follows it. A failing check, a conflict or a review thread comes back as a round of work on the PR's own branch. After you merge, Radar waits for the build on the base branch to go green before it calls the ticket done; a red build comes back to Radar with the failing checks named. It also follows pull requests you hand it, and drafts reviews of ones that ask for yours. Radar never merges. [Pull requests](/docs/automation/pull-requests), [Use GitHub](/docs/integrations/github)
 
 ### Work that stays local
 
-Instead of a pull request per ticket, work can **land locally**: a ticket's commits go onto a local branch (a trunk) that collects a stack of work, and the trunk goes to the remote as one pull request when it's all in. Set it per repo, workstream, epic or ticket. [Keep work local](/docs/automation/land-locally)
+Instead of a pull request per ticket, work can **land locally**: a ticket's commits go onto a local branch (a **trunk**) that collects a stack of work, and the trunk goes to the remote as one pull request when it's all in. Set it per repo, workstream, epic or ticket. [Keep work local](/docs/automation/land-locally)
 
 Every push is a Radar command that says what moves and whether it rewrites history. Agents can't run `git push`, and rewriting a trunk needs your yes.
 
-## How much it does on its own
+### Messages that go out
 
-A **workstream** is a named group of tickets with workers and checkouts set aside for them, so a project never waits behind the rest of the queue. Everything no stream matches is General. [Workstreams](/docs/automation/workstreams)
+When Radar would send something other people read (a Slack post in a channel, a reply to a customer, a shared Google file, a calendar invite), it waits in your inbox under **Messages**. You can send it, edit and send your version, send it back with a note, or drop it, and Radar hears which. A direct message to you, or a note only your team reads, goes at once. Anything that would appear as you always waits. `radar services set <id> --grant <verb>=auto|ask|never` changes this per action, and only you can change it. [Tools and services](/docs/integrations/tools-and-services)
 
-Each stream has an **autonomy** level: 0 (off: only you queue its work), 1 (ask: what Radar queues waits for your yes), or 2 (queue, the default: Radar queues the work it planned). You set the ceiling, and Radar can't raise a level above it. A stream can also be held, so it starts nothing until it's resumed. [Autonomy](/docs/automation/autonomy)
+<Screenshot src="inbox-message.webp" alt="The inbox's Messages tab with a drafted Slack reply waiting: what it answers, the text, and buttons to send, edit and send, send back with a note, or drop it" caption="A message waiting for your OK." />
 
-## What it remembers
+### How much it does on its own
 
-Radar keeps **memory** in its database: notes about people, projects and topics; **beliefs**, each with how it knows and its evidence, flagged as stale when what they rest on stops being true; and **rules**, how you like things done. A standing instruction you give ("always run the linter before committing") is a rule every agent in its scope follows. Rules Radar learns from your edits are only proposed, and only you accept them. Meeting notes you give it become commitments and decisions, each citing its line. [What Radar remembers](/docs/using-radar/memory)
+A **workstream** is a named area of work, such as one project, with agents and checkouts set aside for it, so it never waits behind the rest of the queue. Everything no stream matches is **General**. You give a stream a goal, and Radar keeps it supplied with work. [Workstreams](/docs/automation/workstreams)
+
+Each stream has an **autonomy** level: how much it may decide for itself.
+
+| Level | Name | What Radar may do |
+|---|---|---|
+| 0 | `off` | Nothing on its own: only you queue the stream's work |
+| 1 | `ask` | Plan and queue work, but each batch waits for your yes |
+| 2 | `queue` | Queue the work it planned |
+| 3 | `plan` (the default) | As 2, and when the stream runs dry, plan its next batch itself |
+
+At level 3, a stream with nothing ready or running for 10 minutes, and something to plan from, gets a **plan pass**: a read-only agent that picks up to six things to do next (backlog tickets, proposals, new tickets toward the stream's goal) and Radar checks the batch before it's queued. You set the ceiling ([`autonomyMax`](/docs/reference/config#autonomymax)), and Radar can't go above it.
+
+A stream can also be **held**: it starts no new work until it's resumed. Rounds on its open pull requests still run unless it's held with `--all`. [Autonomy](/docs/automation/autonomy)
+
+<Screenshot src="home-held.webp" alt="Home with a held workstream's banner: why it's held, by whom, since and until when, and a Resume button" caption="A held workstream: why, by whom, until when." />
+
+## What it knows
+
+Radar keeps **memory** in its database, so its agents start from what's true in your world:
+
+- **Notes** about people, projects and topics.
+- **Beliefs**, each with how Radar knows it and its evidence, flagged as stale when what they rest on stops being true.
+- **Rules**: how you like things done. A standing instruction you give ("always run the linter before committing") is a rule every agent in its scope follows. Rules Radar learns (from your edits, or from a mistake its review gate keeps finding) are only proposed, and only you accept them.
+- **Commitments and decisions** from meeting notes and transcripts you give it, each citing its line.
+
+Connected services feed it too. Your Gemini meeting notes in Google Drive are read into memory on their own. A Slack channel Radar watches, and new customer messages in Intercom, go to a **triage pass** that turns requests and problems into proposals and promises into commitments, each quoting its message. [What Radar remembers](/docs/using-radar/memory), [Tools and services](/docs/integrations/tools-and-services)
+
+## What it records
+
+Every change is an event in an **event log** that nothing can edit or delete: who did what, when, and what changed. Beside it, the **usage ledger** records every model request and tool call with its tokens and cost, and each process writes its own log. Known secrets and anything shaped like a token are masked before they reach the logs or the event log.
+
+- `radar show <id>` tells one ticket's story; `radar get event` searches the whole log; `radar logs` reads the logs.
+- **Insights** in the web UI (and `radar usage`) shows where the tokens, time and money go.
+- Radar checks its own behaviour against rules called **invariants** every hour, and puts a broken one on Home.
+
+<Screenshot src="ticket-history.webp" alt="A ticket's page with its hand-back and its whole history: created, claimed, handed back, blocked by the review gate, claimed again, passed, pull request opened, merged" caption="One ticket's history, from filed to merged." />
+
+[Insights](/docs/insights), [The event log](/docs/insights/activity), [Usage](/docs/insights/usage)
 
 ## What runs where
 
 ### The workspace
 
-`radar` opens Radar's workspace in Herdr: the radar tab, the inbox, the conductor, the workers tab (a pane per running worker), the logs and the web UI. `radar stop` closes them, and then nothing of Radar is running. There's no daemon.
+`radar` opens Radar's workspace in Herdr, a terminal app with tabs: the radar tab, the inbox, the conductor, the web UI and the logs, plus a pane for each running worker. `radar stop` closes them, and then nothing of Radar is running. There's no background service.
 
 ### The web UI
 
-The web UI (`radar ui`, on 127.0.0.1 only) shows the same system as pages: the home page with Radar to talk to, the inbox, the board and the work graph, workstreams, pull requests, memory and rules, models, machines, insights on where the tokens go, and every setting, each explained. [The web UI](/docs/using-radar/web-ui)
+The web UI (`radar ui`, on 127.0.0.1 only) shows the same system as pages: Home with Radar to talk to, the inbox, the board and the work graph, workstreams, pull requests, memory, rules and meetings, services, roles, models, machines, Activity and Insights, and every setting, each explained. [The web UI](/docs/using-radar/web-ui)
 
-### Your data, and what leaves your machine
+<Screenshot src="home.webp" alt="Radar's web UI, Home page: nine things waiting on you, three workstreams with progress, six workers running on two machines, and a conversation with Radar" caption="Home: what waits on you, each workstream, every agent at work, and Radar to talk to." />
 
-Everything runs on your machine. The database (Node's built-in SQLite, in `~/.radar/radar.db`) holds tickets, memory, rules and settings; checkouts live in `~/.radar/pool.noindex`.
+### Your data
 
-What leaves your machine: each agent's calls to the model provider you chose, and, if you set them up, pushes to your git host and its pull request calls (through the GitHub CLI, or the API of a Forgejo or Gitea server you connected). Radar itself sends nothing anywhere: no telemetry.
+Everything Radar keeps is on your machine: the database (`~/.radar/radar.db`, Node's built-in SQLite) holds tickets, memory, rules and settings, and checkouts live in `~/.radar/pool.noindex`. Data leaves only for places you set up: the AI model each agent runs on, your git host, and the services you connect. Radar sends nothing to its makers: no telemetry. [Where your data goes](/docs/insights/your-data) says what each one receives.
 
-With worker machines, the hub listens for them on port 7421. Each commit a worker machine makes comes home to the hub within seconds, and a worker machine that loses the hub stops its runs rather than let a ticket run twice.
+With worker machines, the hub listens for them on port 7421 ([`hubPort`](/docs/reference/config#hubport)). Each commit a worker machine makes reaches the hub within seconds, and a worker machine that loses the hub stops its runs rather than let a ticket run twice.
 
 ## Next
 
 <Cards>
-  <Card title="Models" href="/docs/concepts/models">The four layers, who decides what may be used, and fallback.</Card>
-  <Card title="Security" href="/docs/concepts/security">What agents can't do, and what the guardrail doesn't cover.</Card>
   <Card title="Your first repo" href="/docs/getting-started/first-repo">See the whole flow on your own code.</Card>
-  <Card title="Architecture" href="/docs/internals/architecture">Every system and the invariants it keeps, for contributors.</Card>
+  <Card title="Models" href="/docs/concepts/models">What agents run on, who decides what may be used, and what happens at a limit.</Card>
+  <Card title="Security" href="/docs/concepts/security">What agents can't do, what waits for you, and what the guardrail doesn't cover.</Card>
+  <Card title="Architecture" href="/docs/internals/architecture">Every system and the rules it keeps, for contributors.</Card>
 </Cards>

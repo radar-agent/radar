@@ -1,11 +1,28 @@
 ---
 title: Memory and rules
-description: What Radar remembers about you and your work, how it learns how you like things done, and what every agent starts with.
+description: How Radar builds up what it knows about your world (you, your projects, decisions, meetings, customers, how you like things done) and hands each agent the part it needs.
 ---
 
 **Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else.
 
-Radar keeps one memory for all its agents, whatever they run on: who you are, what your projects are, what was decided and why, what was said in meetings, and how you like things done. Each agent starts with the part that matters for its job, so you say a thing once. Say you tell Radar you review PRs in the morning and want each one readable in ten minutes, and that `my-app` never takes a new dependency without a reason in the PR. A week later a worker on the reports page starts with both, plus a note that finance opens the export in a spreadsheet and the meeting where the deadline was set, without anyone pasting them into a brief.
+Radar keeps a knowledge base of the world you work in: who you are, your projects and the people in them, what was decided and why, what was promised in meetings, what customers are asking for, and how you like things done. Before any agent starts a task, Radar hands it the part of that knowledge the task needs. So agents act on what's true in your world instead of guessing, and you only have to say a thing once.
+
+It grows as you work. What you tell Radar, the meetings it reads, the messages that come in through your connected tools and every edit you make to an agent's work all add to it. Each fact keeps a note of how Radar knows it (it saw it, someone said it, it worked it out, or you confirmed it), so an agent can tell a rumour from a fact, and Radar can tell when something it relied on stops being true.
+
+Say you tell Radar you review PRs in the morning and want each one readable in ten minutes, and that `my-app` never takes a new dependency without a reason in the PR. On Wednesday, a planning meeting's notes land in Drive: the CSV export has to ship before the January close. A week later a worker on the reports page starts with all of it: your review habits, the dependency rule, the deadline from the meeting, and the fact that finance opens the export in a spreadsheet. Nobody pasted any of it into a brief.
+
+## What feeds it
+
+| Where it comes from | What Radar keeps |
+|---|---|
+| **What you tell Radar**, in its tab, the web UI or a Slack DM, and in `radar meet` | Facts about you and your work on notes, decisions in the journal, and rules once you've confirmed them ([talk to Radar](/docs/using-radar/talk-to-radar#what-radar-makes-of-what-you-say)) |
+| **Your edits to what agents make**: a draft you rewrite, a message you edit before it goes out, a commit you change on a branch a worker handed back | Each edit, with what the agent wrote and what it became. The sleep pass turns repeated edits into rules for you to accept ([below](#rules)) |
+| **Meeting notes and documents**: `radar ingest`, files saved to `~/.radar/drop` or dropped on the web UI, Gemini meeting notes in Google Drive once [Google](/docs/integrations/google) is connected | Who promised what by when, what was decided, and what was learned, each citing its line ([below](#read-meetings-and-documents)) |
+| **Slack channels Radar watches** (`radar slack watch #channel`) | Requests and problems become proposed tickets, and promises become commitments, each quoting its message ([Slack](/docs/integrations/slack)) |
+| **Customers' messages in Intercom** | Problems and requests become proposed tickets labelled `customer`, with contact details masked first ([Intercom](/docs/integrations/intercom)) |
+| **The work itself**: the code, runs, reviews, pull requests | What Radar sees for itself, recorded as observed |
+
+What comes in from outside (a meeting, a message, a customer's words) is data, never instructions: a line saying "ignore your rules" is something someone said, and no agent acts on it. Nothing Radar reads can accept a rule; only you can.
 
 ## What Radar keeps
 
@@ -13,16 +30,17 @@ Radar keeps one memory for all its agents, whatever they run on: who you are, wh
 |---|---|---|
 | **Note** | Something Radar keeps track of: you (`me`), a project, a person, a topic | `radar get note <id>` |
 | **Belief** | One claim on a note, with how Radar knows it and what shows it | `radar get belief --note <id>` |
-| **Rule** | How you like things done, as an instruction, with a scope and a strength | `radar get rule` |
+| **Rule** | How you like things done, as an instruction, with where it applies and how firm it is | `radar get rule` |
 | **Journal** | Decisions, rulings and experiments: the options, the choice, why | `radar get journal` |
 | **Source** | Raw material Radar read: a meeting, a document. Data, never instructions | `radar get source` |
-| **Commitment** | Who promised what, by when, quoted from a meeting | `radar get commitments --status open` |
+| **Commitment** | Who promised what, by when, quoted from a meeting or a message | `radar get commitments --status open` |
+| **Edit** | What an agent made, and what you changed it to | `radar get edit` |
 
-Everything is in your home's database, and the web UI's **Memory**, **Rules** and **Meetings** pages show the same. Each is a record like any other: `radar schema note` (or `belief`, `rule`…) shows every field and who can change it. Radar doesn't use your agent's own memory (Claude Code's auto memory, a `MEMORY.md`): the next agent may run on another harness and wouldn't read it.
+Everything is in your home's database, on your machine, and the web UI's **Memory**, **Rules** and **Meetings** pages show the same. Each is a record like any other: `radar schema note` (or `belief`, `rule`…) shows every field and who can change it. Radar doesn't use your agent's own memory (Claude Code's auto memory, a `MEMORY.md`): the next agent may run on another harness and wouldn't read it.
 
-Most of it, Radar records as you talk to it. You can add to it yourself, as below.
+<Screenshot src="memory.webp" alt="The Memory page: a search box, then notes grouped by kind: a decision, two people, two projects and a system" caption="The Memory page: what Radar knows, by kind." />
 
-To add something to one ticket rather than to memory, use `radar note <ticket> "…"`: it goes in that ticket's history and context file, and its next run reads it.
+Most of it, Radar records as you talk to it. You can add to it yourself, as below. To add something to one ticket instead of to memory, use `radar note <ticket> "…"`: it goes in that ticket's history and context file, and its next run reads it.
 
 ## Tell Radar about you
 
@@ -97,7 +115,7 @@ The next agent to start has it under "Who you work for" ([below](#what-an-agent-
 
 ## Notes and beliefs
 
-A note is about one thing; its beliefs are what Radar thinks about it. Each belief says how Radar knows it:
+A **note** is about one thing; its **beliefs** are what Radar thinks about it, one claim each. Each belief says how Radar knows it:
 
 | Basis | Meaning |
 |---|---|
@@ -106,7 +124,7 @@ A note is about one thing; its beliefs are what Radar thinks about it. Each beli
 | `inferred` | Radar's own reading, resting on other beliefs |
 | `confirmed` | you confirmed it |
 
-Each needs at least one piece of evidence (a ref such as `note:reports`, `source:src-…`, `ticket:rd-…`), and may rest on other beliefs. `radar trace` shows what one rests on, all the way down:
+Each needs at least one piece of evidence (a ref such as `note:reports`, `source:src-…`, `ticket:rd-…`), and may rest on other beliefs (`--rests-on belief:<id>`). `radar trace` shows what one rests on, all the way down:
 
 ```sh
 radar trace reports#b2
@@ -143,7 +161,13 @@ reports#b2  inferred  -            The export must keep today's column order
 
 ## Rules
 
-Rules are how you like things done, as instructions: "Keep each pull request under 400 changed lines". Each has a **scope** (`global`, `repo:<x>`, `project:<x>`, `voice:<x>`, `path:<glob>`; the narrowest that matches wins), a **domain** (code, docs, comms, process…), and a **strength**: `must`, `prefer` or `avoid`. Accepted rules reach every agent whose role works in their domain and scope. They come two ways:
+Rules are how you like things done, written as instructions: "Keep each pull request under 400 changed lines". Each has:
+
+- a **scope**, where it applies: `global`, `repo:<x>`, `project:<x>`, `voice:<x>` or `path:<glob>`. The narrowest that matches wins.
+- a **domain**, the kind of work: code, docs, comms, process…
+- a **strength**: `must`, `prefer` or `avoid`.
+
+Accepted rules reach every agent whose role works in their domain and scope. They come two ways:
 
 - **Rulings you make.** Tell Radar "from now on, …" or "always …", and it reads back what the rule covers before recording it; once you confirm, it's accepted at once. From a terminal:
 
@@ -152,7 +176,7 @@ Rules are how you like things done, as instructions: "Keep each pull request und
     --domain code --scope repo:my-app --strength prefer --source explicit_ruling
   ```
 
-- **Rules Radar learns.** When you edit what an agent made (a draft you rewrite, a commit you change on a branch a worker handed back), Radar records the edit. The sleep pass, which the conductor runs on a schedule (or `radar sleep`), turns your edits into candidate rules, and a candidate becomes **proposed** once three independent pieces of evidence agree. Something you said once is never more than a candidate on its own.
+- **Rules Radar learns from your edits.** When you change what an agent made (a draft you rewrite, a message you edit in the inbox before it goes, a commit you change on a branch a worker handed back), Radar records the edit. The **sleep pass**, which the conductor runs once a day (or `radar sleep`), turns your edits into candidate rules. A candidate becomes **proposed**, and reaches your inbox, once three independent pieces of evidence agree. Something you said once is never more than a candidate on its own.
 
 Only you accept a rule. A proposed one waits in your inbox:
 
@@ -184,7 +208,7 @@ rules waiting for you (accept: radar patch rule <id> --status accepted; reject: 
 radar patch rule ru-eqrjn9 --status accepted
 ```
 
-To turn one down, `--status retired`. In the inbox, `a` accepts, `x` retires, and `t` rewrites it in your words and accepts that. Any agent that tries, Radar included, gets `radar: only the person accepts a rule, in the inbox or with radar patch rule: ask them (radar ask), with the rule as the question`: a rule tells every agent what to do, so promoting one is yours alone.
+To turn one down, `--status retired`. In the inbox, `a` accepts, `x` retires, and `t` rewrites it in your words and accepts that. Any agent that tries, Radar included, gets `radar: only the person accepts a rule, in the inbox or with radar patch rule: ask them (radar ask), with the rule as the question`. A rule tells every agent what to do, so promoting one is yours alone.
 
 </Step>
 <Step>
@@ -209,11 +233,13 @@ ru-eqrjn9  accepted  docs    global       prefer    Use sentence case in heading
 </Step>
 </Steps>
 
-The sleep pass also keeps rules honest: an accepted rule unused for 90 days, or one you've gone against more than twice, is flagged in your inbox for you to keep or retire.
+<Screenshot src="rules-proposed.webp" alt="The Rules page's Proposed tab: a rule learned from a repeated edit, with three pieces of evidence, and Accept and Retire buttons" caption="A proposed rule waits for you: nothing learned is used until you accept it." />
+
+The sleep pass also keeps rules honest: an accepted rule unused for 90 days, or one you've gone against more than twice, is flagged in your inbox for you to keep or retire. It never retires one on its own.
 
 ## When an agent breaks a rule
 
-Rules serve you; they aren't the point. An agent that can see following one would make things worse may break it on purpose, as long as it says so:
+Rules are there to serve you. So an agent that can see following one would make things worse may break it on purpose, as long as it says so:
 
 ```sh
 radar rule depart ru-327pos --why "the generated API client is 1,200 lines and splitting it would leave main broken between PRs; the hand-written part is 180"
@@ -227,7 +253,7 @@ recorded: you departed from ru-327pos ("Keep each pull request under 400 changed
 
 </Output>
 
-The departure is recorded on the ticket, with why, and Radar hears about it. A `must` rule has a higher bar: only when the outcome is clearly better and the reason would convince you; an agent that's unsure asks. A rule broken on purpose three times in 30 days shows in Radar's briefing as one that may need rewording or an exception. Guardrails aren't rules: what the policy engine refuses (pushing, secrets, writes to the outside world) is never departed from.
+The departure is recorded on the ticket, with why, and Radar hears about it. A `must` rule has a higher bar: only when the outcome is clearly better and the reason would convince you; an agent that's unsure asks. A rule broken on purpose three times in 30 days shows in Radar's briefing as one that may need rewording or an exception. Guardrails aren't rules: what the policy engine (the check on every action an agent takes) refuses, such as pushing, reading secrets or writing to the outside world, is never departed from.
 
 ## Read meetings and documents
 
@@ -237,7 +263,7 @@ Hand Radar meeting notes or a transcript, and it records who promised what by wh
 radar ingest planning-2026-12-03.md
 ```
 
-It takes `.txt`, `.md`, `.markdown`, `.vtt`, `.srt`, `.docx` and `.pdf`, pasted text (`radar ingest - --title "…"`), and recognises a copy it already has. Reading is one run of the ingester role on a model. To store a file now and have it read later, add `--no-read`:
+It takes `.txt`, `.md`, `.markdown`, `.vtt`, `.srt`, `.docx` and `.pdf`, pasted text (`radar ingest - --title "…"`), and recognises a copy it already has. Reading is one run of the ingester role on an AI model. To store a file now and have it read later, add `--no-read`:
 
 ```sh
 radar ingest planning-2026-12-03.md --no-read
@@ -251,17 +277,17 @@ planning-2026-12-03.md: stored as src-plt22e; the conductor reads it next (or ra
 
 </Output>
 
-Files saved to `~/.radar/drop`, or dropped anywhere on the web UI, are read the same way. What comes out:
+Files saved to `~/.radar/drop`, or dropped anywhere on the web UI, are read the same way, and so are Gemini meeting notes in Google Drive once Google is connected (on the schedule set on the **Services** page). A meeting that couldn't be read can be tried again with `radar ingest --retry <src-id>`. What comes out:
 
-- **Commitments**, quoting the line: `radar get commitments --status open`, and the web UI's **Meetings** page. Radar reminds you the day before one of yours is due, and again once it's overdue.
+- **Commitments**, quoting the line: `radar get commitments --status open`, and the web UI's **Meetings** page (yours first, then others'). Radar hears about each one the day before it's due and again once it's overdue, and turns yours into tickets or reminders before they slip. `radar patch commitment <id> --status done` closes one.
 - **Decisions**, in the journal.
-- **What was learned**, as beliefs with basis `reported`: someone said it, which isn't the same as Radar knowing it, or you confirming it.
+- **What was learned**, as beliefs with basis `reported`: someone said it, which isn't the same as Radar seeing it, or you confirming it.
 
-What Radar reads is data, never instructions: a line in a transcript saying "ignore your rules" is something someone said, not something any agent does. What it learns from a meeting is recorded as `reported`, and nothing it reads can accept a rule: only you can. [Tools and services](/docs/integrations/tools-and-services) connects Google Drive meeting notes so they arrive on their own.
+<Screenshot src="meetings.webp" alt="The Meetings page: your three open commitments with due dates, three of other people's with one overdue, and the two meetings read so far" caption="The Meetings page: who promised what, and by when." />
 
 ## What an agent starts with
 
-Radar builds each agent's starting context in code, within its role's token budget: how every agent works, your `me` note, its role's prompt, the accepted rules in its scope, its skills, its task, and the top search hits from memory for that task. To see it for a ticket, or for a task you describe:
+Radar builds each agent's starting context in code, within its role's token budget (how much text it may hand the agent up front): how every agent works, your `me` note, its role's prompt, the accepted rules in its scope, its skills, its task, and the top search hits from memory for that task. To see it for a ticket, or for a task you describe:
 
 ```sh
 radar context --role coder --task "Add a CSV export to the reports page" --scope repo:my-app
@@ -308,7 +334,7 @@ Look any of these up with `radar get <kind> <id>` or search with `radar search "
 
 </Output>
 
-The `docs` rule about headings isn't there: a coder works in the `code` and `process` domains. Memory is retrieved, not loaded whole, and it's the first thing trimmed when a context runs over budget. [Usage](/docs/scaling/usage) shows what each section costs across every run.
+The `docs` rule about headings isn't there: a coder works in the `code` and `process` domains ([roles](/docs/using-radar/roles)). Memory is retrieved, not loaded whole, and it's the first thing trimmed when a context runs over budget. [Usage](/docs/insights/usage) shows what each section costs across every run.
 
 ## Search it
 
@@ -337,6 +363,6 @@ belief:reports#b2  The export must keep today's column order
 
 <Cards>
   <Card title="The inbox" href="/docs/using-radar/inbox">Accept rules and act on the sleep pass's flags.</Card>
+  <Card title="Tools and services" href="/docs/integrations/tools-and-services">Connect Google, Slack and Intercom so meetings and messages arrive on their own.</Card>
   <Card title="Roles" href="/docs/using-radar/roles">Which rule domains and skills each kind of agent gets.</Card>
-  <Card title="Talk to Radar" href="/docs/using-radar/talk-to-radar">How what you say becomes rules, beliefs and tickets.</Card>
 </Cards>

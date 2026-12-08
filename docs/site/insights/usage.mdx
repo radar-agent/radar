@@ -1,11 +1,13 @@
 ---
-title: Usage and insights
-description: See what Radar's agents spend, in tokens, time and money, by role, workstream, configuration, tool or the parts of their starting context, in the terminal or on the Insights page.
+title: Usage and cost
+description: See what your agents spend, in tokens, time and money, from a weekly total down to a single model request, in the terminal or on the Insights page.
 ---
 
-**Assumes** the [quickstart](/docs/quickstart) and a few finished runs. **Needs** Claude Code for the request-by-request numbers: pi, Codex and Grok Build runs are counted per run (tokens and cost), not yet request by request.
+AI models are paid by the **token**, a piece of a word: every request an agent makes costs the tokens it sends (its instructions, the task, the code it has read so far) plus the tokens it writes back. A long task can make hundreds of requests. Radar counts every one of them, along with every tool an agent ran and how long it took, so you can see where the money and time go and what to change.
 
-Your coders' runs feel slow and expensive, and you'd like to know why. `radar usage --by program --role coder` might show they spend a third of their time in `pnpm test`; `radar usage --by section`, that every run starts with thousands of tokens of rules before it reads the ticket; and `radar usage --by waste` finds the PR rounds that pushed nothing. You can ask Radar the same questions ("where did today's tokens go?"), or open the **Insights** page and click through them.
+Say your coders' runs feel slow and expensive. `radar usage --by program --role coder` might show they spend a third of their time in `pnpm test`; `radar usage --by section`, that every run starts with thousands of tokens of rules before it reads the task; and `radar usage --by waste` finds the pull request rounds that pushed nothing. You can ask Radar the same questions ("where did today's tokens go?"), or open the **Insights** page and click through them.
+
+Request-by-request numbers come from Claude Code and Grok Build; pi and Codex runs are counted per run, with exact totals. [Insights](/docs/insights) has the other records Radar keeps.
 
 ## What Radar records
 
@@ -64,7 +66,6 @@ The web UI has an **Insights** page in its sidebar, just above Activity.
 
 It draws the same numbers:
 
-
 - **Filters**: today, 7 days or 30 days, then workstream, repo, role, configuration and machine. Clicking a row in any ranking adds it as a filter, and clicking a day in the chart or the heatmap narrows the page to that day. The filters are in the page's address, so a view can be bookmarked or shared.
 - **Tokens first, then time**: fresh tokens and cache reads apart, requests, the cache hit rate and tokens per finished ticket; then active agent time, tool calls and time per finished ticket.
 - **Seven tiles**: runs and sessions, fresh tokens (with cache reads beside them) and requests, the estimated cost (what the runs reported, and how many reported one), the cache hit rate, tool calls and their time, active time, and **Unattributed**: the share of tokens with no role, configuration or model recorded, by field. Click a field to narrow the page to those rows.
@@ -74,6 +75,8 @@ It draws the same numbers:
 - **Timing stats**: active time as waiting for the first token, reasoning, answers, writing tool arguments, tools running and overhead, with the output tokens per second.
 - **What each role starts with**: one row per role, its first request by category. Switch to **Per run** for what an average run of it spends.
 - **Rankings**: by workstream and repo, skill loads, tool calls and command executions, then by role and configuration, the starting context's sections, and **Waste** (the same list as `radar usage --by waste`).
+
+<Screenshot src="insights-tokens.webp" alt="Three Insights cards: Token stats, a ring of 272 million tokens by what they were, with tool calls the largest share; Timing stats, a ring of 30 hours of active time split into waiting, answers, reasoning, tools and overhead; and What each role starts with, one bar per role from lead to writer" caption="Token stats, Timing stats, and what each role pays before it does anything." />
 
 Totals are exact: the provider reports them. Splits marked ≈ are estimates. Radar measures each part of a request's window from the transcript at about 4 characters a token, then scales the parts so they add up to the reported size exactly. Reasoning output is the exception: Claude Code reports thinking tokens, so that part is counted. The system prompt and tool schemas are told apart when the harness records both (Claude Code does); otherwise they show as one "System prompt + tools" segment.
 
@@ -90,6 +93,8 @@ A **ticket's page** has a **Runs** section. Pick a run to see:
 - **Timing**: the run's wall clock, with model calls, tool runs and the review gate.
 - The run's own **Token stats** and **Timing stats**.
 
+<Screenshot src="insights-run.webp" alt="One coder run on claude/subscription/opus@high: 7.6 million tokens over 113 requests and $8.03; its last request held 122k of a 1 million token window, mostly tool calls; a timing strip of model calls and tool runs; and a context timeline climbing step by step, with badges for the biggest jump and the review" caption="One run: what its window held, where its time went, and how its context grew, request by request." />
+
 `#/ticket/<id>?run=<epoch>` opens a run directly. A **workstream's page** shows the Insights cards for that stream.
 
 ## Radar's own sessions
@@ -101,5 +106,6 @@ Your conversations with Radar are counted too, as the role `lead` and kind `lead
 <Cards>
   <Card title="Hosted models" href="/docs/integrations/hosted-models">Move a costly role to a cheaper configuration, and cap what a connection spends.</Card>
   <Card title="Workstreams" href="/docs/automation/workstreams">Group work so its spend shows up under one name.</Card>
+  <Card title="The event log" href="/docs/insights/activity">Who did what, when, and every refusal.</Card>
   <Card title="Pull requests" href="/docs/automation/pull-requests">Rounds and step-backs, the runs `--by waste` looks at.</Card>
 </Cards>

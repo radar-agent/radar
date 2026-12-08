@@ -1,11 +1,13 @@
 ---
 title: The inbox
-description: Everything that waits on you in one list (questions, work to review, rules to accept), and how to answer each from a terminal or the web UI.
+description: The one place Radar stops and waits for you (decisions, work to sign off, messages before they go out, rules to confirm), and how to answer each from a terminal or the web UI.
 ---
 
 **Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else.
 
-Radar decides most things itself, and asks you only what's truly yours: taste, money, risk you haven't ruled on, something only you know. Those questions, the work handed back for you to look at, and the rules Radar has learned and wants you to confirm all wait in one place, your inbox. Say a worker on the reports export can't tell whether archived accounts belong in it. It asks; Radar can't settle it from the brief or your past decisions, so it passes the question on with what it knows and a recommendation. You answer `2` in the inbox, and the ticket goes back on the queue with your answer in its handoff. Nobody had to remember to requeue it.
+Your inbox is where Radar stops and waits for you. Everywhere else its agents work on their own; at the points that are yours (a decision only you can make, work to sign off, a message other people will read), they stop here until you answer. Everything waiting on you is in this one list, so you never have to go looking through chats or tabs to find what needs you.
+
+Say a worker on the reports export can't tell whether archived accounts belong in it. It asks. Radar can't settle it from the brief or your past decisions, so it passes the question on to you, with what it knows and a recommendation. You answer `2` in the inbox, and the task goes back on the queue with your answer attached. Nobody had to remember to restart it.
 
 <Screenshot src="inbox.webp" alt="The inbox in the web UI: a decision with two options, their costs and Radar's pick, with reviews, a parked ticket and a proposed rule in the list" caption="A decision in the web UI's inbox, with Radar's pick." />
 
@@ -32,17 +34,33 @@ Rules waiting for you
 
 </Output>
 
+Each item is one of these kinds. The headings are what `radar inbox` prints; the web UI's tabs use the short name in brackets.
+
 | Kind | What it is | How it ends |
 |---|---|---|
-| **Asks** | A question with options (each with its cost and risk) and Radar's recommendation. Radar's own; a worker's that Radar passed on; at [autonomy 1](/docs/automation/autonomy), a batch waiting for your yes, or a stream with nothing to do or held past its date; a review Radar drafted for a PR you were asked to review, waiting to be posted under your name; a PR finding that came back after two rounds of fixes. | You answer: an option, the recommendation, or your own words. Some answers act at once: "Post it as written" posts the review, "Yes: start them" starts the batch. |
-| **Handed back for review** | Work a worker finished; a code change once the [review gate](/docs/automation/review-gate) has passed it, shown as the pull request it would be. | You approve it, open its PR, send it back with a note, or cancel it. |
-| **Parked after failing** | A ticket that failed its attempts, with its last error. | You retry it (with guidance if you like) or cancel it. |
-| **Rules waiting for you** | A rule Radar learned from your edits, with its evidence ([memory and rules](/docs/using-radar/memory#rules)). | You accept it, reword it, or retire it. |
-| **Flags from the sleep pass** | Memory that needs a look: an accepted rule unused for 90 days or often overridden, a belief resting on one that no longer holds, a note past its review date. | You mark it done, dismiss it, or add a note. |
-| **Messages waiting to send** | Something Radar wrote for others to read (a Slack reply, a post in a channel), with what it answers and why, held because its [grant](/docs/integrations/tools-and-services#messages-radar-sends) is ask. One that failed to send comes back here too. | You send it, edit it and send it (your edit is kept for Radar to learn from), send it back with a note, or drop it. Radar hears which. |
-| **Worker machines offline** | A [worker machine](/docs/scaling/worker-machine) Radar hasn't heard from, with the runs it had. | It goes away when the machine is back; you can dismiss one outage. |
+| **Asks: Radar needs your call** (Decisions) | A question with options (each with its cost and risk) and Radar's recommendation. It may be Radar's own, or a worker's that Radar passed on. It may be a batch of work waiting for your yes, at [autonomy 1](/docs/automation/autonomy); a stream with nothing to do, or held past its date; a review Radar drafted for a pull request you were asked to review, waiting to be posted under your name; a PR finding that came back after two rounds of fixes; or a pull request whose change is already on its base, asking whether to close it. | You answer: an option, the recommendation, or your own words. Some answers act at once: "Post it as written" posts the review, "Yes: start them" starts the batch. |
+| **Messages waiting for your OK** (Messages) | Something Radar wrote for other people to read (a Slack reply, a post in a channel, a reply to a customer), with what it answers and why ([below](#messages-waiting-for-your-ok)). One that failed to send comes back here too. | You send it, edit it and send your version, send it back with a note, or drop it. Radar hears which. |
+| **Handed back for review** (Reviews) | Work a worker finished. A code change shows here only once the [review gate](/docs/automation/review-gate) (a second agent checking the work) has passed it, shown as the pull request it would be. | You approve it, open its PR, land it, send it back with a note, or cancel it ([below](#review-work-thats-handed-back)). |
+| **Parked after failing** (Parked) | A ticket that failed its attempts, with its last error. | You retry it (with guidance if you like) or cancel it. |
+| **Rules waiting for you** (Rules) | A rule Radar learned from your edits, with its evidence ([memory and rules](/docs/using-radar/memory#rules)). | You accept it, reword it, or retire it. |
+| **Flags from the sleep pass** (Flags) | Memory that needs a look: an accepted rule unused for 90 days or often overridden, a belief resting on one that no longer holds, a note past its review date. | You mark it done, dismiss it, or add a note. |
+| **Worker machines offline** (Machines) | A [worker machine](/docs/scaling/worker-machine) Radar hasn't heard from, with the runs it had. | It goes away when the machine is back; you can dismiss one outage. |
 
 An empty inbox prints `Nothing waiting on you.`
+
+## Choose where Radar stops for you
+
+The inbox fills only at the checkpoints you've chosen. Move them to have Radar ask more, or less:
+
+| Checkpoint | Where you set it | What changes |
+|---|---|---|
+| A workstream's plans | its [autonomy](/docs/automation/autonomy) (`radar stream set <name> --autonomy ask`) | At *ask*, each batch Radar plans for the stream waits for your yes. Higher levels queue it without asking. |
+| Pull requests opening | **Open pull requests as** ([`prOpen`](/docs/reference/config#propen)) | *ready* or *draft* opens the PR once review passes; *off* keeps the work in your inbox until you open it. |
+| Local work landing | a stream's `--land-by person` | Work that lands locally waits in your inbox to land, instead of Radar landing it. |
+| Messages to other people | each service's grants (`radar services set <id> --grant <verb>=auto\|ask\|never`) | *ask* holds a message in your inbox; *auto* sends it; *never* refuses it. |
+| Workers' questions | **The lead answers workers' questions for** ([`askLeadMs`](/docs/reference/config#askleadms)) | How long Radar has to answer a worker before the question comes to you. 0 sends every one straight to you. |
+
+All of these are yours. Radar can lower a stream's autonomy, but never raise it past the ceiling you set, and it can't change a grant at all.
 
 ## Questions go to Radar first
 
@@ -52,7 +70,7 @@ Agents ask with `radar ask` when something isn't theirs to decide. Each question
 2. **Radar passes on what's yours** with `radar ask escalate`, saying why it's your call and recommending an option.
 3. **One Radar hasn't handled in 20 minutes comes to you by itself**, so a busy Radar never holds work up. **The lead answers workers' questions for** sets how long ([`askLeadMs`](/docs/reference/config#askleadms)); 0 sends every question straight to you.
 
-Radar's own questions, a batch at autonomy 1 and a PR review to post are yours from the start. Radar can't answer your questions for you, and workers answer none.
+Radar's own questions, a batch at autonomy 1 and a PR review to post are yours from the start. Radar can't answer your questions for you, and workers answer none. An ask with the same question as one still open on the same ticket returns the open one instead of filing a second.
 
 ## Answer a question
 
@@ -143,7 +161,7 @@ radar inbox
 radar show rd-n8x49a
 ```
 
-The inbox says `Nothing waiting on you.`, and the ticket's handoff carries both answers, so its next worker starts with them:
+The inbox says `Nothing waiting on you.`, and the ticket's handoff (the note the next worker on it reads first) carries both answers:
 
 <Output>
 
@@ -160,6 +178,28 @@ A ticket whose worker stopped to ask goes back on the queue by itself once its l
 
 </Step>
 </Steps>
+
+## Messages waiting for your OK
+
+When Radar writes something other people will read, it doesn't send it on its own. The message waits in your inbox with what it answers (the customer's message, the Slack thread) and why Radar wrote it, and you decide:
+
+- **send** (`a`): it goes out exactly as shown.
+- **edit and send** (`e` in the pane, which opens it in your editor; the prefilled box in the web UI): your version goes out, and Radar keeps the difference as an edit to [learn from](/docs/using-radar/memory#rules).
+- **send it back** with a note (`t`): Radar rewrites it and asks again.
+- **drop** (`x`): it never goes.
+
+Radar hears which you chose. Sending runs in a process of its own, so the inbox never waits on Slack or Intercom. A send that fails comes back to the inbox with the error, to **try again** or **drop**.
+
+Each kind of message has a **grant**: *ask* (wait for you), *auto* (send at once) or *never*. What goes at once by default is what only you or your team read: a DM from Radar to you, an internal note on a customer conversation (`radar intercom note`). Anything other people read waits. Anything that would appear as you, such as a reply to a customer from your Intercom account, always waits, whatever you set. Sharing a Google file or inviting guests to an event emails other people, so those wait too.
+
+```sh
+radar outbox                                          # what's waiting, and what came of the latest
+radar services set slack --grant post=auto            # let Radar post in channels without asking
+```
+
+Only you can change a grant: Radar and every other agent are refused. The grants for each service are on [tools and services](/docs/integrations/tools-and-services#messages-radar-sends).
+
+<Screenshot src="inbox-message.webp" alt="The inbox's Messages tab with a Slack reply selected: the message it answers, the text Radar would send, and Send, Edit and send, Send back with a note, and Drop" caption="A Slack reply waiting under Messages." />
 
 ## Review work that's handed back
 
@@ -179,7 +219,7 @@ From a terminal, `radar status <id> done` approves one, and `radar status <id> t
 
 ## Proposals
 
-Workers can't put work on the queue. Two things they hand Radar instead:
+Workers can't put work on the queue themselves. Two things they hand Radar instead:
 
 - **A follow-up they found** (`radar new … --discovered-from <ticket>`) lands in the backlog labelled `proposed`, and is Radar's to triage: it queues what moves the work forward, folds small fixes into other tickets, and cancels nits with a reason. You see proposals on the Board's **Backlog** column; to queue one yourself, `radar status <id> todo`.
 - **A ticket handed back as already done, or with a different plan** (`--outcome already-done` or `propose`) is Radar's to decide after checking it against the code: `radar proposal accept <id> --why "…"` (with `--brief "…"` to run it again on a revised brief) or `radar proposal reject <id> --why "…"` (back to the queue with the reason). Each decision goes in the journal. If one changes what you asked for, Radar asks you. One Radar hasn't decided within a day comes to your inbox as a review, where **done** accepts it the same way. Work that lands locally is never closed with its commits left off its base: accepting it sends it back for one hand-back through the review gate, and it lands once that passes.
@@ -194,9 +234,9 @@ Workers can't put work on the queue. Two things they hand Radar instead:
 | `Enter` | open the item (`Esc` goes back) |
 | `1`–`9` | an ask: choose that option (you confirm with `y`) |
 | `r` | an ask: take Radar's recommendation (you confirm with `y`) |
-| `a` / `x` | approve, accept, retry or mark done / cancel, retire or dismiss (depends on the item) |
-| `t` | reply in your own words: answer an ask, send work back with a note, reword a rule, add a note |
-| `e` | a message waiting to send: edit it in your editor, then send it |
+| `a` / `x` | approve, accept, send, retry or mark done / cancel, retire, drop or dismiss (depends on the item) |
+| `t` | reply in your own words: answer an ask, send work or a message back with a note, reword a rule, add a note |
+| `e` | a message waiting for your OK: edit it in your editor, then send it |
 | `c` | ask Radar about this item: it answers from the item's full context, and does nothing |
 | `o` | open the item's full context in your pager: brief, handoff, branch, evidence, linked files |
 | `s` | snooze it: an hour, tomorrow morning, next week, or a duration you type |
@@ -204,12 +244,12 @@ Workers can't put work on the queue. Two things they hand Radar instead:
 | `f` | show one kind at a time |
 | `q` | quit |
 
-The home page's first line counts what's waiting and names the one that matters most: a question first, then work to review, then what failed.
+The home page's first line counts what's waiting and names the one that matters most: a question first, then a message waiting for your OK, then work to review, then what failed.
 
 ## Next
 
 <Cards>
-  <Card title="Autonomy and holds" href="/docs/automation/autonomy">Have each batch Radar queues wait for your yes, or stop a stream's work.</Card>
+  <Card title="Autonomy and holds" href="/docs/automation/autonomy">Have each batch Radar plans wait for your yes, or stop a stream's work.</Card>
   <Card title="Memory and rules" href="/docs/using-radar/memory">Where the rules in your inbox come from, and what accepting one does.</Card>
-  <Card title="The review gate" href="/docs/automation/review-gate">What happens to a worker's code before it reaches you.</Card>
+  <Card title="Tools and services" href="/docs/integrations/tools-and-services">Connect Slack, Intercom and Google, and set what Radar may send.</Card>
 </Cards>

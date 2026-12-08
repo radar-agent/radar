@@ -4,6 +4,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - A workstream that runs dry plans its own next batch (autonomy 3, `plan`, now the default). After 10 minutes with nothing ready or running, the conductor files a short read-only **plan pass** on the new `stream-planner` role. It runs on the stream's own workers and picks up to six items: backlog tickets to queue, proposals to accept, and new tickets toward the stream's goal or milestone, with blockers where order matters. Radar checks the batch before the pass ends and refuses a bad one with every problem listed, so the planner fixes it. Radar hears what was queued without being woken. Planning no longer waits on Radar's own session, which a usage limit, a busy conversation or unsent text in its tab could hold up for hours. A pass that finds nothing isn't repeated until the stream changes. A stream with nothing to plan from (no backlog, proposals, goal or milestone) goes to Radar as before. To keep a stream planned by Radar only, run `radar stream set <name> --autonomy queue`.
@@ -26,6 +28,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- The docs at radar-agent.dev are rewritten so someone new can tell what Radar is and what each part does, with the exact commands, settings and limits still there for developers. Radar is described as a whole: organize your projects and workstreams, choose where a person decides, let agents drive the rest, while Radar builds up what it knows about your world and records every step. There's a new **Insights** section (usage and cost, the event log, and where your data goes: what leaves your machine and to whom), pages of their own for Slack, Intercom, Google and Linear/MCP, interactive explainers (one task start to finish, the autonomy levels, a map of where your data goes), and screenshots regenerated from a demo operation by one command.
 - The default autonomy is 3 (`plan`). An existing `config.json` keeps the level it has: `radar stream set general --autonomy plan` moves General, and every stream without a level of its own, to 3.
 - Google's sign-in asks for Drive with your access (`drive`) and your calendar's events (`calendar.events`), in place of `drive.file`: run `radar connect google` again, and enable the Sheets and Slides APIs in your Cloud project.
 - A service's commands are the person's and Radar's: another role may run only the reads its service names it a reader for, refused in code whatever the harness.

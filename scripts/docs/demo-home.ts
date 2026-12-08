@@ -6,6 +6,8 @@
 //
 // Then, with RADAR_HOME on the same command line: RADAR_HOME=<dir> RADAR_UI_TOKEN=demo node bin/radar.js ui --port 7431
 // It never starts the conductor, the lead or an agent, and it refuses ~/.radar or a home that already has a database.
+// `pnpm --dir site screenshots` (site/scripts/screenshots.ts) runs it, serves the UI and takes every docs screenshot;
+// scripts/docs/demo-scenes.ts sets the states a single screenshot needs (a held stream, a usage limit) and takes them off.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -44,8 +46,12 @@ const { recordUsage } = await import("../../src/harness/index.ts");
 const { accountOf, parseRoute } = await import("../../src/harness/routes.ts");
 const { loadConfig, patchConfig, writeDefaultConfig } = await import("../../src/lib/config.ts");
 const { ensureHome, homeAt } = await import("../../src/lib/home.ts");
-const { consoleLogger } = await import("../../src/lib/log.ts");
-const { setClock } = await import("../../src/lib/time.ts");
+const { createLogger } = await import("../../src/lib/log.ts");
+const { setSecret } = await import("../../src/secrets/vault.ts");
+const { serviceById } = await import("../../src/services/index.ts");
+const { hold } = await import("../../src/services/outbox.ts");
+const services = await import("../../src/data/tables/services.ts");
+const { nowMs, setClock } = await import("../../src/lib/time.ts");
 const { RADAR_VERSION } = await import("../../src/lib/version.ts");
 const { patchMachine } = await import("../../src/machines/machines.ts");
 const { recordVitals } = await import("../../src/machines/vitals.ts");
@@ -57,8 +63,13 @@ const { addRepo, lease } = await import("../../src/pool/pool.ts");
 const { setAutonomy } = await import("../../src/tasks/autonomy.ts");
 const { writeDraft } = await import("../../src/tasks/pr-draft.ts");
 const { createStream } = await import("../../src/tasks/streams.ts");
-const { claim, createTicket, getTicket, heartbeat, setStatus } = await import("../../src/tasks/tickets.ts");
+const { claim, createTicket, getTicket, heartbeat, relate, setStatus } = await import("../../src/tasks/tickets.ts");
+const { createVoice } = await import("../../src/voices/voices.ts");
+const { ingest, record } = await import("../../src/ingest/ingest.ts");
 const { recordContext, recordLedger, usageTags } = await import("../../src/usage/ledger.ts");
+const { fingerprintOf, passNote, roundBrief, setOutcome } = await import("../../src/review/gate.ts");
+const findings = await import("../../src/data/tables/findings.ts");
+const reviewRuns = await import("../../src/data/tables/review-runs.ts");
 const { FakeGitHub, snap } = await import("../../test/fakes.ts");
 type Ledger = import("../../src/harness/harness.ts").Ledger;
 type PrSnap = import("../../src/forge/forge.ts").PrSnap;
@@ -113,14 +124,15 @@ patchConfig(home, {
 });
 const cfg = loadConfig(home);
 const db = openDb(home.db);
-const log = consoleLogger("demo", "off");
+// The conductor's log, as the processes write it (Activity shows it): stamped with the demo's clock.
+const log = createLogger({ dir: home.logs, proc: "conductor", console: "off" });
 const pc = { db, home, log, actor: PERSON, budget: { minFreeGiB: 0, minFreeInodePct: 0, dockerMaxGB: 0 } };
 const wc = { db, home, cfg: { ...cfg, budget: pc.budget }, log };
 const conductorPc = { ...pc, actor: "conductor" };
 
 // Two small repos of the person's: the shop and its docs, with GitHub remotes (never fetched: fetch is off).
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-function makeRepo(name: string, files: Record<string, string>): string {
+function makeRepo(name: string, files: Record<string, string>, remote = `https://github.com/acme/${name}.git`): string {
   const dir = join(ROOT, "code", name);
   mkdirSync(dir, { recursive: true });
   git(dir, "init", "-q", "-b", "main");
@@ -130,7 +142,7 @@ function makeRepo(name: string, files: Record<string, string>): string {
   }
   git(dir, "add", "-A");
   git(dir, "commit", "-qm", "chore: initial import");
-  git(dir, "remote", "add", "origin", `https://github.com/acme/${name}.git`);
+  git(dir, "remote", "add", "origin", remote);
   return dir;
 }
 const shopPath = makeRepo("shop", {
@@ -148,6 +160,13 @@ const docsPath = makeRepo("docs", {
 });
 addRepo(pc, { path: shopPath, pool_size: 5, fetch: false });
 addRepo(pc, { path: docsPath, pool_size: 2, fetch: false });
+// The infrastructure repo lives on the company's own Forgejo (connected at the end, as `radar forge add` would).
+const infraPath = makeRepo(
+  "infra",
+  { "README.md": "# infra\n\nTerraform and deploy scripts for the shop.\n", "main.tf": "# the shop's servers\n" },
+  "https://git.example.com/acme/infra.git",
+);
+addRepo(pc, { path: infraPath, pool_size: 1, fetch: false });
 /** A ticket's branch with a commit on it, as its worker would leave it. */
 function commitOn(repoPath: string, branch: string, file: string, msg: string) {
   git(repoPath, "checkout", "-q", "-B", branch, "main");
@@ -182,6 +201,37 @@ addBelief(db, LEAD, {
   claim: "The e2e suite is the slowest check (about 9 minutes); unit tests run in under a minute.",
   basis: "observed",
   evidence: ["note:shop"],
+});
+createNote(db, LEAD, {
+  id: "docs",
+  kind: "project",
+  title: "acme/docs",
+  body: "The help centre and the storefront API reference. Plain Markdown; deploys on every merge to main.",
+});
+createNote(db, LEAD, {
+  id: "sam-ortiz",
+  kind: "person",
+  title: "Sam Ortiz",
+  body: "Reviews most checkout PRs (sam-ortiz on GitHub). Asks for a test with every bug fix, and for empty states to be handled.",
+});
+createNote(db, LEAD, {
+  id: "stripe",
+  kind: "system",
+  title: "Stripe",
+  body: "Payments: cards, Apple Pay and Google Pay. Webhooks arrive at /api/webhooks/stripe; dev and CI use test mode.",
+});
+createNote(db, LEAD, {
+  id: "search-engine",
+  kind: "decision",
+  title: "Search runs on Meilisearch",
+  body: "Chosen over Postgres full-text search: typo tolerance and facets out of the box, p95 under 50 ms on 40k products. Revisit past 500k products.",
+  links: ["note:shop"],
+});
+addBelief(db, LEAD, {
+  note: "stripe",
+  claim: "Apple Pay needs the domain verification file served from /.well-known on every storefront domain.",
+  basis: "confirmed",
+  evidence: ["url:https://docs.stripe.com/apple-pay"],
 });
 createRule(db, PERSON, {
   statement: "Never log full card numbers or payment tokens, even in tests.",
@@ -453,9 +503,73 @@ type RunOpts = {
   end: "review" | "done" | "fail" | "running" | "asked";
   handoff?: string;
   error?: string;
-  gate?: boolean;
+  /** The review gate on the hand-back: off, passed (the default), passed with an advisory finding, or blocked by one. */
+  gate?: boolean | { advisory: Flaw } | { blocked: Flaw };
   lease?: boolean;
+  beforeHandback?: () => void;
 };
+/** A review finding, as the gate's reviewers write one. */
+type Flaw = { file: string; line: number; kind: string; severity: string; summary: string; scenario: string; reason: string };
+/** The two configurations the gate reviews with (reviewTwice). */
+const GATE_REVIEWERS = ["codex/subscription/gpt-6.2-sol@medium", "claude/subscription/opus@high"];
+const headOf = () => Array.from({ length: 40 }, () => "0123456789abcdef"[Math.floor(rnd() * 16)]).join("");
+/** What the gate records for one review (src/review/gate.ts, record): its run, its findings, its event. */
+function gateRecord(
+  id: string,
+  head: string,
+  status: "pass" | "blocked",
+  flaws: { flaw: Flaw; blocking: boolean }[],
+  round: number | null,
+) {
+  reviewRuns.insert(db, {
+    ticket: id,
+    head,
+    status,
+    blocking: flaws.filter((f) => f.blocking).length,
+    advisory: flaws.filter((f) => !f.blocking).length,
+    at: nowMs(),
+    note: null,
+  });
+  const found = flaws.map(({ flaw, blocking }) => {
+    const f = {
+      id: `f-${headOf().slice(0, 6)}`,
+      source: GATE_REVIEWERS[0] as string,
+      verdict: blocking ? "confirmed" : "plausible",
+      blocking,
+      fingerprint: fingerprintOf(flaw),
+      failure_scenario: flaw.scenario,
+      ...flaw,
+    };
+    findings.insert(db, {
+      id: f.id,
+      ticket: id,
+      head,
+      source: f.source,
+      path: f.file,
+      line: f.line,
+      kind: f.kind,
+      severity: f.severity,
+      summary: f.summary,
+      scenario: f.scenario,
+      verdict: f.verdict,
+      reason: f.reason,
+      blocking: blocking ? 1 : 0,
+      fingerprint: f.fingerprint,
+      round,
+      created_at: nowMs(),
+      class: null,
+    });
+    return f;
+  });
+  event(db, "radar", "gate", id, {
+    status,
+    head,
+    blocking: found.filter((f) => f.blocking).length,
+    advisory: found.filter((f) => !f.blocking).length,
+    reviewers: GATE_REVIEWERS,
+  });
+  return found;
+}
 /** One run of a ticket the way the conductor starts it and the worker ends it: the claim, its workers row (the
  *  conductor's insert, src/conductor/conductor.ts), its starting context, its ledger and exit, the hand-back. */
 function runTicket(id: string, o: RunOpts): number {
@@ -494,10 +608,12 @@ function runTicket(id: string, o: RunOpts): number {
   usageOf(l, o.route, role, id, ms);
   if (o.end === "asked") return epoch;
   const actor = `agent:worker-${id}`;
+  o.beforeHandback?.();
   if (o.end === "fail") {
     recordExit(wc, id, { code: 1, ms, usd: 0, why: "", account: accountOf(route), route: o.route });
     at(endAt);
     finish(wc, actor, id, epoch, "todo", { error: o.error ?? "tests failed" });
+    closeTab(id, epoch);
     return epoch;
   }
   event(db, actor, "handback_pending", id, { epoch, handoff: o.handoff ?? "Done." });
@@ -509,12 +625,31 @@ function runTicket(id: string, o: RunOpts): number {
     recordLedger(db, id, epoch, gl, gt);
     at(endAt - 5_000);
     usageOf(gl, R.codexMed, "code-reviewer", id, 4 * MIN);
-    event(db, "radar", "gate", id, { status: "passed", blocking: 0, advisory: int(0, 2) });
+    const head = headOf();
+    if (typeof o.gate === "object" && "blocked" in o.gate) {
+      const found = gateRecord(id, head, "blocked", [{ flaw: o.gate.blocked, blocking: true }], 1);
+      const r = { status: "blocked", head, round: 1, blocking: found, advisory: [], reviewers: GATE_REVIEWERS } as const;
+      at(endAt);
+      finish(wc, actor, id, epoch, "todo", { handoff: [o.handoff ?? "Done.", roundBrief(r as never, id)].join("\n\n"), handedBack: true });
+      closeTab(id, epoch);
+      return epoch;
+    }
+    const advisory = typeof o.gate === "object" && "advisory" in o.gate ? [{ flaw: o.gate.advisory, blocking: false }] : [];
+    const found = gateRecord(id, head, "pass", advisory, null);
+    const r = { status: "pass", head, blocking: [], advisory: found, reviewers: GATE_REVIEWERS } as const;
+    at(endAt);
+    finish(wc, actor, id, epoch, o.end === "done" ? "done" : "review", { handoff: `${o.handoff ?? "Done."}\n\n${passNote(r as never)}` });
+    closeTab(id, epoch);
+    return epoch;
   }
   at(endAt);
   finish(wc, actor, id, epoch, o.end === "done" ? "done" : "review", { handoff: o.handoff ?? "Done." });
+  closeTab(id, epoch);
   return epoch;
 }
+/** The conductor's sweep closing an ended run's tab after its grace (src/conductor/conductor.ts). */
+const closeTab = (id: string, epoch: number) =>
+  db.prepare("UPDATE workers SET tab_closed = 1 WHERE ticket = ? AND epoch = ?").run(id, epoch);
 /** Radar's own conversation with the person: a session's requests (folded from its transcript), tagged as the lead. */
 function leadSession(start: number, minutes: number) {
   const tags = usageTags(db, null, null, { role: "lead", route: R.opus });
@@ -535,6 +670,11 @@ function leadSession(start: number, minutes: number) {
   );
   const l = { ...ledgerOf(start, minutes * MIN, R.opus, "lead", { ctx0: 30_000, ctx1: int(90_000, 240_000) }), session: sess };
   recordLedger(db, null, null, l, tags);
+  // What `radar lead` records as it starts (src/lead/sessions.ts): the ledger covers Radar's sessions from the first.
+  db.prepare("INSERT INTO job_runs (job, at, status, note) VALUES ('lead-session', ?, 'ok', ?)").run(
+    start,
+    JSON.stringify({ id: sess, resumed: false, harness: "claude", route: R.opus }),
+  );
   at(start + minutes * MIN);
   usageOf(l, R.opus, "lead", null, minutes * MIN);
 }
@@ -584,6 +724,10 @@ type Past = {
   by?: string;
   pr?: number;
   machine?: string;
+  /** Its first hand-back is blocked in review by this finding; a second run fixes it and passes with an advisory one. */
+  rounds?: { blocked: Flaw; fix: string; advisory: Flaw };
+  /** Titles of earlier tickets it builds on (each blocks it). */
+  after?: string[];
 };
 // Done this week: the work that's behind the person, spread over the days and the two machines.
 const past: Past[] = [
@@ -618,6 +762,7 @@ const past: Past[] = [
   {
     title: "Review: saved-card storage against PCI DSS guidance",
     stream: "checkout",
+    after: ["Store saved payment methods per customer (Stripe customer + payment method ids)"],
     role: "reviewer",
     route: R.opus,
     day: 5,
@@ -667,6 +812,7 @@ const past: Past[] = [
   {
     title: "Saved cards UI: pick, add and remove a card at checkout",
     stream: "checkout",
+    after: ["Review: saved-card storage against PCI DSS guidance"],
     route: R.opus,
     day: 4,
     hour: 14,
@@ -713,7 +859,16 @@ const past: Past[] = [
     hour: 10,
     minutes: 19,
   },
-  { title: "Checkout v2: shipping method step with live rates", stream: "checkout", route: R.opus, day: 2, hour: 13, minutes: 71, pr: 134 },
+  {
+    title: "Checkout v2: shipping method step with live rates",
+    stream: "checkout",
+    route: R.opus,
+    day: 2,
+    hour: 13,
+    minutes: 71,
+    pr: 134,
+    after: ["Extract cart totals into a pure pricing module", "Address form with inline validation and postcode lookup"],
+  },
   { title: "Search results page: grid, list and sort controls", stream: "search", route: R.opus, day: 2, hour: 15, minutes: 49, pr: 135 },
   {
     title: "Fix: currency rounding in the order summary for JPY",
@@ -735,7 +890,37 @@ const past: Past[] = [
     minutes: 21,
     pr: 43,
   },
-  { title: "Analytics: send checkout step events server-side", stream: "checkout", route: R.opus, day: 1, hour: 14, minutes: 38, pr: 140 },
+  {
+    title: "Analytics: send checkout step events server-side",
+    stream: "checkout",
+    route: R.opus,
+    day: 1,
+    hour: 14,
+    minutes: 38,
+    pr: 140,
+    rounds: {
+      blocked: {
+        file: "src/analytics/events.ts",
+        line: 42,
+        kind: "privacy",
+        severity: "high",
+        summary: "The checkout_step event sends the customer's email in its properties",
+        scenario:
+          "Every step of every checkout puts an email address into the analytics provider, which the privacy policy says it never receives.",
+        reason: "events.ts:42 spreads the whole session.customer into properties; customer.email is in it.",
+      },
+      fix: "Round 2: the event now sends only the customer id and the step; a test checks no property looks like an email.",
+      advisory: {
+        file: "src/analytics/events.ts",
+        line: 61,
+        kind: "robustness",
+        severity: "low",
+        summary: "A failed send is dropped silently; a counter would show how many are lost",
+        scenario: "If the provider is down for an hour, the funnel shows a dip that isn't real and nothing says why.",
+        reason: "send() catches and ignores every error.",
+      },
+    },
+  },
 ];
 const dayAt = (day: number, hour: number, min = 0) => {
   const d = new Date(NOW - day * DAY);
@@ -751,19 +936,39 @@ for (const p of past) {
     repo: p.role === "researcher" || p.role === "reviewer" ? null : (p.repo ?? "shop"),
     role: p.role ?? null,
     parent: p.stream === "checkout" ? epicCheckout.id : p.stream === "search" ? epicSearch.id : null,
+    blockedBy: (p.after ?? []).map((x) => created[x] as string),
   });
   created[p.title] = t.id;
-  runTicket(t.id, {
-    start,
-    minutes: p.minutes,
-    route: p.route,
-    machine: p.machine,
-    end: "review",
-    handoff: "Done: the change is on its branch and the checks pass locally.",
-  });
+  const handoff = "Done: the change is on its branch and the checks pass locally.";
+  const round2 = p.rounds ? 14 : 0;
+  if (p.rounds) {
+    runTicket(t.id, {
+      start,
+      minutes: p.minutes,
+      route: p.route,
+      machine: p.machine,
+      end: "review",
+      handoff,
+      gate: { blocked: p.rounds.blocked },
+    });
+    const fix = p.rounds.fix;
+    runTicket(t.id, {
+      start: start + (p.minutes + 1) * MIN,
+      minutes: round2 - 1,
+      route: p.route,
+      machine: p.machine,
+      end: "review",
+      handoff: fix,
+      gate: { advisory: p.rounds.advisory },
+      // The worker records each finding's outcome before it hands back (hand-back is refused until it has).
+      beforeHandback: () => {
+        for (const f of findings.list(db, { ticket: t.id })) setOutcome(db, `agent:worker-${t.id}`, f.id, "fixed", fix);
+      },
+    });
+  } else runTicket(t.id, { start, minutes: p.minutes, route: p.route, machine: p.machine, end: "review", handoff });
   if (p.pr) {
     const branch = getTicket(db, t.id)?.branch as string;
-    at(start + p.minutes * MIN + 3 * MIN);
+    at(start + (p.minutes + round2) * MIN + 3 * MIN);
     event(db, PERSON, "pr_created", t.id, {
       pr: `acme/${p.repo ?? "shop"}#${p.pr}`,
       url: `https://github.com/acme/${p.repo ?? "shop"}/pull/${p.pr}`,
@@ -772,11 +977,11 @@ for (const p of past) {
       draft: false,
     });
     pr(p.pr, p.repo ?? "shop", branch, p.title, { reviewDecision: "APPROVED" });
-    sync(start + p.minutes * MIN + 5 * MIN);
+    sync(start + (p.minutes + round2) * MIN + 5 * MIN);
     gh.set({ ...(gh.prs.get(`acme/${p.repo ?? "shop"}#${p.pr}`) as PrSnap), state: "MERGED" });
-    sync(start + p.minutes * MIN + int(40, 180) * MIN);
+    sync(start + (p.minutes + round2) * MIN + int(40, 180) * MIN);
   }
-  done(t.id, start + p.minutes * MIN + int(60, 200) * MIN);
+  done(t.id, start + (p.minutes + round2) * MIN + int(60, 200) * MIN);
 }
 // Radar's own sessions: a few a day, mornings and evenings.
 // Before this week Radar mostly planned with the person (a session or two a working day); this week the workers took off.
@@ -785,8 +990,13 @@ for (let d = 55; d >= 7; d--) {
   if (wd === 0 || (wd === 6 && rnd() < 0.7)) continue;
   for (const h of [9, 14, 19].slice(0, int(1, 3))) leadSession(dayAt(d, h, int(0, 40)), int(15, 50));
 }
+// All of them end before this morning's conversation starts, which stays Radar's latest session (the Radar panel's).
 for (let d = 6; d >= 0; d--)
-  for (const h of d === 0 ? [7] : [8, 13, 18]) if (dayAt(d, h) < NOW - 40 * MIN) leadSession(dayAt(d, h, int(0, 30)), int(18, 55));
+  for (const h of d === 0 ? [7] : [8, 13, 18]) {
+    const start = dayAt(d, h, int(0, 30));
+    const minutes = int(18, 55);
+    if (start + minutes * MIN < NOW - 75 * MIN) leadSession(start, minutes);
+  }
 
 // A load test that failed three times and parked.
 at(dayAt(2, 9));
@@ -816,8 +1026,14 @@ const applePay = createTicket(db, LEAD, {
   title: "Apple Pay and Google Pay buttons on the one-page checkout",
   repo: "shop",
   parent: epicCheckout.id,
+  blockedBy: [created["Saved cards UI: pick, add and remove a card at checkout"] as string],
 });
-const summary = createTicket(db, LEAD, { title: "Order summary sidebar with editable quantities", repo: "shop", parent: epicCheckout.id });
+const summary = createTicket(db, LEAD, {
+  title: "Order summary sidebar with editable quantities",
+  repo: "shop",
+  parent: epicCheckout.id,
+  blockedBy: [created["Checkout v2: shipping method step with live rates"] as string],
+});
 runTicket(applePay.id, {
   start: ago(8 * HOUR + 40 * MIN),
   minutes: 56,
@@ -955,12 +1171,13 @@ createTicket(db, LEAD, {
   title: "Checkout funnel dashboard: drop-off by step",
   repo: "shop",
   parent: epicCheckout.id,
-  blockedBy: [rollout.id],
+  blockedBy: [rollout.id, created["Analytics: send checkout step events server-side"] as string],
 });
 const declined = createTicket(db, LEAD, {
   title: "Retry declined payments with a clear error state",
   repo: "shop",
   parent: epicCheckout.id,
+  blockedBy: [created["Payment webhook: make order creation idempotent on event id"] as string],
 });
 const long = createTicket(db, PERSON, {
   title:
@@ -1015,17 +1232,7 @@ const q = askFromWorker(
 );
 at(ago(65 * MIN));
 escalateAsk(db, LEAD, q.id, "It changes what shoppers see on every catalogue page: a product call, not a code one.", { recommend: 0 });
-
-// Search runs at autonomy 1: what Radar queues there waits for the person's yes.
-at(ago(50 * MIN));
-setAutonomy({ db, home, cfg }, PERSON, "search", { level: 1, why: "new stream: I want to see each batch first" });
-const hl = createTicket(db, LEAD, { title: "Search: highlight the matched terms in results", repo: "shop", parent: epicSearch.id });
-createTicket(db, LEAD, {
-  title: "Search: keyboard navigation in the results dropdown",
-  repo: "shop",
-  parent: epicSearch.id,
-  blockedBy: [hl.id],
-});
+closeTab(facets.id, facetsEpoch);
 
 // The workers running now: this machine has four, the mini two.
 const live: { id: string; route: string; machine?: string; ago: number; ctx: number; steps: number; lines: string[]; calls: string[] }[] = [
@@ -1173,6 +1380,18 @@ deliver(db, flag.id, getTicket(db, flag.id)?.claim_epoch ?? null, "mid-run");
 at(ago(9 * MIN));
 tell(db, LEAD, long.id, "Support says both reports were on iOS 19, after paying with a card that asked for 3-D Secure.");
 
+// Search runs at autonomy 1: what Radar queues there waits for the person's yes. It's set after the running workers'
+// claims in the event log, as it was set after they started: the autonomy-respected invariant reads the log's order.
+at(ago(50 * MIN));
+setAutonomy({ db, home, cfg }, PERSON, "search", { level: 1, why: "new stream: I want to see each batch first" });
+const hl = createTicket(db, LEAD, { title: "Search: highlight the matched terms in results", repo: "shop", parent: epicSearch.id });
+createTicket(db, LEAD, {
+  title: "Search: keyboard navigation in the results dropdown",
+  repo: "shop",
+  parent: epicSearch.id,
+  blockedBy: [hl.id],
+});
+
 // Proposals from workers: in the backlog, for Radar to weigh.
 at(ago(4 * HOUR));
 createTicket(db, `agent:worker-${created["Search: ranking by popularity and stock"]}`, {
@@ -1213,6 +1432,140 @@ const q2 = askFromWorker(
 );
 at(ago(6 * HOUR + 15 * MIN));
 answerAsk(db, LEAD, q2.id, { text: "sharp is already in package.json (used by the OG image route): use it." });
+
+// How the person writes, and how the company does: the voices Radar drafts in.
+at(ago(12 * DAY));
+createVoice(db, PERSON, {
+  name: "me",
+  description: "Alex, in Slack, PR comments and replies to customers",
+  card: {
+    traits: ["direct", "warm but brief", "plain words"],
+    do: ["lead with the answer", "say what happens next and when", "use the customer's name once"],
+    dont: ["apologise more than once", "promise dates I haven't given", "exclamation marks"],
+    lexicon: ["checkout v2", "the shop", "ship"],
+    notes: "Signs off with just the name. Short paragraphs; no bullet lists in replies to customers.",
+  },
+  examples: [
+    "Thanks, Jordan. We found it: Safari dropped the cart after the card check. The fix goes out tomorrow, and your order went through once.",
+    "Merging Apple Pay now. Profile the webhook first, then retry the load test.",
+  ],
+});
+createVoice(db, PERSON, {
+  name: "acme",
+  description: "Acme's help centre, release notes and emails to customers",
+  card: {
+    traits: ["friendly", "precise", "calm"],
+    do: ["second person", "one idea per sentence", "link to the help article"],
+    dont: ["jargon", "blame the customer", "marketing superlatives"],
+    lexicon: ["order", "basket", "help centre"],
+    notes: "British spelling. Headings in sentence case.",
+  },
+  examples: [
+    "You can now save a card at checkout. Next time, pick it and pay in one tap. To remove it, open Account, then Payment methods.",
+  ],
+});
+
+// Two meetings Radar read, and what came out of them: commitments (with the line each quotes), decisions, beliefs.
+const ic = { db, home, cfg, log, actor: PERSON };
+function meeting(daysAgo: number, title: string, text: string, x: Parameters<typeof record>[3]) {
+  at(ago(daysAgo * DAY));
+  const date = new Date(ago(daysAgo * DAY)).toISOString().slice(0, 10);
+  const { source } = ingest(ic, { text, name: `${title}.txt`, title, date });
+  record(ic, source, text.split("\n"), { ...x, title, date });
+}
+const isoIn = (days: number) => new Date(NOW + days * DAY).toISOString().slice(0, 10);
+meeting(
+  3,
+  "Checkout v2 weekly",
+  [
+    "Alex: Apple Pay is in review. Where are we on saved cards?",
+    "Sam: Saved cards shipped behind the flag. I'll review the order summary PR by Friday.",
+    "Priya: Support sees a cart emptying on Safari after 3-D Secure. I'll send two customer reports to Radar today.",
+    "Alex: I'll decide on the 10% rollout date once the flag wiring lands.",
+    "Sam: We agreed the funnel dashboard waits for the server-side events.",
+    "Alex: I'll write the release note for saved cards by Monday.",
+  ].join("\n"),
+  {
+    summary: "Saved cards are behind the flag; Apple Pay is in review; a Safari cart bug needs looking at.",
+    attendees: ["Alex Rivera", "Sam Ortiz", "Priya Nair"],
+    commitments: [
+      { owner: "Sam Ortiz", text: "Review the order summary PR", due: isoIn(1), line: 2 },
+      { owner: "Priya Nair", text: "Send two Safari cart reports to Radar", due: isoIn(-3), line: 3 },
+      { owner: "Alex Rivera", mine: true, text: "Decide the date of the 10% rollout once the flag wiring lands", due: null, line: 4 },
+      { owner: "Alex Rivera", mine: true, text: "Write the release note for saved cards", due: isoIn(2), line: 6 },
+    ],
+    decisions: [{ title: "The funnel dashboard waits for the server-side events", why: "Client events undercount Safari", line: 5 }],
+  },
+);
+meeting(
+  1,
+  "Search revamp sync",
+  [
+    "Alex: Facets are close. Do out-of-stock variants count?",
+    "Dana: Merchandising wants them greyed out, not hidden.",
+    "Alex: I'll answer the facets question in Radar's inbox today.",
+    "Dana: I'll send the synonym list for the top 200 searches by Thursday.",
+  ].join("\n"),
+  {
+    summary: "Facets are nearly done; out-of-stock variants and synonyms are open.",
+    attendees: ["Alex Rivera", "Dana Kim"],
+    commitments: [
+      { owner: "Alex Rivera", mine: true, text: "Answer the facets question in Radar's inbox", due: isoIn(0), line: 3 },
+      { owner: "Dana Kim", text: "Send the synonym list for the top 200 searches", due: isoIn(2), line: 4 },
+    ],
+    learned: [{ about: "search-engine", claim: "Merchandising wants out-of-stock variants greyed out, not hidden.", line: 2 }],
+  },
+);
+
+// Slack and Intercom, connected earlier in the week (fake tokens in the home's file vault: nothing here calls either),
+// and two messages Radar wrote that wait for the person's OK before anyone else reads them.
+const sc = { db, home, cfg, log, actor: LEAD };
+for (const [id, secret, account, days] of [
+  ["slack", "SLACK_BOT_TOKEN", "@radar in Acme", 5],
+  ["intercom", "INTERCOM_TOKEN", "Acme Support (as Alex Rivera)", 4],
+] as const) {
+  at(ago(days * DAY));
+  setSecret({ db, home }, PERSON, secret, `demo-${id}-token-not-real`);
+  services.upsert(db, {
+    id,
+    status: "connected",
+    account,
+    last_ok_at: ago(20 * MIN),
+    last_error: null,
+    last_polled_at: ago(20 * MIN),
+    settings: "{}",
+    updated_at: ago(days * DAY),
+  });
+}
+const sendAs = (id: string, verb: string) => {
+  const s = serviceById(id, cfg);
+  const act = s?.actions?.find((a) => a.verb === verb);
+  if (!s || !act) throw new Error(`no ${id} ${verb}`);
+  return [s, act] as const;
+};
+at(ago(40 * MIN));
+hold(sc, ...sendAs("intercom", "reply"), {
+  target: "a reply to the customer in Intercom conversation 2149",
+  text: "Thanks for the details, Jordan. We found it: on Safari, the cart cookie wasn't sent back after the 3-D Secure check, so the page started a new cart. A fix is in progress, and your order went through once. Until it ships, Chrome or the app keeps the cart.",
+  payload: { id: "2149" },
+  context: "Jordan Lee: I paid, got sent back to the shop and my cart was empty. Did the payment go through?",
+  link: "https://app.intercom.com/a/inbox/acme/inbox/conversation/2149",
+  why: "The researcher on the Safari cart bug confirmed the cause; this tells the customer and checks their order.",
+});
+at(ago(25 * MIN));
+hold(sc, ...sendAs("slack", "reply"), {
+  target: "a reply in #shop-dev on Slack",
+  text: "Apple Pay (#141) is approved and green, so it's in once Alex merges it today. The order summary (#142) has one review thread left. The 10% rollout starts once the flag wiring lands, likely tomorrow.",
+  payload: { channel: "C0DEMO1", thread: "1765200000.000100" },
+  context: "Sam Ortiz: @radar where are we with checkout v2? Support keeps asking when Apple Pay is live.",
+  link: "https://acme.slack.com/archives/C0DEMO1/p1765200000000100",
+  why: "Sam asked in #shop-dev; this answers from the checkout stream's state.",
+});
+
+// The company's Forgejo, connected with a token (fake, in the file vault): the infra repo's host.
+at(ago(9 * DAY));
+setSecret({ db, home }, PERSON, "FORGE_TOKEN_GIT_EXAMPLE_COM", "demo-forgejo-token-not-real");
+patchConfig(home, { forges: [{ host: "git.example.com", kind: "forgejo", secret: "FORGE_TOKEN_GIT_EXAMPLE_COM" }] });
 
 // The lead's latest moves, so Radar reads as at work.
 at(ago(4 * MIN));
@@ -1263,9 +1616,11 @@ driveTick({ db, cfg: loadConfig(home), log });
     repo: "shop",
     role: "researcher",
     parent: epicCheckout.id,
+    blockedBy: [created["Payment webhook: make order creation idempotent on event id"] as string],
     brief:
       "The load test parked at p95 ≈ 800 ms. Find where the time goes in the webhook's order insert (locks, the stock update, the email enqueue) before anyone retries it.",
   });
+  relate(db, LEAD, prof.id, loadTest.id, "blocks");
   toolUse(
     t0 + 6 * MIN + 30_000,
     `radar new "Profile the payment webhook's order insert" --repo shop --role researcher --stream checkout`,
@@ -1327,6 +1682,8 @@ minePoll(ago(8_000));
 
 setClock(null);
 db.close();
+// Marks it a demo home: scripts/docs/demo-scenes.ts changes no other.
+writeFileSync(join(ROOT, ".demo-home"), "");
 const n = (sql: string) => (openDb(home.db).prepare(sql).get() as { n: number }).n;
 console.log(
   `demo home ready at ${ROOT}: ${n("SELECT COUNT(*) AS n FROM tickets")} tickets, ${n("SELECT COUNT(*) AS n FROM requests")} model requests, ${n("SELECT COUNT(*) AS n FROM events")} events`,

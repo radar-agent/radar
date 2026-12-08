@@ -4,13 +4,15 @@
 
 <h1 align="center">Radar</h1>
 
-<p align="center"><b>Your agents, on any model and any machine, working on what matters most to you.</b></p>
+<p align="center"><b>You set the direction and the checkpoints. AI agents move the work forward.</b></p>
 
 <p align="center"><a href="https://radar-agent.dev"><b>radar-agent.dev</b></a> · <a href="https://radar-agent.dev/docs/quickstart">Quickstart</a> · <a href="https://radar-agent.dev/docs">Docs</a> · <a href="https://radar-agent.dev/docs/changelog">Changelog</a></p>
 
-Radar is a configurable metaharness. It puts agents to work on the tasks that matter most to you, wherever they run and whatever models they use. It learns how you work, and you build roles for every kind of task you do and hone them until they work the way you want.
+Radar is a place to organize what you're working on, and a team of AI agents that moves it forward.
 
-File the work and say what blocks what. Radar's queue, plain code with no model in it, starts each ticket when it's ready: on **Claude Code**, **[pi](https://github.com/earendil-works/pi)**, **Codex** or **Grok Build**, on this machine or your others, each in its own checkout and a tab you can watch. A reviewer checks the work before you see it, and pull requests are followed to merge. Radar remembers what you decide, learns how you like things done, and tells you, with evidence, when it thinks you're wrong. Your attention goes to the decisions; the herding is Radar's.
+You tell it what matters: your projects, the workstreams inside them, and what comes first. You choose where a person has to decide, such as approving a change before it ships or answering a question only you can answer. Everywhere else, the agents get on with it: they plan the work, do it, check each other's work and follow it through to done, coming back to you only for the decisions that are yours. As it goes, Radar builds up what it knows about your world (your code, your decisions, how you like things done, what your team and customers say), and it records every step on your machine, so you can see what it did, what it cost and where your data went.
+
+For developers: Radar drives **Claude Code**, **Codex**, **[pi](https://github.com/earendil-works/pi)** and **Grok Build** on a subscription, an API key or a model you run, on this machine or your others. A scheduler in plain code (no model) starts each task when its blockers are done, in its own working copy from a fixed pool; reviewer agents (up to two, on different models) and a verifier check the work before you see it; pull requests are followed to merge; and every action an agent takes passes a guardrail first. Apache 2.0, one runtime dependency, no telemetry.
 
 [![CI](https://github.com/radar-agent/radar/actions/workflows/ci.yml/badge.svg)](https://github.com/radar-agent/radar/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) ![Node 26 LTS](https://img.shields.io/badge/node-26%20LTS-brightgreen) ![TypeScript 7](https://img.shields.io/badge/TypeScript-7-blue) ![Runtime dependencies: 1](https://img.shields.io/badge/runtime%20deps-1%20(TypeBox)-brightgreen) ![No telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
 
@@ -78,6 +80,9 @@ Then point it at your own code: `radar repo add ~/code/my-app` and `radar new "A
 - **Pull requests followed to merge, on GitHub, Forgejo or Gitea.** Radar takes its own PRs through failing checks, conflicts and review threads, with a switch per PR for which ones to spend on. Or collect work on a local trunk (`radar trunk land`) and push it as one PR. Every push is a named command; agents never `git push`. → [Architecture](docs/ARCHITECTURE.md#pull-requests-srcgithub-srcforge)
 - **Steer it while it runs.** `radar tell` reaches a running worker between steps; `radar peek` shows what it's doing. → [Architecture](docs/ARCHITECTURE.md#talking-to-a-running-worker-srcconductortellts)
 - **Memory.** `radar search` finds what you know across notes, decisions, meetings and tickets, and agents get the few records relevant to their task. → [Vision: memory](docs/VISION.md#memory)
+- **Workstreams and checkpoints.** Group work into workstreams with a goal, reserved workers and a level of autonomy: from asking you about every batch to planning its own next work when it runs dry. Hold any stream, or everything, with a reason. → [Autonomy](https://radar-agent.dev/docs/automation/autonomy)
+- **Connected to where your work lives.** Slack, Intercom, Google Drive, Docs, Sheets, Slides and Calendar, Linear and MCP servers feed what Radar knows and let it act; anything other people will read waits for your OK. → [Tools and services](https://radar-agent.dev/docs/integrations/tools-and-services)
+- **Insights.** An event log of every change and a ledger of every model request and tool call, on your machine: what each task cost, what an agent was refused, what left your computer. → [Insights](https://radar-agent.dev/docs/insights)
 - **Learning.** Edit what Radar wrote, and `radar sleep` turns your edits into proposed rules. `radar digest` shows what's waiting for you. → [Vision: rules](docs/VISION.md#rules)
 - **Voices.** Writing profiles for you, your company or a character. Describe one, learn it from your old messages, or tune it by pasting back your edits. `radar write "…" --voice me`. → [Voices](docs/GETTING-STARTED.md#write-in-your-voice)
 - **Styles.** One design-token file renders your documents and slide decks, so everything looks the same. `radar render plan.md --as slides`. → [Styles](docs/GETTING-STARTED.md#documents-and-decks-in-your-style)
@@ -122,7 +127,7 @@ It fails closed, and every denial is logged. It reads commands as the shell will
 - **Worker machines are new.** Other computers can run workers (`radar machine add`, `radar node run`; [Getting started](docs/GETTING-STARTED.md), section 8, or the Machines page). Tested between two homes on one Mac and live with a real agent; not yet across a real network of machines.
 - **GitLab merge requests aren't followed yet.** Branches push to GitLab; GitHub, Forgejo and Gitea pull requests are followed.
 - **Four harnesses.** Claude Code, pi (any provider, or a local model server), Codex (a ChatGPT plan, an OpenAI key or OpenRouter) and Grok Build (a Cursor plan or a Grok subscription). Adding another is one adapter, mostly description ([docs/MODELS.md](docs/MODELS.md)); agents that only speak ACP are next.
-- **It doesn't merge, deploy or message anyone for you.** It prepares the work; you approve it.
+- **It doesn't merge or deploy for you, or write to other people without your OK.** It prepares the work and the messages; you approve them.
 
 ## Commands
 

@@ -5,7 +5,13 @@ import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import type { MDXComponents } from "mdx/types";
 import type { ReactNode } from "react";
+import { Annotated } from "./annotated";
+import { AutonomyDial } from "./autonomy-dial";
+import { DataFlow } from "./data-flow";
+import { Flow } from "./flow";
 import { Harness, HarnessPicker, HarnessTabs, RememberHarness } from "./harness";
+import { StreamShares } from "./stream-shares";
+import { TicketJourney } from "./ticket-journey";
 
 /** What the terminal prints, set apart from what you type. */
 function Output({ children, title = "Output" }: { children: ReactNode; title?: string }) {
@@ -45,6 +51,10 @@ function Screenshot({ src, alt, caption }: { src: string; alt: string; caption?:
   );
 }
 
+/** The explainers and diagrams: each renders its own Markdown for agents (asMarkdown), so source.ts passes them to
+ *  getText("processed"). */
+export const explainers = { Annotated, TicketJourney, AutonomyDial, DataFlow, Flow, StreamShares };
+
 export function getMDXComponents(components?: MDXComponents) {
   return {
     ...defaultMdxComponents,
@@ -62,6 +72,7 @@ export function getMDXComponents(components?: MDXComponents) {
     Output,
     Diagram,
     Screenshot,
+    ...explainers,
     ...components,
   } satisfies MDXComponents;
 }

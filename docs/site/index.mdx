@@ -1,9 +1,50 @@
 ---
 title: Introduction
-description: "Your agents, on any model and any machine, working on what matters most to you."
+description: "Radar organizes your projects into work that AI agents can move forward. You set the direction and choose where you decide; the agents do the rest, and you can see every step."
 ---
 
-Radar is a configurable metaharness: it puts coding agents to work on the tasks that matter most to you, wherever they run and whatever models they use. You file the work and say what blocks what. Radar's queue, plain code with no model in it, starts each ticket when it's ready: on **Claude Code**, **pi**, **Codex** or **Grok Build**, on this machine or your others, each in its own checkout and a tab you can watch. A reviewer checks the work before you see it, and pull requests are followed until you merge them. Radar remembers what you decide, learns how you like things done, and tells you, with evidence, when it thinks you're wrong. Your attention goes to the decisions; the herding is Radar's.
+Radar is a place to organize what you're working on, and a team of AI agents that moves it forward.
+
+You tell it what matters: your projects, the separate streams of work inside them, and what should happen first. You also choose where a person has to decide, such as approving a change before it ships, or answering a question only you can answer. Everywhere else, the agents get on with it: they plan the work, do it, check each other's work, and follow it through to done. Radar comes back to you for the decisions that are yours, with a recommendation.
+
+As it goes, Radar builds up what it knows about the world you work in: your code, the decisions you've made, how you like things done, what your team and customers are saying. The longer you use it, the better its choices get. And it writes down every step, so you can always see what it did, what it cost, and where your information went.
+
+Think of it as a chief of staff for a team of AI assistants. You set the direction and the checkpoints; it keeps everything moving and tells you what needs you.
+
+<Screenshot src="home.webp" alt="Radar's web UI, Home page: nine things waiting on you, three workstreams with progress, six workers running on two machines, and a conversation with Radar" caption="Home, in Radar's web UI: what's waiting on you, each workstream's progress, every agent at work, and Radar to talk to." />
+
+## Four ideas
+
+<Cards>
+  <Card title="Organize" href="/docs/automation/workstreams">Projects become workstreams, and workstreams become tasks, each saying what it waits for. Radar starts each task the moment it's ready, best first.</Card>
+  <Card title="Checkpoints" href="/docs/automation/autonomy">You decide where a person signs off: reviews, merges, messages to other people, how far each workstream may plan for itself. Everything else runs without you.</Card>
+  <Card title="Knowledge" href="/docs/using-radar/memory">Notes, decisions, rules learned from your edits, and what your meetings and tools say, each with its evidence, so agents act on what's true in your world.</Card>
+  <Card title="Visibility" href="/docs/insights">Every step, every token and every message is recorded on your machine. Look at a week at a glance, or a single request.</Card>
+</Cards>
+
+## One task, start to finish
+
+Step through what happens to a single task, from the moment you ask for it to the moment the next one starts. Each step shows the command and the record behind it.
+
+<TicketJourney />
+
+## A day with Radar
+
+One repo, `my-app`, whose pull requests go to `acme/app` on GitHub:
+
+1. **Morning.** In Radar's tab you say: "Checkout needs coupon codes, and the flaky date test has to go." Radar says back what it understood, raises one concern (the coupon table has no index on `code`), and files three tasks: the index, the coupon field (which waits for the index), and the test fix.
+2. **The work starts.** Radar starts the index and the test fix at once, each with its own working copy of the code. The coupon task waits, and starts the moment the index is done.
+3. **A question comes up.** The coupon agent asks whether a code can be combined with a sale price. Radar answers from a decision you made last month, and the agent carries on. Nothing reaches you.
+4. **Checked before you see it.** A reviewer agent reads each change with fresh eyes (two, on different models, when you list two), and a verifier checks each problem they report against the code. A real bug, a missing check on expired codes, goes back to be fixed; style notes go in the hand-back.
+5. **Pull requests.** Once a change passes review, Radar opens a pull request. The automated tests fail on formatting; Radar fixes it and pushes again.
+6. **A usage limit.** Your Claude plan runs out mid-afternoon. Radar moves the next task to the next model on the list, an API key through pi, until the limit resets.
+7. **Evening.** Three pull requests wait for you, each already reviewed, and your inbox holds the one question that really is yours. You merge; Radar never does.
+
+You didn't have to watch a terminal for any of it, and every step is in the [event log](/docs/insights/activity).
+
+## Try it in five minutes
+
+The quickstart installs Radar and gives it a tiny project with a bug. You watch an agent find it, fix it and hand the fix back for you to approve:
 
 ```text title="A real run of the demo"
 $ radar demo
@@ -19,56 +60,47 @@ starting a coder on claude in pool.noindex/demo/slot-1 (804 tokens of starting c
 agent exited with 0  (15 s, $0.08)
 ```
 
-<Screenshot src="home.webp" alt="Radar's web UI, Home page: seven things waiting on you, three workstreams with progress, six workers running on two machines, and a conversation with Radar" caption="The web UI (radar ui): everything waiting on you, every workstream and worker, and Radar to talk to." />
+[Start the quickstart](/docs/quickstart).
 
-## What Radar does for you
+## For developers: what's underneath
 
-A day with Radar on one repo, `my-app`, whose pull requests go to `acme/app` on GitHub:
-
-1. **Morning.** In Radar's tab you say: "Checkout needs coupon codes, and the flaky date test has to go." Radar says back what it understood, raises one concern (the coupon table has no index on `code`), and files three tickets: the index, the coupon field (blocked by the index), and the test fix.
-2. **The queue runs.** The conductor starts the index ticket and the test fix at once, each in its own checkout from the repo's pool. The coupon ticket waits for its blocker and starts the moment it's done.
-3. **A question comes up.** The coupon worker asks whether a code stacks with a sale price. Radar answers it from a decision you made last month, and the worker carries on. Nothing reaches you.
-4. **Review before you see it.** A reviewer reads each change with fresh eyes, and a verifier checks every finding against the code. A missing check on expired codes goes back to the worker as another round; style notes go in its handoff.
-5. **Pull requests.** Once a change passes review, Radar pushes its branch and opens the pull request. CI fails on lint; Radar runs a round on the PR's branch and pushes the fix.
-6. **A usage limit.** Your Claude plan runs out mid-afternoon. Radar holds that connection and starts the next ticket on the next configuration in the coder's list, an API key on pi, until the limit resets.
-7. **Evening.** Three pull requests wait for you on GitHub, each already reviewed, and your inbox holds the one question that really is yours. You merge; Radar never does.
-
-None of that needed you to watch a terminal. Every step is in the event log, and every agent's tool call went through the same guardrail first.
-
-## Tour
-
-<Cards>
-  <Card title="Getting started" href="/docs/quickstart">Install Radar and watch an agent fix a bug in five minutes, then point it at your own code.</Card>
-  <Card title="Core concepts" href="/docs/concepts/how-radar-works">Every piece and how they fit: the lead, the queue, the pool, the review gate, models and security.</Card>
-  <Card title="Using Radar" href="/docs/using-radar/talk-to-radar">Talk to Radar, work your inbox, find your way round the web UI, and shape its memory and roles.</Card>
-  <Card title="Automation" href="/docs/automation/workstreams">Workstreams, autonomy, the review gate, pull requests followed to merge, and work that stays local.</Card>
-  <Card title="Integrations" href="/docs/integrations/github">GitHub, self-hosted git, hosted and local models, several harnesses, and your tools and services.</Card>
-  <Card title="Scaling up" href="/docs/scaling/checkout-setup">Services for each checkout, more machines doing the work, and where the tokens go.</Card>
-  <Card title="Recipes" href="/docs/recipes/solo-github">Complete setups, start to finish: one machine with GitHub, or everything on this machine.</Card>
-  <Card title="Operating" href="/docs/operating/running-radar">Install, upgrade, start, stop, logs, ports, and what to do when something's wrong.</Card>
-  <Card title="Reference" href="/docs/reference/cli">Every command, setting and record, generated from Radar's code, and the glossary.</Card>
-</Cards>
-
-## How it differs
+Radar is open source (Apache 2.0), runs on your machine, and drives the AI coding tools you already use: **Claude Code**, **Codex**, **pi** and **Grok Build**, on a subscription, an API key or a model you run yourself.
 
 | Most agent tools | Radar |
 |---|---|
-| Leave the juggling to you: which task is next, what's blocked, what failed | Keeps a **work graph**: tickets with priorities and blockers, and a queue in plain code that starts what's ready, retries what fails, and parks it for you after three tries instead of looping. |
-| Make a fresh copy of your repo, and reinstall its dependencies, for every task | Keeps a **fixed pool of checkouts** per repo and reuses them. Dependencies reinstall only when your lockfile changes. |
+| Leave the juggling to you: which task is next, what's blocked, what failed | Keeps a **work graph**: tasks with priorities and blockers, and a scheduler in plain code (no model) that starts what's ready, retries what fails, and parks it for you after three tries instead of looping. |
+| Make a fresh copy of your repo, and reinstall its dependencies, for every task | Keeps a **fixed pool of working copies** per repo and reuses them. Dependencies reinstall only when your lockfile changes. |
+| Ask you about everything, or nothing | Lets you set **how far each workstream may decide for itself**, from asking about every batch to planning its own next work, and holds back anything that goes out to other people until you say yes. |
 | Agree with you | Restates what you asked, raises its **strongest concern once, with evidence**, then does it your way. It changes its mind on evidence, not pressure, and a test checks that. |
-| Forget everything when the chat ends | **Remembers**: notes and beliefs, each with its evidence. When a fact goes stale, everything that rested on it is flagged. |
-| Treat every passing remark as an order | Learns **rules from your edits**, proposes them only when the evidence agrees, and lets **only you** accept them. |
-| Tie you to one agent, model or machine | Runs **Claude Code, pi, Codex or Grok Build**, on a subscription, an API key or a model you run, on **this machine or your others**, with the **same guardrails** on each. When one hits a usage limit, the work moves to the next. |
-| Run background daemons you can't see | Runs everything in **named terminal tabs**. Close them and nothing of Radar is running. |
-| Spend model calls on bookkeeping | Does everything that doesn't need judgment (queueing, git, scheduling, retrieval, the guardrails) **in plain code**. |
+| Forget everything when the chat ends | **Remembers**: notes and beliefs, each with its evidence. When a fact goes stale, everything that rested on it is flagged. Rules are learned from your edits, and only you accept them. |
+| Tie you to one agent, model or machine | Runs each kind of work on a **list of models** with fallbacks, across your other computers too, with the **same guardrails** on each. When one hits a usage limit, the work moves to the next. |
+| Hide what they spent | Records **every model request and tool call** in a local ledger: tokens, time and cost by task, workstream, role, model or tool. |
+| Run background services you can't see | Runs everything in **named terminal tabs**. Close them and nothing of Radar is running. |
+
+Every action an agent takes goes through a guardrail in plain code first: agents can't push, read your credentials, change Radar's settings or send data out on their own ([Security](/docs/concepts/security)). [How Radar works](/docs/concepts/how-radar-works) walks through every piece.
 
 ## What it doesn't do (yet)
 
 - **macOS first.** Linux should work, but nobody has run the quickstart there yet. Windows isn't supported.
+- **Software work is where it's strongest.** Writers, researchers and analysts ship with it, and it works with Google Docs, Slack and your meetings, but its review, pull request and working-copy machinery is built for code.
 - **Pull requests on GitHub, Forgejo and Gitea, not GitLab.** On GitLab or a plain git server, Radar pushes branches or lands work on a local trunk, and you open the merge request.
-- **Worker machines are new.** Other computers can run workers for this one; it's tested between two homes on one machine and with a real agent, not yet across a real network of machines.
-- **It doesn't merge, deploy or message anyone for you.** It prepares the work; you approve it.
+- **Worker machines are new.** Other computers can run agents for this one; it's tested between two setups on one machine and with a real agent, not yet across a real network.
+- **It doesn't merge or deploy for you.** It prepares the work and follows it; you approve it.
 
-## Privacy
+## Your data
 
-Radar has **no telemetry**: it sends nothing anywhere itself. Your data stays in `~/.radar`, and agents talk to the model provider you chose, under its terms. It's licensed under Apache 2.0 and has one runtime dependency: TypeBox, for its database contracts. What agents can and can't do is in [Security](/docs/concepts/security).
+Radar sends nothing anywhere itself: no telemetry. What it knows stays in `~/.radar`, and your agents talk only to the model providers and services you set up. [Where your data goes](/docs/insights/your-data) lists who receives what, and how to control each.
+
+## Find your way
+
+<Cards>
+  <Card title="Getting started" href="/docs/quickstart">Install Radar and watch an agent fix a bug in five minutes, then point it at your own work.</Card>
+  <Card title="Core concepts" href="/docs/concepts/how-radar-works">The big picture, then every piece and how they fit.</Card>
+  <Card title="Using Radar" href="/docs/using-radar/talk-to-radar">Talk to Radar, work your inbox, find your way round the web UI, and shape what it knows.</Card>
+  <Card title="Automation" href="/docs/automation/workstreams">Workstreams, how far each may decide for itself, reviews, and pull requests followed to merge.</Card>
+  <Card title="Integrations" href="/docs/integrations/github">GitHub and other git hosts, hosted and local models, Slack, Intercom, Google and more.</Card>
+  <Card title="Insights" href="/docs/insights">What your agents did, what it cost, and where your data went, at any level of detail.</Card>
+  <Card title="Scaling up" href="/docs/scaling/checkout-setup">Services for each working copy, and more computers doing the work.</Card>
+  <Card title="Operating" href="/docs/operating/running-radar">Install, upgrade, start, stop, and what to do when something's wrong.</Card>
+  <Card title="Reference" href="/docs/reference/cli">Every command, setting and record, generated from Radar's code, and the glossary.</Card>
+</Cards>

@@ -1,0 +1,111 @@
+---
+title: Slack
+description: Talk to Radar in Slack, let anyone on your team ask it for things, and have it read the channels you choose for requests and promises.
+---
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** permission to add an app to your Slack workspace.
+
+Connect Slack and you can direct Radar from your phone, the same as typing in its tab. Your teammates can ask it for things too, and it decides whether to take them on. Point it at a channel like `#support` and it picks out the requests, problems and promises there, so nothing said in passing gets lost. Radar talks in Slack as its own app, never as you, and anything it posts where others will read it waits for your OK.
+
+Sam is on the train and DMs Radar: "pause the billing workstream until Monday." Radar does it and answers in the DM. In `#support`, which Radar watches, a teammate writes "two more customers hit the CSV export bug today" and another says "I'll look at it Friday." Radar files a proposed task about the bug, quoting the message, and records the Friday promise. Later, when Radar drafts a reply in that thread to say the fix shipped, the reply waits in Sam's inbox until Sam sends it.
+
+## What Radar sees, does and asks first
+
+| | |
+|---|---|
+| **Sees** | DMs to Radar; mentions of `@Radar` in channels it's in; replies in threads it's in (for three days); every message in the channels you tell it to watch. All from the moment it's connected, never back through history |
+| **Does** | DMs you; replies in a thread; posts in a channel it's in; joins a public channel you tell it to watch |
+| **Asks first** | Replies and channel posts, which other people read. A DM to you goes at once |
+| **Doesn't** | Write as you (it uses its own bot token), read channels it isn't in, or take direction from anyone but you |
+
+## Connect Slack
+
+<Steps>
+<Step>
+
+### Make Radar's app
+
+Run this in a terminal:
+
+```sh
+radar connect slack
+```
+
+It opens Slack's page for making an app, with Radar's name and permissions already filled in from its manifest. Pick your workspace and create it, then **Install to Workspace** and allow it.
+
+</Step>
+<Step>
+
+### Paste its token
+
+On the app's **OAuth & Permissions** page, copy the **Bot User OAuth Token** (it starts `xoxb-`) and paste it when Radar asks. It goes into your vault.
+
+</Step>
+<Step>
+
+### Say who you are
+
+Radar asks for your email in Slack, so it knows which messages are yours. If it can't find you by that email, your messages count as anyone's until you run `radar connect slack` again.
+
+</Step>
+<Step>
+
+### Check it worked
+
+DM Radar in Slack. While the conductor (the part of Radar that starts work and reads services) runs, Radar reads Slack every minute in your working hours, and answers in the DM.
+
+</Step>
+</Steps>
+
+## Who directs Radar in Slack
+
+Radar treats what it reads differently depending on who wrote it and where:
+
+| What | What Radar does with it |
+|---|---|
+| Your DMs to Radar | Your direction, as if you'd typed it in Radar's tab. It answers in the DM |
+| Anyone else's DM, or a mention of `@Radar` in a channel it's in | A request Radar weighs: it may file a task, answer, or decline with a reason. Only you direct it |
+| Replies in a thread Radar is in, for three days | The same: yours are direction, others' are requests |
+| Every message in a channel it watches | Read in batches by the triage pass (below) |
+
+## Watch a channel
+
+```sh
+radar slack watch #support
+radar slack watch #eng --mentions-only
+radar slack unwatch #support
+radar slack channels
+```
+
+`watch` joins a public channel and reads every new message in it. For a private channel, invite Radar first (`/invite @Radar` in the channel). `--mentions-only` keeps Radar in the channel to answer mentions without reading the rest, and `unwatch` does the same for a channel it was reading. `channels` lists the channels Radar is in and which it reads.
+
+A watched channel's messages go to the **triage pass**: a run of the `triager` role, in the ingest tab, that reads up to 40 messages at a time. Requests and problems become [proposals](/docs/using-radar/inbox#proposals) (tasks suggested for Radar or you to queue), and promises ("I'll send it Friday") become [commitments](/docs/using-radar/memory). Each one quotes the message it came from, and one whose quote isn't in the message is dropped. `radar ingest` runs the pass now and says what's waiting.
+
+## What Radar writes
+
+```sh
+radar slack dm --body note.md
+radar slack reply https://acme.slack.com/archives/C0123/p1700000000000100 --body reply.md
+radar slack post #eng --body update.md --why "the deploy finished"
+```
+
+- `dm` sends you a DM from Radar (`--thread <link>` to answer in a thread). It goes at once.
+- `reply <message link>` writes in that message's thread, and `post <#channel>` a new message in a channel Radar is in. Others read these, so each waits for your OK in your inbox, with the message it answers and Radar's reason (`--why`).
+- `thread <message link>` prints a thread as text, with who said what.
+
+Text uses Slack's own formatting (`*bold*`, `_italic_`). To let Radar post or reply without asking, or to stop it posting at all, change the command's grant: `radar services set slack --grant post=auto` or `--grant reply=never` ([Messages Radar sends](/docs/integrations/tools-and-services#messages-radar-sends)).
+
+## Details
+
+- **Token.** The bot token is in your vault as `SLACK_BOT_TOKEN`. Agents never see it.
+- **Permissions the app asks for** (bot scopes): `app_mentions:read`, `channels:history`, `channels:join`, `channels:read`, `chat:write`, `groups:history`, `groups:read`, `im:history`, `im:read`, `im:write`, `users:read`, `users:read.email`. No user scopes: it can't act as anyone.
+- **Schedule.** Every minute, in your working hours, while the conductor runs. `radar services set slack --days … --from … --to …` changes the hours; [When Radar reads a service](/docs/integrations/tools-and-services#when-radar-reads-a-service) has the rest.
+- **What's recorded.** Each message Radar reads is stored once, as a source in its memory. Each message it sends is a `service_call` in the event log, and each one that waited shows what you decided. [Where your data goes](/docs/insights/your-data) says what goes to Slack and to the model that triages.
+
+## Next
+
+<Cards>
+  <Card title="Talk to Radar" href="/docs/using-radar/talk-to-radar">What Radar does with your direction, wherever you give it.</Card>
+  <Card title="The inbox" href="/docs/using-radar/inbox">Where proposals and messages waiting to send come to you.</Card>
+  <Card title="Intercom" href="/docs/integrations/intercom">Customers' conversations, triaged the same way.</Card>
+</Cards>

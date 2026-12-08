@@ -198,7 +198,7 @@ export type Config = {
   /** When services (Google Drive's meeting notes and the like) are read: weekdays as ISO numbers (1 = Monday), and the
    * local hours [from, to). The first read of a working day catches up on everything since the last one. */
   serviceHours: { days: number[]; from: number; to: number };
-  /** on: a worker's code is reviewed (Claude, plus Codex when installed; every finding verified) before it reaches
+  /** on: a worker's code is reviewed (by the first two runnable configurations in the code-reviewer's routes; every finding verified) before it reaches
    * the person, and blocking findings go back as a round. off: it goes straight to review. */
   gate: "on" | "off";
 };
