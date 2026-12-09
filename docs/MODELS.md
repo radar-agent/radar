@@ -108,7 +108,7 @@ A provider's own limits are the real ones. Radar's caps are the person's own bud
 
 **Workers** (`src/conductor/conductor.ts`, `src/conductor/worker.ts`):
 
-1. Each tick, the conductor places each ready ticket on a machine (`placeTicket`, `src/machines/machines.ts`), then picks its configuration: `routeForTicket` (through `routeForWork`, `src/harness/pick.ts`, the same choice the lead's briefing shows per role while a connection is held) reads `routesFor(cfg, role, tier, installed, ticket.model)` (the ticket's own configuration, else its role's routes, else `*`'s, else the legacy setting) and takes the first one `pickRoute` lets through. With none, the ticket waits and the log says why (`conductor.no_route`).
+1. Each tick, the conductor places each ready ticket on a machine (`placeTicket`, `src/machines/machines.ts`), then picks its configuration: `routeForTicket` (through `routeForWork`, `src/harness/pick.ts`, the same choice the lead's briefing shows per role while a connection is held, except that only the conductor asks the advisors) reads `routesFor(cfg, role, tier, installed, ticket.model)` (the ticket's own configuration, else its role's routes, else `*`'s, else the legacy setting), lets a module's route advisor reorder that list or add to it (`advise`, `ROUTE_ADVISORS`; never when the ticket names its own model), and takes the first one `pickRoute` lets through. A run whose list came from an advisor is recorded as `route_advised` (which advisor, why, and the configuration it ran on), so what the advisor measures can find it. With none, the ticket waits and the log says why (`conductor.no_route`).
 2. After a quick death or a hold on a connection, one worker goes first on it (`probing(db, now, account)`); the rest follow once it has lasted past `QUICK_CRASH_MS`.
 3. The conductor starts `radar work` with `RADAR_ROUTE=<configuration>` in its environment and records the route, connection and machine on the `workers` row.
 4. The worker parses `RADAR_ROUTE`, picks the harness (`harnessByName`, from the registry), works out the effort (`effortFor`), adds the connection's environment (the adapter's `connectionEnv`: a key from the vault for a connection on an API key; on a subscription, any key the shell exports withheld), passes the connection itself to the harness (`RunSpec.connection`: Codex needs it to pick its provider), and runs. When it exits, `recordExit` records the connection, and `recordUsage` writes the configuration, connection and effort to `usage`.
@@ -157,7 +157,7 @@ A small model (tagged `small` on the Models page, or any model on a server the p
 
 | File | What |
 |---|---|
-| `src/harness/routes.ts` | Parsing and naming configurations; role lists; `pickRoute`; connection SQL for holds |
+| `src/harness/routes.ts` | Parsing and naming configurations; role lists; route advisors (`advise`); `pickRoute`; connection SQL for holds |
 | `src/harness/catalog.ts` | The switches, `layerOff`, `effortFor`, spending caps, `applyCatalog` |
 | `src/harness/registry.ts` | The harness registry: every adapter, `discover()`, `modelInfo`, `harnessModel`, `vetoWarning` |
 | `src/harness/harness.ts` | `HarnessAdapter` (what an adapter declares and does), `Supports`, `HookIO`, `Harness` (how it runs) |
@@ -176,7 +176,7 @@ A small model (tagged `small` on the Models page, or any model on a server the p
 
 ## Changing it
 
-- **Keep the person's switches absolute.** Every path that picks a configuration passes `layerOff` as `blocked` to `pickRoute`: the conductor, `runRole`, the lead. A new path that starts an agent does the same.
+- **Keep the person's switches absolute.** Every path that picks a configuration passes `layerOff` as `blocked` to `pickRoute`: the conductor, `runRole`, the lead. A new path that starts an agent does the same. A route advisor only reorders or adds: what it suggests goes through the same `pickRoute`.
 - **Holds are per connection.** Anything that records an agent stopping records its `account`; anything that reads holds passes one. A replay in `test/incidents/` covers falling through on a limit; extend it when the rules change.
 - **Adding a harness** is writing one adapter (`HarnessAdapter` in `src/harness/harness.ts`) in a folder of its own (`src/harness/<name>/`) and listing it in `ADAPTERS` (`src/harness/registry.ts`). Nothing else branches on a harness's name: the configuration syntax, the catalog, the settings, the docs site's pages, the hook entry point, the agent environment, the Models page and the lead's fallback all ask the adapter. `src/harness/README.md` is the guide: what an adapter must do and may do, what core and the kit give it, the steps (copy `src/harness/grok/index.ts`, declare, list it, add its fixture to `test/harness-contract.test.ts` and its `<Harness>` block to the quickstart), and how to verify one safely. Two rules that are easy to miss:
   - **Hooks and tools.** Load the hooks for each run (Claude Code's `--settings`, Codex's `-c`, Grok Build's `--plugin-dir`, pi's `--extension`), never by writing the person's config. Wire the pre-tool hook through `hookCommand` (`src/lib/self.ts`), which exits 2 to refuse the call when Radar can't run. Always give the role's tools as an explicit allowlist, in the ids the flag takes: Grok Build's `--tools` takes ids like `run_terminal_cmd`, and a name of no tool leaves every tool available.

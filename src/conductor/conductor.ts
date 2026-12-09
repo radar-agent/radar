@@ -404,7 +404,10 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     // The first machine with room, the labels it needs, and a configuration it can run. A worker machine runs only what
     // it has set up (its harness, its logins and keys, a server with the model), unless the hub supplies the key.
     let candidates = hubRoom ? machines : nodes;
-    let chosen: { machine: (typeof machines)[number]; picked: { route: Route; account: string } } | null = null;
+    let chosen: {
+      machine: (typeof machines)[number];
+      picked: { route: Route; account: string; advice: { by: string; note: string } | null };
+    } | null = null;
     for (;;) {
       const place = placeTicket(candidates, t, onMachine, c.cfg.maxWorkers, (m) => (t.repo ? unhealthy(c.db, m.name, t.repo, now) : null));
       if (!place.machine) {
@@ -460,6 +463,9 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
       : await startOne(c, t, actor, policy, now, picked, groups);
     if (ok) {
       report.started.push(t.id);
+      // Which advisor chose this run's configuration, so what it measures can find its runs.
+      if (picked.advice)
+        event(c.db, actor, "route_advised", t.id, { by: picked.advice.by, note: picked.advice.note, route: routeText(picked.route) });
       room--;
       if (!onNode) hubFree--;
       streams.took(stream, onNode || "why" in worker ? null : worker.via);
@@ -492,15 +498,15 @@ export function routeForTicket(
   blocked: (account: string) => string | null,
   fits?: (r: Route) => string | null,
   ownServer?: (r: Route) => boolean,
-): { route: Route; account: string } | { route: null; why: string } {
+): { route: Route; account: string; advice: { by: string; note: string } | null } | { route: null; why: string } {
   const role = t.role ?? (t.repo ? "coder" : "researcher");
   const p = routeForWork(
     c.cfg,
     c.home,
     { role, model: t.model, labels: t.labels },
-    { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer },
+    { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer, advise: { cfg: c.cfg, role, ticket: t } },
   );
-  return p.route ? { route: p.route, account: p.account } : p;
+  return p.route ? { route: p.route, account: p.account, advice: p.advice } : p;
 }
 
 const adapterOf = (account: string) => {

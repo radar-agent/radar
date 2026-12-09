@@ -15,6 +15,7 @@
 import type { Config, HarnessName, Tier } from "../lib/config.ts";
 import { parseRoute, type Route, RouteError, validateRoutes } from "../lib/config-sections.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../lib/effort.ts";
+import { point } from "../lib/modules.ts";
 import { modelFor } from "./harness.ts";
 import { adapter, harnessLabel } from "./registry.ts";
 
@@ -51,6 +52,36 @@ export function routesFor(
   if (r[role]?.length) return { routes: r[role].map(parseRoute), from: `routes.${role}` };
   if (r["*"]?.length) return { routes: r["*"].map(parseRoute), from: "routes.*" };
   return { routes: [legacyRoute(cfg, tier, available)], from: `harness ${cfg.harness}` };
+}
+
+/** What an advisor is asked: a role's configurations for a run, best first, and the ticket it's for. */
+export type RouteQuestion = {
+  cfg: Config;
+  role: string;
+  ticket: { id: string; title: string; labels: string[]; repo: string | null };
+  routes: Route[];
+};
+/** An advisor's answer: the configurations to try instead, best first, and why, in a line. */
+export type RouteAdvice = { routes: Route[]; note: string };
+/** Modules that suggest which configuration a run tries first (src/lib/modules.ts): to try a challenger on some work,
+ *  or to apply what measuring found. An advisor only reorders or adds: what it suggests still runs only if every layer
+ *  is switched on and its connection isn't held, and a ticket that names its own model is never advised. The first
+ *  advisor with an answer decides. */
+export const ROUTE_ADVISORS = point<{ id: string; advise: (q: RouteQuestion) => RouteAdvice | null }>("route-advisors");
+
+/** The routes to try for a run: the first advisor's, with which one and why, else the ones given. An advisor that
+ *  throws is passed over. */
+export function advise(q: RouteQuestion): { routes: Route[]; advice: { by: string; note: string } | null } {
+  for (const a of ROUTE_ADVISORS.list()) {
+    let got: RouteAdvice | null = null;
+    try {
+      got = a.advise(q);
+    } catch {
+      continue;
+    }
+    if (got?.routes.length) return { routes: got.routes, advice: { by: a.id, note: got.note } };
+  }
+  return { routes: q.routes, advice: null };
 }
 
 export type Picked = { route: Route; account: string; index: number; skipped: { route: string; why: string }[] };
