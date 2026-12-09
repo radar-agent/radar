@@ -137,6 +137,12 @@ export class FakeGitHub implements Forge {
   }
   readyPr() {}
   editPr() {}
+  /** What attach hosted, by name; each is linked as if on github.com. */
+  attached = new Map<string, Buffer>();
+  attach(repo: { owner: string; name: string }, file: { name: string; bytes: Buffer }): string {
+    this.attached.set(file.name, file.bytes);
+    return `https://github.com/${repo.owner}/${repo.name}/blob/c0ffee/${file.name}?raw=true`;
+  }
 }
 
 /** The lead's tab, faked as an agent's TUI: its state, what's above the input box, and the box. A line goes in when

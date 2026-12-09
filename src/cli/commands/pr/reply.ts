@@ -4,7 +4,7 @@ import { replyThread } from "../../../prs/prs.ts";
 import { flag, need, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
-import { PR_CONTEXT, prCtx, scoped } from "./shared.ts";
+import { mediaBase, PR_CONTEXT, prCtx, scoped } from "./shared.ts";
 
 export default defineCommand({
   name: "pr reply",
@@ -23,6 +23,7 @@ export default defineCommand({
         if (!t.trim()) throw new UsageError('radar pr reply <thread> "<text>"');
         return t;
       })(),
+      mediaBase(a),
     );
     return out("replied");
   },

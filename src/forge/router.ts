@@ -196,6 +196,9 @@ export class ForgeRouter implements Forge {
     const u = this.unwrap(prId);
     u.forge.editPr(u.id, o);
   }
+  attach(repo: { owner: string; name: string }, file: { name: string; bytes: Buffer }): string {
+    return this.forRepo(repo.owner, repo.name).attach(repo, file);
+  }
   private keyOf(f: Forge): string {
     for (const [k, r] of this.byKey) if (r.forge === f) return k;
     return "";
@@ -303,6 +306,7 @@ function unreachable(r: { kind: ForgeRepo["kind"]; host: string }, why: string):
     closePr: fail,
     readyPr: fail,
     editPr: fail,
+    attach: fail,
   };
 }
 

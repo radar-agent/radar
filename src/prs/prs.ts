@@ -32,6 +32,7 @@ import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import { type Forge, ForgeError, fingerprint, type PrRef, type PrSnap, prKey, type Thread } from "../forge/forge.ts";
 import { forgeRepo } from "../forge/hosts.ts";
+import { attachMedia, mediaProblem } from "../forge/media.ts";
 import { checkedSince, pushLeaks } from "../forge/outbound.ts";
 import { createAsk } from "../inbox/asks.ts";
 import { agentEnv } from "../lib/agent-env.ts";
@@ -49,7 +50,7 @@ import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { createTicket, getTicket, patchTicket, setStatus } from "../tasks/tickets.ts";
 import { closeOutAll, closeOutPr, closeUnfollowedHandBack, followBaseBuilds } from "./closeout.ts";
-import { PrError, type ReviewDraft } from "./review-draft.ts";
+import { PrError, type ReviewDraft, reviewWithMedia, stageReview } from "./review-draft.ts";
 import { roundsRun } from "./rounds.ts";
 import { stepBack } from "./stepback.ts";
 import { askToClose, noteSuperseded, openCloseAsk, SUPERSEDED_BY } from "./superseded.ts";
@@ -962,7 +963,7 @@ export function stackedBody(db: Db, repo: string | null, base: string, body: str
 export function createPr(
   c: { db: Db; cfg: Config; gh: Forge; home?: Home; slugOf?: (r: Repo) => string | null },
   actor: Actor,
-  o: { ticket: Ticket; repo: Repo; cwd: string; title: string; body: string; draft: boolean; base?: string },
+  o: { ticket: Ticket; repo: Repo; cwd: string; title: string; body: string; draft: boolean; base?: string; mediaBase?: string },
 ): { key: string; url: string; created: boolean } {
   needPowers(c.cfg, "push");
   noPrLane(c.db, o.repo, o.ticket);
@@ -978,6 +979,9 @@ export function createPr(
   if (!title) throw new PrError('a PR needs a title: --title "…"');
   if (!c.cfg.attribution && AI_ATTRIBUTION.test(`${title}\n${o.body}`))
     throw new PrError("no AI attribution in PRs (Radar's attribution setting is off): drop the Co-Authored-By / Generated-with line");
+  const mediaBase = o.mediaBase ?? process.cwd();
+  const badMedia = mediaProblem(o.body, mediaBase);
+  if (badMedia) throw new PrError(`the PR's body: ${badMedia}`);
   const git = (...args: string[]) => run("git", ["-C", o.cwd, ...args], { timeoutMs: 300_000 });
   if (!existsSync(o.cwd)) throw new PrError(`no checkout at ${o.cwd}`);
   const head = git("rev-parse", `refs/heads/${branch}`);
@@ -995,7 +999,14 @@ export function createPr(
   forgePush(c, o.cwd, [remote, `refs/heads/${branch}:refs/heads/${branch}`], branch);
   const pr =
     gh.open ??
-    c.gh.openPr({ repositoryId: gh.id, base, head: branch, title, body: stackedBody(c.db, o.repo.name, base, o.body), draft: o.draft });
+    c.gh.openPr({
+      repositoryId: gh.id,
+      base,
+      head: branch,
+      title,
+      body: stackedBody(c.db, o.repo.name, base, attachMedia(c.gh, { owner, name }, o.body, mediaBase)),
+      draft: o.draft,
+    });
   const nodeId = "id" in pr ? (pr.id as string) : null;
   const ref = { owner, name, number: pr.number };
   // Finding a PR already open for the branch doesn't switch following back on: a stored off stays off.
@@ -1053,6 +1064,7 @@ export function openTicketPr(
     title: d.title,
     body: d.body,
     draft: o.draft,
+    mediaBase: dirname(draftPath(c.home, o.ticket.id)),
     ...(base && onRemote(base) ? { base } : {}),
   });
   return { ...r, below };
@@ -1085,12 +1097,19 @@ export function readyPrNow(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, 
   event(c.db, actor, "pr_ready", row.ticket, { pr: row.key });
 }
 
-export function editPrNow(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, o: { title?: string; body?: string }): void {
+/** `base`: where the body's relative links to screenshots and recordings resolve (src/forge/media.ts). */
+export function editPrNow(
+  c: { db: Db; cfg: Config; gh: Forge },
+  actor: Actor,
+  row: PrRow,
+  o: { title?: string; body?: string },
+  base = process.cwd(),
+): void {
   ownPr(row);
   needPowers(c.cfg, "reply");
   if (!c.cfg.attribution && AI_ATTRIBUTION.test(`${o.title ?? ""}\n${o.body ?? ""}`))
     throw new PrError("no AI attribution in PRs (Radar's attribution setting is off)");
-  c.gh.editPr(nodeOf(row), o);
+  c.gh.editPr(nodeOf(row), o.body === undefined ? o : { ...o, body: attachMedia(c.gh, row, o.body, base) });
   if (o.title) prs.patch(c.db, row.key, { title: o.title });
   event(c.db, actor, "pr_edited", row.ticket, { pr: row.key, fields: Object.keys(o) });
 }
@@ -1149,11 +1168,18 @@ const threadOf = (row: PrRow, id: string) => {
 export const dispose = (db: Db, pr: string, item: string, disposition: string, note?: string) =>
   prItems.dispose(db, pr, item, disposition, note ?? null, nowMs());
 
-export function replyThread(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, threadId: string, body: string): void {
+export function replyThread(
+  c: { db: Db; cfg: Config; gh: Forge },
+  actor: Actor,
+  row: PrRow,
+  threadId: string,
+  body: string,
+  base = process.cwd(),
+): void {
   ownPr(row);
   needPowers(c.cfg, "reply");
   const t = threadOf(row, threadId);
-  c.gh.reply(t.id, body);
+  c.gh.reply(t.id, attachMedia(c.gh, row, body, base));
   dispose(c.db, row.key, `thread:${t.id}:${lastCounted(t)?.id}`, "replied");
   event(c.db, actor, "pr_replied", row.ticket, { pr: row.key, thread: t.id });
 }
@@ -1167,6 +1193,15 @@ export function resolveThread(c: { db: Db; cfg: Config; gh: Forge }, actor: Acto
   c.gh.resolve(t.id);
   dispose(c.db, row.key, `thread:${t.id}:${lastCounted(t)?.id}`, "fixed");
   event(c.db, actor, "pr_resolved", row.ticket, { pr: row.key, thread: t.id });
+}
+
+/** A comment on one of Radar's own PRs, its screenshots and recordings hosted on the repo. */
+export function commentPr(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, body: string, base = process.cwd()): void {
+  ownPr(row);
+  needPowers(c.cfg, "reply");
+  if (!body.trim()) throw new PrError("say something: the comment is empty");
+  c.gh.comment(nodeOf(row), attachMedia(c.gh, row, body, base));
+  event(c.db, actor, "pr_commented", row.ticket, { pr: row.key });
 }
 
 /** Re-runs the failed CI on the PR's current head, once per head commit. */
@@ -1199,16 +1234,25 @@ export function labelPr(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row
 
 /** A review of a PR the person was asked to review: posted (postReviews), or kept as a draft with an ask in the
  * person's inbox whose first option posts it. */
-export function submitReview(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, row: PrRow, r: ReviewDraft): string {
+/** `base`: where the review's relative links to screenshots and recordings resolve. A draft keeps copies of them in
+ *  Radar's home (the person may post it after the originals are gone); a posted review hosts them on the PR's repo. */
+export function submitReview(
+  c: { db: Db; cfg: Config; gh: Forge; home?: Home },
+  actor: Actor,
+  row: PrRow,
+  given: ReviewDraft,
+  base = process.cwd(),
+): string {
   if (row.kind !== "review") throw new PrError(`${row.key} isn't a PR you were asked to review`);
   const sha = row.head_sha ?? "";
   // An approval is always the person's to give: Radar can recommend one, as a draft they post themselves.
-  if (c.cfg.postReviews && r.event !== "APPROVE") {
-    const url = c.gh.review(row.node_id as string, r);
+  if (c.cfg.postReviews && given.event !== "APPROVE") {
+    const url = c.gh.review(row.node_id as string, reviewWithMedia(c.gh, row, given, base));
     dispose(c.db, row.key, `reviewed:${sha}`, "fixed", url);
     event(c.db, actor, "pr_reviewed", row.ticket, { pr: row.key, url });
     return `posted: ${url}`;
   }
+  const r = stageReview(given, base, join(c.home?.context ?? tmpdir(), "media"));
   dispose(c.db, row.key, `draft:${sha}`, "draft", JSON.stringify(r));
   const ask = createAsk(c.db, actor, {
     question: `Post Radar's review of ${row.key} (${row.title})? It ${r.event === "REQUEST_CHANGES" ? "requests changes" : r.event === "APPROVE" ? "approves the PR" : "comments"}, with ${r.comments.length} inline comment(s).`,

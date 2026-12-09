@@ -127,6 +127,20 @@ When a pull request asks for your review, Radar's `pr-reviewer` reads the change
 
 With `prReviews` at `draft` (the default), the review waits in your inbox, where you post it, edit it or drop it. [`postReviews`](/docs/reference/config#postreviews) `true` posts it under your account instead, except an approval, which always waits for you. Reviewing never starts rounds of fixes on someone else's pull request. To have Radar take one over the line, hand it over with `radar pr takeover <url>`.
 
+## Screenshots and recordings
+
+A pull request that changes what people see should show it, not only describe it. Radar's agents put screenshots and short recordings in the pull requests they open, in replies on them, and in reviews they write for you, so the people reviewing see the change, or the problem, for themselves.
+
+An agent captures the picture on your machine and links it as ordinary markdown: `![After: the empty inbox](/tmp/shots/after.png)`. Before the text goes out, Radar uploads each linked file to your repo and points the link at the upload. Your git host shows it like any other image, to everyone who can read the repo, private repos included.
+
+- **Where agents ask for it.** A worker whose change people see puts before and after screenshots in the **Screens** section of its pull request draft (Radar's default conventions ask for one; your own for a repo, in `~/.radar/prs/<repo>.md`, replace them), saved beside the draft in Radar's home. A shepherd shows a fix in its reply, and a reviewer shows what's wrong in its review.
+- **Where it works.** `radar pr create`, the pull request a worker's draft opens, `radar pr edit`, `radar pr comment`, `radar pr reply` and `radar pr review`. A link that is relative resolves beside the draft, beside the `--file` the text came from, or in the folder the command runs in.
+- **What's uploaded.** Links to PNG, JPEG, GIF and WebP pictures and MP4, MOV and WebM videos, up to 25 MiB each. Radar checks each file's contents, not its name, so a link can't carry anything else off your machine. If one file is missing or isn't media, nothing is sent and the agent is told which. Links to web addresses, and links inside code blocks, are left as written.
+- **Where it lives.** Each file is one commit on a `radar-media` branch in the pull request's repo, kept apart from every pull request's own commits, named by a hash of its contents, with `[skip ci]` in its message. Deleting the branch breaks the pictures linked from it. Each file stays in the repo's history, which a full clone downloads, hence the size limit.
+- **Videos.** GitHub plays only its own uploads inline, which have no API, so a video shows as a link (it opens or downloads). For a clip that should play in the pull request, use an animated GIF: `ffmpeg -i clip.webm -vf "fps=10,scale=960:-1" clip.gif`.
+- **Reviews that wait for you.** A drafted review keeps copies of its pictures in Radar's home, and they're uploaded only when you post it. Nothing reaches the git host before you say so.
+- **Limits.** A worker on another [machine](/docs/scaling/worker-machine) can't attach screenshots to its draft yet: they don't travel with its hand-back, so it describes the change in words. Uploading needs push access to the repo, so a review of a repo you can't push to can't carry pictures.
+
 ## What stays yours
 
 - **Approving and merging.** Radar has no command to merge, and a review that approves is always a draft for you to post, whatever `postReviews` says. When a pull request is green and approved, `radar pr list` says "approved and green: ready for you to merge", and Radar tells you once for that commit. Your git host working out mergeability again after a push to the base, or a check re-run, doesn't announce it again.

@@ -1,9 +1,11 @@
 // Handing a ticket back (`radar done`): a worker's own hand-back, checked (its code committed, no WIP commits, a PR
 // draft, every blocking finding answered) and sent through the review gate; or someone else's, which asks the run
 // working on it to stop and hand it on.
+import { dirname } from "node:path";
 import { type Db, event } from "../data/db.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
+import { mediaProblem } from "../forge/media.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
@@ -140,8 +142,13 @@ export function handBackProblem(c: Ctx, t: Ticket): string | null {
   if (/^Radar-WIP: true$/m.test(mine))
     return "the branch has Radar's WIP commits: fold them into real commits (git rebase -i, or reset --soft and commit)";
   // Work that lands locally opens no PR, so it has no draft to write (its prompt says so).
-  if (mine.trim() && landing(c.db, repo, t).land !== "local" && !readDraft(c.home, t.id))
+  const lands = landing(c.db, repo, t).land;
+  const draft = mine.trim() && lands !== "local" ? readDraft(c.home, t.id) : null;
+  if (mine.trim() && lands !== "local" && !draft)
     return `there are commits but no pull request draft: write it at ${draftPath(c.home, t.id)} (first line "# <title>")`;
+  const badMedia = draft ? mediaProblem(draft.body, dirname(draftPath(c.home, t.id))) : null;
+  if (badMedia)
+    return `the pull request draft links to screenshots or recordings that can't go out (${badMedia}): fix or remove those links`;
   raiseRisk(
     c,
     t,

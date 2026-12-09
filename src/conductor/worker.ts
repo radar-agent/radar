@@ -9,6 +9,7 @@
 // the stuck detector run where the code is.
 
 import { forgeRepo } from "../forge/hosts.ts";
+import { MEDIA_BRANCH } from "../forge/media.ts";
 import { forgeAdapter } from "../forge/registry.ts";
 import { forgeFor } from "../forge/router.ts";
 import {
@@ -493,6 +494,7 @@ export function howTo(
 ): string {
   const stale = nowMs() - t.created_at > WEEK;
   const landsLocally = lands.land === "local";
+  const media = draft.replace(/\.pr\.md$/, ".media");
   return [
     "## How to work",
     `- First, test the brief against the code: is it already done (merged, or open in a PR)? Is each premise it states true at the base? Is this the right approach?${stale ? ` This brief is more than a week old (filed ${local(t.created_at, "date")}): assume parts may be stale and check before building.` : ""} If it's already done, or the brief is wrong, or you see a clearly better way, stop and say so: \`radar done ${t.id} --outcome already-done|propose --handoff "<what you found, the evidence (file:line, commit, PR), and your recommendation>"\`. That's a good outcome, not a failure; the lead checks it against the code.`,
@@ -503,6 +505,13 @@ export function howTo(
           landsLocally
             ? `- This work lands locally: it is never pushed and opens no pull request (${lands.from} says land: local). Once the review passes it waits in review, and \`radar land ${t.id}\` puts your commits on ${lands.onto}. So: no \`git push\`, no \`gh pr create\`, no \`radar pr create\`, and no PR draft. Write commit messages that stand on their own; they're what lands.`
             : `- Before the code, write the pull request you'd open at ${draft}: first line \`# <title>\`, then the body, following "How this repo's pull requests are written" below. Keep it true as the work changes; it's what the person reviews and what gets published. Notes for the person about your process go in your handoff, never in it.`,
+          ...(landsLocally
+            ? []
+            : [
+                o.remote
+                  ? "- A change people see (a page, a component, a command's output): describe it in the draft in words. On a worker machine, screenshots don't travel with the hand-back yet, so link none."
+                  : `- A change people see (a page, a component, a command's output): show it, don't only describe it. Capture before and after screenshots (PNG, JPEG, GIF or WebP) or a short recording (MP4, WebM or MOV; on GitHub only a GIF plays inline, a video shows as a link) into ${media}/, outside the repo, and put them in the draft as ordinary markdown: \`![After: the empty state](${media}/after.png)\`. When the PR opens, Radar checks each file and uploads it to the repo's ${MEDIA_BRANCH} branch, and rewrites the link; \`radar pr comment|reply|edit\` do the same later. Never commit them to your branch, and never name a screenshot that isn't there.`,
+              ]),
           `- This ticket is ${level.risk} risk, effort ${level.effort}. Review your own diff once, at that level (the code-review skill at ${level.effort}), fix what's real, and stop: one self-review, not a series.`,
           `- Before handing back: every change committed (conventional messages, no stray files), the repo's checks for what you changed green${landsLocally ? "" : ", and the draft matching the commits"}.`,
           "- When you hand back code, Radar reviews it before the person sees it (two reviewers, every finding verified). Verified correctness or security findings come back to you as a round; the rest is advisory.",

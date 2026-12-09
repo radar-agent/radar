@@ -116,6 +116,9 @@ export interface Forge {
   closePr(prId: string): void;
   readyPr(prId: string): void;
   editPr(prId: string, o: { title?: string; body?: string }): void;
+  /** Hosts a screenshot or recording on the repo (on its `MEDIA_BRANCH`, src/forge/media.ts) and returns the URL
+   *  markdown links to. `name` is the file's name there, unique by its content. Core has already checked the bytes. */
+  attach(repo: { owner: string; name: string }, file: { name: string; bytes: Buffer }): string;
   /** The forge a repo's PRs are on, when this one stands for several (the router). */
   forRepo?(owner: string, name: string): Forge;
 }

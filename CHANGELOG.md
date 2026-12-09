@@ -4,6 +4,10 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- Screenshots and recordings in pull requests. An agent links a file it captured as ordinary markdown (`![After](/tmp/shots/after.png)`), and Radar uploads it to the repo's `radar-media` branch and rewrites the link before the text goes out: in a PR opened from a worker's draft or `radar pr create`, and in `radar pr edit`, `comment`, `reply` and `review`. Files are checked by their contents (PNG, JPEG, GIF, WebP, MP4, MOV, WebM, up to 25 MiB), and one bad file sends nothing. A review drafted for you keeps copies of its pictures and uploads them only when you post it. Workers whose change people see now put before and after screenshots in their draft (a **Screens** section), reviewers show what's wrong, and shepherds show a fix. GitHub and Forgejo/Gitea both host them (`Forge.attach`).
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

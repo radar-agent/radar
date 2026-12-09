@@ -21,6 +21,7 @@ import {
   prKey,
   type RateLimit,
 } from "../forge.ts";
+import { MEDIA_BRANCH, MEDIA_COMMIT } from "../media.ts";
 
 export {
   type Check,
@@ -275,6 +276,20 @@ export class GhCli implements Forge {
     return body.data;
   }
 
+  /** One REST request through gh, its body as JSON on stdin. `ok404`: a 404 is null, not an error. Protected so a test
+   *  can stand in for GitHub. */
+  protected rest(method: string, path: string, body?: unknown, o: { ok404?: boolean } = {}): Node | null {
+    const args = ["api", "-X", method, path, ...(body === undefined ? [] : ["--input", "-"])];
+    const r = run(this.bin, args, { timeoutMs: 300_000, env: this.env(), input: body === undefined ? "" : JSON.stringify(body) });
+    if (!r.ok && o.ok404 && /HTTP 404/.test(r.stderr)) return null;
+    if (!r.ok) throw new GitHubError(`GitHub ${method} ${path}: ${r.stderr.trim() || "no response"}`);
+    try {
+      return JSON.parse(r.stdout || "{}");
+    } catch {
+      throw new GitHubError(`GitHub ${method} ${path}: gh printed no JSON Radar could read`);
+    }
+  }
+
   poll(q: { repos: string[]; tracked: PrRef[] }): PollResult {
     if (!q.repos.length && !q.tracked.length) throw new GitHubError("no GitHub repos to follow");
     const scope = q.repos.map((r) => `repo:${r}`).join(" ");
@@ -460,6 +475,32 @@ export class GhCli implements Forge {
       ", ",
     );
     this.graphql(`mutation(${decl}) { updatePullRequest(input: {pullRequestId: $p, ${fields.join(", ")}}) { pullRequest { id } } }`, vars);
+  }
+  /** GitHub has no API for its own attachments, so the file is committed onto the repo's media branch (one commit per
+   *  file, on top of the last) and linked by commit: github.com shows it to whoever can read the repo, private ones
+   *  included. A race with another upload is retried on the new head. */
+  attach(repo: { owner: string; name: string }, file: { name: string; bytes: Buffer }): string {
+    const base = `repos/${repo.owner}/${repo.name}`;
+    const blob = this.rest("POST", `${base}/git/blobs`, { content: file.bytes.toString("base64"), encoding: "base64" }) as Node;
+    const tree = this.rest("POST", `${base}/git/trees`, {
+      tree: [{ path: file.name, mode: "100644", type: "blob", sha: blob.sha }],
+    }) as Node;
+    for (let attempt = 1; ; attempt++) {
+      const head = (this.rest("GET", `${base}/git/ref/heads/${MEDIA_BRANCH}`, undefined, { ok404: true }) as Node | null)?.object?.sha;
+      const commit = this.rest("POST", `${base}/git/commits`, {
+        message: MEDIA_COMMIT,
+        tree: tree.sha,
+        parents: head ? [head] : [],
+      }) as Node;
+      try {
+        if (head) this.rest("PATCH", `${base}/git/refs/heads/${MEDIA_BRANCH}`, { sha: commit.sha, force: false });
+        else this.rest("POST", `${base}/git/refs`, { ref: `refs/heads/${MEDIA_BRANCH}`, sha: commit.sha });
+      } catch (e) {
+        if (attempt < 3 && /HTTP 422/.test((e as Error).message)) continue;
+        throw e;
+      }
+      return `https://${this.host}/${repo.owner}/${repo.name}/blob/${commit.sha}/${file.name}?raw=true`;
+    }
   }
   /** The GitHub Actions runs behind the failing checks (their URLs name them), each re-run for its failed jobs. */
   rerunFailed(pr: PrRef, failed: Check[]): string[] {
