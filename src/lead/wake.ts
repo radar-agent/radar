@@ -371,6 +371,12 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
           ? `opening ${r.ticket}'s PR waits for a checkout (${first(String(p.why ?? ""), 200)}); Radar opens it by itself once one frees: nothing to do`
           : `opening ${r.ticket}'s PR failed: ${first(String(p.why ?? ""), 200)}`,
       });
+    } else if (r.kind === "pr_close_failed") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `closing ${p.pr} as ${p.ask} answered failed: ${first(String(p.why ?? ""), 200)}. Close it yourself (radar pr close ${p.pr} --why "…") or tell the person why it can't be`,
+      });
     } else if (r.kind === "meeting_read") {
       items.push({
         seq: r.seq,

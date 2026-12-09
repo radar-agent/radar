@@ -54,7 +54,7 @@ import { closeOutAll, closeOutPr, closeUnfollowedHandBack, followBaseBuilds } fr
 import { PrError, type ReviewDraft, reviewWithMedia, stageReview } from "./review-draft.ts";
 import { roundsRun } from "./rounds.ts";
 import { stepBack } from "./stepback.ts";
-import { askToClose, noteSuperseded, openCloseAsk, SUPERSEDED_BY } from "./superseded.ts";
+import { askToClose, closesAnswered, noteSuperseded, openCloseAsk, SUPERSEDED_BY } from "./superseded.ts";
 
 export { PrError, postDraft, type ReviewDraft } from "./review-draft.ts";
 
@@ -359,6 +359,16 @@ export function syncPrs(c: PrCtx): SyncReport {
     .map((r) => ({ r, slug: (c.slugOf ?? ((x: Repo) => forgeRepo(x, c.cfg)?.slug ?? null))(r) }))
     .filter((x): x is { r: Repo; slug: string } => !!x.slug);
   const bySlug = new Map(repos.map((x) => [x.slug.toLowerCase(), x.r]));
+  // PRs the person (or the lead) said to close: closed here, where the forge is, then closed out below.
+  for (const { row, ask } of closesAnswered(c.db, (key) => getPr(c.db, key) ?? undefined)) {
+    try {
+      closePrNow(c, actor, row, `Closing: its change is already on ${row.base_ref ?? "its base"}, so there's nothing left to merge.`);
+    } catch (e) {
+      const why = (e as Error).message.slice(0, 500);
+      c.log.warn("pr.close_failed", `${row.key}: ${why}`);
+      event(c.db, actor, "pr_close_failed", row.ticket, { pr: row.key, ask, why });
+    }
+  }
   // What merged or closed PRs still hold open, and rounds that found nothing left to do: from the database alone, every
   // read.
   report.closed.push(...closeOutAll(c.db, actor));

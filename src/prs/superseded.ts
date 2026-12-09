@@ -4,7 +4,7 @@
 // onto its base in a checkout a worker already holds (never one made for it): superseded when the merge changes nothing.
 
 import { type Actor, type Db, event } from "../data/db.ts";
-import { askWithRef, openAskWithRefPrefix } from "../data/queries/asks.ts";
+import { answeredWithRefPrefix, askWithRef, closeFailedAsks, openAskWithRefPrefix } from "../data/queries/asks.ts";
 import type * as prs from "../data/tables/prs.ts";
 import { createAsk } from "../inbox/asks.ts";
 import { run } from "../lib/run.ts";
@@ -30,6 +30,17 @@ export function askToClose(db: Db, actor: Actor, row: PrRow, head: string | null
     ticket: row.ticket ?? undefined,
   });
   return true;
+}
+
+/** PRs still open whose close ask was answered "Close it": the PR, and the ask. The follower closes each
+ *  (src/prs/prs.ts), so the answer acts whoever gave it and wherever. One whose close failed once isn't returned. */
+export function closesAnswered(db: Db, open: (key: string) => PrRow | undefined): { row: PrRow; ask: string }[] {
+  const failed = closeFailedAsks(db);
+  return answeredWithRefPrefix(db, "pr-close:", 0).flatMap(({ id, ref }) => {
+    if (failed.has(id)) return [];
+    const row = open(ref.slice("pr-close:".length).split("|")[0] ?? "");
+    return row && row.state === "OPEN" ? [{ row, ask: id }] : [];
+  });
 }
 
 /** The open ask to close the PR (any head), if there is one: no round runs on the PR while it's open. */
