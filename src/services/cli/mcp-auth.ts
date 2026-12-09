@@ -1,4 +1,5 @@
-// `radar mcp-auth <server>`: Claude Code's headersHelper for a service's MCP server: the auth header as JSON on stdout.
+// `radar mcp-auth <server>`: the auth header of a service's `header` MCP server, as JSON on stdout (Claude Code runs it
+// as its headersHelper).
 // Agents can't run it (the policy engine refuses), so the credential reaches Claude Code's connection and never the
 // conversation.
 

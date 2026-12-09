@@ -11,6 +11,7 @@ import { type Db, event } from "../data/db.ts";
 import { lastJobRunAt, lastOkJobNote, serviceFoundSince } from "../data/queries/services.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as services from "../data/tables/services.ts";
+import type { McpServerSpec } from "../harness/mcp.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
@@ -118,15 +119,15 @@ export type Service = {
   /** A cheap call proving the credentials work: who it's connected as, or why not. */
   check: (c: ServiceCtx) => Promise<{ ok: boolean; account?: string | null; why?: string }>;
   sources: Source[];
-  /** An MCP server the service's tools come from, given to the roles named, in Claude Code's config format. Any
-   * credential comes from a headersHelper, never the config itself. */
+  /** An MCP server the service's tools come from, given to the roles named, harness-neutral (src/harness/mcp.ts): what
+   * it is and how it signs in. No credential is ever in it; each harness adapter decides how its agent reaches it. */
   mcp?: {
     name: string;
     roles: string[];
-    server: (db: Db) => Record<string, unknown> | null;
+    server: (db: Db) => McpServerSpec | null;
     /** Whether one of its tools only reads; anything else is a change, recorded, and refused while access is read. */
     reads?: (tool: string) => boolean;
-    /** The header Claude Code sends it, for `radar mcp-auth <name>` (its headersHelper). */
+    /** The header a `header` server gets on each request, for `radar mcp-auth <name>`. */
     authHeader?: (v: { db: Db; home: Home }) => Record<string, string>;
   };
 };
@@ -401,9 +402,9 @@ export function serviceProblems(db: Db): string[] {
   );
 }
 
-/** The MCP servers a role gets from connected services (name -> Claude Code server config). */
-export function mcpServers(db: Db, services: Service[], role: string): Record<string, Record<string, unknown>> {
-  const out: Record<string, Record<string, unknown>> = {};
+/** The MCP servers a role gets from connected services, by name. */
+export function mcpServers(db: Db, services: Service[], role: string): Record<string, McpServerSpec> {
+  const out: Record<string, McpServerSpec> = {};
   for (const s of services) {
     if (!s.mcp?.roles.includes(role) || !isConnected(db, s)) continue;
     const server = s.mcp.server(db);

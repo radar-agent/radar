@@ -2,16 +2,16 @@
 // it names, and "read only" enforced by the hook.
 //
 // How it signs in:
-//   - header: a vault secret sent as a header. Claude Code fetches it with `radar mcp-auth <name>` (its headersHelper),
-//     so the secret never sits in a config file, an argument or the agent's environment. A local server gets it as an
-//     environment variable through `radar mcp-run <name>`, which starts it.
+//   - header: a vault secret sent as a header, fetched with `radar mcp-auth <name>` (src/harness/mcp.ts), so it never
+//     sits in a config file, an argument or the agent's environment. A local server gets it as an environment variable
+//     through `radar mcp-run <name>`, which starts it.
 //   - oauth: the agent signs in itself (in Claude Code, /mcp in the lead's tab); Radar holds nothing.
 //   - none.
 // The policy engine refuses an agent running mcp-auth or mcp-run itself.
 import type { Db } from "../data/db.ts";
+import type { McpServerSpec } from "../harness/mcp.ts";
 import type { Config, McpServerDef } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
-import { BIN, RADAR_CMD } from "../lib/self.ts";
 import { readSecret } from "../secrets/vault.ts";
 import { optionOf, type Service, verbReads } from "./service.ts";
 
@@ -53,12 +53,10 @@ export function mcpRunEnv(v: { db: Db; home: Home }, m: McpServerDef): Record<st
   return { [m.secret]: value };
 }
 
-/** What Claude Code is given for the server: no credential, only how to fetch one. */
-export function serverConfig(m: McpServerDef): Record<string, unknown> {
-  if (m.url) return { type: "http", url: m.url, ...(authOf(m) === "header" ? { headersHelper: `${RADAR_CMD} mcp-auth ${m.name}` } : {}) };
-  const command = m.command as string[];
-  if (m.secret) return { type: "stdio", command: process.execPath, args: [BIN, "mcp-run", m.name] };
-  return { type: "stdio", command: command[0], args: command.slice(1) };
+/** The server as Radar gives it to an agent: no credential, only how it signs in. */
+export function serverConfig(m: McpServerDef): McpServerSpec {
+  if (m.url) return { url: m.url, auth: authOf(m) };
+  return { command: m.command as string[], secret: Boolean(m.secret) };
 }
 
 /** A tiny MCP handshake against a hosted server: its name, or why it refused. */

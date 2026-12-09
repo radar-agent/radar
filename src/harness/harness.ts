@@ -16,6 +16,7 @@ import type { EffortLevel } from "../lib/effort.ts";
 import type { Home } from "../lib/home.ts";
 import type { Cats } from "../usage/categories.ts";
 import type { DataUse } from "./data-use.ts";
+import type { McpServerSpec } from "./mcp.ts";
 import type { HarnessStatus, Offer } from "./offers.ts";
 import type { Route } from "./routes.ts";
 
@@ -102,8 +103,9 @@ export type RunSpec = {
   timeoutMs?: number;
   /** Extra environment for the agent and its hooks. */
   env?: Record<string, string>;
-  /** MCP servers from connected services (Claude Code's server config, by name); none unless a service grants the role. */
-  mcp?: Record<string, Record<string, unknown>>;
+  /** MCP servers from connected services, by name, harness-neutral (src/harness/mcp.ts); none unless a service grants
+   *  the role. The adapter turns them into its own config. */
+  mcp?: Record<string, McpServerSpec>;
 };
 
 export type RunResult = { ok: boolean; text: string; usage: Usage; model: string | null; ms: number; error?: string; session?: string };

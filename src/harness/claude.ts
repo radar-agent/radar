@@ -29,6 +29,7 @@ import {
   type Usage,
 } from "./harness.ts";
 import { chatMessage, chatParts, claudeHooks, effortArg, hubSecretOf, mappedTools, promptBox, runEnv, vaultConnectionEnv } from "./kit.ts";
+import { claudeServer, mapServers } from "./mcp.ts";
 import type { ConnectionStatus, Offer } from "./offers.ts";
 import { Transcript } from "./transcript.ts";
 
@@ -163,7 +164,7 @@ export class ClaudeHarness implements Harness {
       // Claude Code's levels are low…max; off and minimal (pi's) mean its lowest.
       ...(spec.effort ? ["--effort", effortArg(CLAUDE_EFFORTS, spec.effort) as string] : []),
       "--strict-mcp-config",
-      ...(mcp.length ? ["--mcp-config", JSON.stringify({ mcpServers: spec.mcp })] : []),
+      ...(mcp.length ? ["--mcp-config", JSON.stringify({ mcpServers: mapServers(spec.mcp, claudeServer) })] : []),
       "--settings",
       JSON.stringify(claudeHookSettings({ attribution: this.cfg.attribution })),
     ];

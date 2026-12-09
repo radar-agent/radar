@@ -1,12 +1,58 @@
-// MCP servers modules give an agent (src/lib/modules.ts): by role, in the shape the harness adapters take, named by
-// server. The attended lead reads them when it starts (src/lead/attended.ts).
+// MCP servers modules give an agent (src/lib/modules.ts), by role and named by server, in one harness-neutral shape:
+// what a server is and how it signs in, never how a harness reaches it. Each harness adapter turns them into its own
+// config with the helpers below. The attended lead reads them when it starts (src/lead/attended.ts).
+//
+// Radar owns the MCP layer (docs/plans/services.md, "MCP sign-ins belong to Radar"): a credential never sits in a
+// harness's config, an argument or the agent's environment. A hosted server that signs in with a header from the
+// vault gets it through `radar mcp-auth <name>`; a local one that needs a secret starts through `radar mcp-run <name>`,
+// which puts it in the server's own environment. The policy engine refuses an agent running either itself.
 import type { Db } from "../data/db.ts";
 import type { Config } from "../lib/config.ts";
 import { point } from "../lib/modules.ts";
+import { BIN, RADAR_CMD } from "../lib/self.ts";
 
-export type McpSource = (c: { db: Db; cfg: Config }, role: string) => Record<string, Record<string, unknown>>;
+/** A hosted server: its URL, and how it signs in (`header`: a secret from Radar's vault, sent as a header on each
+ *  request; `oauth`: a sign-in, today the harness's own). */
+export type McpHosted = { url: string; auth: "none" | "header" | "oauth" };
+/** A server this machine starts: its command, and whether it needs a secret from the vault in its environment. */
+export type McpLocal = { command: string[]; secret: boolean };
+export type McpServerSpec = McpHosted | McpLocal;
+
+export const isHosted = (s: McpServerSpec): s is McpHosted => "url" in s;
+
+export type McpSource = (c: { db: Db; cfg: Config }, role: string) => Record<string, McpServerSpec>;
 export const MCP_SOURCES = point<McpSource>("mcp-servers");
 
 /** Every server the role gets, from every source. */
-export const mcpFor = (c: { db: Db; cfg: Config }, role: string): Record<string, Record<string, unknown>> =>
+export const mcpFor = (c: { db: Db; cfg: Config }, role: string): Record<string, McpServerSpec> =>
   Object.assign({}, ...MCP_SOURCES.list().map((s) => s(c, role)));
+
+/** How a harness starts a local server: through `radar mcp-run <name>` when it needs a secret, else its own command. */
+export function localLaunch(name: string, s: McpLocal): { command: string; args: string[] } {
+  if (s.secret) return { command: process.execPath, args: [BIN, "mcp-run", name] };
+  return { command: s.command[0] as string, args: s.command.slice(1) };
+}
+
+/** The command that prints a header-signed server's header, for a harness that runs one per connection (Claude Code's
+ *  `headersHelper`). */
+export const headerHelper = (name: string) => `${RADAR_CMD} mcp-auth ${name}`;
+
+/** A server in Claude Code's `--mcp-config` shape: a header comes from the helper, an OAuth server signs in in the
+ *  harness, a local one starts as `localLaunch` says. */
+export function claudeServer(name: string, s: McpServerSpec): Record<string, unknown> {
+  if (!isHosted(s)) return { type: "stdio", ...localLaunch(name, s) };
+  return { type: "http", url: s.url, ...(s.auth === "header" ? { headersHelper: headerHelper(name) } : {}) };
+}
+
+/** Applies `f` to each server, keeping the names; a server `f` can't deliver (null) is left out. */
+export function mapServers<T>(
+  servers: Record<string, McpServerSpec> | undefined,
+  f: (name: string, s: McpServerSpec) => T | null,
+): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [name, s] of Object.entries(servers ?? {})) {
+    const v = f(name, s);
+    if (v !== null) out[name] = v;
+  }
+  return out;
+}

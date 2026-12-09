@@ -13,7 +13,7 @@ A service is something outside the code that Radar connects to for the person: G
 | The lead's briefing | `brief.ts` | While it's connected: its `brief`, the commands the lead may run and its MCP tools, under *Connected services*. Not connected: nothing |
 | Polling | `pollServices` | Runs each source on its schedule inside the person's hours, keeps its cursor, records each run and failures (which show in *Needs fixing*) |
 | Pipelines | `pipelines.ts` | What a source hands its finds to (`c.pipes.meeting(…)`); passed in by whoever polls, so a service never imports one |
-| MCP servers | `mcp` | Given to the roles named; `reads` decides which tools only read (the hook records the rest, and refuses them while `access` is read); `authHeader` answers `radar mcp-auth` |
+| MCP servers | `mcp` | `server(db)` says what it is and how it signs in, harness-neutral (`McpServerSpec`, `src/harness/mcp.ts`: a URL with `auth` none, header or oauth, or a local command), and each harness adapter turns it into its own config. Given to the roles named; `reads` decides which tools only read (the hook records the rest, and refuses them while `access` is read); `authHeader` answers `radar mcp-auth` |
 | Your own MCP servers | `custom.ts` | Every server in the config's `mcpServers` as a service, with no folder: `radar mcp add` |
 
 ## Adding one

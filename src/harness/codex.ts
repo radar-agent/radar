@@ -40,6 +40,7 @@ import {
   type Usage,
 } from "./harness.ts";
 import { claudeHooks, effortArg, foldStream, headlessFromStream, hubSecretOf, promptBox, runEnv, vaultConnectionEnv } from "./kit.ts";
+import { isHosted, localLaunch, mapServers } from "./mcp.ts";
 import { type ConnectionStatus, type Offer, piModelInfo } from "./offers.ts";
 import { Transcript } from "./transcript.ts";
 
@@ -353,14 +354,10 @@ export class CodexHarness implements Harness {
         ? OPENAI_KEYED
         : null;
     const effort = effortArg(CODEX_EFFORTS, spec.effort);
-    // A service's MCP servers, in Codex's shape. A server that signs in with a header from Radar's vault (headersHelper)
-    // is left out: Codex has no helper to fetch it, and its other ways would put the secret on the command line or in
-    // the agent's environment.
-    const mcp = Object.fromEntries(
-      Object.entries(spec.mcp ?? {})
-        .filter(([, s]) => !s.headersHelper)
-        .map(([n, s]) => [n, s.url ? { url: s.url } : { command: s.command, args: s.args, env: s.env }]),
-    ) as Record<string, unknown>;
+    // A service's MCP servers, in Codex's shape. A server that signs in with a header from Radar's vault is left out:
+    // Codex has no helper to fetch one, and its other ways would put the secret on the command line or in the agent's
+    // environment.
+    const mcp = mapServers(spec.mcp, (name, s) => (isHosted(s) ? (s.auth === "header" ? null : { url: s.url }) : localLaunch(name, s)));
     return [
       "--dangerously-bypass-hook-trust", // the hooks are Radar's own, passed here: nothing to review
       ...set("hooks.PreToolUse", hookCmd("pre-tool")),
