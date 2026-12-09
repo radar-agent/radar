@@ -18,6 +18,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- `radar show <id>` takes any id: an ask's, a source's, a rule's, a decision's and so on show as `radar get` shows them, instead of "no ticket".
 - A `radar` command given a flag it doesn't read says so on stderr after it runs (`radar list ignored --colour …`), so a filter it doesn't take can't pass for one that worked.
 - Radar ends a turn spent only on news with a one-dash reply (`—`) instead of no message, which some harnesses (pi) can't do.
 - Findings that survive two rounds on a pull request go to Radar first, in one question per pull request, and come to you when Radar passes them on or hasn't answered within `askLeadMs`. None is asked while a step-back on the pull request is open, and switching its shepherding off withdraws the question.

@@ -7,13 +7,30 @@ import { eventsOf, mustGet, relationsOf } from "../../tasks/tickets.ts";
 import { need } from "../args.ts";
 import { defineCommand } from "../command.ts";
 import { out } from "../output.ts";
+import { recordOp } from "../records.ts";
+
+/** The resource an id's prefix names, for ids that aren't tickets' (`radar show ask-…` is `radar get ask ask-…`). */
+const BY_PREFIX: Record<string, string> = {
+  ask: "ask",
+  src: "source",
+  ru: "rule",
+  cm: "commitment",
+  d: "journal",
+  r: "journal",
+  x: "journal",
+  dr: "draft",
+  ed: "edit",
+  vx: "voice",
+};
 
 export default defineCommand({
   name: "show",
-  help: "radar show <id>               fields, relations, context, history",
+  help: "radar show <id>               a ticket's fields, relations, context, history; any other id (ask-, src-, ru-, d-…) as radar get shows it",
   context: { proc: "cli" },
   run: (c, a) => {
-    const id = need(a.pos[0], "ticket id");
+    const id = need(a.pos[0], "an id");
+    const other = /^([a-z]+)-[a-z0-9]{6}$/.exec(id)?.[1];
+    if (other && other !== "rd" && BY_PREFIX[other]) return recordOp(c, "get", { pos: [BY_PREFIX[other], id], flags: a.flags });
     const t = mustGet(c.db, id);
     const lines = [
       `${t.id}  ${t.title}`,

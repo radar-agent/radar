@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { createAsk } from "../src/inbox/asks.ts";
 import { createTicket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -38,4 +39,12 @@ test("a flag a command doesn't read is reported as ignored, on stderr, after it 
   const r = radar("list", "--colour", "red");
   assert.equal(r.code, 0);
   assert.match(r.err, /radar list ignored --colour: it doesn't take that here/);
+});
+
+test("radar show takes any id: an ask's, a source's, a decision's, as radar get shows them", () => {
+  const ask = createAsk(w.db, "agent:lead", { question: "Ship the beta on Friday?", options: [{ choice: "yes" }, { choice: "no" }] });
+  const r = radar("show", ask.id);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /Ship the beta on Friday\?/);
+  assert.match(radar("show", "rd-zzzzzz").err, /no ticket rd-zzzzzz/, "a ticket's id is still a ticket's");
 });
