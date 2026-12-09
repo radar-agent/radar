@@ -22,7 +22,6 @@ import {
 import * as asksTable from "../data/tables/asks.ts";
 import * as deltas from "../data/tables/deltas.ts";
 import * as rules from "../data/tables/rules.ts";
-import * as sources from "../data/tables/sources.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workersTable from "../data/tables/workers.ts";
 import { agentsFailing } from "../harness/holds.ts";
@@ -33,7 +32,7 @@ import { listAsks } from "../inbox/asks.ts";
 import type { Config, HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { budgetProblem } from "../lib/hygiene.ts";
-import { local, nowMs } from "../lib/time.ts";
+import { ago, local, nowMs } from "../lib/time.ts";
 import { listCommitments } from "../memory/commitments.ts";
 import { oftenDeparted } from "../memory/departures.ts";
 import { commandVersion, prerequisites } from "../onboarding/onboarding.ts";
@@ -112,10 +111,6 @@ export function conductorState(home: Home, cfg: Pick<Config, "tickMs">): Conduct
 }
 
 // ------------------------------------------------------------------------------------------------- pieces
-const ago = (ms: number) => {
-  const m = Math.round((nowMs() - ms) / 60_000);
-  return m < 1 ? "just now" : m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
-};
 const short = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const tk = (t: Pick<Ticket, "id" | "title" | "priority">) => `${t.id} P${t.priority} "${short(t.title)}"`;
 
@@ -360,10 +355,9 @@ export function situation(
   const lesson = briefLesson(db);
   if (lesson) lines.push(`- Briefs: ${lesson}`);
 
-  // Meetings and what was promised in them.
+  // What was promised (in meetings, chats, the journal).
   const open = listCommitments(db, { status: "open" });
-  const meetings = sources.count(db, { kind: "meeting" });
-  if (open.length || meetings) {
+  if (open.length) {
     const now = nowMs();
     const day = 86_400_000;
     const overdue = open.filter((x) => x.due_at !== null && now >= x.due_at + day);
@@ -373,11 +367,8 @@ export function situation(
         .slice(0, 4)
         .map((x) => `${x.mine ? "the person" : x.owner}: ${x.text.slice(0, 70)} (${local(x.due_at as number, "date")}, ${x.id})`)
         .join("; ");
-    const lastMeeting = sources.find(db, { kind: "meeting" }, { order: [["created_at", "desc"]] });
-    const unreadN = sources.count(db, { kind: "meeting", extracted_at: null });
     lines.push(
       `- Commitments: ${open.length} open, ${open.filter((x) => x.mine).length} of them the person's.${overdue.length ? ` Overdue: ${show(overdue)}.` : ""}${soon.length ? ` Due in the next 3 days: ${show(soon)}.` : ""} \`radar get commitments --status open\`.`,
-      `- Meetings read: ${meetings}${lastMeeting ? `, latest "${lastMeeting.title}" ${ago(lastMeeting.created_at)} ago` : ""}${unreadN ? `; ${unreadN} not read yet` : ""}. New ones come from \`radar ingest <file>\` or files saved to ${home.root}/drop.`,
     );
   }
 

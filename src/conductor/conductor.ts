@@ -34,8 +34,6 @@ import { accountOf, type Route, routeText } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
 import { retryPrOpenings } from "../inbox/inbox.ts";
-import { readyToTriage } from "../ingest/inbound.ts";
-import { dropsReady, unread } from "../ingest/ingest.ts";
 import { remindLead } from "../lead/pending.ts";
 import { type Config, followConfig, type HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -123,7 +121,7 @@ export type ConductorCtx = {
   limitCheck?: (account: string) => void;
 };
 
-const JOB_TITLES: Record<string, string> = { ingest: "Reading meetings", sleep: "Sleep pass: learning from your edits" };
+const JOB_TITLES: Record<string, string> = { sleep: "Sleep pass: learning from your edits" };
 
 /** What a worker's pane is called: what it's doing first (that's what you scan for), its ticket id last. */
 export function paneTitle(t: { id: string; title: string }, max = 52): string {
@@ -204,29 +202,6 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   const reminded = remindLead(c.db, now);
   if (reminded.length)
     c.log.info("conductor.lead_pending", `reminded the lead of ${reminded.length} decision(s) waiting: ${reminded.join(", ")}`);
-
-  // 0c. Meetings to read (files in the drop folder, or stored but unread) and messages from services to triage: an
-  // `ingest` tab does it, never this loop.
-  if (dropsReady(c.home, now).length || unread(c.db).length || readyToTriage(c).ids.length) {
-    const last = jobRuns.find(c.db, { job: "ingest" }, { order: [["at", "desc"]] });
-    if (!(last?.status === "started" && now - last.at < 30 * 60_000)) {
-      jobRuns.insert(c.db, { job: "ingest", at: now, status: "started", note: "meetings or messages to read" });
-      try {
-        await c.launcher.start({
-          label: "ingest",
-          title: JOB_TITLES.ingest,
-          group: "workers",
-          cwd: c.home.root,
-          env: { ...c.baseEnv, RADAR_HOME: c.home.root },
-          command: `${c.jobCommand?.("ingest") ?? "radar ingest"} && exit`,
-          owner: { kind: "job", job: "ingest" },
-        });
-        c.log.info("conductor.job", "opened the ingest tab: meetings to read");
-      } catch (e) {
-        c.log.error("conductor.job_failed", `couldn't start ingest: ${(e as Error).message}`);
-      }
-    }
-  }
 
   // 1a. Stops someone asked of a running worker that it never answered (it's gone, or hung): hand those tickets on
   // where they were asked to go now, rather than when the lease runs out and as a failed attempt.

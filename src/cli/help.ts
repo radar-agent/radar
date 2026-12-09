@@ -8,7 +8,7 @@ import type { Command } from "./command.ts";
 export type Entry = string | { note: string };
 /** A section of `radar help`: its entries are command names (`pr list`, or `connect#2` for a command's second entry) and
  *  notes, in order. */
-export type Section = { id: string; title?: string; entries: Entry[]; flush?: true };
+export type Section = { id: string; title?: string; entries: Entry[]; flush?: true; after?: string };
 
 /** The sections of `radar help`, in order. `title` is the section's first line; a section without one carries on the
  *  one before it after a blank line. Sections are a blank line apart, except a `flush` one, which starts on the line
@@ -57,7 +57,7 @@ export const SECTIONS: Section[] = [
   },
   { id: "pool", entries: ["pool", "pool repair", "pool shrink", "pool docker", "trash empty", "land", "resume", "doctor"] },
   { id: "processes", title: "processes", entries: ["ui", "inbox", "meet", "lead", "conductor", "logs"] },
-  { id: "memory", title: "memory", entries: ["search", "trace", "digest", "flag accept", "sleep"] },
+  { id: "memory", title: "memory", entries: ["search", "trace", "digest", "flag accept", "sleep", "get#2"] },
   { id: "identity", title: "identity: who Radar is, and what it still doesn't know about you", entries: ["identity"] },
   {
     id: "asks",
@@ -73,11 +73,6 @@ export const SECTIONS: Section[] = [
     id: "voices",
     title: "voices, writing and styles",
     entries: ["voice describe", "voice show", "write", "draft finish", "render", "style"],
-  },
-  {
-    id: "meetings",
-    title: "meetings (notes and transcripts become commitments, decisions and what was learned, each citing its line)",
-    entries: ["ingest", "ingest#2", "ingest#3", "ingest#4", "get#2"],
   },
   {
     id: "pr",
@@ -196,7 +191,15 @@ export const SECTIONS: Section[] = [
 
 /** Sections modules add, after core's (src/lib/modules.ts). */
 export const HELP_SECTIONS = point<Section>("help-sections");
-export const sections = (): Section[] => [...SECTIONS, ...HELP_SECTIONS.list()];
+/** Every section: core's, with each module's after the section its `after` names, or at the end. */
+export function sections(): Section[] {
+  const all = [...SECTIONS];
+  for (const s of HELP_SECTIONS.list()) {
+    const at = s.after ? all.findIndex((x) => x.id === s.after) : -1;
+    all.splice(at < 0 ? all.length : at + 1, 0, s);
+  }
+  return all;
+}
 
 const entriesOf = (c: Command): string[] => (c.help === undefined ? [] : typeof c.help === "string" ? [c.help] : c.help);
 const indent = (text: string) => text.replace(/^/gm, "  ");

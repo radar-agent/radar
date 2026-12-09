@@ -7,9 +7,9 @@
 // anything that changes data must come from this page's own origin (stops cross-site requests).
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { basename, extname, join, normalize } from "node:path";
+import { extname, join, normalize } from "node:path";
 import { peek, TellError, tell } from "../conductor/tell.ts";
 import { event } from "../data/db.ts";
 import { machinesLastSeen } from "../data/queries/home.ts";
@@ -25,8 +25,6 @@ import { OfferError, probeServer, removeProviderKey, removeServer, saveServer, s
 import { discover } from "../harness/registry.ts";
 import { RouteError } from "../harness/routes.ts";
 import { askAbout, inboxItems, itemContext, type Kind, snooze } from "../inbox/inbox.ts";
-import { ensureDropDir } from "../ingest/ingest.ts";
-import { FORMATS } from "../ingest/read.ts";
 import { LeadChatError, LeadLine, LeadTranscript, leadMessages, seenIn } from "../lead/chat.ts";
 import type { LeadIO } from "../lead/deliver.ts";
 import { digest } from "../learn/sleep.ts";
@@ -337,7 +335,11 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       // Routes modules add (src/ui/routes.ts).
       const added = findRoute(req.method ?? "GET", path);
       if (added)
-        return json(res, 200, await added.route.handle({ c, actor: uc.actor, params: added.params, query: q, body: () => body(req) }));
+        return json(
+          res,
+          200,
+          await added.route.handle({ c, actor: uc.actor, params: added.params, query: q, body: (limit) => body(req, limit) }),
+        );
       // Talking to Radar (src/lead/chat.ts): where its tab stands and the messages sent from here; its conversation;
       // a message for it (typed into its tab when it's at rest, else queued); taking a queued one back.
       if (path === "/api/lead" && req.method === "GET") {
@@ -455,26 +457,6 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         const act = item.actions.find((a) => a.key === b.key);
         if (!act) throw new HttpError(404, "no such action on this item");
         return json(res, 200, { message: act.run(uc) });
-      }
-      if (path === "/api/ingest" && req.method === "POST") {
-        // A file dropped on the page goes to the drop folder; the conductor's ingest tab reads it, so this request
-        // returns at once instead of waiting a minute for the model.
-        const b = await body(req, 40_000_000);
-        const name = basename(String(b.name ?? ""))
-          .replace(/[^\w.@() -]+/g, "_")
-          .slice(0, 120);
-        const ext = extname(name).toLowerCase();
-        if (!name || !FORMATS.includes(ext)) throw new HttpError(400, `Radar reads ${FORMATS.join(", ")} files`);
-        const data = Buffer.from(String(b.data ?? ""), "base64");
-        if (data.length < 40) throw new HttpError(400, "that file is empty");
-        const dir = ensureDropDir(c.home);
-        const tmp = join(dir, `.${randomBytes(4).toString("hex")}.tmp`);
-        writeFileSync(tmp, data);
-        renameSync(tmp, join(dir, `${nowMs().toString(36)}-${name}`)); // a unique name: two files called notes.txt both arrive
-        event(c.db, uc.actor, "file_dropped", null, { file: name, bytes: data.length });
-        return json(res, 200, {
-          message: `Got ${name}. Radar reads it within a minute or two; what it finds shows up in Memory and the inbox.`,
-        });
       }
       if (path === "/api/digest") return json(res, 200, digest(c.db));
       if (path === "/api/search")

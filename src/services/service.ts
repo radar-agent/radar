@@ -11,11 +11,11 @@ import { type Db, event } from "../data/db.ts";
 import { lastJobRunAt, lastOkJobNote, serviceFoundSince } from "../data/queries/services.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as services from "../data/tables/services.ts";
-import type { Inbound } from "../ingest/inbound.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { nowMs, zone } from "../lib/time.ts";
+import type { Pipelines } from "../pipelines/pipelines.ts";
 import { getMeta } from "../secrets/vault.ts";
 
 /** `role`: the role of the agent asking (`lead`, `coder`…), or null for the person at their own shell. */
@@ -82,15 +82,6 @@ export type SetupIO = {
   open: (url: string) => void;
   /** Whether there's a person at a terminal to answer. */
   interactive: boolean;
-};
-
-/** Radar's pipelines a source hands what it finds to (src/services/pipelines.ts), so a service never reaches into them
- *  itself. Each is idempotent: the same text twice is stored once. */
-export type Pipelines = {
-  /** A meeting's notes or transcript, for the meeting pipeline (commitments, decisions, what was learned). */
-  meeting: (m: { text: string; name: string; title: string; meta: Record<string, unknown> }) => { duplicate: boolean };
-  /** A message or conversation: news for the lead when it's said to Radar, otherwise read by the triage pass. */
-  inbound: (m: Inbound) => { duplicate: boolean };
 };
 
 export type SourceCtx = ServiceCtx & { pipes: Pipelines };

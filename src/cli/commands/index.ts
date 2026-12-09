@@ -44,7 +44,6 @@ import identitySet from "./identity/set.ts";
 import identityShow from "./identity/show.ts";
 import identity from "./identity.ts";
 import inbox from "./inbox.ts";
-import ingest from "./ingest.ts";
 import init from "./init.ts";
 import land from "./land.ts";
 import lead from "./lead.ts";
@@ -248,7 +247,6 @@ export const COMMANDS: Command[] = [
   identitySet,
   identityShow,
   inbox,
-  ingest,
   init,
   land,
   lead,

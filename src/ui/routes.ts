@@ -18,7 +18,8 @@ export type RouteRequest = {
   actor: string;
   params: string[];
   query: Record<string, string>;
-  body: () => Promise<Record<string, unknown>>;
+  /** The JSON body, refused over `limit` bytes (2 MB unless given). */
+  body: (limit?: number) => Promise<Record<string, unknown>>;
 };
 
 /** `path` is the exact path, or a pattern matched against the whole path. */

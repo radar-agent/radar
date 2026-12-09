@@ -8,6 +8,7 @@ import { loadModules, type Module } from "../lib/modules.ts";
 export const MODULES: Module[] = [
   (await import("../invariants/module.ts")).default,
   (await import("../services/module.ts")).default,
+  (await import("../ingest/module.ts")).default,
 ];
 
 export const loaded = loadModules(MODULES);

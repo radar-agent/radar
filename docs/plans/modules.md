@@ -1,6 +1,6 @@
 # Plan: every piece can be taken out
 
-Status: the rule is written (`docs/ARCHITECTURE.md`, "Modules"; `AGENTS.md`), and steps 1 to 3 are built: the contract (`src/lib/modules.ts`), the list (`src/cli/modules.ts`), the architecture rules, `pnpm check:removable`, the extension points for what the lead is told and allowed and for commands, routes, the inbox and the conductor's loop, and two modules on the list, invariants and services. Elsewhere the code doesn't follow the rule yet, in the places below. This plan is the audit of where it doesn't (2026-12-09), the contract that fixes it, and the order of the refactors.
+Status: the rule is written (`docs/ARCHITECTURE.md`, "Modules"; `AGENTS.md`), and steps 1 to 3 are built: the contract (`src/lib/modules.ts`), the list (`src/cli/modules.ts`), the architecture rules, `pnpm check:removable`, the extension points for what the lead is told and allowed and for commands, routes, the inbox and the conductor's loop, and three modules on the list: invariants, services and ingest. Elsewhere the code doesn't follow the rule yet, in the places below. This plan is the audit of where it doesn't (2026-12-09), the contract that fixes it, and the order of the refactors.
 
 The rule, in one line: take out any one module, its folder and the line that registers it, and Radar still builds, starts and works, without that one thing.
 
@@ -100,6 +100,8 @@ Small, each one shippable, each leaving the code closer to the rule. Every step 
    - `UI_ROUTES` routes take a path pattern and PATCH.
 
    Services' commands moved to `src/services/cli/` (a module's `cli/` folder sits in the top layer like its `cli.ts`), its routes to `web.ts`, the outbox's inbox items to `inbox.ts`, and its news, polling, permission rules and manual paragraph into `module.ts`. Ingest now owns the `Inbound` message type it takes, so it no longer imports services. `test/services-module.test.ts` checks it loaded and taken out.
+
+   Ingest followed as the third module (`src/ingest/module.ts`): the meeting and inbound pipelines through `PIPELINES` (a core contract in `src/pipelines/`, so services and ingest don't import each other), its tab as a conductor job, `radar ingest`, the file drop route, its briefing line and help section. `test/ingest-module.test.ts`.
 
    PRs, memory, streams and machines move the same way, each whole, once step 4 has given the worker's run and the conductor their seams: a feature can only register through points once it's a listed module, and today those are wired into the run.
 4. **The conductor:** `tick` phases (`start.ts` and the inline calls), then `handback` stages (review, the plan check, publish), then `run` lifecycle (usage, small models, stuck detection), then `placer` (machines, with the node no longer importing the conductor's worker), then `host` (Herdr).

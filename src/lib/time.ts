@@ -108,3 +108,9 @@ export function parseWhen(v: unknown, what = "date"): number | null {
     );
   }
 }
+
+/** How long ago `ms` was, short: "just now", "12m", "5h", "3d". */
+export function ago(ms: number): string {
+  const m = Math.round((nowMs() - ms) / 60_000);
+  return m < 1 ? "just now" : m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+}

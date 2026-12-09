@@ -1,7 +1,13 @@
 // `radar ingest`: meetings in. A file (or several, or `-` for pasted text) is stored and read now; with no file, the
-// drop folder and anything stored but unread are handled (what the conductor's `ingest` tab runs; src/ingest/).
+// drop folder and anything stored but unread are handled (what the conductor's `ingest` tab runs; src/ingest/module.ts).
 import { readFileSync } from "node:fs";
-import { readyToTriage, triage } from "../../ingest/inbound.ts";
+import { bool, flag, UsageError } from "../../cli/args.ts";
+import { defineCommand } from "../../cli/command.ts";
+import { out } from "../../cli/output.ts";
+import { local } from "../../lib/time.ts";
+import { listCommitments } from "../../memory/commitments.ts";
+import { getSource } from "../../memory/sources.ts";
+import { readyToTriage, triage } from "../inbound.ts";
 import {
   clearExtractError,
   dropDir,
@@ -13,14 +19,8 @@ import {
   summarize,
   takeDrops,
   unread,
-} from "../../ingest/ingest.ts";
-import { FORMATS } from "../../ingest/read.ts";
-import { local } from "../../lib/time.ts";
-import { listCommitments } from "../../memory/commitments.ts";
-import { getSource } from "../../memory/sources.ts";
-import { bool, flag, UsageError } from "../args.ts";
-import { defineCommand } from "../command.ts";
-import { out } from "../output.ts";
+} from "../ingest.ts";
+import { FORMATS } from "../read.ts";
 
 /** Reads one stored meeting, and says what came of it (with your own commitments). */
 function readOne(ic: IngestCtx, id: string): string {

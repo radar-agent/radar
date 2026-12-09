@@ -136,6 +136,8 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "policy",
       // what's built from the records
       "context",
+      // what a source outside Radar hands what it finds to (filled by modules: ingest)
+      "pipelines",
       "ingest",
       "learn",
       "voices",
