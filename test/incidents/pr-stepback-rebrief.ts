@@ -35,6 +35,11 @@ export default {
     assert.equal(sim.get(a.back).role, "stepback");
     assert.equal(sim.get(a.own).status, "todo", "the PR's own ticket runs the next round");
     assert.ok(sim.get(a.own).brief.startsWith(brief), "on the lead's revised brief");
+    assert.match(
+      sim.get(a.own).handoff,
+      /## Step-back rd-\w+ decided[\s\S]*exclude it instead of fixing it by hand/,
+      "with the step-back's page",
+    );
     assert.equal(sim.count("pr_round_queued") >= 1, true);
 
     // Rejecting one closes it too: the follower's rounds resume, the step-back doesn't run again.

@@ -21,6 +21,7 @@ import {
   eventsOf as storedEventsOf,
   searchEvents as storedSearch,
 } from "../data/queries/tickets.ts";
+import * as prs from "../data/tables/prs.ts";
 import * as relations from "../data/tables/relations.ts";
 import * as repos from "../data/tables/repos.ts";
 import * as streams from "../data/tables/streams.ts";
@@ -324,17 +325,22 @@ export const waitsOnStepBack = (t: Pick<Ticket, "status" | "backlog_why">, stepb
   t.status === "backlog" && (t.backlog_why ?? "").includes(`step-back ${stepback}`);
 
 /** A step-back that closes, by any path (a proposal decided, the inbox, a plain status change), is its decision: the
- *  target it parked goes back on the queue, with the step-back's handoff when it's done, the reason when cancelled. */
+ *  target it parked goes back on the queue, with the step-back's handoff when it's done, the reason when cancelled. A
+ *  PR's step-back parks nothing (the follower's rounds wait on it): the note goes on the PR's own ticket, which the next
+ *  round reads. */
 function releaseStepBackTarget(db: Db, actor: Actor, s: Ticket, to: Status, reason?: string): void {
-  const id = stepBackTarget(s);
+  const pr = stepBackPr(s);
+  const own = pr ? prs.get(db, pr)?.ticket : null;
+  const id = pr ? own : stepBackTarget(s);
   const t = id ? getTicket(db, id) : null;
-  if (!t || !waitsOnStepBack(t, s.id)) return;
+  if (!t || (pr ? t.status === "done" || t.status === "cancelled" : !waitsOnStepBack(t, s.id))) return;
   const note =
     to === "done"
       ? `## Step-back ${s.id} decided${reason ? ` (${reason})` : ""}\n${s.handoff.trim() || "(it left no handoff)"}`
-      : `## Step-back ${s.id} ${to}${reason ? `: ${reason}` : ""}\nCarry on from the last review's findings.`;
+      : `## Step-back ${s.id} ${to}${reason ? `: ${reason}` : ""}\nCarry on from ${pr ? "what the PR needs now" : "the last review's findings"}.`;
   tickets.patch(db, t.id, { handoff: [t.handoff.trim(), note].filter(Boolean).join("\n\n"), updated_at: nowMs() });
   event(db, actor, "stepback_decided", t.id, { stepback: s.id, to });
+  if (pr) return;
   setStatusIn(db, canQueue(actor) ? actor : "radar", t.id, "todo", { reason: `step-back ${s.id} ${to === "done" ? "decided" : to}` });
 }
 
