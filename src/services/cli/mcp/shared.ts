@@ -1,6 +1,7 @@
 // What the `radar mcp` verbs share: the server they name (never a built-in service's id).
-import { BUILT_IN } from "../../../services/index.ts";
-import { need, UsageError } from "../../args.ts";
+
+import { need, UsageError } from "../../../cli/args.ts";
+import { BUILT_IN } from "../../index.ts";
 
 export const MCP_CONTEXT = { proc: "mcp", console: "off" } as const;
 

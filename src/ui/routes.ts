@@ -11,9 +11,35 @@ export class HttpError extends Error {
   }
 }
 
-/** A request to a module's route: the context, the actor (the person, `… via ui`) and the JSON body, read on demand. */
-export type RouteRequest = { c: Ctx; actor: string; query: Record<string, string>; body: () => Promise<Record<string, unknown>> };
+/** A request to a module's route: the context, the actor (the person, `… via ui`), the path pattern's groups
+ *  (`params[0]` is the first), the query, and the JSON body, read on demand. */
+export type RouteRequest = {
+  c: Ctx;
+  actor: string;
+  params: string[];
+  query: Record<string, string>;
+  body: () => Promise<Record<string, unknown>>;
+};
 
-export type UiRoute = { method: "GET" | "POST"; path: string; handle: (r: RouteRequest) => unknown | Promise<unknown> };
+/** `path` is the exact path, or a pattern matched against the whole path. */
+export type UiRoute = {
+  method: "GET" | "POST" | "PATCH" | "DELETE";
+  path: string | RegExp;
+  handle: (r: RouteRequest) => unknown | Promise<unknown>;
+};
+
+/** The route for a request, and its path's groups. */
+export function findRoute(method: string, path: string): { route: UiRoute; params: string[] } | null {
+  for (const route of UI_ROUTES.list()) {
+    if (route.method !== method) continue;
+    if (typeof route.path === "string") {
+      if (route.path === path) return { route, params: [] };
+      continue;
+    }
+    const m = new RegExp(`^(?:${route.path.source})$`).exec(path);
+    if (m) return { route, params: m.slice(1).map((x) => x ?? "") };
+  }
+  return null;
+}
 
 export const UI_ROUTES = point<UiRoute>("ui-routes");

@@ -12,6 +12,7 @@ import type { Harness } from "../harness/harness.ts";
 import { agentsFailing } from "../harness/holds.ts";
 import { connectionEnv, harnessByName, pickHarness } from "../harness/index.ts";
 import { hookEnv } from "../harness/kit.ts";
+import { mcpFor } from "../harness/mcp.ts";
 import { adapter, installed, modelInfo } from "../harness/registry.ts";
 import { type EffortLevel, harnessModel, pickRoute, type Route, routesFor, routeText } from "../harness/routes.ts";
 import { agentEnv } from "../lib/agent-env.ts";
@@ -21,8 +22,6 @@ import type { Logger } from "../lib/log.ts";
 import { pathWithRadar } from "../lib/self.ts";
 import { nowMs } from "../lib/time.ts";
 import { loadRole } from "../roles/roles.ts";
-import { allServices } from "../services/index.ts";
-import { mcpServers } from "../services/service.ts";
 import { contextRows } from "../usage/ledger.ts";
 import { sessionFile } from "./fallback.ts";
 
@@ -97,7 +96,7 @@ export function attendedCommand(
     ...(picked.route ? { connection: picked.route.connection } : {}),
     scratchDir: mkdtempSync(join(tmpdir(), `radar-${role}-`)),
     ...(o.session ? { session: o.session } : {}),
-    mcp: mcpServers(c.db, allServices(c.cfg), role),
+    mcp: mcpFor(c, role),
   });
   const env = agentEnv(
     adapter(picked.h.name).env,

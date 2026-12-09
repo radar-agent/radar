@@ -1,11 +1,14 @@
 // `radar help`, built from the commands' own help (each command's `help`, src/cli/commands/) placed by the sections
 // below. The docs site's CLI reference is this output (scripts/docs/generate.ts), so a command's entry is written once,
 // in its file. test/cli.test.ts checks every entry is placed once and every command can be found.
+import { point } from "../lib/modules.ts";
 import type { Command } from "./command.ts";
 
 /** An entry: a command's name for its first help entry, `name#n` for its n-th; or a line of its own (`{ note }`). */
-type Entry = string | { note: string };
-type Section = { id: string; title?: string; entries: Entry[]; flush?: true };
+export type Entry = string | { note: string };
+/** A section of `radar help`: its entries are command names (`pr list`, or `connect#2` for a command's second entry) and
+ *  notes, in order. */
+export type Section = { id: string; title?: string; entries: Entry[]; flush?: true };
 
 /** The sections of `radar help`, in order. `title` is the section's first line; a section without one carries on the
  *  one before it after a blank line. Sections are a blank line apart, except a `flush` one, which starts on the line
@@ -189,27 +192,11 @@ export const SECTIONS: Section[] = [
     title: "secrets (kept in your keychain, or a 0600 file; agents never see them)",
     entries: ["secret set", "secret set#2", "secret list", "secret rm", "deps"],
   },
-  {
-    id: "services",
-    flush: true,
-    title: "services",
-    entries: [
-      "connect",
-      "connect#2",
-      "services set",
-      "services set#2",
-      "services read",
-      "mcp list",
-      "mcp add",
-      "mcp add#2",
-      "mcp add#3",
-      "mcp remove",
-      "services set#3",
-      "services set#4",
-      "outbox",
-    ],
-  },
 ];
+
+/** Sections modules add, after core's (src/lib/modules.ts). */
+export const HELP_SECTIONS = point<Section>("help-sections");
+export const sections = (): Section[] => [...SECTIONS, ...HELP_SECTIONS.list()];
 
 const entriesOf = (c: Command): string[] => (c.help === undefined ? [] : typeof c.help === "string" ? [c.help] : c.help);
 const indent = (text: string) => text.replace(/^/gm, "  ");
@@ -217,7 +204,7 @@ const indent = (text: string) => text.replace(/^/gm, "  ");
 /** Each section's lines, with which command each entry is (null for a note). Throws on an entry no command has. */
 function layout(commands: readonly Command[]): { section: Section; entries: { owner: string | null; text: string }[] }[] {
   const byName = new Map(commands.map((c) => [c.name, c]));
-  return SECTIONS.map((section) => ({
+  return sections().map((section) => ({
     section,
     entries: [
       ...section.entries.map((e) => {

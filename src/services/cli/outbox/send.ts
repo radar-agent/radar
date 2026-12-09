@@ -1,10 +1,11 @@
 // `radar outbox send <id>`: sends one message the person approved, in a process of its own (started by the inbox, so
 // it never waits on a service). Only an approved message is sent.
-import { sendApproved } from "../../../services/outbox.ts";
-import { need } from "../../args.ts";
-import { defineCommand } from "../../command.ts";
-import { out } from "../../output.ts";
-import { asUsage, serviceCtx } from "../../services.ts";
+
+import { need } from "../../../cli/args.ts";
+import { defineCommand } from "../../../cli/command.ts";
+import { out } from "../../../cli/output.ts";
+import { sendApproved } from "../../outbox.ts";
+import { asUsage, serviceCtx } from "../actions.ts";
 
 export default defineCommand({
   name: "outbox send",

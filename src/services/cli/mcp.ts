@@ -1,7 +1,7 @@
 // `radar mcp`: connecting any MCP server, by its URL or its command, without a change to Radar (src/services/custom.ts).
 // On its own it lists them; its verbs are in mcp/.
-import { UsageError } from "../args.ts";
-import { defineCommand, runIn } from "../command.ts";
+import { UsageError } from "../../cli/args.ts";
+import { defineCommand, runIn } from "../../cli/command.ts";
 import list from "./mcp/list.ts";
 import { MCP_CONTEXT, mcpName } from "./mcp/shared.ts";
 

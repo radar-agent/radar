@@ -44,13 +44,11 @@ import { prFollowThrough } from "../prs/closeout.ts";
 import { listPrs, PR_STAGES, prStage, prStatus, STAGE_WORDS, shepherdOffNote } from "../prs/prs.ts";
 import { briefLesson } from "../review/learn.ts";
 import { listRoleInfo } from "../roles/edit.ts";
-import { servicesBrief } from "../services/brief.ts";
-import { allServices } from "../services/index.ts";
-import { serviceProblems } from "../services/service.ts";
 import { autonomyLine, autonomyOf, holdOf, holdText } from "../tasks/autonomy.ts";
 import { streamStates } from "../tasks/drive.ts";
 import { listStreams, streamCounts, streamOf } from "../tasks/streams.ts";
 import { listTickets, readyTickets, staleClaims, type Ticket } from "../tasks/tickets.ts";
+import { BRIEFING, SETUP_PROBLEMS } from "./briefing.ts";
 
 type Brief = Pick<Ticket, "id" | "title" | "priority">;
 
@@ -153,7 +151,7 @@ export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
     out.push(
       `${stale.length} claim(s) whose worker stopped (${stale.map((t) => t.id).join(", ")}); the conductor reaps them, saving their work as WIP commits`,
     );
-  out.push(...serviceProblems(db));
+  for (const f of SETUP_PROBLEMS.list()) out.push(...f({ db, home, cfg }));
   const h = lastHold(db);
   const resumedAt = lastSeqOf(db, "workers_resumed") ?? 0;
   const heldAt = lastSeqOf(db, "workers_held") ?? 0;
@@ -510,7 +508,7 @@ export function situation(
     lines.push(`- Since you last talked (${local(o.since)}): ${bits.length ? bits.join("; ") : "nothing finished or failed"}.`);
   }
 
-  lines.push(...servicesBrief(db, allServices(cfg)));
+  for (const f of BRIEFING.list()) lines.push(...f({ db: c.db, home: c.home, cfg }));
   const problems = setupProblems(db, home, cfg);
   if (problems.length)
     lines.push("", "## Needs fixing", "Tell the person about these early; most are one command.", ...problems.map((p) => `- ${p}`));

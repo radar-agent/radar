@@ -49,9 +49,6 @@ import { type Ctx, operations, perform, RESOURCES, type Record_, ResourceError }
 import { loopMetrics } from "../review/learn.ts";
 import { createRole, listRoleInfo, type RolePatch, removeRole, restoreRole, roleHistory, setRole } from "../roles/edit.ts";
 import { RoleError } from "../roles/roles.ts";
-import { allServices, serviceById } from "../services/index.ts";
-import { sourceCtx } from "../services/pipelines.ts";
-import { checkService, pollServices, ServiceError, serviceView, setOption, setSchedule } from "../services/service.ts";
 import { GROUPS, SETTINGS } from "../settings/catalog.ts";
 import { listStyles, loadTokens, toCss, toThemeCss } from "../styles/tokens.ts";
 import { resumeStream } from "../tasks/autonomy.ts";
@@ -61,7 +58,7 @@ import { InsightScopeError, insights, parseInsightScope, topRuns } from "../usag
 import { BY, type By, usageReport } from "../usage/report.ts";
 import { fleet, SINCE, workerView } from "./fleet.ts";
 import { homeSummary } from "./home.ts";
-import { HttpError, UI_ROUTES } from "./routes.ts";
+import { findRoute, HttpError } from "./routes.ts";
 import { parseScope, ScopeError, streamList, streamPage, workGraph } from "./work.ts";
 
 const STATIC = join(APP_ROOT, "ui");
@@ -338,8 +335,9 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       // The home page: the whole system at a glance (src/ui/home.ts).
       if (path === "/api/home") return json(res, 200, homeSummary(c));
       // Routes modules add (src/ui/routes.ts).
-      const added = UI_ROUTES.list().find((r) => r.path === path && r.method === req.method);
-      if (added) return json(res, 200, await added.handle({ c, actor: uc.actor, query: q, body: () => body(req) }));
+      const added = findRoute(req.method ?? "GET", path);
+      if (added)
+        return json(res, 200, await added.route.handle({ c, actor: uc.actor, params: added.params, query: q, body: () => body(req) }));
       // Talking to Radar (src/lead/chat.ts): where its tab stands and the messages sent from here; its conversation;
       // a message for it (typed into its tab when it's at rest, else queued); taking a queued one back.
       if (path === "/api/lead" && req.method === "GET") {
@@ -477,41 +475,6 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         return json(res, 200, {
           message: `Got ${name}. Radar reads it within a minute or two; what it finds shows up in Memory and the inbox.`,
         });
-      }
-      // The config is read fresh: an MCP server added with `radar mcp add` shows up without restarting the UI.
-      if (path === "/api/services" && req.method === "GET")
-        return json(
-          res,
-          200,
-          allServices(loadConfig(c.home)).map((s) => serviceView(c.db, c.cfg, s)),
-        );
-      const sm = /^\/api\/services\/([a-z0-9-]+)(?:\/(check|read))?$/.exec(path);
-      if (sm) {
-        const s = serviceById(sm[1] as string, loadConfig(c.home));
-        if (!s) throw new HttpError(404, `no service ${sm[1]}`);
-        const sc = { db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor: uc.actor };
-        if (req.method === "PATCH" && !sm[2]) {
-          const { options, ...sched } = (await body(req)) as { options?: Record<string, string> } & Record<string, unknown>;
-          try {
-            for (const [k, v] of Object.entries(options ?? {})) setOption(c.db, uc.actor, s, k, String(v));
-            if (Object.keys(sched).length) setSchedule(c.db, uc.actor, s, sched as never);
-          } catch (e) {
-            if (e instanceof ServiceError) throw new HttpError(400, e.message);
-            throw e;
-          }
-          return json(res, 200, serviceView(c.db, c.cfg, s));
-        }
-        if (req.method === "POST" && sm[2] === "check") {
-          await checkService(sc, s);
-          return json(res, 200, serviceView(c.db, c.cfg, s));
-        }
-        if (req.method === "POST" && sm[2] === "read") {
-          const r = await pollServices(sourceCtx(sc), [s], nowMs(), { force: true });
-          return json(res, 200, {
-            ...serviceView(c.db, c.cfg, s),
-            message: r.found ? `Found ${r.found} new; Radar reads them next` : "Nothing new",
-          });
-        }
       }
       if (path === "/api/digest") return json(res, 200, digest(c.db));
       if (path === "/api/search")

@@ -166,7 +166,10 @@ const layerName = (i: number) => LAYERS[i]?.name ?? "?";
 // Files placed by their name, whatever their folder: a module's `module.ts` registers all of its contributions, and its
 // `cli.ts` and `web.ts` hold its commands and web routes, so all three sit in the top layer.
 const FILE_LAYERS: Record<string, string> = { "module.ts": "interfaces", "cli.ts": "interfaces", "web.ts": "interfaces" };
-const byName = (path: string): string | undefined => FILE_LAYERS[path.split("/").at(-1) ?? ""];
+// A module's commands and routes may also sit in its own `cli/` and `web/` folders (src/<module>/cli/…).
+const byName = (path: string): string | undefined =>
+  FILE_LAYERS[path.split("/").at(-1) ?? ""] ??
+  (/^src\/[^/]+\/(cli|web)\//.test(path) && folderOf(path) !== "cli" ? "interfaces" : undefined);
 const layerOfPath = (path: string): number | undefined => {
   const named = byName(path);
   return named ? LAYERS.findIndex((l) => l.name === named) : layerOf.get(folderOf(path));
@@ -323,7 +326,11 @@ const RULES: Rule[] = [
     name: "a service's folder is its own: only the service registry imports it, and services don't import each other",
     why: "everything a service calls lives in src/services/<id>/; the rest of Radar reaches it through the Service contract (src/services/service.ts) and the registry (src/services/index.ts), so adding or removing one touches nothing else",
     find: () => {
-      const svcOf = (p: string) => /^src\/services\/([^/]+)\//.exec(p)?.[1] ?? null;
+      // `cli/` holds the module's own commands, not a service.
+      const svcOf = (p: string) => {
+        const id = /^src\/services\/([^/]+)\//.exec(p)?.[1] ?? null;
+        return id === "cli" ? null : id;
+      };
       return sources.flatMap((s) =>
         (imports.get(s.path) ?? [])
           .filter((i) => {

@@ -1,13 +1,13 @@
 # Services
 
-A service is something outside the code that Radar connects to for the person: Google, Linear, Slack, Intercom, an MCP server. Each built-in one is a folder, `src/services/<id>/`, and everything that knows how that service works lives in it: its API calls, its sign-in, its data handling. The rest of Radar reaches it only through the `Service` contract in `service.ts` and the registry in `index.ts`. `test/architecture.test.ts` refuses an import of a service's folder from anywhere else (the registry aside), and services don't import each other.
+A service is something outside the code that Radar connects to for the person: Google, Linear, Slack, Intercom, an MCP server. Each built-in one is a folder, `src/services/<id>/`, and everything that knows how that service works lives in it: its API calls, its sign-in, its data handling. The rest of Radar reaches it only through the `Service` contract in `service.ts` and the registry in `index.ts`. Services as a whole are a module (`module.ts`, `docs/ARCHITECTURE.md`, "Modules"): nothing outside this folder imports it, and Radar works without it. `test/architecture.test.ts` refuses an import of a service's folder from anywhere else (the registry aside), and services don't import each other.
 
 ## What Radar gives a service
 
 | Piece | Where | What it does for the service |
 |---|---|---|
 | The contract | `service.ts` | The `Service`, `Action`, `Source` and `SetupIO` types; schedules, options, status, checks; `flagOf`, `needFlag`, `textFrom` for reading an action's arguments |
-| Commands | `src/cli/services.ts` | Each action becomes `radar <id> <verb>`, placed in `radar help` from its own `help`; `radar <id>` lists them |
+| Commands | `cli/actions.ts` (and `cli/` for `radar connect`, `services`, `mcp`, `outbox`) | Each action becomes `radar <id> <verb>`, placed in `radar help` from its own `help`; `radar <id>` lists them |
 | Connecting | `radar connect <id>` | Runs the service's `setup` with the terminal's prompts and browser, then its `check`, and records the result |
 | Who may run what | `actions.ts` | The person and the lead run any action; a role named in `readers` runs the read ones; nobody else. Each write is a `service_call` event |
 | The lead's briefing | `brief.ts` | While it's connected: its `brief`, the commands the lead may run and its MCP tools, under *Connected services*. Not connected: nothing |

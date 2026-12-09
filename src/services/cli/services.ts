@@ -1,6 +1,6 @@
 // `radar services`: on its own, what Radar is connected to (as `radar connect`); its verbs (set, read) are in services/.
-import { UsageError } from "../args.ts";
-import { defineCommand } from "../command.ts";
+import { UsageError } from "../../cli/args.ts";
+import { defineCommand } from "../../cli/command.ts";
 import { printServices } from "./connect.ts";
 import { serviceArg } from "./services/shared.ts";
 

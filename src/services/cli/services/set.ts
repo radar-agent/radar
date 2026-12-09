@@ -1,9 +1,10 @@
 // `radar services set <id> [--days …] [--from …] [--to …] [--every …] [--<option> <value>]`: when a service is read,
 // and its options (what agents may do with an MCP server, and each service's own).
-import { grantOf, optionOf, ServiceError, scheduleOf, setGrant, setOption, setSchedule } from "../../../services/service.ts";
-import { flag, flags, UsageError } from "../../args.ts";
-import { defineCommand } from "../../command.ts";
-import { out } from "../../output.ts";
+
+import { flag, flags, UsageError } from "../../../cli/args.ts";
+import { defineCommand } from "../../../cli/command.ts";
+import { out } from "../../../cli/output.ts";
+import { grantOf, optionOf, ServiceError, scheduleOf, setGrant, setOption, setSchedule } from "../../service.ts";
 import { daysText, parseDays, serviceArg } from "./shared.ts";
 
 const GRANT_TEXT = { auto: "Radar sends it without asking", ask: "waits for your OK in the inbox", never: "Radar may not send it" };

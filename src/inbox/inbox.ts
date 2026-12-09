@@ -25,6 +25,7 @@ import { forgeFor } from "../forge/router.ts";
 import { runRole } from "../harness/index.ts";
 import { lineDiff } from "../learn/edits.ts";
 import { digest, resolveFlag } from "../learn/sleep.ts";
+import { point } from "../lib/modules.ts";
 import { BIN } from "../lib/self.ts";
 import { local, nowMs, parseWhen } from "../lib/time.ts";
 import { getEntry } from "../memory/journal.ts";
@@ -35,15 +36,6 @@ import { landTicket, unlandedCommits } from "../pool/land.ts";
 import { findRepo } from "../pool/repos.ts";
 import { createPr, settledRefs, stackBase } from "../prs/prs.ts";
 import { type Ctx, perform } from "../resources/registry.ts";
-import {
-  approve as approveOutbox,
-  dropFailed,
-  drop as dropOutbox,
-  recentOutbox,
-  retryOutbox,
-  sendBack as sendBackOutbox,
-  waitingOutbox,
-} from "../services/outbox.ts";
 import { readContext } from "../tasks/context.ts";
 import { readDraft } from "../tasks/pr-draft.ts";
 import { acceptProposal, isProposal } from "../tasks/proposals.ts";
@@ -54,7 +46,8 @@ import { type Ask, answerAsk, getAsk, listAsks } from "./asks.ts";
  *  over (assignee cleared) or asks about it. */
 export const LEAD = "lead";
 
-export type Kind = "ask" | "review" | "parked" | "outbox" | "rule" | "flag" | "machine";
+/** Core's kinds of item, and any a module adds (INBOX_SOURCES). */
+export type Kind = "ask" | "review" | "parked" | "rule" | "flag" | "machine" | (string & {});
 export type Action = { key: string; label: string; confirm?: string; run: (c: Ctx) => string };
 export type Item = {
   kind: Kind;
@@ -82,15 +75,25 @@ export type Item = {
   edit?: { prompt: string; text: string; run: (c: Ctx, text: string) => string };
 };
 
-export const LABEL: Record<Kind, string> = {
+const CORE_LABEL: Record<string, string> = {
   ask: "Asks: Radar needs your call",
   review: "Handed back for review",
   parked: "Parked after failing",
-  outbox: "Messages waiting for your OK",
   rule: "Rules waiting for you",
   flag: "Flags from the sleep pass",
   machine: "Worker machines offline",
 };
+
+/** Items a module adds to the inbox: its kind, the heading its items go under, the items waiting now, and (optional)
+ *  an item's whole context for `o` and for asking Radar about it; without it, the item's own detail. */
+export type InboxSource = { kind: string; label: string; items: (c: Ctx) => Item[]; context?: (c: Ctx, id: string) => string };
+export const INBOX_SOURCES = point<InboxSource>("inbox-sources");
+
+/** The heading a kind of item goes under. */
+export const labelOf = (kind: Kind): string => CORE_LABEL[kind] ?? INBOX_SOURCES.list().find((s) => s.kind === kind)?.label ?? kind;
+
+/** Every kind, in the order the inbox shows them: asks first, then the work handed back, then what modules add. */
+const kinds = (): Kind[] => ["ask", "review", "parked", ...INBOX_SOURCES.list().map((s) => s.kind), "rule", "flag", "machine"];
 
 const patchT = (c: Ctx, id: string, input: Record<string, unknown>) => perform(c, "ticket", "patch", { id, input });
 const appendHandoff = (c: Ctx, id: string, note: string) => {
@@ -416,7 +419,7 @@ function allItems(c: Ctx): Item[] {
         },
       },
     });
-  items.push(...outboxItems(c));
+  for (const s of INBOX_SOURCES.list()) items.push(...s.items(c));
   for (const f of d.flags) {
     const p = f.payload as { why?: string; suggest?: string };
     items.push({
@@ -457,56 +460,6 @@ function allItems(c: Ctx): Item[] {
     });
   }
   return items;
-}
-
-/** Messages a service would send, waiting for the person's OK (src/services/outbox.ts), and approved ones that
- *  failed to send. */
-function outboxItems(c: Ctx): Item[] {
-  const rows = [...waitingOutbox(c.db), ...recentOutbox(c.db, 50).filter((r) => r.status === "failed")];
-  return rows.map((r): Item => {
-    const failed = r.status === "failed";
-    return {
-      kind: "outbox",
-      id: r.id,
-      title: failed ? `Couldn't send ${r.target}` : `Send ${r.target}?`,
-      detail: [
-        ...(failed ? [`**It failed:** ${r.result ?? "unknown"}`, ""] : []),
-        ...(r.context ? ["**What it answers**", "", r.context.replace(/^/gm, "> "), ""] : []),
-        failed ? "**What you approved**" : "**What Radar would send**",
-        "",
-        r.text,
-      ].join("\n"),
-      markdown: true,
-      since: r.created_at,
-      by: r.asked_by,
-      ticket: r.ticket,
-      facts: [r.service],
-      ...(r.why ? { why: r.why } : {}),
-      ...(r.link ? { links: [{ label: `Open in ${r.service}`, url: r.link }] } : {}),
-      actions: failed
-        ? [
-            { key: "a", label: "try again", run: (cc) => retryOutbox(cc, r.id) },
-            { key: "x", label: "drop", run: (cc) => dropFailed(cc, r.id) },
-          ]
-        : [
-            { key: "a", label: "send", run: (cc) => approveOutbox(cc, r.id) },
-            { key: "x", label: "drop", run: (cc) => dropOutbox(cc, r.id) },
-          ],
-      ...(failed
-        ? {}
-        : {
-            edit: {
-              prompt: "Edit it, then send your version",
-              text: r.text,
-              run: (cc: Ctx, text: string) => approveOutbox(cc, r.id, text),
-            },
-          }),
-      reply: {
-        prompt: "Send it back to Radar with a note (it rewrites it and asks again)",
-        run: (cc, text) => sendBackOutbox(cc, r.id, text),
-      },
-    };
-  });
 }
 
 // --------------------------------------------------------------------------------------------- the full context (o)
@@ -719,6 +672,12 @@ export function itemContext(c: Ctx, kind: Kind, id: string): string {
       ...r.evidence.map((e) => refContext(c, e)),
     ].join("\n\n");
   }
+  const source = INBOX_SOURCES.list().find((s) => s.kind === kind);
+  if (source) {
+    if (source.context) return source.context(c, id);
+    const it = source.items(c).find((x) => x.id === id);
+    return it ? [`# ${it.title}`, it.detail].join("\n\n") : `(no ${kind} ${id})`;
+  }
   if (kind === "machine") {
     const m = offlineMachines(c).find((x) => x.id === id);
     if (!m) return `(${id.split("@")[0]} isn't offline now)`;
@@ -760,7 +719,7 @@ export function printInbox(c: Ctx): number {
   let last = "";
   for (const it of items) {
     if (it.kind !== last) {
-      process.stdout.write(`\n${LABEL[it.kind]}\n`);
+      process.stdout.write(`\n${labelOf(it.kind)}\n`);
       last = it.kind;
     }
     process.stdout.write(`  ${it.id.padEnd(14)} ${it.title.slice(0, 110)}\n`);
@@ -834,8 +793,6 @@ function page(text: string): void {
   rmSync(dir, { recursive: true, force: true });
 }
 
-const KINDS: Kind[] = ["ask", "review", "parked", "outbox", "rule", "flag", "machine"];
-
 const HELP: [string, string][] = [
   ["↑↓ or j k", "move"],
   ["enter", "open the item (esc goes back)"],
@@ -901,7 +858,9 @@ export async function inboxPane(c: Ctx): Promise<number> {
     const rows = out.rows || 30;
     const cols = Math.min(out.columns || 100, 140);
     const cur = shown[sel];
-    const counts = KINDS.map((k) => [k, items.filter((i) => i.kind === k).length] as const).filter(([, n]) => n);
+    const counts = kinds()
+      .map((k) => [k, items.filter((i) => i.kind === k).length] as const)
+      .filter(([, n]) => n);
     const head = [
       bold("Radar · inbox") + dim(`   ${items.length} waiting on you`) + (filter ? `   ${accent(`showing ${filter}s`)}` : ""),
       dim(counts.map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(" · ") || " "),
@@ -933,7 +892,7 @@ export async function inboxPane(c: Ctx): Promise<number> {
       for (let i = start; i < shown.length && body.length < room; i++) {
         const it = shown[i] as Item;
         if (it.kind !== last) {
-          body.push(dim(LABEL[it.kind]));
+          body.push(dim(labelOf(it.kind)));
           last = it.kind;
         }
         const mark = marked.has(kid(it)) ? accent("●") : " ";
@@ -942,7 +901,7 @@ export async function inboxPane(c: Ctx): Promise<number> {
         body.push(i === sel ? `\x1b[7m›${line}\x1b[0m` : ` ${line}`);
       }
     } else {
-      body.push(dim(`${LABEL[cur.kind]} · ${cur.id} · waiting ${ago(cur.since)}`), "");
+      body.push(dim(`${labelOf(cur.kind)} · ${cur.id} · waiting ${ago(cur.since)}`), "");
       body.push(...wrap(cur.title, cols - 2).map(bold), "");
       if (cur.facts?.length || cur.links?.length)
         body.push(dim([...(cur.facts ?? []), ...(cur.links ?? []).map((l) => l.url)].join(" · ")), "");
@@ -1067,7 +1026,8 @@ export async function inboxPane(c: Ctx): Promise<number> {
       else if (name === "return" || name === "enter") view = { name: "detail" };
       else if (name === "escape" || name === "b") marked.size && view.name === "list" ? marked.clear() : (view = { name: "list" });
       else if (name === "f") {
-        filter = filter === null ? (KINDS[0] as Kind) : (KINDS[KINDS.indexOf(filter) + 1] ?? null);
+        const all = kinds();
+        filter = filter === null ? (all[0] as Kind) : (all[all.indexOf(filter) + 1] ?? null);
         sel = 0;
       } else if (name === "space" && cur) {
         marked.has(kid(cur)) ? marked.delete(kid(cur)) : marked.add(kid(cur));

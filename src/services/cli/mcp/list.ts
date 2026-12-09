@@ -1,8 +1,9 @@
 // `radar mcp [list]`: the MCP servers you connected, and whether each works.
-import { authOf, customService } from "../../../services/custom.ts";
-import { checkService, optionOf } from "../../../services/service.ts";
-import { defineCommand } from "../../command.ts";
-import { out } from "../../output.ts";
+
+import { defineCommand } from "../../../cli/command.ts";
+import { out } from "../../../cli/output.ts";
+import { authOf, customService } from "../../custom.ts";
+import { checkService, optionOf } from "../../service.ts";
 import { MCP_CONTEXT } from "./shared.ts";
 
 export default defineCommand({

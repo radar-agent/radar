@@ -18,7 +18,6 @@ export type NewsEvent = Static<typeof NewsEvent>;
 /** The event kinds core makes news of; modules add theirs (src/lead/wake.ts, NEWS). */
 export const LEAD_NEWS_KINDS = [
   "released",
-  "service_news",
   "asked",
   "tool_denied",
   "deps_failed",

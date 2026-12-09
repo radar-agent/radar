@@ -1,9 +1,10 @@
 // `radar mcp-auth <server>`: Claude Code's headersHelper for a service's MCP server: the auth header as JSON on stdout.
 // Agents can't run it (the policy engine refuses), so the credential reaches Claude Code's connection and never the
 // conversation.
-import { serviceByMcp } from "../../services/index.ts";
-import { UsageError } from "../args.ts";
-import { defineCommand } from "../command.ts";
+
+import { UsageError } from "../../cli/args.ts";
+import { defineCommand } from "../../cli/command.ts";
+import { serviceByMcp } from "../index.ts";
 
 export default defineCommand({
   name: "mcp-auth",

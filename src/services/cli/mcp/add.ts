@@ -1,11 +1,12 @@
 // `radar mcp add <name> --url <https://…/mcp> | --command "<argv>" [--secret NAME] …`: connect an MCP server (a preset
 // like notion needs neither).
+
+import { bool, flag, UsageError } from "../../../cli/args.ts";
+import { defineCommand } from "../../../cli/command.ts";
+import { out } from "../../../cli/output.ts";
 import { type McpServerDef, mcpProblem, patchConfig } from "../../../lib/config.ts";
-import { customService, PRESETS } from "../../../services/custom.ts";
-import { checkService } from "../../../services/service.ts";
-import { bool, flag, UsageError } from "../../args.ts";
-import { defineCommand } from "../../command.ts";
-import { out } from "../../output.ts";
+import { customService, PRESETS } from "../../custom.ts";
+import { checkService } from "../../service.ts";
 import { MCP_CONTEXT, mcpName } from "./shared.ts";
 
 export default defineCommand({

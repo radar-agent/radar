@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { type Command, resolve } from "../src/cli/command.ts";
 import { COMMANDS, commands, ROOT } from "../src/cli/commands/index.ts";
-import { helpFor, helpText, SECTIONS, sectionText } from "../src/cli/help.ts";
+import { helpFor, helpText, sections, sectionText } from "../src/cli/help.ts";
 import { APP_ROOT } from "../src/lib/home.ts";
 
 const DIR = join(APP_ROOT, "src", "cli", "commands");
@@ -46,7 +46,7 @@ test("no two commands share a name or another spelling", () => {
 
 test("every help entry is placed in radar help exactly once, and every placement is an entry", () => {
   const placed = new Map<string, number>();
-  for (const s of SECTIONS)
+  for (const s of sections())
     for (const e of s.entries) if (typeof e === "string") placed.set(e.includes("#") ? e : `${e}#1`, (placed.get(e) ?? 0) + 1);
   const byName = new Map(commands().map((c) => [c.name, c]));
   for (const [ref, n] of placed) {
@@ -59,7 +59,7 @@ test("every help entry is placed in radar help exactly once, and every placement
     if (c.hidden) assert.equal(entries(c).length, 0, `${c.name} is hidden but has help`);
     if (c.group)
       assert.ok(
-        SECTIONS.some((s) => s.id === c.group),
+        sections().some((s) => s.id === c.group),
         `${c.name}'s group ${c.group} is no section of radar help`,
       );
     else

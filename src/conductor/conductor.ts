@@ -118,8 +118,6 @@ export type ConductorCtx = {
   prWatcher?: { tick(): Promise<unknown> };
   /** The git hosts: asked whether a PR is still open before work tied to it starts (src/prs/closeout.ts). */
   gh?: Forge;
-  /** Polls connected services' sources (src/services). */
-  services?: { tick(): Promise<unknown> };
   /** Checks, in the background, whether a connection held for a usage limit still is (src/conductor/limit-check.ts);
    *  the real conductor passes it, tests their own or none. */
   limitCheck?: (account: string) => void;
@@ -717,7 +715,6 @@ export async function runConductor(c: ConductorCtx, signal: AbortSignal): Promis
       writeHeartbeat(c.home, startedAt);
       const r = await tick(c);
       await c.prWatcher?.tick().catch((e) => c.log.warn("pr.watch_failed", (e as Error).message));
-      await c.services?.tick().catch((e) => c.log.warn("service.tick_failed", (e as Error).message));
       await runJobs(c); // what modules add to the loop (src/conductor/jobs.ts)
       try {
         foldLead(c); // Radar's own conversation into the usage ledger (src/usage/lead.ts), every few minutes

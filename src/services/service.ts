@@ -11,6 +11,7 @@ import { type Db, event } from "../data/db.ts";
 import { lastJobRunAt, lastOkJobNote, serviceFoundSince } from "../data/queries/services.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as services from "../data/tables/services.ts";
+import type { Inbound } from "../ingest/inbound.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
@@ -81,30 +82,6 @@ export type SetupIO = {
   open: (url: string) => void;
   /** Whether there's a person at a terminal to answer. */
   interactive: boolean;
-};
-
-/** A message or conversation that came in through a service (src/ingest/inbound.ts). */
-export type Inbound = {
-  service: string;
-  /** Its id in the service (a channel and timestamp, a conversation and its last part), so it's stored once. */
-  key: string;
-  from: { id: string; name: string /** the person Radar works for */; person: boolean };
-  /** Where it was said, for people: "#support", "a DM to Radar", "a conversation with Dana (Acme)". */
-  where: string;
-  link?: string | null;
-  text: string;
-  at: number;
-  /** Said to Radar (a DM, a mention, a reply in Radar's thread): the lead hears it at once. Otherwise only the triage
-   *  pass reads it. */
-  toRadar: boolean;
-  /** How the lead answers it: the command, without its text (`radar slack reply <link> --body <file>`). */
-  reply?: string | null;
-  /** message: someone's words in a channel or DM; conversation: a customer's conversation with the team. */
-  kind?: "message" | "conversation";
-  /** Someone's data that must stay out of training (a customer's words): only configurations known not to train on
-   *  what they're sent read it. The service redacts contact details before handing it in. */
-  private?: boolean;
-  meta?: Record<string, unknown>;
 };
 
 /** Radar's pipelines a source hands what it finds to (src/services/pipelines.ts), so a service never reaches into them

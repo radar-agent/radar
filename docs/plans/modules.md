@@ -1,6 +1,6 @@
 # Plan: every piece can be taken out
 
-Status: the rule is written (`docs/ARCHITECTURE.md`, "Modules"; `AGENTS.md`), and steps 1 and 2 are built: the contract (`src/lib/modules.ts`), the list (`src/cli/modules.ts`), the architecture rules, `pnpm check:removable`, the first extension points, and evals as the first module on the list. Elsewhere the code doesn't follow the rule yet, in the places below. This plan is the audit of where it doesn't (2026-12-09), the contract that fixes it, and the order of the refactors.
+Status: the rule is written (`docs/ARCHITECTURE.md`, "Modules"; `AGENTS.md`), and steps 1 to 3 are built: the contract (`src/lib/modules.ts`), the list (`src/cli/modules.ts`), the architecture rules, `pnpm check:removable`, the extension points for what the lead is told and allowed and for commands, routes, the inbox and the conductor's loop, and two modules on the list, invariants and services. Elsewhere the code doesn't follow the rule yet, in the places below. This plan is the audit of where it doesn't (2026-12-09), the contract that fixes it, and the order of the refactors.
 
 The rule, in one line: take out any one module, its folder and the line that registers it, and Radar still builds, starts and works, without that one thing.
 
@@ -46,7 +46,7 @@ Counting value imports between folders: `harness` is imported by 21 other folder
 | `config` (a TypeBox section, its defaults, its settings and group) | config, the settings catalog, the `config` resource | the flat `Config`, `DEFAULT_CONFIG`, `validate`, `SETTINGS` |
 | `resources` | `src/resources/` | `RESOURCES` and the inline definitions |
 | `briefing` (a section and its problems) | `src/context/situation.ts` | the inline sections and `setupProblems` |
-| `news` (kinds and how each reads) | `src/lead/wake.ts` | `LEAD_NEWS_KINDS` and the if/else chain |
+| `news` (kinds and how each reads) | `src/lead/wake.ts` (`NEWS`) | `LEAD_NEWS_KINDS` and the if/else chain |
 | `policy` (rules for its own commands and config keys) | `src/policy/` | feature rules in `policy.ts` |
 | `toolGuards`, `promptHooks` | `src/hook/hook.ts` | the services and stance special cases |
 | `glance` (its line in "Your controls, at a glance"), `skills` | the lead's prompt | the hand-kept list in `operating.md` and `lead.md` |
@@ -90,7 +90,18 @@ Small, each one shippable, each leaving the code closer to the rule. Every step 
    - `BASH_RULES` (`src/policy/policy.ts`): shell commands agents may not run, checked after core's (`radar eval ack`).
 
    `test/invariants.test.ts` checks each with the module loaded and that none is left with it taken out; `pnpm check:removable` checks the rest builds and starts. The folder is `src/invariants/`, leaving "evals" for the module that measures and improves Radar's agents (`docs/plans/evals.md`). Two pieces stay outside the folder until their steps: the Acknowledge button on Home's page (`packages/web`, step 5) and the queries and events it reads (`src/data/queries/invariants.ts`, step 7). `isPerson` moved to `src/lib/actor.ts`, shared by everything only the person may do.
-3. **What the lead is told and allowed:** `briefing`, `news`, `policy`, `toolGuards`/`promptHooks`, `glance`. Services already half-use this, so they move first, then PRs, memory, streams, machines, inbox. High value: today a removed feature leaves agents told about it and policed on it.
+3. **What the lead is told and allowed:** built, with services as the second module (`src/services/module.ts`). New points, each beside its reader:
+   - `BRIEFING` and `SETUP_PROBLEMS` (`src/context/briefing.ts`): sections of the lead's briefing and lines for its "Needs fixing".
+   - `GLANCE` and `OPERATING` (same file): a line of "Your controls, at a glance" and paragraphs of the operating manual, where `{{glance}}` and `{{modules}}` stand in `defaults/prompts/operating.md`.
+   - `TOOL_GUARDS` (`src/hook/guards.ts`): checks on every tool call after the policy allows it, and observers of the calls that go ahead (the read-only MCP check, recording `service_call`).
+   - `MCP_SOURCES` (`src/harness/mcp.ts`): MCP servers by role, read when the attended lead starts.
+   - `INBOX_SOURCES` (`src/inbox/inbox.ts`): kinds of inbox item with their heading, items and context; `Kind` is open to them, and Home ranks them after asks.
+   - `HELP_SECTIONS` (`src/cli/help.ts`): a module's section of `radar help`.
+   - `UI_ROUTES` routes take a path pattern and PATCH.
+
+   Services' commands moved to `src/services/cli/` (a module's `cli/` folder sits in the top layer like its `cli.ts`), its routes to `web.ts`, the outbox's inbox items to `inbox.ts`, and its news, polling, permission rules and manual paragraph into `module.ts`. Ingest now owns the `Inbound` message type it takes, so it no longer imports services. `test/services-module.test.ts` checks it loaded and taken out.
+
+   PRs, memory, streams and machines move the same way, each whole, once step 4 has given the worker's run and the conductor their seams: a feature can only register through points once it's a listed module, and today those are wired into the run.
 4. **The conductor:** `tick` phases (`start.ts` and the inline calls), then `handback` stages (review, the plan check, publish), then `run` lifecycle (usage, small models, stuck detection), then `placer` (machines, with the node no longer importing the conductor's worker), then `host` (Herdr).
 5. **Interfaces:** `commands`, `routes` and `pages`, `inbox` sources, `resources`.
 6. **Config sections:** each module's settings as its own section. This renames keys (`prPollMs` becomes `prs.pollMs`): a one-time rewrite of `config.json` on load, old names still read for one release, and `docs/site` regenerated from code.

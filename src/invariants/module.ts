@@ -3,6 +3,7 @@
 // invariants | ack` read and acknowledge them. Without this module none of that runs, and nothing else changes.
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
+import { GLANCE } from "../context/briefing.ts";
 import { first, NEWS } from "../lead/wake.ts";
 import type { Module } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
@@ -23,6 +24,9 @@ export default {
       text: (p) =>
         `Radar broke one of its own rules (${p.invariant}): ${first(String(p.what ?? ""), 200)}. Tell the person; it's a Radar bug (radar eval invariants)`,
     });
+    GLANCE.add(
+      "- *Radar's own rules*: `radar eval invariants [--since 24h]` (which of its rules Radar's processes broke; a break is a Radar bug to tell the person about, and acknowledging it is theirs).",
+    );
     MODULE_COMMANDS.add(evalInvariants);
     MODULE_COMMANDS.add(evalAck);
     UI_ROUTES.add(ackRoute);

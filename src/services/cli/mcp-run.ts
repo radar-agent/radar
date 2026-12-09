@@ -1,9 +1,9 @@
 // `radar mcp-run <server>`: starts a local MCP server you connected with its secret in its environment (from the vault),
 // so the secret is never in the agent's config or environment. Agents can't run it (the policy engine refuses).
 import { spawn } from "node:child_process";
-import { mcpDef, mcpRunEnv } from "../../services/custom.ts";
-import { UsageError } from "../args.ts";
-import { defineCommand } from "../command.ts";
+import { UsageError } from "../../cli/args.ts";
+import { defineCommand } from "../../cli/command.ts";
+import { mcpDef, mcpRunEnv } from "../custom.ts";
 
 export default defineCommand({
   name: "mcp-run",

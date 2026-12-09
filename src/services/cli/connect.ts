@@ -1,13 +1,14 @@
 // `radar connect`: what Radar is connected to, and how each service is read (src/services/); `radar services` on its
 // own shows the same. `radar connect <id>` runs that service's own setup.
+
+import { UsageError } from "../../cli/args.ts";
+import { defineCommand } from "../../cli/command.ts";
+import type { Ctx } from "../../cli/context.ts";
+import { out } from "../../cli/output.ts";
 import { local } from "../../lib/time.ts";
-import { allServices, serviceById } from "../../services/index.ts";
-import { checkService, optionOf, scheduleOf } from "../../services/service.ts";
-import { UsageError } from "../args.ts";
-import { defineCommand } from "../command.ts";
-import type { Ctx } from "../context.ts";
-import { out } from "../output.ts";
-import { asUsage, serviceCtx, terminalIO } from "../services.ts";
+import { allServices, serviceById } from "../index.ts";
+import { checkService, optionOf, scheduleOf } from "../service.ts";
+import { asUsage, serviceCtx, terminalIO } from "./actions.ts";
 import { daysText } from "./services/shared.ts";
 
 /** Each service: whether it's connected, when it's read, its options. */

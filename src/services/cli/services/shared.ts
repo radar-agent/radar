@@ -1,8 +1,9 @@
 // What the services commands (`radar connect`, `radar services`, `radar mcp`) share: when a service is read, as typed and
 // as shown, and the one lookup of a service by its id (src/services/).
+
+import { UsageError } from "../../../cli/args.ts";
 import type { Config } from "../../../lib/config.ts";
-import { allServices } from "../../../services/index.ts";
-import { UsageError } from "../../args.ts";
+import { allServices } from "../../index.ts";
 
 const DAY = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 

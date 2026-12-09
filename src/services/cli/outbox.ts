@@ -1,9 +1,10 @@
 // `radar outbox`: what Radar would send that waits for the person's OK, and what came of the latest
 // (src/services/outbox.ts). The person approves, edits, sends back or drops each in the inbox.
+
+import { defineCommand } from "../../cli/command.ts";
+import { out } from "../../cli/output.ts";
 import { local } from "../../lib/time.ts";
-import { recentOutbox } from "../../services/outbox.ts";
-import { defineCommand } from "../command.ts";
-import { out } from "../output.ts";
+import { recentOutbox } from "../outbox.ts";
 
 export default defineCommand({
   name: "outbox",

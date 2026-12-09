@@ -1,10 +1,10 @@
 // `radar services read <id>`: read a service now, whatever the schedule.
 
+import { defineCommand } from "../../../cli/command.ts";
+import { out } from "../../../cli/output.ts";
 import { nowMs } from "../../../lib/time.ts";
-import { sourceCtx } from "../../../services/pipelines.ts";
-import { pollServices } from "../../../services/service.ts";
-import { defineCommand } from "../../command.ts";
-import { out } from "../../output.ts";
+import { sourceCtx } from "../../pipelines.ts";
+import { pollServices } from "../../service.ts";
 import { serviceArg } from "./shared.ts";
 
 export default defineCommand({

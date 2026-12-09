@@ -2,13 +2,13 @@
 // The commands are made from the services' own definitions (src/services/), so a service adds commands without a file
 // here; `radar help` places them in its services section.
 import { spawn } from "node:child_process";
-import { runAction } from "../services/actions.ts";
-import { type Service, type ServiceCtx, ServiceError, type SetupIO } from "../services/service.ts";
-import { UsageError } from "./args.ts";
-import { type Command, defineCommand } from "./command.ts";
-import type { Ctx } from "./context.ts";
-import { out } from "./output.ts";
-import { readValue } from "./prompt.ts";
+import { UsageError } from "../../cli/args.ts";
+import { type Command, defineCommand } from "../../cli/command.ts";
+import type { Ctx } from "../../cli/context.ts";
+import { out } from "../../cli/output.ts";
+import { readValue } from "../../cli/prompt.ts";
+import { runAction } from "../actions.ts";
+import { type Service, type ServiceCtx, ServiceError, type SetupIO } from "../service.ts";
 
 /** A service's context for the command running now: the role an agent runs as, or null for the person. */
 export const serviceCtx = (c: Ctx): ServiceCtx => ({

@@ -1,9 +1,10 @@
 // `radar mcp remove <name>`: agents started from now on don't get its tools.
+
+import { UsageError } from "../../../cli/args.ts";
+import { defineCommand } from "../../../cli/command.ts";
+import { out } from "../../../cli/output.ts";
 import { patchConfig } from "../../../lib/config.ts";
-import { mcpDef } from "../../../services/custom.ts";
-import { UsageError } from "../../args.ts";
-import { defineCommand } from "../../command.ts";
-import { out } from "../../output.ts";
+import { mcpDef } from "../../custom.ts";
 import { MCP_CONTEXT, mcpName } from "./shared.ts";
 
 export default defineCommand({

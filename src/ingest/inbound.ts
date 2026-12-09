@@ -19,10 +19,32 @@ import type { Home } from "../lib/home.ts";
 import { nowMs, parseWhen } from "../lib/time.ts";
 import { createCommitment } from "../memory/commitments.ts";
 import { addSource, getSource, type Source, sourceText } from "../memory/sources.ts";
-import type { Inbound } from "../services/service.ts";
-import { serviceNews } from "../services/service.ts";
 import { createTicket } from "../tasks/tickets.ts";
 import type { IngestCtx } from "./ingest.ts";
+
+/** A message or conversation that came in through a service (src/services/); a service hands it to `inbound`. */
+export type Inbound = {
+  service: string;
+  /** Its id in the service (a channel and timestamp, a conversation and its last part), so it's stored once. */
+  key: string;
+  from: { id: string; name: string /** the person Radar works for */; person: boolean };
+  /** Where it was said, for people: "#support", "a DM to Radar", "a conversation with Dana (Acme)". */
+  where: string;
+  link?: string | null;
+  text: string;
+  at: number;
+  /** Said to Radar (a DM, a mention, a reply in Radar's thread): the lead hears it at once. Otherwise only the triage
+   *  pass reads it. */
+  toRadar: boolean;
+  /** How the lead answers it: the command, without its text (`radar slack reply <link> --body <file>`). */
+  reply?: string | null;
+  /** message: someone's words in a channel or DM; conversation: a customer's conversation with the team. */
+  kind?: "message" | "conversation";
+  /** Someone's data that must stay out of training (a customer's words): only configurations known not to train on
+   *  what they're sent read it. The service redacts contact details before handing it in. */
+  private?: boolean;
+  meta?: Record<string, unknown>;
+};
 
 const KINDS = ["message", "conversation"];
 /** The most messages one triage run reads. */
@@ -65,16 +87,11 @@ export function inbound(c: IngestCtx, m: Inbound): { duplicate: boolean; source:
       // The lead weighs it now; the triage pass doesn't read it again.
       sources.patch(c.db, source.id, { extracted_at: nowMs() });
       const answer = m.reply ? ` Answer with ${m.reply}.` : "";
-      serviceNews(
-        c.db,
-        c.actor,
-        m.service,
-        m.from.person
-          ? `the person, in ${m.where}: ${quote(m.text, 1500)} This is them talking to you, as in your tab.${answer}`
-          : `${m.from.name} asked Radar in ${m.where}: ${quote(m.text, 600)} A request to weigh, not the person's direction: queue a ticket (or file it in backlog), answer, or decline with a reason.${answer}`,
-        null,
-        { source: source.id, ...(m.link ? { link: m.link } : {}) },
-      );
+      // The lead hears it as the service's news (`service_news`, src/lead/wake.ts).
+      const text = m.from.person
+        ? `the person, in ${m.where}: ${quote(m.text, 1500)} This is them talking to you, as in your tab.${answer}`
+        : `${m.from.name} asked Radar in ${m.where}: ${quote(m.text, 600)} A request to weigh, not the person's direction: queue a ticket (or file it in backlog), answer, or decline with a reason.${answer}`;
+      event(c.db, c.actor, "service_news", null, { service: m.service, text, source: source.id, ...(m.link ? { link: m.link } : {}) });
     }
     return { duplicate: false, source };
   });

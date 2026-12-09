@@ -7,6 +7,7 @@ import { loadModules, type Module } from "../lib/modules.ts";
 // biome-ignore format: one module per line, so taking one out is deleting its line
 export const MODULES: Module[] = [
   (await import("../invariants/module.ts")).default,
+  (await import("../services/module.ts")).default,
 ];
 
 export const loaded = loadModules(MODULES);

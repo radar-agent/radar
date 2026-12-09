@@ -7,7 +7,7 @@ import type { Db } from "../data/db.ts";
 import { exitAccountsSince, machinesLastSeen, runningWorkers, usageSince as usageRows } from "../data/queries/home.ts";
 import { budgetHold } from "../harness/catalog.ts";
 import { agentsFailing } from "../harness/holds.ts";
-import { inboxItems, type Kind, LABEL } from "../inbox/inbox.ts";
+import { inboxItems, type Kind, labelOf } from "../inbox/inbox.ts";
 import { type Config, loadConfig } from "../lib/config.ts";
 import { point } from "../lib/modules.ts";
 import { local, nowMs, systemZone } from "../lib/time.ts";
@@ -101,7 +101,9 @@ export type HomeSummary = {
 
 /** Which inbox item matters most: a call only the person can make, then work handed back, then what failed, then the
  *  rest; within a kind, the one waiting longest. */
-const KIND_RANK: Record<Kind, number> = { ask: 0, outbox: 1, review: 2, parked: 3, machine: 4, rule: 5, flag: 6 };
+/** Which item Home puts first: asks, then what a module waits on the person for (a message to send), then the rest. */
+const CORE_RANK: Record<string, number> = { ask: 0, review: 2, parked: 3, machine: 4, rule: 5, flag: 6 };
+const rankOf = (k: Kind) => CORE_RANK[k] ?? 1;
 
 /** Local midnight `days` days from the day `ms` is in. */
 function midnight(ms: number, days = 0): number {
@@ -134,7 +136,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
   const items = inboxItems(c);
   const byKind: Partial<Record<Kind, number>> = {};
   for (const i of items) byKind[i.kind] = (byKind[i.kind] ?? 0) + 1;
-  const top = [...items].sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.since - b.since)[0];
+  const top = [...items].sort((a, b) => rankOf(a.kind) - rankOf(b.kind) || a.since - b.since)[0];
 
   // Each workstream, General when it has open work.
   const streams: HomeStream[] = [];
@@ -257,7 +259,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
       count: items.length,
       byKind,
       top: top
-        ? { kind: top.kind, label: LABEL[top.kind], id: top.id, title: top.title, since: top.since, ticket: top.ticket ?? null }
+        ? { kind: top.kind, label: labelOf(top.kind), id: top.id, title: top.title, since: top.since, ticket: top.ticket ?? null }
         : null,
     },
     broken,

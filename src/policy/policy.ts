@@ -219,10 +219,6 @@ const BASH_DENY: Rule[] = [
     reason: "no reading .env files: secrets stay out of the conversation",
   },
   {
-    test: /\bmcp-(auth|run)\b/,
-    reason: "that's how an agent's MCP connection gets its credential; agents use the server's tools, never its credential",
-  },
-  {
     test: /\bradar\s+secrets?\b|\bvault\.env\b/,
     reason: "Radar's vault is the person's: agents never read or change secrets (ask them to run radar secret …)",
   },
@@ -236,14 +232,9 @@ const BASH_DENY: Rule[] = [
     reason: `no reading processes' environments: ${SECRETS_REASON}`,
   },
   {
-    test: /\bradar\s+delete\s+(config|repo|repos)\b|\bradar\s+repo\s+remove\b|\bradar\s+(trash|pool\s+shrink)\b|\bradar\s+registry\s+(add|remove)\b|\bradar\s+mcp\s+(add|remove)\b|\bradar\s+forges?\s+(add|remove|hook)\b|\bradar\s+connect\b/,
+    test: /\bradar\s+delete\s+(config|repo|repos)\b|\bradar\s+repo\s+remove\b|\bradar\s+(trash|pool\s+shrink)\b|\bradar\s+registry\s+(add|remove)\b|\bradar\s+forges?\s+(add|remove|hook)\b/,
     reason:
       "removing repos or checkouts, and connecting tools, registries, servers and webhooks (which take credentials), are the person's",
-  },
-  // Only what the person approved is sent, and only from their inbox (src/services/outbox.ts).
-  {
-    test: /\bradar(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+outbox(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+send\b/,
-    reason: "a held message goes out only when the person approves it in their inbox: tell them it's waiting",
   },
   {
     test: /(^|[\s;&|(])(RADAR_TICKET|RADAR_ROLE|RADAR_EPOCH|RADAR_HOME)=/,
