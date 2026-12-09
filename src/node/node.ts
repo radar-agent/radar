@@ -71,6 +71,7 @@ import { decodeJoin, TrustError } from "../machines/trust.ts";
 import { sampleVitals, type Vitals } from "../machines/vitals.ts";
 import { dockerBudgetSoon } from "../pool/docker.ts";
 import { git, gitMust, refExists } from "../pool/git.ts";
+import { sweepLeftovers } from "../pool/leftovers.ts";
 import { freeCheckouts, heldComposeProjects, lease, releaseSlot, slotOfTicket } from "../pool/pool.ts";
 import type { Repo } from "../pool/repos.ts";
 import { mergeSteps, sweepCompose } from "../pool/steps.ts";
@@ -362,6 +363,7 @@ export async function runNode(
   if (swept) c.log.warn("node.swept", `stopped ${swept} run(s) an earlier daemon left behind`);
   pruneNodeLogs(c.home, cfg.nodeLogDays);
   sweepCompose(heldComposeProjects(db), c.log, freeCheckouts(db));
+  sweepLeftovers(db, c.log);
   let pruned = nowMs();
   const proxy = await startProxy(conf, c.log);
   const running = new Map<string, { ticket: string; epoch: number; child: ChildProcess }>();

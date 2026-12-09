@@ -507,7 +507,9 @@ export function branchName(prefix: string, title: string, taken: (name: string) 
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
     .split(/\s+/)
-    .filter((w) => w && !FILLER.has(w));
+    .filter((w) => w && !FILLER.has(w))
+    // "Ask for a reason" would read as an id (ask-reason) to the push guard (src/forge/outbound.ts), which refuses it.
+    .filter((w, i, all) => !(/^(rd|ask|f)$/.test(w) && /^[a-z0-9]{6}$/.test(all[i + 1] ?? "")));
   let slug = "";
   for (const w of words.slice(0, 5)) {
     if (slug && slug.length + 1 + w.length > 40) break;

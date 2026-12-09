@@ -6,6 +6,9 @@
 //   up       start the checkout's services
 //   health   run until it passes (or its timeout): the gate before the agent starts
 //   down     on release: stop the services and drop their volumes
+//   env      variables the agent gets once the services are up: `NAME: template`, where `${VAR}` is one of the
+//            checkout's variables (RADAR_PORT_BASE, COMPOSE_PROJECT_NAME, …) and `{port:<service>:<port>}` is the host
+//            port compose published for a service's port (`docker compose port`). Never secrets: they're shown in full.
 //
 // Each is an argv with a timeout, in the repo's settings, with a per-machine override. A step runs in its own process
 // group with the checkout's environment and no secrets; on its timeout it gets SIGTERM, then SIGKILL five seconds
@@ -23,7 +26,7 @@ export const STEP_NAMES = ["setup", "up", "health", "down"] as const;
 export type StepName = (typeof STEP_NAMES)[number];
 /** One step: the command (an argv) and how long it may take, in seconds. */
 export type Step = { run: string[]; timeout?: number };
-export type Steps = Partial<Record<StepName, Step>>;
+export type Steps = Partial<Record<StepName, Step>> & { env?: Record<string, string> };
 
 /** How long each step gets unless it says. */
 export const STEP_TIMEOUT: Record<StepName, number> = { setup: 600, up: 300, health: 120, down: 120 };
@@ -55,6 +58,10 @@ export function validateSteps(s: unknown): Steps {
   if (s === null || typeof s !== "object" || Array.isArray(s))
     throw new StepError('steps is an object: {"setup": {"run": ["./scripts/setup.sh"]}, "up": …}');
   for (const [k, v] of Object.entries(s as Record<string, unknown>)) {
+    if (k === "env") {
+      validateEnv(v);
+      continue;
+    }
     if (!STEP_NAMES.includes(k as StepName)) throw new StepError(`${k} isn't a step (${STEP_NAMES.join(", ")})`);
     const step = v as Step;
     if (!step || !Array.isArray(step.run) || !step.run.length || !step.run.every((a) => typeof a === "string" && a.length))
@@ -63,6 +70,60 @@ export function validateSteps(s: unknown): Steps {
       throw new StepError(`${k}.timeout is 1..3600 seconds`);
   }
   return s as Steps;
+}
+
+/** Names Radar sets itself, or that change what every program in the agent's shell runs, which a repo can't set. */
+const RESERVED_ENV =
+  /^(RADAR_.*|COMPOSE_PROJECT_NAME|PATH|HOME|SHELL|USER|NODE_OPTIONS|LD_.*|DYLD_.*|BASH_ENV|ENV|PYTHONPATH|PYTHONSTARTUP|PERL5OPT|RUBYOPT|GIT_.*|SSH_.*)$/;
+
+export function validateEnv(v: unknown): Record<string, string> {
+  if (v === null || typeof v !== "object" || Array.isArray(v))
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: ${VAR} is the env template syntax, shown as typed
+    throw new StepError('env is an object of templates: {"DATABASE_URL": "postgresql://localhost:${RADAR_PORT_BASE}/app"}');
+  for (const [k, t] of Object.entries(v as Record<string, unknown>)) {
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(k)) throw new StepError(`env ${k}: a name is upper case, digits and _`);
+    if (RESERVED_ENV.test(k)) throw new StepError(`env ${k} is Radar's own or changes what every program runs: not a repo's to set`);
+    if (typeof t !== "string") throw new StepError(`env ${k} is a string template`);
+    for (const m of t.matchAll(/\{port:([^}]*)\}/g))
+      if (!/^[A-Za-z0-9_.-]+:\d+(\/(tcp|udp))?$/.test(m[1] ?? ""))
+        throw new StepError(`env ${k}: {port:<service>:<port>}, e.g. {port:postgres:5432}`);
+  }
+  return v as Record<string, string>;
+}
+
+/** The agent's variables from the repo's `env` templates, resolved in the checkout once its services are up. A
+ *  variable whose port compose can't name is left out and logged: the agent's tests then say what's missing. */
+export function resolveEnv(
+  env: Record<string, string> | undefined,
+  cwd: string,
+  vars: Record<string, string>,
+  log: Logger,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const ports = new Map<string, string | null>();
+  const port = (spec: string): string | null => {
+    if (!ports.has(spec)) {
+      const [service, p] = spec.split(":") as [string, string];
+      const r = spawnSync("docker", ["compose", "port", service, p], { cwd, env: vars, encoding: "utf8", timeout: 20_000 });
+      const host = r.status === 0 ? (/:(\d+)\s*$/.exec((r.stdout ?? "").trim().split("\n")[0] ?? "")?.[1] ?? null) : null;
+      ports.set(spec, host);
+    }
+    return ports.get(spec) ?? null;
+  };
+  for (const [name, template] of Object.entries(env ?? {})) {
+    let missing: string | null = null;
+    const fill = (got: string | null | undefined, placeholder: string): string => {
+      if (got != null) return got;
+      missing ??= placeholder;
+      return "";
+    };
+    const value = template
+      .replace(/\$\{([A-Z_][A-Z0-9_]*)\}/g, (whole, v: string) => fill(vars[v], whole))
+      .replace(/\{port:([^}]*)\}/g, (whole, spec: string) => fill(port(spec), whole));
+    if (missing) log.warn("steps.env_missing", `${name} not set: ${missing} has no value in this checkout`);
+    else out[name] = value;
+  }
+  return out;
 }
 
 /** A command as typed: a JSON argv as it is (`["make", "up"]`), anything else through the shell (`make up && make seed`). */

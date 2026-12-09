@@ -14,7 +14,10 @@ function kinds(v: string | undefined, name: string): string[] | null {
     .map((k) => k.trim())
     .filter(Boolean);
   const bad = list.filter((k) => !(LEAD_NEWS_KINDS as readonly string[]).includes(k));
-  if (bad.length) throw new UsageError(`${name}: no news of kind ${bad.join(", ")} (there are ${LEAD_NEWS_KINDS.join(", ")})`);
+  if (bad.length)
+    throw new UsageError(
+      `${name}: ${bad.join(", ")} isn't news, so radar events never shows it. To look it up in the event log: radar get event --kind ${bad[0]} [--ticket <id>]. News kinds: ${LEAD_NEWS_KINDS.join(", ")}`,
+    );
   return list;
 }
 

@@ -215,7 +215,9 @@ export function startInfo(
     howTo: howTo(ticket, o.cwd, o.inSlot, c.cfg.attribution, o.draftPath, level, lands, { remote: o.remote }),
     extra: {
       ...(conventions
-        ? { "How this repo's pull requests are written": `## How this repo's pull requests are written\n${conventions}` }
+        ? {
+            "How this repo's pull requests are written": `## How this repo's pull requests are written\n${conventions}\n\nA section or title part for the team's issue holds the team's issue, or is left out when there's none: never this ticket's id, which Radar refuses to send.`,
+          }
         : {}),
       ...(leftOver ? { "Messages for you": `## Messages for you\n${leftOver}` } : {}),
       ...(plan && !plan.from.endsWith("'s brief")

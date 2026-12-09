@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { event } from "../data/db.ts";
-import { lastMachineOffline, lastPrOpening, offlineNodes, prForTicket, recentEventsBy } from "../data/queries/inbox.ts";
+import { lastMachineOffline, lastPrOpening, offlineNodes, prForTicket, prOpeningsToRetry, recentEventsBy } from "../data/queries/inbox.ts";
 import * as deltas from "../data/tables/deltas.ts";
 import * as edits from "../data/tables/edits.ts";
 import * as reviewRuns from "../data/tables/review-runs.ts";
@@ -564,7 +564,7 @@ function reviewWork(c: Ctx, t: Ticket): Work {
 }
 
 /** Whether a PR is being opened for a ticket in the background, or the last try failed (and why). */
-function openingState(c: Ctx, id: string): { running: boolean; failed: string | null } {
+function openingState(c: Pick<Ctx, "db">, id: string): { running: boolean; failed: string | null } {
   const last = lastPrOpening(c.db, id);
   if (!last) return { running: false, failed: null };
   if (last.kind === "pr_opening") return { running: nowMs() - last.at < 5 * 60_000, failed: null };
@@ -575,7 +575,7 @@ function openingState(c: Ctx, id: string): { running: boolean; failed: string | 
 
 /** Starts opening a ticket's PR from its draft in a process of its own (pushing and GitHub take seconds; the inbox
  * and the web UI never wait on them). The result arrives as an event: pr_created, or pr_create_failed with why. */
-function openInBackground(c: Ctx, id: string, draft: boolean): string {
+function openInBackground(c: Pick<Ctx, "db" | "home" | "actor">, id: string, draft: boolean): string {
   if (openingState(c, id).running) return `${id}'s PR is already being opened`;
   event(c.db, c.actor, "pr_opening", id, { draft });
   const child = spawn(process.execPath, [BIN, "pr", "create", "--ticket", id, "--from-draft", ...(draft ? ["--draft"] : [])], {
@@ -585,6 +585,28 @@ function openInBackground(c: Ctx, id: string, draft: boolean): string {
   });
   child.unref();
   return `Opening ${id}'s PR${draft ? " as a draft" : ""}; it shows here when it's up`;
+}
+
+const RETRY_EVERY_MS = 2 * 60_000;
+
+/** PRs that failed to open only because every checkout was busy, opened again from their draft in the background, at
+ *  most every two minutes each, until one goes up (or fails for another reason) or the ticket's draft is gone. Returns
+ *  the tickets it retried. */
+export function retryPrOpenings(
+  c: Pick<Ctx, "db" | "home" | "actor">,
+  now = nowMs(),
+  open: (c: Pick<Ctx, "db" | "home" | "actor">, id: string, draft: boolean) => string = openInBackground,
+): string[] {
+  const out: string[] = [];
+  for (const r of prOpeningsToRetry(c.db)) {
+    if (now - r.at < RETRY_EVERY_MS) continue;
+    const t = getTicket(c.db, r.ticket);
+    if (!t || t.status === "cancelled" || prForTicket(c.db, t.id, t.branch ?? "") || !readDraft(c.home, t.id)) continue;
+    const retry = (JSON.parse(r.payload) as { retry?: { draft?: boolean } }).retry;
+    open(c, t.id, retry?.draft === true);
+    out.push(t.id);
+  }
+  return out;
 }
 
 /** Opens a PR for a review item. Not offered in the inbox until PRs are prepared and shown before publishing. */

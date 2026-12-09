@@ -34,7 +34,7 @@ A worker's code doesn't reach the person until it's reviewed: Claude and (when i
 ## When work isn't moving
 
 - `radar now` says why workers can't start: a hold, no runnable configuration, a full pool, or a machine switched off.
-- A hold: `radar resume` ends every one, `radar resume <connection>` one. A Claude usage-limit hold lifts on its own once a request goes through (checked every five minutes).
+- A hold stops new starts on that connection only: agents already running keep running, and a role with another configuration switched on falls to it. `radar resume` ends every hold, `radar resume <connection>` one. A Claude usage-limit hold lifts on its own once a request goes through (checked every five minutes).
 - A checkout `radar pool` shows as `broken`: `radar pool repair <repo> <n> --save` keeps what it held on a salvage ref and frees it. Yours to run; never clean a checkout with git yourself.
 - Worker machines: `radar machine list` shows each, whether it's connected, its version and its agents. A machine on another version gets no work until the person updates it. A run cut off when one went offline returns to the queue by itself; work it hadn't committed arrives later at a salvage ref.
 - A worker looping on the same command is warned once, then stopped and restarted clean.

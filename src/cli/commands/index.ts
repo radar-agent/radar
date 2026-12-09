@@ -140,6 +140,7 @@ import registry from "./registry.ts";
 import relate from "./relate.ts";
 import render from "./render.ts";
 import repoAdd from "./repo/add.ts";
+import repoEnv from "./repo/env.ts";
 import repoLane from "./repo/lane.ts";
 import repoList from "./repo/list.ts";
 import repoRemove from "./repo/remove.ts";
@@ -362,6 +363,7 @@ export const COMMANDS: Command[] = [
   repoSet,
   repoShow,
   repoStep,
+  repoEnv,
   resume,
   review,
   role,

@@ -455,7 +455,7 @@ const SETTINGS_CMD =
  *  environment, plus autonomy's ceiling and pins (the lead sets a stream's level only at or below the ceiling).
  *  setAutonomy refuses the same to any agent in code. */
 const PERSON_ONLY_CMD =
-  /\bradar\s+services?\s+set\b[^\n]*--grant\b|\bradar\s+roles?\s+(new|create|set)\b[^\n]*--(tools|read-only)\b|\bradar\s+repo\s+(step|services)\b|\bradar\s+machines?\s+set\b|\bradar\s+patch\s+machines?\b[^\n]*--repos\b|\bradar\s+(patch\s+repos?|repo\s+set)\b[^\n]*--(steps|install|path|lockfiles)\b|\bradar\s+patch\s+config\b[^\n]*--(registries|mcpServers|forges|agentEnvPass|agentGithubToken|hubUrl|hubPort|uiPort|hookPort|autonomyMax|autonomyPinned)\b|\bradar\s+(streams?\s+(new|create|set)|(patch|create)\s+streams?)\b[^\n]*--(autonomy[-_]max|pin|unpin|pinned)\b/;
+  /\bradar\s+services?\s+set\b[^\n]*--grant\b|\bradar\s+roles?\s+(new|create|set)\b[^\n]*--(tools|read-only)\b|\bradar\s+repo\s+(step|services|env)\b|\bradar\s+machines?\s+set\b|\bradar\s+patch\s+machines?\b[^\n]*--repos\b|\bradar\s+(patch\s+repos?|repo\s+set)\b[^\n]*--(steps|install|path|lockfiles)\b|\bradar\s+patch\s+config\b[^\n]*--(registries|mcpServers|forges|agentEnvPass|agentGithubToken|hubUrl|hubPort|uiPort|hookPort|autonomyMax|autonomyPinned)\b|\bradar\s+(streams?\s+(new|create|set)|(patch|create)\s+streams?)\b[^\n]*--(autonomy[-_]max|pin|unpin|pinned)\b/;
 
 /** Git commands that change history, the index's commits or which branch is checked out. */
 const GIT_CHANGES = git(

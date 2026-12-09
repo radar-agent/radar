@@ -33,6 +33,7 @@ import { adapter, harnessLabel, installed as harnessOnPath, modelInfo } from "..
 import { accountOf, pickRoute, type Route, routesFor, routeText } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
+import { retryPrOpenings } from "../inbox/inbox.ts";
 import { readyToTriage } from "../ingest/inbound.ts";
 import { dropsReady, unread } from "../ingest/ingest.ts";
 import { remindLead } from "../lead/pending.ts";
@@ -45,6 +46,7 @@ import { LOCAL, listMachines, machineCap, nodeCanRun, noteMachineChanges, placeT
 import { sampleHubSoon } from "../machines/vitals.ts";
 import { assign } from "../node/assign.ts";
 import { dockerBudgetSoon, dockerRoom } from "../pool/docker.ts";
+import { sweepLeftovers } from "../pool/leftovers.ts";
 import {
   capacity,
   freeCheckouts,
@@ -198,6 +200,9 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     c.log.info("conductor.answers_in", `${id}: every ask is answered; back on the queue`, { task: id });
   // Decisions the lead has left waiting (asks, proposals, work assigned to it): a reminder, so a missed news line
   // doesn't leave them for days (src/lead/pending.ts).
+  // PRs that failed to open only because every checkout was busy: opened again now that one may be free.
+  for (const id of retryPrOpenings({ db: c.db, home: c.home, actor }, now))
+    c.log.info("conductor.pr_retry", `${id}: opening its PR again (the pool was full last time)`, { task: id });
   const reminded = remindLead(c.db, now);
   if (reminded.length)
     c.log.info("conductor.lead_pending", `reminded the lead of ${reminded.length} decision(s) waiting: ${reminded.join(", ")}`);
@@ -713,6 +718,7 @@ export async function runConductor(c: ConductorCtx, signal: AbortSignal): Promis
   c.log.info("conductor.up", `watching the queue every ${c.cfg.tickMs / 1000}s (max ${c.cfg.maxWorkers} workers)`);
   // Services a crashed run left behind (compose projects named for a checkout no one holds) go now.
   sweepCompose(heldComposeProjects(c.db), c.log, freeCheckouts(c.db));
+  sweepLeftovers(c.db, c.log);
   let seenConfig = followConfig(c.home, c.cfg, 0);
   while (!signal.aborted) {
     try {

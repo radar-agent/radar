@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { event } from "../../../data/db.ts";
-import { slotOfTicket, withCheckout } from "../../../pool/pool.ts";
+import { PoolFull, slotOfTicket, withCheckout } from "../../../pool/pool.ts";
 import { listRepos } from "../../../pool/repos.ts";
 import { createPr, PrError } from "../../../prs/prs.ts";
 import { perform } from "../../../resources/registry.ts";
@@ -46,7 +46,10 @@ export default defineCommand({
       // pool, so the repo's pre-push hook checks that branch's code with its packages (never the clone's checkout).
       r = own ? open(slotOfTicket(c.db, id)?.path ?? process.cwd()) : withCheckout(poolCtx(c), id, (s) => open(s.path));
     } catch (e) {
-      event(c.db, c.actor, "pr_create_failed", id, { why: (e as Error).message.slice(0, 4000) });
+      // Only the pool was full: the conductor opens it again from the draft once a checkout frees (retryPrOpenings).
+      const retry = !own && fromDraft && e instanceof PoolFull ? { draft: bool(a, "draft") } : undefined;
+      event(c.db, c.actor, "pr_create_failed", id, { why: (e as Error).message.slice(0, 4000), ...(retry ? { retry } : {}) });
+      if (retry) throw new PrError(`${(e as Error).message}. Radar opens it by itself once a checkout frees: nothing to do`);
       throw e;
     }
     // Opened from the person's review: the ticket's done, and Radar follows the PR from here.

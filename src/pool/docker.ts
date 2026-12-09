@@ -6,7 +6,9 @@
 //   - under the floor, no work starts in a checkout on this machine (the conductor asks `dockerRoom`) until a prune
 //     makes room. A run that has started keeps going.
 //
-// It never prunes tagged images, volumes or containers: those may be the person's own work, and volumes hold data.
+// The budget never prunes tagged images, volumes or containers: those may be the person's own work, and volumes hold
+// data. What finished tickets left (their containers, images tagged for them, unused volumes of Radar's own compose
+// projects) goes on every check, whatever the budget says (src/pool/leftovers.ts).
 //
 // The prunes take no filter or size: with the containerd image store, `--filter until=…` and `--max-used-space` free
 // nothing.
@@ -27,6 +29,7 @@ import type { Logger } from "../lib/log.ts";
 import { BIN } from "../lib/self.ts";
 import { nowMs } from "../lib/time.ts";
 import { noteDocker } from "../machines/vitals.ts";
+import { sweepLeftovers } from "./leftovers.ts";
 
 const GB = 1e9; // Docker reports sizes in SI units (19.57GB), so the budget is in them too
 const EVERY_MS = 10 * 60_000;
@@ -127,6 +130,8 @@ export type Pruned = {
 /** Prunes when Docker is over its max or under its free floor, until it's under the target with the floor free.
  *  Returns null where Docker isn't there or the budget is off; `steps` is empty when there was nothing to do. */
 export function dockerBudget(c: { db: Db; actor: Actor; log: Logger; budget?: Budget }): Pruned {
+  const swept = sweepLeftovers(c.db, c.log);
+  if (swept.containers.length || swept.images.length || swept.volumes.length) event(c.db, c.actor, "docker_leftovers", null, swept);
   const lim = dockerLimits(c.budget);
   if (!lim) return null;
   const before = dockerUse();

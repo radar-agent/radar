@@ -49,7 +49,7 @@ export default defineCommand({
           .map(([r, s]) =>
             [
               `${r} keeps ${s.pool_size ?? 8} checkouts`,
-              ...Object.entries(s.steps ?? {}).map(([k, v]) => `its ${k} here is ${v?.run.join(" ")}`),
+              ...STEP_NAMES.filter((k) => s.steps?.[k]).map((k) => `its ${k} here is ${s.steps?.[k]?.run.join(" ")}`),
             ].join(", "),
           )
           .join("; ") || "every repo keeps 8 checkouts and uses its own steps"

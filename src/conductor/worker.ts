@@ -54,9 +54,9 @@ import { markUnhealthy, unhealthy } from "../machines/health.ts";
 import { listMachines } from "../machines/machines.ts";
 import { recentSteps } from "../policy/stuck.ts";
 import { LandError, type Landed, landTicket } from "../pool/land.ts";
-import { ensureDeps, type Slot, slotEnv, withCheckout } from "../pool/pool.ts";
+import { ensureDeps, releaseSlot, type Slot, slotEnv, slotOfTicket, withCheckout } from "../pool/pool.ts";
 import { findRepo, landedBy, landing, type Repo } from "../pool/repos.ts";
-import { prepareCheckout, SetupFailed, STEP_TIMEOUT, stepEnv } from "../pool/steps.ts";
+import { prepareCheckout, resolveEnv, SetupFailed, STEP_TIMEOUT, stepEnv } from "../pool/steps.ts";
 import { pushFastForward } from "../pool/trunk.ts";
 import { openTicketPr, PUSH_TIMEOUT_MS } from "../prs/prs.ts";
 import { endWorker, finish, stopRequest, type WorkerCtx } from "../tasks/finish.ts";
@@ -71,16 +71,16 @@ import type { Beat, RunEnd, WorkerApi } from "./worker-api.ts";
 export type { WorkerCtx };
 
 /** An ask filed by a worker. One about its own running ticket hands the ticket back to wait on the answer
- * (`outcome` "asked"): its checkout frees up while the question waits on the person, and the last answer puts it back
- * on the queue by itself (`requeueAnswered`, src/inbox/asks.ts). Not once it has handed back with `radar done`: the review
- * gate still has to run on the change. */
+ * (`outcome` "asked"): its checkout frees up once the agent exits (it may still have processes in it), and the last
+ * answer puts it back on the queue by itself (`requeueAnswered`, src/inbox/asks.ts). Not once it has handed back with
+ * `radar done`: the review gate still has to run on the change. */
 export function askFromWorker(c: WorkerCtx, actor: Actor, a: NewAsk, run: { ticket?: string | null; epoch?: number | null }): Ask {
   const ask = createAsk(c.db, actor, a);
   const id = a.ticket;
   if (!id || run.ticket !== id || !run.epoch) return ask;
   const handedBack = handedBackRun(c.db, id, run.epoch);
   if (handedBack || getTicket(c.db, id)?.status !== "in_progress") return ask;
-  if (finish(c, actor, id, run.epoch, "review", { handoff: `Asked: ${ask.question} (${ask.id})` })) {
+  if (finish(c, actor, id, run.epoch, "review", { handoff: `Asked: ${ask.question} (${ask.id})`, keepSlot: true })) {
     tickets.patch(c.db, id, { outcome: "asked" });
     event(c.db, actor, "outcome", id, { outcome: "asked", ask: ask.id });
   }
@@ -162,6 +162,10 @@ export function finishRun(
   beat: (ms?: number) => void = () => {},
 ): void {
   const log = c.log.with({ task: id });
+  // A run that asked about its own ticket kept its checkout until now; once the ticket runs again it's that run's.
+  const asked = getTicket(c.db, id);
+  if (asked?.outcome === "asked" && asked.status !== "in_progress" && slotOfTicket(c.db, id))
+    releaseSlot({ db: c.db, home: c.home, log, actor: `agent:worker-${id}`, budget: c.cfg.budget }, id);
   const pending = lastHandback(c.db, id, epoch);
   // An agent stopped for lingering after it handed back still handed back: its hand-back goes on.
   if (pending && (!e.stopped || e.stopKind === "idle") && e.cwd) {
@@ -544,6 +548,11 @@ export function howTo(
     inSlot
       ? `- You're in a reusable checkout at ${cwd}, on branch ${t.branch}${landsLocally ? `, cut from ${lands.onto}` : ""}. Commit to this branch. No other worktrees or clones; leave node_modules and build caches alone (the next ticket reuses them)${landsLocally ? "; nothing is pushed" : lands.pushes ? "; Radar pushes on hand-back" : ""}.`
       : `- Work from ${cwd}.`,
+    ...(inSlot
+      ? [
+          `- Containers (a database, a service): start them with \`docker compose\`, which runs as this checkout's own project ($COMPOSE_PROJECT_NAME); take host ports from $RADAR_PORT_BASE up (20 are yours). They're reused by the next ticket here and taken down, with their volumes, when the checkout is released. Avoid \`docker run\`; when you must, name the container after this ticket (\`${t.id}-db\`) so Radar removes it, and never tag images or start anything that should outlive the ticket.`,
+        ]
+      : []),
     ...(attribution ? [] : ['- Commits and PRs carry no AI attribution: no Co-Authored-By or "Generated with" lines.']),
     "- Radar's ids (this ticket's, `ask-…`, `f-…`) stay inside Radar: never in a commit message, the PR's title or body, or a reply on the forge. Radar refuses to push or send them. Refer to the team's issue, or to another PR by its number.",
     "- People watch your tab to follow your work. Before each step or group of steps, say in a sentence what you're about to do and why; say so when something surprises you or changes your plan. Give every shell command a short description of its purpose.",
@@ -744,6 +753,8 @@ export async function runAgent(
   try {
     const slot = place.slot;
     const cwd = slot?.path ?? c.home.context;
+    // The repo's variables for the agent (its database's URL, say), read once its services are up.
+    let repoEnv: Record<string, string> = {};
     if (slot) {
       // The install runs synchronously; promise the lease past its timeout first so the reaper leaves us alone.
       await beat(35 * 60_000);
@@ -763,6 +774,8 @@ export async function runAgent(
         });
         await beat();
       }
+      if (steps.env && Object.keys(steps.env).length)
+        repoEnv = resolveEnv(steps.env, slot.path, stepEnv(slot.path, slotEnv(slot, id), c.cfg.agentEnvPass), log);
     }
     const s = await api.start({ cwd, inSlot: Boolean(slot), draftPath: place.draftPath });
     if (stopped) throw new Error(`not starting the agent: ${stopped}`);
@@ -783,6 +796,7 @@ export async function runAgent(
       slot,
       id,
       {
+        ...repoEnv,
         ...hookEnv(s.role, id),
         RADAR_EPOCH: String(epoch),
         ...(h ? s.env : {}),
