@@ -1,11 +1,16 @@
 // The command line as the lead uses it: filters that do what they say, and a flag a command ignores said out loud.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createAsk } from "../src/inbox/asks.ts";
+import { findRepo } from "../src/pool/repos.ts";
+import { prDiff } from "../src/prs/diff.ts";
+import { getPr, type PrRow, prStatus } from "../src/prs/prs.ts";
 import { createTicket, getTicket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
+import { Sim } from "./sim.ts";
 
 let w: World;
 beforeEach(() => (w = world()));
@@ -77,4 +82,27 @@ test("radar ask --ticket from outside the ticket's run says the ticket carries o
   const r = radar("ask", "Should this wait?", "--ticket", t.id);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /linked to rd-[a-z0-9]{6}, which carries on as it is/);
+});
+
+test("radar pr diff reads a PR's change from git in the clone; pr show --body shows its description", () => {
+  const sim = new Sim({ start: "2026-12-09T00:00:00Z" });
+  try {
+    const g = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, ...a], { encoding: "utf8" }).trim();
+    g(sim.w.upstream, "checkout", "-q", "-b", "radar/names-first");
+    writeFileSync(join(sim.w.upstream, "names.ts"), "export const first = true;\n");
+    g(sim.w.upstream, "add", "names.ts");
+    g(sim.w.upstream, "commit", "-qm", "names first");
+    const head = g(sim.w.upstream, "rev-parse", "HEAD");
+    g(sim.w.upstream, "checkout", "-q", "main");
+    sim.pr(201, { headRef: "radar/names-first", headSha: head, body: "Shows the person's name first." });
+    sim.sync();
+    const row = getPr(sim.db, "acme/app#201") as PrRow;
+    const repo = findRepo(sim.db, row.repo as string);
+    assert.ok(repo);
+    assert.equal(prDiff(row, repo, { files: true }).trim(), "A\tnames.ts");
+    assert.match(prDiff(row, repo), /\+export const first = true;/);
+    assert.equal(prStatus(row)?.snap.body, "Shows the person's name first.");
+  } finally {
+    sim.close();
+  }
 });

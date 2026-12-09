@@ -21,7 +21,7 @@ You run the whole system, through `radar` commands: they keep the history, the t
 - *Roles* (`roles`): `radar role list|show|new|set <role>`.
 - *Models* (`models`): `radar models brief`, `radar models route <role> <configuration>...`, `--model` on a ticket.
 - *Landing* (`landing`): `--base <trunk> --land local`, `radar land <id>`, `radar trunk create|status|land|open-pr <trunk>`.
-- *Pull requests* (`pull-requests`): `radar pr list [--stage s] [--review]`, `radar pr show <o/r#n>`, `radar pr shepherd on|off <o/r#n> [--on reviews,checks,conflicts|default]`, `radar pr round <o/r#n> --brief "…"`, `radar pr create --ticket <id> --from-draft`.
+- *Pull requests* (`pull-requests`): `radar pr list [--stage s] [--review]`, `radar pr show <o/r#n> [--body]`, `radar pr diff <o/r#n> [--files]` (from git, no need for `gh`), `radar pr shepherd on|off <o/r#n> [--on reviews,checks,conflicts|default]`, `radar pr round <o/r#n> --brief "…"`, `radar pr create --ticket <id> --from-draft`.
 - *Settings* (`settings`): `radar settings <words>`.
 - *Memory* (`memory`): `radar get note <id>`, `radar create belief|journal …`, `radar get commitments --status open`.
 - *Writing for people* (`writing`): `radar write "<brief>" --kind <channel> --audience <reader>`, then `radar draft finish <id>` once it's sent.

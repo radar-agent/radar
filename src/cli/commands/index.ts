@@ -111,6 +111,7 @@ import prAdopt from "./pr/adopt.ts";
 import prClose from "./pr/close.ts";
 import prComment from "./pr/comment.ts";
 import prCreate from "./pr/create.ts";
+import prDiff from "./pr/diff.ts";
 import prDrop from "./pr/drop.ts";
 import prEdit from "./pr/edit.ts";
 import prLabel from "./pr/label.ts";
@@ -327,6 +328,7 @@ export const COMMANDS: Command[] = [
   prClose,
   prComment,
   prCreate,
+  prDiff,
   prDrop,
   prEdit,
   prLabel,

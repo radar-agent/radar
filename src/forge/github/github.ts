@@ -47,7 +47,7 @@ const LIGHT = `fragment L on PullRequest {
 }`;
 const PR = `fragment PR on PullRequest {
   ...L
-  changedFiles
+  changedFiles body
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) { pageInfo { hasNextPage } nodes {
     __typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt } } } } } } }
   reviewThreads(first: 50) { nodes { id isResolved isOutdated path line comments(last: 6) { nodes { id author { __typename login } authorAssociation body url createdAt } } } }
@@ -206,6 +206,7 @@ export function toSnap(n: Node): PrSnap & { rollup: string | null; moreChecks: b
     })),
     reviewRequested: (n.reviewRequests?.nodes ?? []).map((r: Node) => r.requestedReviewer?.login).filter(Boolean),
     ...(typeof n.changedFiles === "number" ? { changedFiles: n.changedFiles } : {}),
+    ...(typeof n.body === "string" ? { body: n.body } : {}),
   };
 }
 
