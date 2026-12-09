@@ -4,6 +4,9 @@ What we want to build or improve next, grouped by where it moves Radar toward th
 
 ## The work that matters most
 
+- **Plugins and skills with their requirements.** A Radar plugin is a Claude Code plugin; what it needs that the format doesn't cover (programs, platforms and runtimes, services, harness abilities) goes in `metadata.radar`. Radar says whether each skill can run here, installs what's missing with your OK, and gives every harness one copy. Team plugins come in from a git repo or a Claude Code or Codex marketplace ([plans/plugins.md](plans/plugins.md)).
+- **Every piece can be taken out.** Radar becomes a small core plus modules, each reaching the rest only through registries it fills: its own tables, config, commands, pages, briefing, news, rules and invariants. Remove any one and the rest still works; later, a module can be a package ([plans/modules.md](plans/modules.md)).
+
 - **A priorities note.** One ranked note of what matters this month, kept by you and the lead. The lead triages proposals and follow-ups against it, and its briefing leads with it.
 - **Standing rulings for recurring calls.** The lead proposes a ruling for each kind of call it keeps bringing you (closing superseded PRs, which PRs get workers by default), and once you accept it, it stops asking.
 - **Capacity rules.** Where workers go by default when there's more work than workers: which PRs Radar shepherds, and how much a workstream may borrow.
@@ -42,7 +45,7 @@ What we want to build or improve next, grouped by where it moves Radar toward th
 
 ([plans/services.md](plans/services.md))
 
-- **Radar holds MCP sign-ins.** Known issue today: an MCP server that signs in with OAuth keeps that sign-in in the harness, so a switch of harness (a usage limit moving Radar from Claude Code to Grok, and back) asks you to sign in again, and pi and Grok Build get no MCP servers at all. Radar runs the OAuth sign-in once (`radar mcp login <name>`), keeps and refreshes the token in its vault, and hands every harness the credential, as it already does for servers with a token.
+- **Radar holds MCP sign-ins.** Known issue today: an MCP server that signs in with OAuth keeps that sign-in in the harness, so a switch of harness (a usage limit moving Radar from Claude Code to Grok, and back) asks you to sign in again, and pi and Grok Build get no MCP servers at all. Radar owns the MCP layer: it runs the OAuth sign-in once (`radar mcp login <name>`), keeps and refreshes the token in its vault, and gives every harness the server through a local proxy it runs (`radar mcp-proxy`; on pi through Radar's own extension), so a server set up once works on Claude Code, Codex and pi alike.
 - **Slack, both ways, with the first writes** ([plans/inbound.md](plans/inbound.md)): you drive Radar from a DM; other people's requests reach it to weigh; asks, ready PRs and escalations come to you as messages; replies and channel posts through approvals.
 - **Intercom and the customer loop** ([plans/inbound.md](plans/inbound.md)): customer conversations read and triaged into commitments and cases; each case researched (Datadog, the code, Linear), filed, fixed, shipped and closed out, with replies drafted for you to send.
 - **Subscriptions**: "when X happens, do Y", across services, with an editor in the web UI.

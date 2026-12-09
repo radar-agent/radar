@@ -1,0 +1,141 @@
+# Plan: plugins and skills, with their requirements
+
+Status: proposed (2026-12-09). Nothing built.
+
+A skill is instructions an agent follows, and often the scripts, references and assets it uses. Radar's skills today are instructions only (`defaults/skills/`, yours in `~/.radar/skills/`, chosen by name per role and put in the prompt by `src/context/compile.ts`). The skills people actually use do more: a demo-video skill records the product with Playwright, narrates with edge-tts and cuts with ffmpeg; a daily error sweep or an account-health report reads Datadog, Sentry, a CRM and Linear. Each says what it needs in prose or a shell script, and nothing checks it before an agent is halfway through.
+
+This plan lets Radar install, check and run them on any harness, using the formats Anthropic and others already publish, and adding only what they don't cover.
+
+## The formats this builds on
+
+- **Agent Skills** (agentskills.io, an open standard Anthropic created; Claude Code and Codex read it). A skill is a folder: `SKILL.md` (frontmatter `name`, `description`, optional `license`, `compatibility`, `metadata`, `allowed-tools`) and optional `scripts/`, `references/`, `assets/`. Requirements are only free text in `compatibility` (500 characters at most). Validator: `skills-ref validate`.
+- **Claude Code plugins** (code.claude.com/docs/en/plugins-reference): the package that carries skills. `.claude-plugin/plugin.json` (only `name` required) and a fixed layout: `skills/<name>/SKILL.md`, `.mcp.json`, `bin/` (put on the agent's `PATH`), `hooks/`, `agents/`, `commands/`. What it already declares:
+  - `userConfig`: settings the plugin needs, typed (`string`, `number`, `boolean`, `directory`, `file`), with `title`, `description`, `required`, `default`, and `sensitive: true` for a secret (kept in secure storage). Used as `${user_config.KEY}`, and as `CLAUDE_PLUGIN_OPTION_<KEY>` in hooks.
+  - `${CLAUDE_PLUGIN_ROOT}` (the installed copy; changes on update) and `${CLAUDE_PLUGIN_DATA}` (`~/.claude/plugins/data/<id>/`, kept across updates, "for installed dependencies such as `node_modules`, generated code, and caches").
+  - Node packages: a `package.json` with a lockfile at the plugin root is installed for you (exact versions, no install scripts). Python, and anything else, is left to the plugin.
+  - `dependencies` (other plugins), `engines` (`{ "claude-code": ">=2.1.400" }`), `network.hosts` (informational), `version` (pins the plugin until it changes; leave it out to follow commits).
+  - `metadata`: "free-form, not read by Claude Code". Unknown top-level keys are stripped with a warning, so this is where another tool's fields go.
+  - `claude plugin validate <path> [--strict]` checks a manifest.
+- **Claude Code marketplaces**: `.claude-plugin/marketplace.json` (`name`, `owner`, `plugins`), each entry a `name` and a `source`: a relative path, `github` (`repo`, `ref`, `sha`), a git `url`, `git-subdir`, `npm`, an `archive` with its `sha256`. Teams already share their plugins this way.
+- **MCP Bundles** (Anthropic's `.mcpb`, `manifest.json`, spec 0.3): the one Anthropic format with structured requirements: `compatibility: { platforms: ["darwin", "linux", "win32"], runtimes: { python: ">=3.8,<4.0", node: ">=16.0.0" }, <client>: "<range>" }`, the same `user_config` as plugins, and a `uv` server type that declares Python packages in a `pyproject.toml` for the host to install.
+- **Codex plugins** use the same shape: `.codex-plugin/plugin.json` (`name`, `version`, `description`, `author`, `skills`, plus Codex's `apps` and `interface`), `.mcp.json`, and a marketplace at `.agents/plugins/marketplace.json`.
+
+Every harness also keeps its own copy of skills: on this machine the same ones sit in `~/.claude/skills`, `~/.pi/agent/skills` and `~/.agents/skills`, and Codex and Grok Build keep theirs. Switching harness switches skills: the same problem as MCP sign-ins (`docs/plans/services.md` section 9).
+
+## The decision: a Radar plugin is a Claude Code plugin
+
+- **No new format.** A Radar plugin is a Claude Code plugin: the same folder, the same `.claude-plugin/plugin.json`, the same `skills/`, `.mcp.json`, `bin/` and `package.json`. Radar also reads `.codex-plugin/plugin.json`. A plugin written for Radar still installs and works in Claude Code, and an existing marketplace installs into Radar unchanged.
+- **Radar uses what's there, with its meaning:** `userConfig` (a `sensitive` value goes in Radar's vault), `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}` (Radar sets both, the data folder under `~/.radar/`), `package.json` and its lockfile, `dependencies`, `engines` (`"radar": ">=0.3.0"` beside `"claude-code"`), `network.hosts`, `version`.
+- **What none of them covers goes in `metadata.radar`**, named after MCP Bundles' fields where one exists, so a developer who knows one knows the other:
+
+| `metadata.radar` | What it says | Where the name comes from |
+|---|---|---|
+| `compatibility.platforms`, `compatibility.runtimes` | `["darwin", "linux"]`; `{ "python": ">=3.9", "node": ">=18" }` | MCP Bundles, exactly |
+| `programs` | Programs on `PATH`: name, version range, how to read the version, an extra check, how to install per package manager | new |
+| `setup` | Steps run once into the data folder, each with a file that says it's done (Playwright's browser, downloaded fonts) | new |
+| `env` | Variables its scripts read, set from Radar's paths (`"DEMO_VIDEO_CACHE": "${CLAUDE_PLUGIN_DATA}"`) | the `${…}` substitutions of both formats |
+| `harness` | Abilities the run needs: `artifacts`, `mcp`, `subagents`, `web`, `images` | new; checked against each adapter's `supports` |
+| `services` | Radar services and the access needed: `{ "linear": "write" }` | new |
+| `attended` | Needs the person there; unattended runs skip it | new |
+| `outputs` | What it makes, best first: `["artifact", "google-doc", "file"]` | new |
+| `skills.<name>` | Any of the above for one skill only, when a plugin has several and only one needs ffmpeg | new |
+
+- **Python follows MCP Bundles' `uv` type:** a `pyproject.toml` (and `uv.lock`) at the plugin root, installed by `uv sync` into `${CLAUDE_PLUGIN_DATA}/.venv`. **Node follows Claude Code:** `package.json` and its lockfile, installed into the data folder.
+- **A bare skill** (a folder with only `SKILL.md`) still works: Radar treats it as a plugin of one, and shows its `compatibility` text without checking it. To have requirements checked, make it a plugin.
+- We extend inside `metadata` rather than fork. Once `metadata.radar` has carried real plugins, `programs` and `harness` are worth proposing to the Agent Skills and plugin formats.
+
+### Example: a demo-video plugin, packaged
+
+A plugin of the kind teams already write: a skill that records a product walkthrough and builds a narrated, branded video, whose requirements live in its `SKILL.md` prose and a Mac-only `scripts/check_prereqs.sh`. The check script becomes data. Its folder gains a `pyproject.toml` (`edge-tts`, with `kokoro-onnx` as an optional extra) and a `package.json` with its lockfile (`playwright`), which Claude Code also installs on its own.
+
+```json
+{
+  "name": "demo-video",
+  "description": "Build a branded product demo video from a screen recording, with narration and captions",
+  "engines": { "radar": ">=0.3.0" },
+  "network": { "hosts": ["brand.example.com", "speech.platform.bing.com", "api.openai.com"] },
+  "userConfig": {
+    "openai_api_key": {
+      "type": "string", "title": "OpenAI API key", "sensitive": true, "required": false,
+      "description": "Only for paid narration (gpt-4o-mini-tts), with the requester's approval"
+    }
+  },
+  "metadata": {
+    "radar": {
+      "compatibility": { "platforms": ["darwin", "linux"], "runtimes": { "python": ">=3.9", "node": ">=18" } },
+      "programs": [
+        {
+          "name": "ffmpeg", "version": ">=7", "versionFrom": ["ffmpeg", "-version"],
+          "check": ["sh", "-c", "ffmpeg -hide_banner -encoders | grep -q libx264"], "checkSays": "ffmpeg needs libx264",
+          "install": { "brew": "ffmpeg", "apt": "ffmpeg" }
+        }
+      ],
+      "setup": [
+        { "run": ["npx", "playwright", "install", "chromium"], "done": "ms-playwright", "env": { "PLAYWRIGHT_BROWSERS_PATH": "${CLAUDE_PLUGIN_DATA}/ms-playwright" } },
+        { "run": ["python3", "${CLAUDE_PLUGIN_ROOT}/skills/demo-video/scripts/fetch_brand.py"], "done": "brand/fonts.json" }
+      ],
+      "env": { "DEMO_VIDEO_CACHE": "${CLAUDE_PLUGIN_DATA}", "OPENAI_API_KEY": "${user_config.openai_api_key}" },
+      "attended": true,
+      "outputs": ["file"]
+    }
+  }
+}
+```
+
+A plugin that turns call transcripts into Linear issues needs only `"metadata": { "radar": { "services": { "linear": "write" } } }`. A plugin that makes a Claude artifact says `"harness": ["artifacts"]` and `"outputs": ["artifact", "google-doc", "file"]`.
+
+## What Radar does with it
+
+- **Checks it.** `radar plugin check <name> [--machine m] [--harness h]` validates the manifest the way `claude plugin validate` does, and each `SKILL.md` against Agent Skills (a `SKILL.md` without the required `name` is common in the wild; Radar takes the folder's name and says so). Then it checks each requirement and prints the plugin, and each of its skills, as **ready**, **installable** (what's missing Radar can install, each step listed) or **unavailable** (what's missing and how to get it: connect Linear, a harness with artifacts and usage left). `radar plugin list` shows them all.
+- **Installs what's missing, into the data folder.** `uv` for Python, the lockfile for Node, `setup` steps in order. A system program is installed only with your OK: Radar shows the exact command (`brew install ffmpeg`) and runs it once you approve. Everything a plugin installs or keeps is under `~/.radar/plugins/` (the copy) and `~/.radar/plugins-data/<id>/` (its data), counted in `radar doctor`'s disk check; removing a plugin moves both to the trash.
+- **Runs its scripts with what they need.** `radar plugin run <name> <command> [args]` runs a script with the plugin's Python and Node, its `env`, `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}`, and its `sensitive` settings from the vault, in that process only (as `radar mcp-run` does for a local MCP server). `bin/` is on the agent's `PATH`, as in Claude Code. Every command still goes through the policy engine.
+- **Shows each agent what's ready where it runs.** The briefing and the prompt list a role's ready skills; one that's installable or unavailable is listed with what would make it ready, so the lead can ask the person or route the work elsewhere.
+- **Places work by it.** A ticket can name the skills it needs (`--skills demo-video`); the conductor places it on a machine where they're ready and picks a configuration with the `harness` abilities they ask for. An artifact skill goes to Claude Code while it has usage left, and waits, or falls back to its next `outputs`, when none is free.
+- **Gives every harness one copy.** Plugins live once, in Radar, and each harness gets their skills from Radar: in the prompt today, and through the harness's own skill loading where its adapter `supports.skills`, so a skill is read in full only when it applies.
+- **Takes the rest of a plugin through Radar.** Its `.mcp.json` servers become Radar's MCP servers: Radar holds their sign-ins and gives them to every harness it runs, so a plugin's server is set up once and works on Claude Code, Codex and pi alike (`docs/plans/services.md` section 9), its `userConfig` goes to the vault and config, its `commands/` are read as skills. **Its hooks are never installed**: every agent's tool call goes through Radar's hook, and a plugin's would sit beside it.
+
+## On each harness
+
+Almost everything above is Radar's, so it works the same on every harness: the check, installs, the data folder, `env`, secrets, `radar plugin run`, `bin/` on the `PATH` Radar gives the run, and placement. Claude Code doesn't put `${CLAUDE_PLUGIN_ROOT}` or `${CLAUDE_PLUGIN_DATA}` in its Bash tool's environment either, so `radar plugin run` setting them is what makes a plugin's scripts work anywhere. What differs is how a harness takes skills and MCP servers:
+
+| Harness | Skills | A plugin's MCP servers |
+|---|---|---|
+| Claude Code | in the prompt today; natively later through the run's `--settings` (never the person's own config) | `--mcp-config`, through Radar |
+| Codex | in the prompt today; natively later | `-c mcp_servers…`, through Radar (a credentialed server through `radar mcp-proxy`, services.md section 9) |
+| pi (1.8.0) | in the prompt today (the adapter passes `--no-skills`); natively with `--skill <path>` per skill, which reads the Agent Skills format | through Radar like every server: Radar's pi extension starts `radar mcp-proxy` for each server the role gets and registers its tools as `mcp__<server>__<tool>`, so the hook sees each (services.md section 9). pi's own MCP files are never used |
+| Grok Build | in the prompt | none yet: its MCP calls go through one generic tool the hook can't see into, until its adapter can register tools by name as pi's extension does |
+
+A skill that needs a harness ability (`artifacts`) isn't ready on one without it: route choice sends that work to a configuration that has it, rather than starting it where it can't finish.
+
+## Getting plugins in
+
+- `radar plugin add <folder | git URL[#ref] | marketplace> [<plugin>]`, where a marketplace is a Claude Code or Codex one, read as each defines its sources (`radar plugin add github:<org>/<marketplace-repo> demo-video`). A git source is pinned to its commit; `radar plugin update` moves it, showing what changed in the manifest and the scripts.
+- **Trust.** A plugin's scripts run as you. `add` shows what it will run and install before it does.
+
+## Packaging existing skills
+
+- **First, one with real requirements,** like the demo-video example above: the test of the format.
+- **Then skills with no requirements,** which install as they are, and ones that need a service.
+- **Skills split in two.** Instructions with a few calls (a release-notes or meeting-summary skill, writing skills) become plugins. Ones with their own data, sources, schedule and pages (an account-health dashboard with its own database, a cost report, a recurring error sweep) become modules (`docs/plans/modules.md`) that bring a skill with them. The line: a skill that needs tables, a job that recurs, or a page in the web UI is a module.
+- A **packager** skill does the work: read the skill and its scripts, list what they call (programs, imports, environment variables, services, MCP tools), write the manifest, run `radar plugin check` in a scratch home, and show the person what it found.
+
+## Fit with modules
+
+Plugins are an extension point of `docs/plans/modules.md`: Radar's built-in skills become a plugin of their own, read through the same registry as yours. Each kind of requirement (`programs`, `runtimes`, `services`, `harness` …) has one checker, so a new kind is a checker added, not a change to the rest. A code module from a package (step 10 there) will use the same manifest, with its code named in `metadata.radar`.
+
+## Order of work
+
+1. **Reading and checking:** the manifest's TypeBox schema (Claude Code's fields and `metadata.radar`), Agent Skills validation, `radar plugin check` and `list`; no installs. A demo-video plugin like the example as the fixture, against fakes.
+2. **Installing and running:** the data folder, `uv` and the lockfile, `setup` steps, programs with the person's OK, `userConfig` into the vault, `radar plugin run`.
+3. **Sources:** a folder, a git URL, a Claude Code or Codex marketplace; pinning and `update`.
+4. **Ready where it runs:** the briefing and the prompt, tickets that name skills, placement and route choice.
+5. **One copy for every harness:** adapters deliver skills natively where they can; Radar's own skills move into a built-in plugin.
+6. **The packager,** then existing skills, in the order above.
+
+## Still to check
+
+- Whether `uv` is fine as a requirement of Radar, or Python should fall back to `python -m venv`.
+- How a plugin's scripts and environment reach a worker machine (today `src/node/skills.ts` ships text up to 1 MiB): build the environment there from the manifest, never copy it.
+- Whether pi's `--skill <path>` still loads a skill when `--no-skills` is passed (which turns off pi's own discovery of the person's skills), or the adapter needs another way to keep those out.
+- Whether a pi extension can register tools after an async start (it asks `radar mcp-proxy` for them), or must have them before the session begins.
+- Whether Claude Code warns on an `engines` key it doesn't know (`radar`). If it does, the Radar version moves into `metadata.radar.engines`.
