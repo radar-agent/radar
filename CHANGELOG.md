@@ -22,6 +22,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A pull request that couldn't open after review because the PR below it in a stack needed a checkout and none was free now opens by itself once one frees, as one opened from the inbox does.
 - The review gate no longer passes a change no reviewer reviewed. When no code-reviewer can run, the change goes to review saying so, with nothing pushed or landed, and it's reviewed when it's handed back again.
 - Accepting a pull request's step-back with a new brief (`radar proposal accept <id> --brief "…"`) queues the pull request's next round on that brief. It used to put the read-only step-back back in the queue, where it could only propose again. Rejecting one now closes it too, and the rounds resume.
 - A task whose branch was named after its Radar id (`radar/rd-…`, from before branches were named by title) can open its pull request again: if the branch was never pushed, Radar renames it to a title-based name first, and tasks stacked on it follow. A `branch_renamed` event records it.

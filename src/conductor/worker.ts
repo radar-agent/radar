@@ -54,7 +54,7 @@ import { markUnhealthy, unhealthy } from "../machines/health.ts";
 import { listMachines } from "../machines/machines.ts";
 import { recentSteps } from "../policy/stuck.ts";
 import { LandError, type Landed, landTicket } from "../pool/land.ts";
-import { ensureDeps, releaseSlot, type Slot, slotEnv, slotOfTicket, withCheckout } from "../pool/pool.ts";
+import { ensureDeps, PoolFull, releaseSlot, type Slot, slotEnv, slotOfTicket, withCheckout } from "../pool/pool.ts";
 import { findRepo, landedBy, landing, type Repo } from "../pool/repos.ts";
 import { prepareCheckout, resolveEnv, SetupFailed, STEP_TIMEOUT, stepEnv } from "../pool/steps.ts";
 import { pushFastForward } from "../pool/trunk.ts";
@@ -496,9 +496,12 @@ function openAfterGate(
     process.stdout.write(`\x1b[32m→ ${r.url}\x1b[0m\n`);
     return { url: r.url, below: r.below };
   } catch (e) {
-    const why = (e as Error).message.slice(0, 4000);
+    // Only the pool was full (a PR below it needed a checkout): the conductor opens it from the draft once one frees
+    // (retryPrOpenings), as it does for `radar pr create --from-draft`.
+    const retry = e instanceof PoolFull ? { draft: c.cfg.prOpen === "draft" } : undefined;
+    const why = `${(e as Error).message.slice(0, 4000)}${retry ? ". Radar opens it by itself once a checkout frees" : ""}`;
     log.warn("pr.open_failed", why);
-    event(c.db, `agent:worker-${t.id}`, "pr_create_failed", t.id, { why });
+    event(c.db, `agent:worker-${t.id}`, "pr_create_failed", t.id, { why, ...(retry ? { retry } : {}) });
     return { below: [], why };
   }
 }
