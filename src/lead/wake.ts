@@ -362,7 +362,13 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
       // A service's news (src/services/): a send's outcome, a message for Radar. Its own words, whoever's actor.
       items.push({ seq: r.seq, at: r.at, text: `${p.service}: ${String(p.text ?? "")}`, kind: r.kind });
     } else if (r.kind === "pr_create_failed") {
-      items.push({ seq: r.seq, at: r.at, text: `opening ${r.ticket}'s PR failed: ${first(String(p.why ?? ""), 200)}` });
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: p.retry
+          ? `opening ${r.ticket}'s PR waits for a checkout (${first(String(p.why ?? ""), 200)}); Radar opens it by itself once one frees: nothing to do`
+          : `opening ${r.ticket}'s PR failed: ${first(String(p.why ?? ""), 200)}`,
+      });
     } else if (r.kind === "meeting_read") {
       items.push({
         seq: r.seq,

@@ -36,13 +36,22 @@ export function finish(
   id: string,
   epoch: number,
   to: FinishTo,
-  o: { handoff?: string; error?: string; agentDown?: boolean; quick?: boolean; handedBack?: boolean; retryAt?: number } = {},
+  o: {
+    handoff?: string;
+    error?: string;
+    agentDown?: boolean;
+    quick?: boolean;
+    handedBack?: boolean;
+    retryAt?: number;
+    /** The agent is still running in the checkout: it's released at its exit instead (finishRun). */
+    keepSlot?: boolean;
+  } = {},
 ): Ticket | null {
   const t = mustGet(c.db, id);
   if (t.status !== "in_progress" || t.claim_epoch !== epoch) return null;
   const log = c.log.with({ task: id });
   const pc = { db: c.db, home: c.home, log, actor, budget: c.cfg.budget };
-  const { wip } = releaseSlot(pc, id);
+  const { wip } = o.keepSlot ? { wip: null } : releaseSlot(pc, id);
   const handoff = [o.handoff, wip ? `(Radar saved uncommitted work as ${wip} on ${t.branch}.)` : ""].filter(Boolean).join("\n");
   const out =
     to === "todo"

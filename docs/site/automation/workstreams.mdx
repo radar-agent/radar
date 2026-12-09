@@ -152,7 +152,7 @@ These decide how much of your machine a stream gets, and whether it shares:
 - `--reserve N`: workers only its tickets may use.
 - `--checkouts repo=N`: checkouts in a repo only its tickets may lease. Reserve both for repo work: a reserved worker still waits when the repo's checkouts are all busy, and Radar warns you.
 - `--cap N`: the most workers it may use at once, its reserve included, on every machine. Without a cap it may also use General's free workers.
-- `--lend`: other work may use its idle workers and checkouts while it has nothing ready. A borrowed worker finishes its run and comes back when that run ends.
+- `--lend`: other work may use its idle workers and checkouts while it has nothing ready. A borrowed worker finishes its run and comes back when that run ends. Opening another task's pull request may also borrow an idle checkout for the moment the push takes, whether or not the stream has work ready.
 - `--priority N`: when streams compete for General's workers, the higher number starts first.
 - `--land local`: its work lands on its trunk instead of opening a pull request per ticket ([Keep work local](/docs/automation/land-locally)). `--land-by person` sends its reviewed local work to your inbox, instead of Radar landing it.
 

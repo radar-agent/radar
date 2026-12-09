@@ -1032,8 +1032,15 @@ export const SETTINGS: Setting[] = [
     managedAt: { label: "radar repo step", cli: 'radar repo step <repo> setup "<command>"' },
     summary: "Commands that get a checkout ready (setup, start services, a health check) and tear it down after.",
     detail:
-      "A health check gates the agent: it doesn't start until the checkout is ready. A compose file can be wired in one go: radar repo services <repo> compose.",
-    asks: ["start the database before the agent", "run migrations first", "docker compose up"],
+      "A health check gates the agent: it doesn't start until the checkout is ready. A compose file can be wired in one go: radar repo services <repo> compose. What agents need to reach those services (a database URL on the checkout's port) is its env: radar repo env <repo> DATABASE_URL=\"postgresql://postgres:postgres@localhost:{port:postgres:5432}/app\".",
+    asks: [
+      "start the database before the agent",
+      "run migrations first",
+      "docker compose up",
+      "give the agent the database url",
+      "export DATABASE_URL for workers",
+      "environment variables for agents",
+    ],
   },
   {
     key: "path",

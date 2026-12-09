@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { event } from "../src/data/db.ts";
 import { checkInvariants } from "../src/evals/invariants.ts";
+import { internalIds } from "../src/forge/outbound.ts";
 import {
   addNote,
   blockersOf,
@@ -104,6 +105,9 @@ describe("claims", () => {
   test("a branch name is a few words of the title, for people reading the forge, and no internal id", () => {
     assert.equal(branchName("radar/", "feat(catalog): Book search slice 1"), "radar/book-search-slice-1");
     assert.equal(branchName("radar/", "Hoist @acme/forms into the shared install"), "radar/hoist-acme-forms-shared-install");
+    // "ask-reason" has the shape of an ask's id, which the push guard refuses.
+    assert.equal(branchName("radar/", "Ask for a reason on every invitation record"), "radar/reason-every-invitation-record");
+    assert.deepEqual(internalIds(branchName("radar/", "Ask for a reason on every invitation record")), []);
     assert.equal(
       branchName("agent/", `${"a ".repeat(30)}supercalifragilisticexpialidocious-and-then-some-more-letters`),
       "agent/supercalifragilisticexpialidocious-then",

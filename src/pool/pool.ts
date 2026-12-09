@@ -44,6 +44,7 @@ import { mustGet } from "../tasks/tickets.ts";
 import { type PoolCtx, PoolError } from "./ctx.ts";
 import { dockerBudgetSoon } from "./docker.ts";
 import { commonDir, currentBranch, dirtyPaths, git, gitMust, refExists, worktrees } from "./git.ts";
+import { composeProject, removeTicketContainers } from "./leftovers.ts";
 import { installEnv, isAuthFailure } from "./registries.ts";
 import { getRepo, listRepos, type Repo, type RepoPatch, toplevel, validateRepo } from "./repos.ts";
 import { stepEnv, stopStacksIn, teardown } from "./steps.ts";
@@ -104,7 +105,7 @@ export function slotEnv(slot: Slot, ticket: string): Record<string, string> {
     RADAR_REPO: slot.repo,
     RADAR_SLOT: `${slot.repo}/slot-${slot.idx}`,
     RADAR_SLOT_PATH: slot.path,
-    COMPOSE_PROJECT_NAME: `radar-${slot.repo}-s${slot.idx}`.replace(/[^a-z0-9_-]/g, "-"),
+    COMPOSE_PROJECT_NAME: composeProject(slot.repo, slot.idx),
     RADAR_PORT_BASE: String(20000 + slot.num * 20),
   };
 }
@@ -141,7 +142,8 @@ export function withCheckout<T>(c: PoolCtx, ticketId: string, fn: (slot: Slot) =
   if (t.status === "in_progress" && t.claimed_by) throw new PoolError(`${ticketId} is running: its run pushes from its own checkout`);
   if (!t.branch || !refExists(getRepo(c.db, t.repo ?? "").path, `refs/heads/${t.branch}`))
     throw new PoolError(`${ticketId}'s branch ${t.branch ?? "(none)"} isn't in the clone`);
-  const slot = take(c, ticketId, { holder: process.pid });
+  // A moment's use: a stream that lends may lend its idle checkout, as it does to a run (the conductor's groups).
+  const slot = take(c, ticketId, { holder: process.pid, borrow: true });
   try {
     return fn(slot);
   } finally {
@@ -271,7 +273,7 @@ export function slotAt(db: Db, path: string): Slot | null {
   return slots.poolSlotAt(db, path) ?? null;
 }
 
-function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups; holder?: number }): Slot {
+function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups; holder?: number; borrow?: boolean }): Slot {
   const t = mustGet(c.db, ticketId);
   if (!t.repo) throw new PoolError(`${ticketId} has no repo`);
   if (!t.branch) throw new PoolError(`${ticketId} has no branch`);
@@ -287,7 +289,12 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
   // null) has its share of the pool (src/tasks/streams.ts); the ticket tries its groups in order.
   const shares = checkoutShares(c.db, repo.name, repo.pool_size);
   const own = streamOf(c.db, t).stream;
-  const groups: Groups = o.groups ?? [...(own && shares.has(own) ? [own] : []), null];
+  const lenders = o.borrow
+    ? listStreams(c.db)
+        .filter((x) => x.lend && x.name !== own && shares.has(x.name))
+        .map((x) => x.name)
+    : [];
+  const groups: Groups = o.groups ?? [...(own && shares.has(own) ? [own] : []), null, ...lenders];
   const slot = tx(c.db, () => {
     const every = slotsOf(c.db, repo.name);
     const now = nowMs();
@@ -329,8 +336,20 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
     if (!leased) {
       const mine = every.filter((s) => groups.includes(s.stream ?? null));
       const broken = mine.filter((s) => s.state === "broken").length;
+      const group = (g: string | null | undefined) => (g ? `stream ${g}'s` : "General's");
+      // Who holds each, and what's idle but not this ticket's to use: the one line that says why it waits.
+      const held = mine
+        .filter((s) => s.state === "leased" && s.ticket)
+        .map((s) => {
+          const h = tickets.get(c.db, s.ticket as string);
+          const by = h ? streamOf(c.db, h).stream : null;
+          return `slot-${s.idx} (${group(s.stream)}) by ${s.ticket}${by ? ` (stream ${by})` : ""}`;
+        });
+      const idle = every
+        .filter((s) => s.state === "free" && !groups.includes(s.stream ?? null))
+        .map((s) => `slot-${s.idx} (${group(s.stream)})`);
       throw new PoolFull(
-        `${repo.name}${own && groups.includes(own) ? ` (stream ${own})` : ""}: all ${mine.length} slots are busy${broken ? ` (${broken} broken: radar doctor)` : ""}; ${ticketId} waits`,
+        `${repo.name}${own && groups.includes(own) ? ` (stream ${own})` : ""}: all ${mine.length} slots are busy${broken ? ` (${broken} broken: radar doctor)` : ""}${held.length ? `: ${held.join(", ")}` : ""}${idle.length ? `; idle, but their streams don't lend: ${idle.join(", ")}` : ""}; ${ticketId} waits`,
       );
     }
     const s = slotOfTicket(c.db, ticketId) as Slot;
@@ -576,6 +595,7 @@ export function releaseSlot(c: PoolCtx, ticketId: string): { slot: Slot | null; 
     const steps = getRepo(c.db, slot.repo).steps;
     if (steps.down) teardown(steps, slot.path, stepEnv(slot.path, slotEnv(slot, ticketId)), log);
     stopStacksIn(slot.path, log);
+    removeTicketContainers(c.db, ticketId, log);
     tx(c.db, () => {
       slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "free", ticket: null, leased_at: null, last_used_at: nowMs() });
       event(c.db, c.actor, "slot_released", ticketId, { slot: `${slot.repo}/slot-${slot.idx}`, wip });

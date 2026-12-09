@@ -63,6 +63,25 @@ A command runs through the shell (`sh -c`); a JSON list (`'["make", "up"]'`) run
 </Step>
 <Step>
 
+### Give agents what they need to reach the services
+
+Tests often need a connection string with the checkout's own port, and a repo may refuse to guess one. Give each checkout's agent the variables itself, so no worker has to `export` anything:
+
+```sh
+radar repo env my-app DATABASE_URL='postgresql://postgres:postgres@localhost:${RADAR_PORT_BASE}/app'
+radar repo env my-app TEST_DATABASE_URL='postgresql://postgres:postgres@localhost:{port:test-postgres:5432}/test'
+```
+
+Each value is a template, filled in for each checkout once its services are up:
+
+- `${NAME}` is one of the checkout's own variables: `RADAR_PORT_BASE`, `COMPOSE_PROJECT_NAME`, `RADAR_SLOT_PATH`, `RADAR_REPO`.
+- `{port:<service>:<port>}` is the host port Compose published for that service's port, read with `docker compose port` in the checkout. Use it when Docker picks the port.
+
+A variable whose port Compose can't name (the service isn't running) is left out, and the worker's log says so. `radar repo env my-app` lists them, and `radar repo env my-app TEST_DATABASE_URL --clear` removes one. Names Radar sets itself (`RADAR_*`, `COMPOSE_PROJECT_NAME`) or that change what every program runs (`PATH`, `NODE_OPTIONS`, `LD_*`, `GIT_*` and a few more) are refused. The values are stored and shown in full, so never put a secret in one.
+
+</Step>
+<Step>
+
 ### Check it worked
 
 ```sh
@@ -102,7 +121,15 @@ A failed `down` never holds up a release. Radar logs it, and the next time the c
 
 ## What's cleaned up, and what isn't
 
-With a `down` step or without one, when a checkout is released its compose projects go down too: any project started from the checkout's files, whatever your scripts named it (a stack named for the ticket, say). Projects started from your own clone, or anywhere outside the pool, are never touched.
+With a `down` step or without one, when a checkout is released its compose projects go down too: any project started from the checkout's files, whatever your scripts named it (a stack named for the ticket, say). So do containers an agent started itself and named for its task (`docker run --name rd-a1b2c3-db`, or a stack called `rd-a1b2c3-qa`), with their anonymous volumes. Workers are told to use the checkout's compose project, or to name anything else they start that way.
+
+Some things outlive the release, so Radar also clears them on its Docker check (every ten minutes, while the [Docker budget](/docs/operating/troubleshooting#docker-ran-out-of-disk) is on, as it is by default), and whenever the conductor or a worker machine starts:
+
+- containers and stacks named for a task that no checkout holds and that isn't running;
+- images tagged for a task that's done or cancelled (`my-app:preview-a1b2c3`), so a task that comes back keeps its image until then;
+- unused volumes of Radar's own compose projects: a free checkout's (`radar-my-app-s2_…`), or a stack named for a finished task.
+
+A name counts as a task's when one of its words is a task's id, or the six characters after `rd-`, and that task exists in Radar. Projects started from your own clone or anywhere outside the pool, containers and images that name no task, and named volumes of any other project are never touched. A `docker_leftovers` event records what each sweep removed.
 
 Each step runs in its own process group with the checkout's environment and none of your shell's tokens. At its time limit it's stopped (a polite signal, then a forced one five seconds later), along with everything it started. Images that steps build count against Docker's disk budget, which Radar keeps in check ([Troubleshooting](/docs/operating/troubleshooting#docker-ran-out-of-disk)).
 
@@ -118,7 +145,7 @@ An empty value (`--step my-app.up=`) goes back to the repo's.
 
 ## Only you set steps
 
-Steps run commands on your machines, so Radar refuses `radar repo step`, `radar repo services` and `radar machine set` from every agent, Radar included. Ask Radar to change one and it tells you the command to run.
+Steps run commands on your machines, and an agent's variables can change what every program it runs does, so Radar refuses `radar repo step`, `radar repo services`, `radar repo env` and `radar machine set` from every agent, Radar included. Ask Radar to change one and it tells you the command to run.
 
 ## Next
 

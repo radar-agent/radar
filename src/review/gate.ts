@@ -162,6 +162,21 @@ export function workBase(cwd: string, repo: Pick<Repo, "fetch_remote" | "base">,
   return git(cwd, "merge-base", baseRef, "HEAD").stdout.trim() || baseRef;
 }
 
+/** Whether a line is already in a file on the repo's default branch (the remote's copy when there is one): a line a
+ *  merge of it brings in isn't the change's own. Each file is read once. */
+export function onDefaultBranch(cwd: string, repo: Pick<Repo, "fetch_remote" | "base">): (path: string, line: string) => boolean {
+  const remote = `${repo.fetch_remote}/${repo.base}`;
+  const ref = git(cwd, "rev-parse", "--verify", "--quiet", `${remote}^{commit}`).ok ? remote : repo.base;
+  const files = new Map<string, Set<string>>();
+  return (path, line) => {
+    if (!files.has(path)) {
+      const r = git(cwd, "show", `${ref}:${path}`);
+      files.set(path, new Set(r.ok ? r.stdout.split("\n") : []));
+    }
+    return files.get(path)?.has(line) ?? false;
+  };
+}
+
 /** Reviews `ticket`'s change in `cwd` (its checkout, at the head being handed back). */
 export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: Reviewers = realReviewers(c, t)): GateResult {
   const head = git(cwd, "rev-parse", "HEAD").stdout.trim();
@@ -174,7 +189,11 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
     return record(c, t, head, { status: "skipped", head, why: "no reviewable changes (only lockfiles, vendored or generated files)" });
   // Nothing outbound until the secret scan (vault values and token shapes) passes. A hit in what the change adds stops
   // the run; a matching line it didn't write (context, or removed) is withheld from what's sent.
-  const scanned = scanDiff(git(cwd, "diff", `${base}..HEAD`, "--", ...out).stdout, (s) => exposed(s).map((n) => `vault:${n}`));
+  const scanned = scanDiff(
+    git(cwd, "diff", `${base}..HEAD`, "--", ...out).stdout,
+    (s) => exposed(s).map((n) => `vault:${n}`),
+    onDefaultBranch(cwd, repo),
+  );
   if (scanned.added.length) return record(c, t, head, { status: "secret", head, hits: scanned.added });
   if (scanned.withheld)
     c.log.info("gate.withheld", `${scanned.withheld} unchanged or removed line(s) matched a secret rule: withheld from the reviewers`);

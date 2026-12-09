@@ -27,13 +27,23 @@ Object.assign(process.env, {
  *  - `system df` prints `$FAKE_DOCKER/df.<n>.json` on its n-th call (from 0; past the last one, the last), or nothing;
  *  - `images` lists alpine:latest when free space is scripted (`$FAKE_DOCKER/free.0`), else nothing;
  *  - `run … df -kP /` prints a df line whose free KB is `$FAKE_DOCKER/free.<n>` on its n-th call, like `system df`;
- *  - every prune is appended, whole, to `$FAKE_DOCKER/prune`. */
+ *  - every prune is appended, whole, to `$FAKE_DOCKER/prune`;
+ *  - `ps`, `image ls` and `volume ls` print `ps.jsonl`, `images.jsonl` and `volumes.jsonl`; `rm -f -v <c>`, `image rm`
+ *    and `volume rm` append what they remove to `rm`, `rmi` and `rmv`;
+ *  - `compose port <service> <port>` prints `port.<service>` (none: it fails). */
 export const FAKE_DOCKER = mkdtempSync(join(tmpdir(), "radar-fake-docker-"));
 writeFileSync(
   join(FAKE_DOCKER, "docker"),
   [
     "#!/bin/sh",
     `d=${JSON.stringify(FAKE_DOCKER)}`,
+    `if [ "$1" = ps ]; then cat "$d/ps.jsonl" 2>/dev/null; exit 0; fi`,
+    `if [ "$1" = rm ]; then shift; shift; shift; echo "$*" >> "$d/rm"; exit 0; fi`,
+    `if [ "$1" = image ] && [ "$2" = ls ]; then cat "$d/images.jsonl" 2>/dev/null; exit 0; fi`,
+    `if [ "$1" = image ] && [ "$2" = rm ]; then echo "$3" >> "$d/rmi"; exit 0; fi`,
+    `if [ "$1" = volume ] && [ "$2" = ls ]; then cat "$d/volumes.jsonl" 2>/dev/null; exit 0; fi`,
+    `if [ "$1" = volume ] && [ "$2" = rm ]; then echo "$3" >> "$d/rmv"; exit 0; fi`,
+    `if [ "$2" = port ]; then cat "$d/port.$3" 2>/dev/null || exit 1; exit 0; fi`,
     `if [ "$2" = ls ]; then cat "$d/ls.json" 2>/dev/null || echo "[]"; exit 0; fi`,
     `if [ "$2" = -p ]; then echo "$3" >> "$d/down"; exit 0; fi`,
     `if [ "$1" = system ] && [ "$2" = df ]; then n=$(cat "$d/dfn" 2>/dev/null || echo 0); echo $((n+1)) > "$d/dfn"; f="$d/df.$n.json"; while [ ! -f "$f" ] && [ "$n" -gt 0 ]; do n=$((n-1)); f="$d/df.$n.json"; done; cat "$f" 2>/dev/null; exit 0; fi`,

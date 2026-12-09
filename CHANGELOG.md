@@ -10,13 +10,22 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 - Checks you leave red: a repo's `ignore_checks` (Settings, **Checks you leave red**, or `radar repo set <repo> --ignore_checks "nightly-audit,Deploy / *"`) names CI checks that fail on purpose. Radar starts no round, step-back or question on them, and a pull request red only on them counts as green. Ask Radar ("ignore that failing workflow") and it sets it for you; it adds one only when you ask.
 - Radar is reminded of decisions it has left waiting: a worker's question, a proposal or work assigned to it, once it has waited 15 minutes and then at most hourly, so a missed news line doesn't leave it for days.
+- `radar repo env <repo> NAME=<template>`: variables each checkout's agent gets once its services are up, so a worker needs no `export` for its database. `${RADAR_PORT_BASE}` and the checkout's other variables fill in, and `{port:<service>:<port>}` is the port Compose published. Person-only, like the other checkout steps.
+- Radar clears what finished tasks leave in Docker: on a checkout's release, containers and stacks an agent named for its task, with their anonymous volumes; on the ten-minute Docker check and at start-up, those of any task no checkout holds, images tagged for a done or cancelled task, and unused volumes of Radar's own compose projects. Workers are told to use the checkout's compose project. A `docker_leftovers` event records each sweep.
+- Opening a PR outside a run (the inbox, `radar pr create --ticket`) borrows an idle checkout of a stream that lends when its own group's are busy, and one opened from its draft that found every checkout busy opens by itself once one frees. The error names who holds each checkout.
+- `radar pool` shows whose each checkout is (General or a stream).
 
 ### Changed
 
+- Radar ends a turn spent only on news with a one-dash reply (`—`) instead of no message, which some harnesses (pi) can't do.
 - Findings that survive two rounds on a pull request go to Radar first, in one question per pull request, and come to you when Radar passes them on or hasn't answered within `askLeadMs`. None is asked while a step-back on the pull request is open, and switching its shepherding off withdraws the question.
 
 ### Fixed
 
+- A worker's question about its own task no longer frees its checkout while the agent still runs there: the checkout goes back to the pool when the agent exits.
+- A branch name made from a title such as "Ask for a reason…" no longer has the shape of one of Radar's ids (`ask-reason`), which made Radar refuse to push it.
+- The secret scan no longer stops a run on a line that a merge brings in unchanged from the default branch, and names the file of each hit.
+- `radar events --kinds <kind>` for a kind that isn't news says to look it up with `radar get event --kind`.
 - A check that ran more than once on the same commit is judged by its newest run: a failure a later run passed no longer queues rounds or puts the pull request in your inbox.
 - `radar pr rerun` re-runs a failing check past the first 50 a pull request lists, where it used to say there was nothing to re-run.
 - A pull request whose failing check is left to you no longer reads "approved and green: ready for you to merge": it says which check fails, as its stage does.

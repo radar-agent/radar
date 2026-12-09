@@ -66,29 +66,41 @@ export function scanText(text: string): string[] {
   return hits;
 }
 
-/** A diff split for the scan: the rule hits in what it adds (without the leading `+`, so line-anchored rules see the
- *  line as written), and the diff to send with any unchanged or removed line that trips a rule withheld. Those don't
- *  stop the run, since the change didn't add them, but they aren't sent. */
+/** A diff split for the scan: the rule hits in what it adds, per file (`rule (path)`; each file's added lines are
+ *  scanned together, without the leading `+`, so line-anchored and multi-line rules see them as written), and the
+ *  diff to send with any line that trips a rule and the change didn't write withheld: an unchanged or removed one, or
+ *  an added one `upstream` says is already, unchanged, in that file on the repo's default branch (a merge of it brings
+ *  it in). Those don't stop the run, but they aren't sent. */
 export function scanDiff(
   diff: string,
   extra: (text: string) => string[] = () => [],
+  upstream: (path: string, line: string) => boolean = () => false,
 ): { added: string[]; withheld: number; outbound: string } {
-  const lines = diff.split("\n");
   const scan = (s: string) => [...scanText(s), ...extra(s)];
-  const added = lines
-    .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
-    .map((l) => l.slice(1))
-    .join("\n");
+  const addedIn = new Map<string, string[]>();
+  let path = "";
   let withheld = 0;
-  const outbound = lines
+  const outbound = diff
+    .split("\n")
     .map((l) => {
-      if (!(l.startsWith(" ") || (l.startsWith("-") && !l.startsWith("---")))) return l;
+      if (l.startsWith("+++ ")) {
+        path = l.slice(4).replace(/^b\//, "");
+        return l;
+      }
+      if (l.startsWith("--- ")) return l;
+      const ours = l.startsWith("+") && (!scan(l.slice(1)).length || !upstream(path, l.slice(1)));
+      if (ours) {
+        addedIn.set(path, [...(addedIn.get(path) ?? []), l.slice(1)]);
+        return l;
+      }
+      if (!(l.startsWith(" ") || l.startsWith("-") || l.startsWith("+"))) return l;
       if (!scan(l.slice(1)).length) return l;
       withheld++;
       return `${l[0]}[a line Radar withheld: it matches a secret rule; it was already there, not this change's]`;
     })
     .join("\n");
-  return { added: [...new Set(scan(added))], withheld, outbound };
+  const added = [...addedIn].flatMap(([file, lines]) => [...new Set(scan(lines.join("\n")))].map((rule) => `${rule} (${file})`));
+  return { added: [...new Set(added)], withheld, outbound };
 }
 
 export type SecretHit = { where: string; rules: string[] };

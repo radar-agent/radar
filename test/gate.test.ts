@@ -247,9 +247,17 @@ test("the secret scan judges what the change adds; a matching line it didn't wri
   assert.match(r.outbound, /\+NEW_FLAG=true/);
   assert.deepEqual(
     scanDiff(`+++ b/x\n+API_TOKEN=${token}\n`).added,
-    ["generic-secret-assignment-unquoted"],
-    "an added unquoted secret is caught (it never was)",
+    ["generic-secret-assignment-unquoted (x)"],
+    "an added unquoted secret is caught, and the file named",
   );
+  // A merge of the default branch brings its lines in as added: one already there, unchanged, isn't the change's own.
+  const merged = scanDiff(
+    `+++ b/test/fixtures.ts\n+API_TOKEN=${token}\n`,
+    undefined,
+    (path, line) => path === "test/fixtures.ts" && line === `API_TOKEN=${token}`,
+  );
+  assert.deepEqual(merged.added, [], "a line the default branch already has doesn't stop the run");
+  assert.equal(merged.withheld, 1, "and isn't sent either");
 });
 
 // A finding a worker files elsewhere, raised again by reviewers in later rounds.

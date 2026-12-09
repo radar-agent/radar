@@ -19,6 +19,8 @@ On its next read, Radar sees all three and starts one round of work on the pull 
 
 How a pull request opens (once the [review gate](/docs/automation/review-gate) passes, ready or as a draft), and what Radar may do on your git host in your name, are set up in [GitHub](/docs/integrations/github).
 
+Opening one outside a worker's run (from your inbox, or `radar pr create --ticket <id>`) borrows a checkout for the push, so the repo's pre-push hook runs with its own tools: one of the task's own stream or General's, or an idle one of a [stream that lends](/docs/automation/workstreams). When every one it may use is busy, the error names who holds each, and one opened from its draft opens by itself once a checkout frees (Radar tries again every two minutes).
+
 Once one is open, Radar reads it on a schedule and works out what needs fixing. A few words, as Radar uses them:
 
 - A **finding** is one thing on a pull request that needs work: a failing check, a conflict with its base branch, an unresolved review thread, or a reviewer's requested changes.
