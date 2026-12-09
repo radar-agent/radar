@@ -30,14 +30,16 @@ What we want to build or improve next, grouped by where it moves Radar toward th
 - **GitLab** merge requests behind the forge interface, followed like GitHub's, Forgejo's and Gitea's.
 - **Re-running Forgejo Actions** when a check fails for reasons outside the change: written, not yet tried on a real runner.
 
-## Benchmarking, tuning and learning
+## Radar improving itself
 
 ([plans/evals.md](plans/evals.md))
+
+- **Experiments on real work, applied and reported.** For each role and kind of task, a small share of tickets runs on a challenger configuration, assigned at random, behind the same review gate. What wins replaces the role's routes, and Radar tells you what it gained ("same success, 4.8× cheaper, 2× faster") and how to undo it. Inside limits you set: an exploration budget, a quality floor, pins on what you set yourself, and a level (off, propose, apply).
 
 - **A scorecard from what's recorded.** Each role on each configuration, from the ledger and the event log: tickets landed, rounds, step-backs, tokens, spend, time and your edits. Free to run; it points at what's worth measuring properly.
 - **Benchmarks on your own work.** Suites built from tickets Radar landed and PRs you merged, run on several configurations, several times each, graded by the work's own tests, inside the pool and never pushed. Success, completeness, reliability, cost, tokens and speed, with error bars.
 - **Choosing with limits, the frontier and weights.** Floors and ceilings you set first, then the configurations nothing beats on every measure, then sliders per role for what you care about most.
-- **Honing roles from their evidence.** Radar proposes changes to a role (its prompt, tools, skills, configurations or memory), measured on held-out cases, accepted only by you.
+- **Honing roles and skills from their evidence.** Radar tries changes to a role (its prompt, tools, skills, configurations or memory) on held-out replays, then on real work, and keeps what wins, reporting each change. Later, new roles for kinds of work no role does well.
 - **More step-back triggers.** A round that reverts lines the previous round wrote (A → B → A), and spend on a ticket past twice the median for its kind and size.
 - **A research check for weak configurations.** Research from a small or local model gets a cheap check by a stronger one before it reaches the lead: does each quote support its verdict, and is every "unknown" marked as one.
 
