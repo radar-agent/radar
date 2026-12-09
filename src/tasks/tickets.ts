@@ -310,6 +310,12 @@ export function stepBackTarget(t: Pick<Ticket, "role" | "labels">): string | nul
   return t.labels.find((l) => l.startsWith("ticket:"))?.slice(7) || null;
 }
 
+/** The PR a PR step-back is about (the follower files it with a `pr:<key>` label: src/prs/stepback.ts), or null. */
+export function stepBackPr(t: Pick<Ticket, "role" | "labels">): string | null {
+  if (t.role !== "stepback") return null;
+  return t.labels.find((l) => l.startsWith("pr:"))?.slice(3) || null;
+}
+
 /** Whether `t` is parked in backlog waiting on the step-back `stepback` (the gate parks it so: src/conductor/worker.ts). */
 export const waitsOnStepBack = (t: Pick<Ticket, "status" | "backlog_why">, stepback: string) =>
   t.status === "backlog" && (t.backlog_why ?? "").includes(`step-back ${stepback}`);

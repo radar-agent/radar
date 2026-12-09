@@ -1,5 +1,5 @@
 // `radar proposal accept <id> --why "…" [--brief "…"]`: (the lead) queue a worker's proposal (src/tasks/proposals.ts).
-import { acceptProposal } from "../../../tasks/proposals.ts";
+import { acceptWithRound } from "../../../prs/accept.ts";
 import { stepBackTarget } from "../../../tasks/tickets.ts";
 import { flag, need } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
@@ -11,15 +11,19 @@ export default defineCommand({
   context: { proc: "cli", console: "off" },
   run: (c, a) => {
     const brief = flag(a, "brief");
-    const t = acceptProposal(c.db, c.actor, need(a.pos[0], "ticket id"), flag(a, "why") ?? "", brief);
+    const { ticket: t, pr, round, noRound } = acceptWithRound(c.db, c.actor, need(a.pos[0], "ticket id"), flag(a, "why") ?? "", brief);
     const target = stepBackTarget(t);
-    const how = target
-      ? `; ${target} is back on the queue${brief ? " on the revised brief" : ""}`
-      : t.status === "todo"
-        ? brief
-          ? " on the revised brief"
-          : ": its commits land locally, so it hands back once more through review, then lands"
-        : "";
+    const how = pr
+      ? round
+        ? `; ${round.id} runs the next round on ${pr} on the revised brief`
+        : `; rounds on ${pr} resume${noRound ? ` (no round queued: ${noRound})` : ""}`
+      : target
+        ? `; ${target} is back on the queue${brief ? " on the revised brief" : ""}`
+        : t.status === "todo"
+          ? brief
+            ? " on the revised brief"
+            : ": its commits land locally, so it hands back once more through review, then lands"
+          : "";
     return out(`${t.id} is ${t.status}${how}; the decision is in the journal`);
   },
 });

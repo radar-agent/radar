@@ -22,6 +22,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Accepting a pull request's step-back with a new brief (`radar proposal accept <id> --brief "…"`) queues the pull request's next round on that brief. It used to put the read-only step-back back in the queue, where it could only propose again. Rejecting one now closes it too, and the rounds resume.
 - A task whose branch was named after its Radar id (`radar/rd-…`, from before branches were named by title) can open its pull request again: if the branch was never pushed, Radar renames it to a title-based name first, and tasks stacked on it follow. A `branch_renamed` event records it.
 - A worker's question about its own task no longer frees its checkout while the agent still runs there: the checkout goes back to the pool when the agent exits.
 - A branch name made from a title such as "Ask for a reason…" no longer has the shape of one of Radar's ids (`ask-reason`), which made Radar refuse to push it.

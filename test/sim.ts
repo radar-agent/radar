@@ -24,9 +24,9 @@ import { LeadSessions, recordLeadStart } from "../src/lead/sessions.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { durationMs, iso, nowMs, setClock, setSystemOffset } from "../src/lib/time.ts";
 import { addRepo } from "../src/pool/pool.ts";
+import { acceptWithRound } from "../src/prs/accept.ts";
 import { getPr, queueRound, syncPrs } from "../src/prs/prs.ts";
 import { finish } from "../src/tasks/finish.ts";
-import { acceptProposal } from "../src/tasks/proposals.ts";
 import { claim, createTicket, getTicket, heartbeat, patchTicket, setStatus, type Ticket } from "../src/tasks/tickets.ts";
 import { foldLead } from "../src/usage/lead.ts";
 import { FakeGitHub, FakeHerdr, FakeLeadChild, FakeLeadTab, snap } from "./fakes.ts";
@@ -301,8 +301,8 @@ export class Sim {
   round(n: number, brief: string) {
     return queueRound(this.db, "agent:lead", getPr(this.db, `acme/app#${n}`) as NonNullable<ReturnType<typeof getPr>>, brief);
   }
-  accept(id: string, why = "agreed") {
-    return acceptProposal(this.db, "agent:lead", id, why);
+  accept(id: string, why = "agreed", brief?: string) {
+    return acceptWithRound(this.db, "agent:lead", id, why, brief).ticket;
   }
   /** The lead cancels a ticket that isn't running (`radar status <id> cancelled`). */
   cancel(id: string) {
