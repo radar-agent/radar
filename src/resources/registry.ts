@@ -1348,6 +1348,14 @@ export const RESOURCES: Resource[] = [
   config,
 ];
 
+/** The resource whose ids `id` has the shape of, by the prefixes each declares in its `id` (`ask-xxxxxx`,
+ *  `d-…, r-…, x-…`), or null. */
+export function resourceForId(id: string): Resource | null {
+  const prefix = /^([a-z]+)-[a-z0-9]{6}$/.exec(id)?.[1];
+  if (!prefix) return null;
+  return RESOURCES.find((r) => [...r.id.matchAll(/\b([a-z]+)-(?:x{6}|…)/g)].some((m) => m[1] === prefix)) ?? null;
+}
+
 export function resource(name: string): Resource {
   const r = RESOURCES.find((x) => x.name === name || x.plural === name);
   if (!r) throw new ResourceError(`no resource ${name} (${RESOURCES.map((x) => x.name).join(", ")})`);

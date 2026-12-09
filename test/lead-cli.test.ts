@@ -8,6 +8,7 @@ import { createAsk } from "../src/inbox/asks.ts";
 import { findRepo } from "../src/pool/repos.ts";
 import { prDiff } from "../src/prs/diff.ts";
 import { getPr, type PrRow, prStatus } from "../src/prs/prs.ts";
+import { resourceForId } from "../src/resources/registry.ts";
 import { createTicket, getTicket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 import { Sim } from "./sim.ts";
@@ -105,4 +106,12 @@ test("radar pr diff reads a PR's change from git in the clone; pr show --body sh
   } finally {
     sim.close();
   }
+});
+
+test("an id's prefix finds its resource from the registry's own id shapes", () => {
+  assert.equal(resourceForId("ask-a1b2c3")?.name, "ask");
+  assert.equal(resourceForId("d-a1b2c3")?.name, "journal");
+  assert.equal(resourceForId("src-a1b2c3")?.name, "source");
+  assert.equal(resourceForId("rd-a1b2c3")?.name, "ticket");
+  assert.equal(resourceForId("vx-a1b2c3"), null, "a voice example isn't a resource of its own");
 });
