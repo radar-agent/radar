@@ -41,7 +41,7 @@ Each of these is a flag in `supports` or an optional field. Radar decides by the
 
 `sessionLog.file` gets the id Radar started the session under, for a harness that takes one (Claude Code and pi). It also gets `since`, for a harness that names its own session: Codex's log is the first rollout begun in the lead's folder after that time. Grok Build declares no `sessionLog`: it keeps a conversation in a content-addressed store Radar can't read line by line. It declares `typedLog` instead.
 
-Every adapter declares `tui`: the key that sends what's in its interactive input box (Herdr's key names) and how to read that box from its screen (`input(screen)`: "" when empty, null when none shows). The kit's `promptBox()` reads the `>`/`❯`/`›` prompt line the agent TUIs draw, bottom up. Radar types into the lead's tab only through it (`deliverToLead`, `src/lead/deliver.ts`).
+Every adapter declares `tui`: the key that sends what's in its interactive input box (Herdr's key names) and how to read that box from its screen (`input(screen)`: "" when empty, null when none shows). The screen comes with its styling (SGR escapes). The kit's `promptBox()` reads the `>`/`❯`/`›` prompt line the agent TUIs draw, bottom up, and takes text drawn faint there (a placeholder, Claude Code's suggested next prompt) as an empty box; `plainScreen()` and `styledCells()` are there for an adapter that reads its own. Radar types into the lead's tab only through it (`deliverToLead`, `src/lead/deliver.ts`).
 
 ## What core does for every adapter
 

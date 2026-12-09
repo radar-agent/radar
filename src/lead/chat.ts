@@ -20,7 +20,7 @@ import { type Db, event } from "../data/db.ts";
 import { lastLeadSwitch, leadMarker, leadMessageEvents } from "../data/queries/lead.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import type { SessionPart } from "../harness/harness.ts";
-import { RADAR_TOOL } from "../harness/kit.ts";
+import { plainScreen, RADAR_TOOL } from "../harness/kit.ts";
 import { adapterOf, harnessLabel, installed } from "../harness/registry.ts";
 import { routesFor } from "../harness/routes.ts";
 import type { Config } from "../lib/config.ts";
@@ -147,10 +147,11 @@ export class LeadLine {
       const pane = await this.io.leadPane();
       if (!pane) return { pane: null, state: "no-tab", draft: false, still: false };
       const state: LeadState = pane.agentStatus === "working" ? "working" : pane.agentStatus === "blocked" ? "waiting" : "idle";
-      const screen = await this.io.screen(pane.id);
+      const styled = await this.io.screen(pane.id);
+      const screen = plainScreen(styled);
       const still = screen === this.lastScreen;
       this.lastScreen = screen;
-      return { pane, state, draft: hasDraft(screen, tuiOf(currentLeadHarness(this.c.db))), still };
+      return { pane, state, draft: hasDraft(styled, tuiOf(currentLeadHarness(this.c.db))), still };
     } catch (e) {
       return { pane: null, state: "unknown", draft: false, still: false, why: (e as Error).message };
     }

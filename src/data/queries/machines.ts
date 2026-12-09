@@ -31,3 +31,19 @@ export function recentDockerPrunes(db: Db, since: number, limit: number): { at: 
     payload: string;
   }[];
 }
+
+/** The ticket whose checkout last failed a step on `machine` for `repo` (its `setup_failed` event), or null. */
+export function lastSetupFailure(db: Db, machine: string, repo: string): string | null {
+  const r = stmt(
+    db,
+    "SELECT ticket FROM events WHERE kind = 'setup_failed' AND json_extract(payload, '$.machine') = ? AND json_extract(payload, '$.repo') = ? ORDER BY seq DESC LIMIT 1",
+  ).get(machine, repo) as { ticket: string | null } | undefined;
+  return r?.ticket ?? null;
+}
+
+/** How many times `ticket`'s checkout failed a step since `since`. */
+export function setupFailuresOf(db: Db, ticket: string, since: number): number {
+  return (
+    stmt(db, "SELECT COUNT(*) AS n FROM events WHERE kind = 'setup_failed' AND ticket = ? AND at > ?").get(ticket, since) as { n: number }
+  ).n;
+}

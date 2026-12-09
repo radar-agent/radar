@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { type ConductorCtx, tick } from "../src/conductor/conductor.ts";
 import { handBack } from "../src/conductor/handback.ts";
 import { checkLimit, resetLimitChecks } from "../src/conductor/limit-check.ts";
-import { askFromWorker, handBackExit, recordExit } from "../src/conductor/worker.ts";
+import { askFromWorker, finishRun, handBackExit, recordExit } from "../src/conductor/worker.ts";
 import { endedRun, LocalWorkerApi } from "../src/conductor/worker-api.ts";
 import { event } from "../src/data/db.ts";
 import * as herdrPanes from "../src/data/tables/herdr-panes.ts";
@@ -15,7 +15,7 @@ import { checkInvariants, type Violation } from "../src/evals/invariants.ts";
 import type { PrSnap } from "../src/forge/forge.ts";
 import { claudeTranscript } from "../src/harness/claude.ts";
 import { grokPromptHistory } from "../src/harness/grok/index.ts";
-import type { Ledger, Usage } from "../src/harness/harness.ts";
+import { type Ledger, NO_USAGE, type Usage } from "../src/harness/harness.ts";
 import { parseRoute } from "../src/harness/routes.ts";
 import { HerdrLauncher } from "../src/herdr/launcher.ts";
 import { handleHook } from "../src/hook/hook.ts";
@@ -186,6 +186,28 @@ export class Sim {
       const quick = recordExit(wc, id, { code: how.exit, ms: how.ms ?? 1_500, usd: how.usd ?? 0, why: how.why ?? "", ...acct });
       handBackExit(wc, id, t.claim_epoch, { code: how.exit, why: how.why ?? "", quick });
     }
+  }
+
+  /** A running worker's checkout step fails before its agent starts, as the worker reports it (src/pool/steps.ts):
+   *  the hub's own settling of it (finishRun). */
+  setupFails(id: string, step: string, output: string) {
+    const t = this.get(id);
+    const why = `the checkout's ${step} step failed (exit 1)`;
+    finishRun(this.wc, id, t.claim_epoch, {
+      code: 1,
+      why,
+      harnessError: "",
+      stopped: why,
+      stopKind: "setup",
+      setup: { step, output },
+      lastWords: "",
+      steps: [],
+      usage: NO_USAGE,
+      model: null,
+      ms: 4_000,
+      cwd: null,
+      quick: true,
+    });
   }
 
   /** The running worker on `id` hands back itself (`radar done` from its run): the real hand-back, checks and all. */

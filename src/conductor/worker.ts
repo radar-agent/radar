@@ -50,7 +50,8 @@ import { agentEnv } from "../lib/agent-env.ts";
 import type { Logger } from "../lib/log.ts";
 import { exposed, redact, setKnown } from "../lib/redact.ts";
 import { local, nowMs } from "../lib/time.ts";
-import { markUnhealthy } from "../machines/health.ts";
+import { markUnhealthy, unhealthy } from "../machines/health.ts";
+import { listMachines } from "../machines/machines.ts";
 import { recentSteps } from "../policy/stuck.ts";
 import { LandError, type Landed, landTicket } from "../pool/land.ts";
 import { ensureDeps, type Slot, slotEnv, withCheckout } from "../pool/pool.ts";
@@ -155,22 +156,33 @@ export function finishRun(
     const p = pending as { handoff: string };
     if (runGate(c, id, epoch, e.cwd, p.handoff, beat, log)) return;
   }
-  // The machine couldn't ready the checkout (its setup, services or health check): the machine's fault, not the
-  // agent's or the ticket's. That machine is ruled out for the repo for a while, and the ticket goes elsewhere at once.
+  // The machine couldn't ready the checkout (its setup, services or health check): not the agent's fault, so no
+  // attempt is spent. Blamed on the ticket's branch, only the ticket waits; blamed on the machine, the machine is ruled
+  // out for the repo for a while and the ticket goes elsewhere at once (src/machines/health.ts).
   if (e.stopKind === "setup" && e.setup) {
     const t = getTicket(c.db, id);
     const machine = workers.get(c.db, { ticket: id, epoch })?.machine ?? "local";
+    let retryAt: number | undefined;
     if (t?.repo) {
-      const retry = markUnhealthy(c.db, machine, t.repo, e.setup.step, e.setup.output);
+      const repo = t.repo;
+      // Machines that could take the repo's work instead: with none, this one is never ruled out for it.
+      const elsewhere = listMachines(c.db)
+        .filter((m) => m.name !== machine && m.online && m.enabled && !m.refused && !unhealthy(c.db, m.name, repo))
+        .map((m) => m.name);
+      const blame = markUnhealthy(c.db, machine, repo, e.setup.step, e.setup.output, id, elsewhere.length > 0);
+      if (blame.on === "ticket") retryAt = blame.retry;
       event(c.db, `machine:${machine}`, "setup_failed", id, {
         machine,
-        repo: t.repo,
+        repo,
         step: e.setup.step,
         output: e.setup.output.slice(-1500),
-        retry_at: retry,
+        retry_at: blame.retry,
+        blame: blame.on,
+        spread: blame.spread,
+        elsewhere,
       });
     }
-    const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", { error: `${e.why} on ${machine}`, agentDown: true });
+    const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", { error: `${e.why} on ${machine}`, agentDown: true, retryAt });
     if (!after) endWorker(c.db, id, epoch, "done");
     return;
   }

@@ -11,7 +11,7 @@ const MIN = 60_000;
 export default {
   id: "lead-tab-draft-starves",
   incident:
-    "2026-12-07: the person's unsent text sat in the lead's input box for three and a half hours; the waker rightly never typed over it, so the lead never heard that three streams had starved with planned work in backlog, and nothing was queued.",
+    "2026-12-07: text sat in the lead's input box for three and a half hours, read as the person's unsent draft (most likely Claude Code's faint suggested prompt: see lead-wake-suggestion); the waker never typed over it, so the lead never heard that three streams had starved with planned work in backlog, and nothing was queued.",
   start: { start: "2026-12-07T19:00:00Z", poolSize: 4, maxWorkers: 3, autonomy: 3 },
   async run(sim) {
     createStream(sim.db, "human:sim", 3, "ui", {

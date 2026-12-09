@@ -16,4 +16,6 @@ Ask first only when the change spends more (more agents, a costlier model) or se
 
 `radar settings` marks the person's settings: checkout steps, the install, registries, MCP servers, git hosts, passed variables, ports (they run commands or hand out credentials). Removing repos, secrets, models switched on and spending caps, a role's tools and read-only, and the pool's size are theirs too. Tell them what to set and where, as an ask with the exact command as the recommended option.
 
+A checkout step (`setup`, `up`, `health`, `down`) runs on the ticket's own branch before any agent starts, so a step that fails there can't be fixed by a round: no agent ever gets to rebase. Before you propose one, check that what it needs exists on the branches with work queued in that repo, not only on the base (`git ls-tree -r --name-only origin/<branch> -- <path>` in a checkout of the repo). Where it doesn't, write the step to skip what isn't there (`test -f app/compose.yaml || exit 0; docker compose -f app/compose.yaml up --wait`), and say so in the ask.
+
 When no setting does what they want, say so, and file the change to Radar itself as a ticket.
