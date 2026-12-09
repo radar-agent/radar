@@ -27,10 +27,10 @@ import {
 import * as asks from "../data/tables/asks.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import { getAsk } from "../inbox/asks.ts";
-import { isLead } from "../tasks/tickets.ts";
 import { type Config, DEFAULT_CONFIG } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
+import { isLead } from "../tasks/tickets.ts";
 import { currentLeadHarness, DeliverState, deliverToLead, type LeadIO } from "./deliver.ts";
 
 /** One line of news; `kind` is the event kind it comes from (LEAD_NEWS_KINDS). `quiet`: it reaches the lead with its
@@ -434,7 +434,7 @@ export function leadNews(db: Db, when: "message" | "turn-end", askLeadMs = DEFAU
   const lead =
     when === "message"
       ? "Since you last looked (from the event log, not the person; act on what needs you after answering them)"
-      : "Came in while you worked (from the event log, not the person; handle what needs you, then stop)";
+      : "Came in while you worked (from the event log, not the person; handle what needs you, then reply with exactly — and nothing else: the person reads the board, not a summary)";
   return `[news] ${lead}:\n${items.map((i) => `- ${local(i.at, "time")} ${i.text}`).join("\n")}`;
 }
 

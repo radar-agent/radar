@@ -18,6 +18,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- The news Radar gets as its turn ends says to reply with exactly `—`, where it's read, instead of leaving that to its standing instructions. Its instructions also say: a bug in Radar itself goes to you as a question, never as a ticket no worker could do; withdraw a question that no longer needs you (`radar delete ask`); and while workers are held, file the work as a ticket instead of doing it in chat.
 - `radar status <id> done|cancelled --why "…"` keeps the reason as the ticket's close reason.
 - `radar ask --ticket <id>` from outside that ticket's run says the ticket carries on, instead of that it waits on the answer.
 - `radar patch` applies all of a patch or none of it, and a refused one says nothing was changed. `radar patch ticket` takes `--accept "…"` (once per criterion, replacing the list), as `radar new` does.
