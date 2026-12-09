@@ -163,6 +163,22 @@ const folderOf = (path: string) => path.split("/")[1] ?? "";
 const layerOf = new Map(LAYERS.flatMap((l, i) => l.folders.map((f) => [f, i] as const)));
 const layerName = (i: number) => LAYERS[i]?.name ?? "?";
 
+// Files placed by their name, whatever their folder: a module's `module.ts` registers all of its contributions, the
+// CLI's and the web UI's included, so it sits in the top layer.
+const FILE_LAYERS: Record<string, string> = { "module.ts": "interfaces" };
+const layerOfPath = (path: string): number | undefined => {
+  const byName = FILE_LAYERS[path.split("/").at(-1) ?? ""];
+  return byName ? LAYERS.findIndex((l) => l.name === byName) : layerOf.get(folderOf(path));
+};
+
+// The modules (src/cli/modules.ts): one line each, `(await import("../<id>/module.ts")).default,`.
+const ROOT_LIST = "src/cli/modules.ts";
+const MODULE_LINE = /^\s*\(await import\("\.\.\/([a-z0-9-]+)\/module\.ts"\)\)\.default,\s*$/;
+const listed = (sources.find((s) => s.path === ROOT_LIST)?.code ?? "")
+  .split("\n")
+  .map((l) => MODULE_LINE.exec(l)?.[1])
+  .filter((id): id is string => Boolean(id));
+
 /** The runtime import graph's strongly connected components with more than one module (or a module importing itself). */
 function cyclicComponents(): string[][] {
   const index = new Map<string, number>();
@@ -295,9 +311,9 @@ const RULES: Rule[] = [
     find: () =>
       sources.flatMap((s) =>
         runtime(s.path)
-          .filter((i) => (layerOf.get(folderOf(i.to)) ?? -1) > (layerOf.get(folderOf(s.path)) ?? Number.MAX_SAFE_INTEGER))
+          .filter((i) => (layerOfPath(i.to) ?? -1) > (layerOfPath(s.path) ?? Number.MAX_SAFE_INTEGER))
           .map((i) => {
-            const [a, b] = [layerName(layerOf.get(folderOf(s.path)) as number), layerName(layerOf.get(folderOf(i.to)) as number)];
+            const [a, b] = [layerName(layerOfPath(s.path) as number), layerName(layerOfPath(i.to) as number)];
             return { ...i, path: s.path, show: `${s.path}:${i.line} → ${i.to} (layer ${a} imports layer ${b})` };
           }),
       ),
@@ -318,6 +334,36 @@ const RULES: Rule[] = [
           .map((i) => ({ ...i, path: s.path })),
       );
     },
+  },
+  {
+    name: "only the list of modules imports a module.ts, and it lists every one",
+    why: "a module is reached through the extension points it fills, never directly; the list (src/cli/modules.ts) is the one place that names it, one line each, so taking it out is its folder and that line",
+    find: () => {
+      const files = sources.filter((s) => /^src\/[^/]+\/module\.ts$/.test(s.path)).map((s) => folderOf(s.path));
+      return [
+        ...sources.flatMap((s) =>
+          (imports.get(s.path) ?? [])
+            .filter((i) => /\/module\.ts$/.test(i.to) && i.to !== "src/lib/modules.ts" && s.path !== ROOT_LIST)
+            .map((i) => ({ ...i, path: s.path })),
+        ),
+        ...files
+          .filter((f) => !listed.includes(f))
+          .map((f) => ({ path: `src/${f}/module.ts`, line: 0, text: "", show: `src/${f}/module.ts isn't in ${ROOT_LIST}` })),
+        ...listed
+          .filter((f) => !files.includes(f))
+          .map((f) => ({ path: ROOT_LIST, line: 0, text: "", show: `${ROOT_LIST} lists ${f}, which has no src/${f}/module.ts` })),
+      ];
+    },
+  },
+  {
+    name: "a module's folder is its own: nothing outside it imports it, and modules don't import each other",
+    why: "core and other modules reach a module through the extension points it fills (src/lib/modules.ts), so removing it breaks nothing; `import type` counts too, since the build fails without the module",
+    find: () =>
+      sources.flatMap((s) =>
+        (imports.get(s.path) ?? [])
+          .filter((i) => listed.includes(folderOf(i.to)) && folderOf(s.path) !== folderOf(i.to) && s.path !== ROOT_LIST)
+          .map((i) => ({ ...i, path: s.path, show: `${s.path}:${i.line} → ${i.to} (the ${folderOf(i.to)} module)` })),
+      ),
   },
   {
     name: "nothing outside src/cli/ imports src/cli/",

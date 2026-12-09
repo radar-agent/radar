@@ -58,6 +58,26 @@ The rules, all in `test/architecture.test.ts` (`LAYERS` and `RULES`), each with 
 
 When a module needs something from above, the fix is in the code, not the layers: move the shared piece down to a module both can import (holds are `src/harness/holds.ts`, read by the conductor, `runRole`, the briefing and the invariants; a ticket's hand-back is `src/tasks/finish.ts`, used by the worker and the records API), split the module along its seam (posting a drafted review, `src/prs/review-draft.ts`, sits below both the PR follower that drafts it and the asks whose answer posts it), or have the caller pass the higher piece in (the conductor's `Launcher`, `waker` and `prWatcher`).
 
+## Modules: any piece can be taken out
+
+Radar is a small core and modules plugged into it. Take out any one module, its folder and the line that registers it, and Radar still builds, starts and works, without that one thing. Nothing else fails, nothing else needs editing, and what's missing is simply not offered.
+
+- **Core** is what Radar can't work without: config and the home, the data layer and event log, tickets and runs, the checkout pool, the conductor's loop, the hook and the policy engine, and the registries below. Everything else is a module: a harness, a git host, a service, the PR follower, the review gate, workstreams, machines, usage and insights, evals, memory and learning, ingest, the web UI's pages.
+- **Core reaches a module only through a registry the module fills.** A registry is a typed contract and a list, in the layer below its users: harness adapters (`src/harness/registry.ts`), git hosts (`src/forge/registry.ts`) and services (`src/services/index.ts`) are the examples to follow. Core asks the registry ("which tick steps are there", "what goes in the lead's briefing", "which commands exist") and never imports the module to call it.
+- **A module brings everything it needs, in its own folder:** its tables and migrations, its config section and settings, its commands, its web routes and pages, its briefing section and news for the lead, its policy rules, its invariants, its docs. If a module needs core to do something new, grow the contract, not a special case in core.
+- **Modules don't import each other.** One that builds on another asks for it through the other's registry entry, and works (or says what's missing) when it isn't there.
+- **No branching on a module's name** outside its own folder: ask its registry entry what it supports.
+- **A registry can be filled from outside `src/`,** so a module can later be a package (the pnpm workspace is ready for plugin packages); write registries as lists of contracts, not as switch statements.
+
+How it's built:
+
+- **`src/lib/modules.ts`**: a `Module` (`id`, `doc`, `needs`, `register`), and `point<T>(name)`, an extension point: a typed list that a module's `register` adds to and core reads (`list()`, or `owned()` to know whose each item is). A point is declared in the layer of the code that reads it.
+- **`src/cli/modules.ts`** lists the modules, one line each (`(await import("../<id>/module.ts")).default,`), and loads them when a process starts (`src/cli/main.ts`; `test/setup.ts` for the tests). `loadModules` runs each one's `needs` first; a module whose need is missing, whose needs run in a cycle, or whose `register` throws is skipped with nothing of it left registered, and so is anything that needs it. `radar doctor` names each skipped module and why.
+- **A module's entry is `src/<id>/module.ts`**, which sits in the top layer whatever its folder, since it registers the module's commands and routes too (`FILE_LAYERS` in `test/architecture.test.ts`). The test checks that only the list imports a `module.ts` and that it lists every one, and that nothing outside a listed module's folder imports anything in it, `import type` included.
+- **`pnpm check:removable [<id> …]`** (part of `pnpm check`) takes each listed module out of a scratch copy, its folder and its line, and checks the rest typechecks and that `radar help` and `radar list` run.
+
+Not all of the code follows this yet. `docs/plans/modules.md` lists where it doesn't and the order the refactors go in; a change that touches one of those places moves it toward the rule, never further away.
+
 ## Data layer (src/data/)
 
 All SQL lives in `src/data/`, and nothing else in `src/` writes any: services (`src/tasks`, `src/pool`, `src/conductor`, `src/prs`, `src/ui`, …) call the data layer's functions. `test/architecture.test.ts` fails on a statement, or a fragment of one, anywhere else in `src/`.

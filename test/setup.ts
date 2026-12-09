@@ -10,3 +10,6 @@ process.env.HERDR_BIN_PATH = join(nowhere, "herdr");
 // Run from inside a Herdr pane, the suite would otherwise think it's in the person's workspace.
 for (const k of Object.keys(process.env))
   if (k.startsWith("HERDR_") && k !== "HERDR_SOCKET_PATH" && k !== "HERDR_BIN_PATH") delete process.env[k];
+// The modules, as a process started by `radar` has them: loaded after the lines above (a static import would run
+// before them).
+await import("../src/cli/modules.ts");

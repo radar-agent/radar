@@ -10,6 +10,7 @@ import { adapter } from "../harness/registry.ts";
 import type { AttendedCtx } from "../lead/attended.ts";
 import { withheld } from "../lib/agent-env.ts";
 import { budgetProblem, diskSpace } from "../lib/hygiene.ts";
+import { moduleStatus } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { git } from "../pool/git.ts";
 import { health, listRepos, type PoolCtx, reclaimBorrowed, releaseSlot, repairSlot, slotsOf } from "../pool/pool.ts";
@@ -28,6 +29,7 @@ export function doctor(c: AttendedCtx, fix: boolean, write: (line: string) => vo
     say(!p.ok, p.what);
     if (p.fix) write(`    fix: ${p.fix}\n`);
   }
+  for (const m of moduleStatus().skipped) say(true, `module ${m.id} isn't loaded: ${m.why}`);
   const space = diskSpace(c.home.root);
   const budget = budgetProblem(c.home.root, c.cfg.budget, space);
   say(Boolean(budget), budget ?? `${(space.freeBytes / 2 ** 30).toFixed(0)} GiB free`);

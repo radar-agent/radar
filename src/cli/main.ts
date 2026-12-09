@@ -9,6 +9,7 @@ import { type Args, bool, flag, parse, ReadFlags, UsageError } from "./args.ts";
 import { badFlags, invoke, resolve } from "./command.ts";
 import { COMMANDS, ROOT } from "./commands/index.ts";
 import { type Ctx, openCtx } from "./context.ts";
+import "./modules.ts";
 import { helpFor, sectionText } from "./help.ts";
 import { out } from "./output.ts";
 

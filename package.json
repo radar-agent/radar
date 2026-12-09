@@ -51,7 +51,8 @@
     "dev:web": "pnpm --filter @radar/web dev",
     "lint": "biome ci --error-on-warnings .",
     "format": "biome check --write .",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && node scripts/docs/check-snippets.ts",
+    "check:removable": "node scripts/check-removable.ts",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && node scripts/docs/check-snippets.ts && pnpm check:removable",
     "prepack": "pnpm build && pnpm build:web"
   },
   "dependencies": {
