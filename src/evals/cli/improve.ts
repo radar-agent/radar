@@ -18,6 +18,7 @@ import {
   setBudget,
   setLevel,
 } from "../controls.ts";
+import { type ArmStats, getExperiment, runningExperiments } from "../experiments.ts";
 import { ANY_TYPE, acceptImprovement, type Improvement, listImprovements, rejectImprovement, revertImprovement } from "../improve.ts";
 
 const MEANS: Record<Level, string> = {
@@ -25,6 +26,11 @@ const MEANS: Record<Level, string> = {
   1: "propose (Radar puts each change it finds in front of you first)",
   2: "apply (Radar applies what wins and tells you, with the numbers)",
 };
+
+const k = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
+/** One arm's numbers in a line. */
+const armText = (a: ArmStats) =>
+  `${a.runs} runs, handed back ${a.back}/${a.back + a.failed}, ${k(a.tokens)} tokens and ${a.minutes.toFixed(0)} min a run`;
 
 const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
 const line = (i: Improvement) =>
@@ -45,6 +51,7 @@ export const improve = defineCommand({
     const applied = all.filter((i) => i.status === "applied");
     const proposed = all.filter((i) => i.status === "proposed");
     const undone = all.filter((i) => i.status === "reverted").slice(0, 5);
+    const testing = runningExperiments(c.db);
     out(
       [
         `Improving itself, every role: ${MEANS[levelFor(c.db, ALL)]}.`,
@@ -55,6 +62,12 @@ export const improve = defineCommand({
         `Exploration budget: ${pct(b.share)} of each connection's use${b.monthlyUsd === null ? ", no monthly cap" : `, at most $${b.monthlyUsd} a month on metered connections`}.`,
         "",
         applied.length ? `In effect:\n${applied.map(line).join("\n")}` : "In effect: nothing; every role runs on its routes as written.",
+        ...(testing.length
+          ? [
+              "",
+              `Testing now (a share of the work, inside the budget):\n${testing.map((x) => `  ${x.experiment.id}  ${x.experiment.role} (${x.experiment.task_type}): ${x.experiment.challenger} against ${x.experiment.incumbent}, since ${local(x.experiment.started_at)}\n     so far ${armText(x.challenger)}; against ${armText(x.incumbent)}`).join("\n")}`,
+            ]
+          : []),
         ...(proposed.length ? ["", `Waiting for you (radar improve accept|reject <id>):\n${proposed.map(line).join("\n")}`] : []),
         ...(undone.length ? ["", `Undone lately:\n${undone.map((i) => `${line(i)}\n     undone: ${i.why ?? ""}`).join("\n")}`] : []),
         "",
@@ -180,6 +193,38 @@ export const improveRevert = defineCommand({
   },
 });
 
+export const improveWhy = defineCommand({
+  name: "improve why",
+  group: "agents",
+  flags: ["json"],
+  help: "radar improve why <imp-…|exp-…>                 a change or a test: what was tried, the numbers, how it ended",
+  context: { proc: "cli", console: "info" },
+  run: (c, a) => {
+    const id = a.pos[0];
+    if (!id) throw new UsageError("radar improve why <imp-…|exp-…>");
+    const imp = id.startsWith("imp-") ? listImprovements(c.db, 10_000).find((i) => i.id === id) : undefined;
+    const exp = getExperiment(c.db, imp?.experiment ?? id);
+    if (!imp && !exp) throw new UsageError(`no change or test ${id} (radar improve lists them)`);
+    if (bool(a, "json")) return out(JSON.stringify({ improvement: imp ?? null, experiment: exp ?? null }, null, 2));
+    const lines: string[] = [];
+    if (imp)
+      lines.push(
+        `${imp.id}: ${imp.role}${imp.task_type === ANY_TYPE ? "" : ` (${imp.task_type} work)`} tries ${imp.after} first, was ${imp.before}. ${imp.status} ${local(imp.at)}${imp.ended_at ? `, ended ${local(imp.ended_at)} by ${imp.ended_by}${imp.why ? `: ${imp.why}` : ""}` : ""}.`,
+        `  ${imp.report}`,
+      );
+    if (exp) {
+      lines.push(
+        `${exp.id}: ${exp.challenger} against ${exp.incumbent} on ${exp.role}'s ${exp.task_type} work, from ${local(exp.started_at)}; ${exp.status}${exp.why ? `: ${exp.why}` : ""}.`,
+      );
+      if (exp.result) {
+        const r = JSON.parse(exp.result) as { incumbent: ArmStats; challenger: ArmStats };
+        lines.push(`  ${exp.challenger}: ${armText(r.challenger)}`, `  ${exp.incumbent}: ${armText(r.incumbent)}`);
+      }
+    }
+    return out(lines.join("\n"));
+  },
+});
+
 export const IMPROVE_COMMANDS = [
   improve,
   improveLevel,
@@ -189,4 +234,5 @@ export const IMPROVE_COMMANDS = [
   improveAccept,
   improveReject,
   improveRevert,
+  improveWhy,
 ];

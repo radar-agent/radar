@@ -27,7 +27,8 @@ export const EVALS_MIGRATIONS: string[] = [
     status      TEXT NOT NULL,          -- running | won | lost | stopped
     started_at  INTEGER NOT NULL,
     ended_at    INTEGER,
-    why         TEXT
+    why         TEXT,                   -- why it ended, in a line
+    result      TEXT                    -- each arm's numbers when it ended (JSON: ArmStats by arm)
   );
   CREATE INDEX experiments_status ON experiments (status, role);
   CREATE TABLE improvements (

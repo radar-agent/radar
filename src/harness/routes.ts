@@ -63,8 +63,9 @@ export type RouteQuestion = {
   ticket: { id: string; title: string; labels: string[]; repo: string | null };
   routes: Route[];
 };
-/** An advisor's answer: the configurations to try instead, best first, and why, in a line. */
-export type RouteAdvice = { routes: Route[]; note: string };
+/** An advisor's answer: the configurations to try instead, best first, and why, in a line. `tag`: what the advisor
+ *  needs to find this run again (an experiment's arm), kept on the run's `route_advised` event. */
+export type RouteAdvice = { routes: Route[]; note: string; tag?: Record<string, unknown> };
 /** Modules that suggest which configuration a run tries first (src/lib/modules.ts): to try a challenger on some work,
  *  or to apply what measuring found. An advisor only reorders or adds: what it suggests still runs only if every layer
  *  is switched on and its connection isn't held, and a ticket that names its own model is never advised. The first
@@ -73,7 +74,10 @@ export const ROUTE_ADVISORS = point<{ id: string; advise: (q: RouteQuestion) => 
 
 /** The routes to try for a run: the first advisor's, with which one and why, else the ones given. An advisor that
  *  throws is passed over. */
-export function advise(q: RouteQuestion): { routes: Route[]; advice: { by: string; note: string } | null } {
+/** Which advisor chose a run's configuration, why, and its tag. */
+export type RouteAdvised = { by: string; note: string; tag?: Record<string, unknown> };
+
+export function advise(q: RouteQuestion): { routes: Route[]; advice: RouteAdvised | null } {
   for (const a of ROUTE_ADVISORS.list()) {
     let got: RouteAdvice | null = null;
     try {
@@ -81,7 +85,7 @@ export function advise(q: RouteQuestion): { routes: Route[]; advice: { by: strin
     } catch {
       continue;
     }
-    if (got?.routes.length) return { routes: got.routes, advice: { by: a.id, note: got.note } };
+    if (got?.routes.length) return { routes: got.routes, advice: { by: a.id, note: got.note, ...(got.tag ? { tag: got.tag } : {}) } };
   }
   return { routes: q.routes, advice: null };
 }

@@ -30,7 +30,7 @@ import {
 } from "../harness/holds.ts";
 import { isSmall, routeForWork } from "../harness/pick.ts";
 import { adapter, harnessLabel, installed as harnessOnPath } from "../harness/registry.ts";
-import { accountOf, type Route, routeText } from "../harness/routes.ts";
+import { accountOf, type Route, type RouteAdvised, routeText } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
 import { retryPrOpenings } from "../inbox/inbox.ts";
@@ -406,7 +406,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     let candidates = hubRoom ? machines : nodes;
     let chosen: {
       machine: (typeof machines)[number];
-      picked: { route: Route; account: string; advice: { by: string; note: string } | null };
+      picked: { route: Route; account: string; advice: RouteAdvised | null };
     } | null = null;
     for (;;) {
       const place = placeTicket(candidates, t, onMachine, c.cfg.maxWorkers, (m) => (t.repo ? unhealthy(c.db, m.name, t.repo, now) : null));
@@ -465,7 +465,12 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
       report.started.push(t.id);
       // Which advisor chose this run's configuration, so what it measures can find its runs.
       if (picked.advice)
-        event(c.db, actor, "route_advised", t.id, { by: picked.advice.by, note: picked.advice.note, route: routeText(picked.route) });
+        event(c.db, actor, "route_advised", t.id, {
+          by: picked.advice.by,
+          note: picked.advice.note,
+          route: routeText(picked.route),
+          ...(picked.advice.tag ? { tag: picked.advice.tag } : {}),
+        });
       room--;
       if (!onNode) hubFree--;
       streams.took(stream, onNode || "why" in worker ? null : worker.via);
@@ -498,7 +503,7 @@ export function routeForTicket(
   blocked: (account: string) => string | null,
   fits?: (r: Route) => string | null,
   ownServer?: (r: Route) => boolean,
-): { route: Route; account: string; advice: { by: string; note: string } | null } | { route: null; why: string } {
+): { route: Route; account: string; advice: RouteAdvised | null } | { route: null; why: string } {
   const role = t.role ?? (t.repo ? "coder" : "researcher");
   const p = routeForWork(
     c.cfg,

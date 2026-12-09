@@ -16,6 +16,7 @@ export const ExperimentRow = Type.Object({
   started_at: Type.Integer(),
   ended_at: Nullable(Type.Integer()),
   why: Nullable(Type.String()),
+  result: Nullable(Type.String()),
 });
 export type ExperimentRow = Static<typeof ExperimentRow>;
 export type ExperimentInsert = InsertOf<ExperimentRow, "id" | "role" | "task_type" | "incumbent" | "challenger" | "status" | "started_at">;

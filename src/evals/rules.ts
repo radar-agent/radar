@@ -6,6 +6,7 @@ import type { Db } from "../data/db.ts";
 import { isPerson } from "../lib/actor.ts";
 import { ALL, DEFAULT_LEVEL, LEVELS } from "./controls.ts";
 import { eventsOf } from "./data/events.ts";
+import { overBudget } from "./experiments.ts";
 
 const v = (invariant: string, e: { at: number; seq: number }, what: string): Violation => ({ invariant, at: e.at, seq: e.seq, what });
 const CONTROLS = ["improve_level_set", "improve_pinned", "improve_unpinned", "improve_budget_set"];
@@ -63,6 +64,22 @@ export const EVALS_INVARIANTS: Invariant[] = [
       return eventsOf(db, ["improvement_applied", "improvement_proposed"])
         .filter((e) => e.at >= since && !String(e.p.report ?? "").trim())
         .map((e) => v(this.id, e, `${e.p.id} changed ${e.p.role} with no report`));
+    },
+  },
+  {
+    id: "improve-within-budget",
+    says: "Experiments' runs use no more of a connection's tokens over a week than the exploration budget allows, give or take the one run that crossed it.",
+    incident: "guards the exploration budget: experiments run on the person's real work and usage",
+    check(db, since) {
+      return overBudget(db)
+        .filter((o) => o.at >= since)
+        .map((o) =>
+          v(
+            this.id,
+            o,
+            `challengers used ${Math.round(o.share * 100)}% of ${o.account}'s tokens over the last week (the budget is ${Math.round(o.budget * 100)}%)`,
+          ),
+        );
     },
   },
 ];

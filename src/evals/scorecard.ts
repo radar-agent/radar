@@ -6,10 +6,11 @@ import type { Db } from "../data/db.ts";
 import { type ScoredRun, scoredRuns, ticketEventCounts } from "./data/runs.ts";
 
 /** A run handed its ticket back (to the person, or as done). */
-const HANDED_BACK = new Set(["done", "review"]);
+export const HANDED_BACK = new Set(["done", "review"]);
 /** A run failed: it ended so, its lease ran out, or it went back to the queue having spent an attempt. Any other end
  *  (stopped, requeued without cost, cancelled) counts neither way. */
-const failed = (r: Pick<ScoredRun, "outcome" | "error">) => r.outcome === "failed" || r.outcome === "lease_expired" || Boolean(r.error);
+export const failed = (r: Pick<ScoredRun, "outcome" | "error">) =>
+  r.outcome === "failed" || r.outcome === "lease_expired" || Boolean(r.error);
 /** What happened to a ticket after its work, counted against the configuration that did its first run. */
 const TICKET_SIGNS = { rounds: "pr_round", stepBacks: "review_stepback", escalations: "escalated" } as const;
 
@@ -50,7 +51,7 @@ export type ScoreRow = {
   minutes: number;
 };
 
-const median = (xs: number[]) => {
+export const median = (xs: number[]) => {
   if (!xs.length) return 0;
   const s = [...xs].sort((a, b) => a - b);
   const m = Math.floor(s.length / 2);
@@ -61,7 +62,8 @@ function rate(rs: ScoredRun[]): number | null {
   const judged = back + rs.filter(failed).length;
   return judged ? back / judged : null;
 }
-const roleOf = (r: Pick<ScoredRun, "role" | "repo">) => r.role ?? (r.repo ? "coder" : "researcher");
+/** A run's role: its ticket's, else the default for work in a repo or outside one. */
+export const roleOf = (r: Pick<ScoredRun, "role" | "repo">) => r.role ?? (r.repo ? "coder" : "researcher");
 
 /** The scorecard since `since` (epoch ms), optionally for one role: a row per role × type × configuration, most runs
  *  first within each role. */

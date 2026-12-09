@@ -114,7 +114,25 @@ radar improve revert imp-3 --why "rounds went up"
 
 How a change reaches work: before a task starts, Radar puts the change's configuration first for that role and kind of work. Your switches (`radar models`) and usage limits still decide what actually runs, and a task given its own model is never changed. Every change is in the event log (`improvement_applied`, `improvement_proposed`, `improvement_reverted`) with its report.
 
-What's built so far is the controls and the record of changes. Radar finding changes by testing configurations on your real work, and undoing one that doesn't hold up, come next ([the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/evals.md)).
+### How Radar finds a change
+
+Radar tests on your real work. When a role lists more than one configuration (`radar models route coder …`), Radar may try the next one against the one it tries first, on one kind of work at a time:
+
+1. **It waits for a baseline.** A test starts only once the configuration tried first has finished six tasks of that kind in the last 30 days.
+2. **The challenger gets some of the tasks.** About half of new tasks of that kind are candidates; Radar then leans away from a challenger that's doing clearly worse, and stops when experiments have used their share of the connection's tokens over the last week (the budget). A task the challenger already ran never goes back to it, and a task labelled `no-experiment` never goes to one. Your switches and usage limits apply as always, and a challenger's work goes through the same review and checks.
+3. **The test ends when both sides have six tasks judged** (handed back, or failed). The challenger **wins** if it handed back about as often as the configuration it challenged (within the statistical margin) and used a fifth fewer tokens, cost a fifth less at list price, or ran a fifth faster. It **loses** if it handed back clearly less often, or saved nothing after 18 tasks. A test that gets too few tasks stops after 30 days. A configuration that lost isn't tried again for 30 days.
+4. **A win becomes a change** at your level: applied and reported, or waiting for you.
+5. **Radar keeps watching.** If the changed configuration's next tasks hand back clearly less often than it did in the test, Radar undoes the change and tells you why.
+
+```sh
+radar improve                  # running tests with their numbers so far, and the changes in effect
+radar improve why imp-3        # the change, its report, and the test behind it
+radar improve why exp-5
+```
+
+Radar settles tests and checks applied changes once an hour, while it's running work. Every step is an event: `experiment_started`, `route_advised` (with the test's tag on a challenger's run), `experiment_ended`, `improvement_applied`, `improvement_reverted`.
+
+**What it doesn't do yet.** Radar only tests configurations a role already lists, so adding a model means adding it to a role's routes. A task that fails on a challenger goes back to the configuration tried first, but the failure still counts as one of its attempts. Testing changes to a role's instructions, tools or skills, and replaying past work offline, come later ([the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/evals.md)).
 
 ## The Insights page
 
