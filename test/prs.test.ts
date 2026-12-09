@@ -475,6 +475,44 @@ test("radar pr create pushes the ticket's branch and opens its PR once; the work
   );
 });
 
+test("a ticket's never-pushed branch named with its id is renamed before its PR opens; one the remote has keeps its name", () => {
+  const { repo, gh, c } = setup();
+  const t = createTicket(w.db, "t", { title: "Make login retry", repo: repo.name });
+  const idBranch = `radar/${t.id}`;
+  w.db.prepare("UPDATE tickets SET branch = ?, status = 'done' WHERE id = ?").run(idBranch, t.id);
+  const above = createTicket(w.db, "t", { title: "Retry signup too", repo: repo.name });
+  w.db.prepare("UPDATE tickets SET base = ? WHERE id = ?").run(idBranch, above.id);
+  g(w.clone, "checkout", "-q", "-b", idBranch);
+  writeFileSync(join(w.clone, "retry.txt"), "retry\n");
+  g(w.clone, "add", ".");
+  g(w.clone, "commit", "-qm", "Retry login on 502");
+  const ticket = getTicket(w.db, t.id) as NonNullable<ReturnType<typeof getTicket>>;
+  const pcx = { ...c, slugOf: () => "acme/app" };
+  createPr(pcx, "agent:worker-x", { ticket, repo, cwd: w.clone, title: "Retry login on 502", body: "Why and how.", draft: false });
+  assert.equal(getTicket(w.db, t.id)?.branch, "radar/make-login-retry");
+  assert.equal(getTicket(w.db, above.id)?.base, "radar/make-login-retry", "a ticket stacked on it follows");
+  assert.equal(g(w.clone, "rev-parse", "--abbrev-ref", "HEAD"), "radar/make-login-retry", "the checkout is on the renamed branch");
+  assert.equal(g(w.upstream, "rev-parse", "radar/make-login-retry"), g(w.clone, "rev-parse", "HEAD"), "pushed under the new name");
+  assert.deepEqual(
+    gh.created.map((x) => (x as { head: string }).head),
+    ["radar/make-login-retry"],
+  );
+
+  // Already on the remote (pushed before the guard): the PR stays on the branch it has.
+  const old = createTicket(w.db, "t", { title: "Old work", repo: repo.name });
+  const oldBranch = `radar/${old.id}`;
+  w.db.prepare("UPDATE tickets SET branch = ?, status = 'done' WHERE id = ?").run(oldBranch, old.id);
+  g(w.clone, "checkout", "-q", "-b", oldBranch, "main");
+  writeFileSync(join(w.clone, "old.txt"), "old\n");
+  g(w.clone, "add", ".");
+  g(w.clone, "commit", "-qm", "Old work");
+  g(w.clone, "push", "-q", "origin", oldBranch);
+  g(w.clone, "fetch", "-q", "origin");
+  const oldTicket = getTicket(w.db, old.id) as NonNullable<ReturnType<typeof getTicket>>;
+  createPr(pcx, "agent:worker-x", { ticket: oldTicket, repo, cwd: w.clone, title: "Old work", body: "Why.", draft: false });
+  assert.equal(getTicket(w.db, old.id)?.branch, oldBranch);
+});
+
 test("a reviewer reviews; it never changes the branch: refused by the guardrails, discarded on release, on a throwaway branch of Radar's own", () => {
   const { gh, c, repo } = setup({ postReviews: true });
   // The PR's branch, as the author pushed it.

@@ -49,7 +49,7 @@ import { slotAt, slotEnv } from "../pool/pool.ts";
 import { ignoresCheck, landing, listRepos, type Repo } from "../pool/repos.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import type { Ticket } from "../tasks/tickets.ts";
-import { createTicket, getTicket, patchTicket, setStatus } from "../tasks/tickets.ts";
+import { createTicket, getTicket, patchTicket, pushableBranch, setStatus } from "../tasks/tickets.ts";
 import { closeOutAll, closeOutPr, closeUnfollowedHandBack, followBaseBuilds } from "./closeout.ts";
 import { PrError, type ReviewDraft, reviewWithMedia, stageReview } from "./review-draft.ts";
 import { roundsRun } from "./rounds.ts";
@@ -1006,8 +1006,9 @@ export function createPr(
 ): { key: string; url: string; created: boolean } {
   needPowers(c.cfg, "push");
   noPrLane(c.db, o.repo, o.ticket);
-  const branch = o.ticket.branch;
-  if (!branch) throw new PrError(`${o.ticket.id} has no branch of its own: a PR needs one`);
+  if (!o.ticket.branch) throw new PrError(`${o.ticket.id} has no branch of its own: a PR needs one`);
+  if (!existsSync(o.cwd)) throw new PrError(`no checkout at ${o.cwd}`);
+  const branch = pushableBranch(c.db, actor, o.ticket, o.cwd, o.repo.push_remote ?? o.repo.fetch_remote) ?? o.ticket.branch;
   const slug = (c.slugOf ?? ((x: Repo) => forgeRepo(x, c.cfg)?.slug ?? null))(o.repo);
   if (!slug)
     throw new PrError(
@@ -1022,7 +1023,6 @@ export function createPr(
   const badMedia = mediaProblem(o.body, mediaBase);
   if (badMedia) throw new PrError(`the PR's body: ${badMedia}`);
   const git = (...args: string[]) => run("git", ["-C", o.cwd, ...args], { timeoutMs: 300_000 });
-  if (!existsSync(o.cwd)) throw new PrError(`no checkout at ${o.cwd}`);
   const head = git("rev-parse", `refs/heads/${branch}`);
   if (!head.ok) throw new PrError(`no branch ${branch} in ${o.cwd}`);
   if (git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim() === branch && git("status", "--porcelain").stdout.trim())

@@ -25,6 +25,7 @@ import * as relations from "../data/tables/relations.ts";
 import * as repos from "../data/tables/repos.ts";
 import * as streams from "../data/tables/streams.ts";
 import * as tickets from "../data/tables/tickets.ts";
+import { internalIds } from "../forge/outbound.ts";
 import { parseRoute } from "../harness/routes.ts";
 import { run } from "../lib/run.ts";
 import { nowMs } from "../lib/time.ts";
@@ -526,6 +527,26 @@ function branchTaken(db: Db, repoPath: string | null, name: string): boolean {
   if (!repoPath) return false;
   const refs = run("git", ["-C", repoPath, "for-each-ref", "--format=%(refname)", `refs/heads/${name}`, `refs/remotes/*/${name}`]);
   return refs.ok && refs.stdout.trim() !== "";
+}
+
+/** The branch to push ticket `t` from `cwd`: its own, unless its name carries one of Radar's ids and `remote` has no
+ *  branch of that name, which the push guard (src/forge/outbound.ts) refuses. Such a branch is renamed in git and on
+ *  the ticket to a `branchName` one, and tickets stacked on it follow. A branch the remote already has keeps its name. */
+export function pushableBranch(db: Db, actor: Actor, t: Ticket, cwd: string, remote: string): string | null {
+  const old = t.branch;
+  if (!old || !internalIds(old).length) return old;
+  const git = (...a: string[]) => run("git", ["-C", cwd, ...a], { timeoutMs: 60_000 });
+  if (git("rev-parse", "--verify", "--quiet", `refs/remotes/${remote}/${old}`).ok) return old;
+  const repo = t.repo ? repoBranchInfo(db, t.repo) : undefined;
+  const next = branchName(repo?.branch_prefix ?? "radar/", t.title, (n) => branchTaken(db, repo?.path ?? cwd, n));
+  const moved = git("branch", "-m", old, next);
+  if (!moved.ok) throw new TicketError(`${t.id}: couldn't rename its branch ${old} to ${next}: ${moved.stderr.trim()}`);
+  tx(db, () => {
+    tickets.patch(db, t.id, { branch: next, updated_at: nowMs() });
+    tickets.patchWhere(db, { base: old, ...(t.repo ? { repo: t.repo } : {}) }, { base: next });
+    event(db, actor, "branch_renamed", t.id, { from: old, to: next });
+  });
+  return next;
 }
 
 /** Leases ticket `id` to `worker` until now + `leaseMs`, if it's ready. Atomic: two claimants can't both win. Sets the
