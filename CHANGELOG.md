@@ -22,6 +22,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A pull request's stage catches up after Radar replies on it, resolves a thread, comments or reviews: the next read is a full one. Resolving a thread doesn't change what the cheap read compares, so an approved pull request could stay in "feedback" and be left out of `radar pr list --stage ready`.
+- `radar pr show` counts checks you leave red apart from failing ones, so its count agrees with what the pull request waits on.
 - Answering **Close it** on a superseded pull request now closes it. Nothing used to act on that answer.
 - Radar's own answer to a question, given from its session, no longer comes back to it as news that you answered.
 - A pull request that couldn't open after review because the PR below it in a stack needed a checkout and none was free now opens by itself once one frees, as one opened from the inbox does.

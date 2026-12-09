@@ -265,7 +265,7 @@ export const STAGE_WORDS: Record<PrStage, string> = {
   approved_blocked: "approved but blocked (failing check or conflict)",
   feedback: "waiting on feedback (changes requested or open threads)",
   needs_review: "green, needing a reviewer",
-  other: "other (failing without approval, draft, checks running)",
+  other: "not ready for review: failing without approval, a draft, or checks running",
 };
 
 export function prStage(p: PrSnap & { rollup?: string | null; moreChecks?: boolean }): PrStage {
@@ -1217,6 +1217,13 @@ const threadOf = (row: PrRow, id: string) => {
 export const dispose = (db: Db, pr: string, item: string, disposition: string, note?: string) =>
   prItems.dispose(db, pr, item, disposition, note ?? null, nowMs());
 
+/** After Radar writes to a PR (a reply, a resolved thread, a comment, a review), its next read is a full one: the forge
+ *  doesn't always move what the cheap read compares (resolving a thread leaves GitHub's updatedAt alone), and the
+ *  stage and waiting text must show the write. */
+export function rereadAfterWrite(db: Db, key: string): void {
+  prs.patch(db, key, { fingerprint: null });
+}
+
 export function replyThread(
   c: { db: Db; cfg: Config; gh: Forge },
   actor: Actor,
@@ -1229,6 +1236,7 @@ export function replyThread(
   needPowers(c.cfg, "reply");
   const t = threadOf(row, threadId);
   c.gh.reply(t.id, attachMedia(c.gh, row, body, base));
+  rereadAfterWrite(c.db, row.key);
   dispose(c.db, row.key, `thread:${t.id}:${lastCounted(t)?.id}`, "replied");
   event(c.db, actor, "pr_replied", row.ticket, { pr: row.key, thread: t.id });
 }
@@ -1240,6 +1248,7 @@ export function resolveThread(c: { db: Db; cfg: Config; gh: Forge }, actor: Acto
   const opener = t.comments[0]?.author ?? "";
   if (!isBot(opener) && actor.startsWith("agent:")) throw new PrError(`${opener}'s thread is a person's: reply, and let them resolve it`);
   c.gh.resolve(t.id);
+  rereadAfterWrite(c.db, row.key);
   dispose(c.db, row.key, `thread:${t.id}:${lastCounted(t)?.id}`, "fixed");
   event(c.db, actor, "pr_resolved", row.ticket, { pr: row.key, thread: t.id });
 }
@@ -1250,6 +1259,7 @@ export function commentPr(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor, r
   needPowers(c.cfg, "reply");
   if (!body.trim()) throw new PrError("say something: the comment is empty");
   c.gh.comment(nodeOf(row), attachMedia(c.gh, row, body, base));
+  rereadAfterWrite(c.db, row.key);
   event(c.db, actor, "pr_commented", row.ticket, { pr: row.key });
 }
 
@@ -1299,6 +1309,7 @@ export function submitReview(
   // An approval is always the person's to give: Radar can recommend one, as a draft they post themselves.
   if (c.cfg.postReviews && given.event !== "APPROVE") {
     const url = c.gh.review(row.node_id as string, reviewWithMedia(c.gh, row, given, base));
+    rereadAfterWrite(c.db, row.key);
     dispose(c.db, row.key, `reviewed:${sha}`, "fixed", url);
     event(c.db, actor, "pr_reviewed", row.ticket, { pr: row.key, url });
     return `posted: ${url}`;

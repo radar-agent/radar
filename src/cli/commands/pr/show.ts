@@ -1,5 +1,5 @@
 // `radar pr show [--pr o/r#n]`: one PR as Radar last read it (no GitHub call).
-import { parsePrRef, prKey } from "../../../forge/forge.ts";
+import { fails, parsePrRef, prKey } from "../../../forge/forge.ts";
 import { local } from "../../../lib/time.ts";
 import { heldWaiting, prHold } from "../../../prs/hold.ts";
 import { getPr, PrError, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
@@ -36,8 +36,9 @@ export default defineCommand({
         : []),
       `stage: ${prStage(p)} (${STAGE_WORDS[prStage(p)]})${s.asked ? "; your review is requested" : ""}`,
       "",
-      `checks: ${p.checks.length} (${p.checks.filter((x) => x.state === "fail").length} failing, ${p.checks.filter((x) => x.state === "pending").length} running)`,
-      ...p.checks.filter((x) => x.state === "fail").map((x) => `  ✗ ${x.name} ${x.url ?? ""}`),
+      // A check the repo leaves red fails on purpose: counted apart, so "failing" agrees with what the PR waits on.
+      `checks: ${p.checks.length} (${p.checks.filter(fails).length} failing, ${p.checks.filter((x) => x.state === "fail" && x.ignored).length} left red, ${p.checks.filter((x) => x.state === "pending").length} running)`,
+      ...p.checks.filter((x) => x.state === "fail").map((x) => `  ✗ ${x.name}${x.ignored ? " (left red)" : ""} ${x.url ?? ""}`),
       "",
       "needs work:",
       ...(s.items.length ? s.items.map((i) => `  [${i.key}] ${i.text}`) : ["  nothing"]),
