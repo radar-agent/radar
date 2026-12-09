@@ -2,7 +2,7 @@
 // Claude Code 2.1.334 on Haiku, trimmed to the fields Radar reads) folded into requests and tool calls, tagged, and read
 // back by `radar usage --by`.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -64,6 +64,69 @@ test("a run's transcript folds into its requests, subagents included, adding up 
   assert.equal(agent.ms, Date.parse("2026-12-02T06:28:09.673Z") - Date.parse("2026-12-02T06:28:05.795Z"), "the subagent's whole run");
   assert.equal(agent.requestSeq, 1);
   assert.ok(l.tools.every((t) => t.ok === true && t.resultTokens > 0));
+});
+
+test("Claude Code's compaction calls, recorded beside its subagents, are in the run's requests", () => {
+  const dir = mkdtempSync(join(tmpdir(), "radar-compact-"));
+  try {
+    const session = "00000000-0000-4000-8000-000000000001";
+    const line = (o: object) => JSON.stringify({ sessionId: session, ...o });
+    const usage = { input_tokens: 3, output_tokens: 40, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200 };
+    writeFileSync(
+      join(dir, `${session}.jsonl`),
+      [
+        line({ type: "api-request", timestamp: "2026-01-15T10:00:00.000Z" }),
+        line({
+          type: "assistant",
+          timestamp: "2026-01-15T10:00:02.000Z",
+          message: { id: "msg_1", model: "claude-opus-5-5", usage, content: [] },
+        }),
+        line({ type: "user", timestamp: "2026-01-15T10:00:03.000Z", message: { content: "go on" } }),
+        "",
+      ].join("\n"),
+    );
+    const calls = join(dir, session, "subagents", "model-calls");
+    mkdirSync(calls, { recursive: true });
+    const call = (ts: string, attachment: object) => line({ type: "attachment", timestamp: ts, isSidechain: true, attachment });
+    writeFileSync(
+      join(calls, "calls.jsonl.record"),
+      [
+        call("2026-01-15T10:07:00.000Z", { type: "model_call", source: "compact", sent: { model: "claude-opus-5-5" } }),
+        line({ type: "user", timestamp: "2026-01-15T10:07:00.000Z", isMeta: true, message: { content: "Summarize." } }),
+        call("2026-01-15T10:08:30.000Z", {
+          type: "model_call",
+          source: "compact",
+          came: {
+            requestId: "req_1",
+            usage: { input_tokens: 2000, output_tokens: 12000, cache_read_input_tokens: 350000, cache_creation_input_tokens: 4000 },
+          },
+        }),
+        // Sent, never answered (the run died): nothing to count.
+        call("2026-01-15T10:20:00.000Z", { type: "model_call", source: "compact", sent: { model: "claude-opus-5-5" } }),
+        "",
+      ].join("\n"),
+    );
+    const l = foldTranscript(join(dir, `${session}.jsonl`), session) as NonNullable<ReturnType<typeof foldTranscript>>;
+    assert.equal(l.requests.length, 2);
+    const c = l.requests[1]!;
+    assert.deepEqual(
+      {
+        seq: c.seq,
+        model: c.model,
+        input: c.input,
+        output: c.output,
+        cacheRead: c.cacheRead,
+        cacheWrite: c.cacheWrite,
+        parent: c.parentTool,
+      },
+      { seq: 2, model: "claude-opus-5-5", input: 2000, output: 12000, cacheRead: 350000, cacheWrite: 4000, parent: null },
+    );
+    assert.equal(c.at, Date.parse("2026-01-15T10:07:00.000Z"), "it started when it was sent");
+    assert.equal(c.ms, 90_000);
+    assert.notEqual(c.settled, false, "an answered call is settled");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the stream says the session and the run's total from every model", () => {

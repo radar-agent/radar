@@ -73,7 +73,8 @@ Each role lists its configurations in order. When a connection hits a usage limi
 
 A connection is **held** when its agent is down: a usage limit, a lost login, or three workers in a row dying within 20 seconds of starting. Nothing new starts on it, and each role's list skips it. The hold ends:
 
-- at the limit's reset, when the message gave one (30 minutes, when it didn't);
+- at the limit's reset, when the message gave one;
+- for a limit that doesn't say when it resets (a spend cap, credits run out), after 30 minutes, when one worker tries; each try that meets the limit again doubles the wait, up to 8 hours. Once you've raised the limit, `radar resume <connection>` starts work on it again at once;
 - sooner, for Claude Code: while it's held for a usage limit, Radar sends it a one-word request on its cheapest model every five minutes, and lifts the hold as soon as one goes through (a limit you reset or bought more of doesn't wait);
 - for a usage limit on other connections, one worker tries each hour in case the limit lifted early;
 - for workers dying at start, after 10 minutes;

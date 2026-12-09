@@ -8,6 +8,11 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 - Screenshots and recordings in pull requests. An agent links a file it captured as ordinary markdown (`![After](/tmp/shots/after.png)`), and Radar uploads it to the repo's `radar-media` branch and rewrites the link before the text goes out: in a PR opened from a worker's draft or `radar pr create`, and in `radar pr edit`, `comment`, `reply` and `review`. Files are checked by their contents (PNG, JPEG, GIF, WebP, MP4, MOV, WebM, up to 25 MiB), and one bad file sends nothing. A review drafted for you keeps copies of its pictures and uploads them only when you post it. Workers whose change people see now put before and after screenshots in their draft (a **Screens** section), reviewers show what's wrong, and shepherds show a fix. GitHub and Forgejo/Gitea both host them (`Forge.attach`).
 
+### Fixed
+
+- A connection at a limit that doesn't say when it resets, such as a Codex workspace spend cap or Grok out of usage, no longer lets a worker through every 30 minutes to fail the same way. Each try that meets the limit again doubles the wait, up to 8 hours, and the hold's news says to run `radar resume <connection>` once you've raised it.
+- The usage ledger counts Claude Code's compaction calls, which it records beside a run's subagents rather than in the transcript. A run that compacted came up about 1% short of its total, and invariant `usage-complete` reported it.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
