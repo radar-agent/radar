@@ -19,6 +19,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- When a merged pull request's base build goes red, the ticket Radar gets says what else it knows: the same check failing on open pull requests, or on an earlier merge's build. A later base build that's green is added to it.
 - While a connection is held, Radar's briefing names it ("nothing starts on claude/subscription until …") instead of saying no workers start, and lists what each worker role starts on now, or that it waits.
 - The news Radar gets as its turn ends says to reply with exactly `—`, where it's read, instead of leaving that to its standing instructions. Its instructions also say: a bug in Radar itself goes to you as a question, never as a ticket no worker could do; withdraw a question that no longer needs you (`radar delete ask`); and while workers are held, file the work as a ticket instead of doing it in chat.
 - `radar status <id> done|cancelled --why "…"` keeps the reason as the ticket's close reason.
