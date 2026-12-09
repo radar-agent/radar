@@ -328,7 +328,7 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
     `${r.status}${"blocking" in r ? `: ${r.blocking.length} blocking` : ""}${"advisory" in r ? `, ${r.advisory.length} advisory` : ""}`,
   );
   process.stdout.write(
-    `${r.status === "pass" ? "\x1b[32m✓ passed\x1b[0m" : r.status === "blocked" ? `\x1b[33m! ${r.blocking.length} blocking: back for round ${r.round}\x1b[0m` : r.status === "stepback" ? "\x1b[31m■ not converging: stepping back\x1b[0m" : r.status === "secret" ? "\x1b[31m✗ a secret in the change: nothing was sent\x1b[0m" : `· ${r.why}`}\n`,
+    `${r.status === "pass" ? "\x1b[32m✓ passed\x1b[0m" : r.status === "blocked" ? `\x1b[33m! ${r.blocking.length} blocking: back for round ${r.round}\x1b[0m` : r.status === "stepback" ? "\x1b[31m■ not converging: stepping back\x1b[0m" : r.status === "secret" ? "\x1b[31m✗ a secret in the change: nothing was sent\x1b[0m" : r.status === "unreviewed" ? `\x1b[31m✗ not reviewed: ${r.why}\x1b[0m` : `· ${r.why}`}\n`,
   );
   const actor = `agent:worker-${id}`;
   if (r.status === "pass") {
@@ -352,6 +352,10 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
       if (after && lead) landPassed(c, id, repo, lead);
     }
   } else if (r.status === "skipped") finish(c, actor, id, epoch, "review", { handoff });
+  else if (r.status === "unreviewed")
+    finish(c, actor, id, epoch, "review", {
+      handoff: `${handoff}\n\n## Not reviewed: ${r.why}\nNothing was pushed or landed. Once a code-reviewer can run, \`radar status ${id} todo\` hands it back through review again; or check the change yourself.`,
+    });
   else if (r.status === "blocked") {
     // One blocked review is a small model's last: the round goes to a frontier model (src/conductor/small.ts).
     const moved = small && ran ? escalate(c.db, id, ran, `its change was blocked in review (round ${r.round})`) : "";

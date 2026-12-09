@@ -347,3 +347,19 @@ test("a refuted finding that comes back still blocks when the verifier confirms 
   change("deliver.ts", "v2\n");
   assert.equal(gate(ctx(), ticket(), repo, w.clone, r).status, "blocked");
 });
+
+test("no reviewer could run: nothing passes, and the same head is reviewed when it comes back", () => {
+  const { repo, ticket } = setup();
+  change("deliver.ts", "export const deliver = () => fetch(url);\n");
+  let up = false;
+  const r: Reviewers = {
+    review: () => (up ? [{ source: "claude", findings: [] }] : []),
+    verify: () => ({ verdict: "confirmed", reason: "" }),
+  };
+  const first = gate(ctx(), ticket(), repo, w.clone, r);
+  assert.equal(first.status, "unreviewed", "zero reviewers is not a pass");
+  const ev = w.db.prepare("SELECT payload FROM events WHERE kind = 'gate' AND ticket = ?").get(ticket().id) as { payload: string };
+  assert.equal(JSON.parse(ev.payload).status, "unreviewed");
+  up = true;
+  assert.equal(gate(ctx(), ticket(), repo, w.clone, r).status, "pass", "the head wasn't marked reviewed, so it's reviewed now");
+});

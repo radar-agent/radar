@@ -314,6 +314,18 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
+    id: "pass-needs-a-reviewer",
+    says: "The review gate passes a change only when at least one reviewer reviewed it.",
+    incident: "2026-12-08: the only code-reviewer left returned unusable JSON, and the gate passed the change with no reviewer; it landed",
+    check(db, since) {
+      return events(db, ["gate"], since).flatMap((e) =>
+        e.p.status === "pass" && Array.isArray(e.p.reviewers) && e.p.reviewers.length === 0
+          ? [v(this.id, e, `${e.ticket} passed review at ${String(e.p.head ?? "").slice(0, 10)} with no reviewer`)]
+          : [],
+      );
+    },
+  },
+  {
     id: "stream-reserve-respected",
     says: "A checkout a workstream reserves is leased only by that stream's tickets, or lent while the stream lends.",
     incident: "2026-12-01: the plan's guard for workstreams (docs/plans/insights.md), after lanes let long tickets hold the my-app pool",
