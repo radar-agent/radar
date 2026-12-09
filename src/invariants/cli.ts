@@ -1,4 +1,4 @@
-// The evals module's commands: `radar eval invariants` (Radar's own processes against its rules, in the event log) and
+// The invariants module's commands: `radar eval invariants` (Radar's own processes against its rules, in the event log) and
 // `radar eval ack` (the person has seen a broken invariant). Both go at the end of `radar help`'s agents section.
 import { bool, flag, flags, sinceFlag, UsageError } from "../cli/args.ts";
 import { defineCommand } from "../cli/command.ts";

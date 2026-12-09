@@ -155,7 +155,7 @@ export async function stopSession(
   if (workers.length) say(`stopping ${workers.length} worker(s): ${workers.map((t) => t.label).join(", ")}`);
   for (const t of workers) await close(t);
 
-  // Every run ends with its claim (src/evals/invariants.ts, released-run-ends), so its pane is the sweep's to close if
+  // Every run ends with its claim (src/invariants/invariants.ts, released-run-ends), so its pane is the sweep's to close if
   // its tab didn't.
   const busy = inProgressClaims(o.db);
   for (const t of busy) {

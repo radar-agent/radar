@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { howTo } from "../src/conductor/worker.ts";
 import { event } from "../src/data/db.ts";
-import { checkInvariants } from "../src/evals/invariants.ts";
+import { checkInvariants } from "../src/invariants/invariants.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { decide } from "../src/policy/policy.ts";
 import { landTicket } from "../src/pool/land.ts";

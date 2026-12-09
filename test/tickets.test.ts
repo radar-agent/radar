@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { event } from "../src/data/db.ts";
-import { checkInvariants } from "../src/evals/invariants.ts";
 import { internalIds } from "../src/forge/outbound.ts";
+import { checkInvariants } from "../src/invariants/invariants.ts";
 import {
   addNote,
   blockersOf,

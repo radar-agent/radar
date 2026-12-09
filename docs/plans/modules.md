@@ -18,7 +18,7 @@ Counting value imports between folders: `harness` is imported by 21 other folder
    - `src/ui/server.ts`: 56 imports and one chain of about 60 routes; `packages/web/src/App.tsx` and `Sidebar.tsx` list 20 pages.
    - `src/resources/registry.ts`: `ticket`, `repo`, `slot`, `pr`, `machine` and `stream` defined inline, `RESOURCES` listing 20, and the `config` resource describing every key a third time.
    - `src/inbox/inbox.ts`: a closed `Kind` union (ask, review, parked, outbox, rule, flag, machine), and `allItems` gathering each inline.
-   - `src/evals/invariants.ts`: 31 invariants for PRs, holds, the pool, streams, Herdr panes and asks in one list.
+   - `src/invariants/invariants.ts`: 31 invariants for PRs, holds, the pool, streams, Herdr panes and asks in one list.
    - `src/cli/commands/index.ts`: 212 imports and `COMMANDS`, a few lines per feature.
    - Config: one flat `Config` of about 110 keys (`src/lib/config.ts`), its defaults, its validation, and 69 entries in `src/settings/catalog.ts`; a setting is written in four places.
 2. **The worker's run has features in its body.** `src/conductor/worker.ts` calls the review gate inline (`:300`, branching on it `:315-350`); small-model handling (`small.ts`) runs through run start, route choice, checks and escalation (about 15 call sites in `conductor.ts`, `worker.ts`, `worker-api.ts`); PR opening, media and drafts sit in `worker.ts`, `handback.ts`, `hub.ts` and `node.ts` (about 20 call sites); the usage ledger is called during the run (`LiveTracker`, `recordContext`). Deleting `src/review/` stops a run from finishing. About 350–400 lines entangled, mostly `worker.ts` and `conductor.ts`.
@@ -51,7 +51,7 @@ Counting value imports between folders: `harness` is imported by 21 other folder
 | `toolGuards`, `promptHooks` | `src/hook/hook.ts` | the services and stance special cases |
 | `glance` (its line in "Your controls, at a glance"), `skills` | the lead's prompt | the hand-kept list in `operating.md` and `lead.md` |
 | `inbox` (sources: kind, label, items, context, actions) | `src/inbox/` | the closed `Kind` and `allItems` |
-| `invariants` | `src/evals/` | `INVARIANTS` |
+| `invariants` | `src/invariants/` | `INVARIANTS` |
 | `tick` (phases: name, every, run, on start) | the conductor | the inline calls in `tick()`, `runConductor` and `start.ts` |
 | `handback` (stages in order: pass, back to the worker, or escalate) | the worker's run | the gate, plan check and publish written into `worker.ts` |
 | `run` (lifecycle: before start, on usage, on context, on exit) | the worker's run | the ledger, small models and stuck detection inline |
@@ -81,7 +81,7 @@ New rules in `test/architecture.test.ts`:
 Small, each one shippable, each leaving the code closer to the rule. Every step has its tests, and none changes what the person sees unless it says so.
 
 1. **Foundations** (built). The `Module` type and extension points (`src/lib/modules.ts`), the list of modules (`src/cli/modules.ts`, the composition root), `module.ts` placed in the top layer by name, the rules that only the list imports a module and nothing imports into a listed module's folder, `radar doctor` naming a module it couldn't load, and `pnpm check:removable`. The rules apply to listed modules only, so today's offenders don't need an allowlist: each joins the rules when it moves onto the list.
-2. **A pilot module: evals.** Built. `src/evals/module.ts` fills the first extension points, each declared where it's read:
+2. **A pilot module: invariants** (named evals in the audit). Built. `src/invariants/module.ts` fills the first extension points, each declared where it's read:
    - `CONDUCTOR_JOBS` (`src/conductor/jobs.ts`): work on each pass of the loop, each at its own pace; one that throws is logged and the loop goes on (the hourly invariant check).
    - `NEWS` (`src/lead/wake.ts`): a kind of event and the line the lead reads; `leadNewsKinds()` is core's kinds plus these (`invariant_broken`).
    - `MODULE_COMMANDS` (`src/cli/command.ts`): commands, placed at the end of their `group`'s section of `radar help`; `commands()` is core's plus these (`radar eval invariants`, `radar eval ack`).
@@ -89,7 +89,7 @@ Small, each one shippable, each leaving the code closer to the rule. Every step 
    - `HOME_BROKEN` (`src/ui/home.ts`): items on Home's broken list (broken invariants not acknowledged).
    - `BASH_RULES` (`src/policy/policy.ts`): shell commands agents may not run, checked after core's (`radar eval ack`).
 
-   `test/evals.test.ts` checks each with evals loaded and that none is left with it taken out; `pnpm check:removable` checks the rest builds and starts. Two pieces stay outside the folder until their steps: the Acknowledge button on Home's page (`packages/web`, step 5) and the queries and events it reads (`src/data/queries/invariants.ts`, step 7). `isPerson` moved to `src/lib/actor.ts`, shared by everything only the person may do.
+   `test/invariants.test.ts` checks each with the module loaded and that none is left with it taken out; `pnpm check:removable` checks the rest builds and starts. The folder is `src/invariants/`, leaving "evals" for the module that measures and improves Radar's agents (`docs/plans/evals.md`). Two pieces stay outside the folder until their steps: the Acknowledge button on Home's page (`packages/web`, step 5) and the queries and events it reads (`src/data/queries/invariants.ts`, step 7). `isPerson` moved to `src/lib/actor.ts`, shared by everything only the person may do.
 3. **What the lead is told and allowed:** `briefing`, `news`, `policy`, `toolGuards`/`promptHooks`, `glance`. Services already half-use this, so they move first, then PRs, memory, streams, machines, inbox. High value: today a removed feature leaves agents told about it and policed on it.
 4. **The conductor:** `tick` phases (`start.ts` and the inline calls), then `handback` stages (review, the plan check, publish), then `run` lifecycle (usage, small models, stuck detection), then `placer` (machines, with the node no longer importing the conductor's worker), then `host` (Herdr).
 5. **Interfaces:** `commands`, `routes` and `pages`, `inbox` sources, `resources`.

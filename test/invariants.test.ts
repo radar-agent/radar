@@ -1,4 +1,4 @@
-// The evals module (src/evals/module.ts) through the extension points it fills: what it adds while loaded, and that
+// The invariants module (src/invariants/module.ts) through the extension points it fills: what it adds while loaded, and that
 // taking it out leaves Radar working with none of it.
 import assert from "node:assert/strict";
 import { after, afterEach, beforeEach, test } from "node:test";
@@ -43,7 +43,7 @@ const ackDenied = () => {
   return !d.allow;
 };
 
-test("evals loaded: its commands, route, Home items, news for the lead, hourly check and permission rule are all there", () => {
+test("invariants loaded: its commands, route, Home items, news for the lead, hourly check and permission rule are all there", () => {
   assert.equal(ran(["eval", "ack", "x"]), "eval ack");
   assert.equal(ran(["eval", "invariants"]), "eval invariants");
   assert.ok(UI_ROUTES.list().some((r) => r.path === "/api/invariants/ack"));
@@ -60,8 +60,8 @@ test("evals loaded: its commands, route, Home items, news for the lead, hourly c
   assert.ok(news.some((t) => t.startsWith("Radar broke one of its own rules (only-lead-queues): rd-x was queued by a worker")));
 });
 
-test("evals taken out: Radar runs without any of it, and its old events are no longer news or on Home", async () => {
-  loadModules(MODULES.filter((m) => m.id !== "evals"));
+test("invariants taken out: Radar runs without any of it, and its old events are no longer news or on Home", async () => {
+  loadModules(MODULES.filter((m) => m.id !== "invariants"));
   assert.equal(ran(["eval", "ack", "x"]), "eval", "`radar eval` alone, which lists what there is");
   assert.equal(ran(["eval", "sycophancy"]), "eval sycophancy", "core's eval stays");
   assert.ok(!UI_ROUTES.list().some((r) => r.path === "/api/invariants/ack"));

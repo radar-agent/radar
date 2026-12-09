@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { situation } from "../src/context/situation.ts";
-import { checkInvariants } from "../src/evals/invariants.ts";
+import { checkInvariants } from "../src/invariants/invariants.ts";
 import { leadEvents } from "../src/lead/wake.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { decide } from "../src/policy/policy.ts";

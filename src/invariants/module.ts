@@ -1,4 +1,4 @@
-// Evals: Radar checking its own processes against the rules its incidents taught (invariants.ts), hourly in the
+// Invariants: Radar checking its own processes against the rules its incidents taught (invariants.ts), hourly in the
 // conductor; the lead hears each break, Home lists it until the person acknowledges it (acks.ts), and `radar eval
 // invariants | ack` read and acknowledge them. Without this module none of that runs, and nothing else changes.
 import { MODULE_COMMANDS } from "../cli/command.ts";
@@ -14,7 +14,7 @@ import { watchInvariants } from "./invariants.ts";
 import { ackRoute, brokenInvariants } from "./web.ts";
 
 export default {
-  id: "evals",
+  id: "invariants",
   doc: "Radar checks its own processes against its invariants hourly; the lead hears each break and Home lists it until you acknowledge it",
   register() {
     CONDUCTOR_JOBS.add({ name: "invariants", run: (c) => void watchInvariants(c.db, nowMs(), c.log, c.cfg) });

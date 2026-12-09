@@ -1,4 +1,4 @@
-// Queries the invariants (src/evals/invariants.ts) run on the event log and the tables. What counts as a violation,
+// Queries the invariants (src/invariants/invariants.ts) run on the event log and the tables. What counts as a violation,
 // and its message, stay with the invariant.
 
 import { type Static, Type } from "typebox";

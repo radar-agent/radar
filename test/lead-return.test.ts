@@ -7,10 +7,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { resumeWorkers } from "../src/conductor/conductor.ts";
-import { checkInvariants } from "../src/evals/invariants.ts";
 import { grokPromptHistory, grokTyped } from "../src/harness/grok/index.ts";
 import { promptBox } from "../src/harness/kit.ts";
 import { ADAPTERS } from "../src/harness/registry.ts";
+import { checkInvariants } from "../src/invariants/invariants.ts";
 import { hasDraft } from "../src/lead/deliver.ts";
 import { Sim } from "./sim.ts";
 

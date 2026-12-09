@@ -1,4 +1,4 @@
-// The evals module in the web UI: broken invariants on Home's broken list, and acknowledging them.
+// The invariants module in the web UI: broken invariants on Home's broken list, and acknowledging them.
 import { invariantsBrokenSince } from "../data/queries/invariants.ts";
 import { isPerson } from "../lib/actor.ts";
 import type { Ctx } from "../resources/registry.ts";

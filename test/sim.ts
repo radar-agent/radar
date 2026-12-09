@@ -11,7 +11,6 @@ import { askFromWorker, finishRun, handBackExit, recordExit } from "../src/condu
 import { endedRun, LocalWorkerApi } from "../src/conductor/worker-api.ts";
 import { event } from "../src/data/db.ts";
 import * as herdrPanes from "../src/data/tables/herdr-panes.ts";
-import { checkInvariants, type Violation } from "../src/evals/invariants.ts";
 import type { PrSnap } from "../src/forge/forge.ts";
 import { claudeTranscript } from "../src/harness/claude.ts";
 import { grokPromptHistory } from "../src/harness/grok/index.ts";
@@ -20,6 +19,7 @@ import { parseRoute } from "../src/harness/routes.ts";
 import { HerdrLauncher } from "../src/herdr/launcher.ts";
 import { handleHook } from "../src/hook/hook.ts";
 import { answerAsk } from "../src/inbox/asks.ts";
+import { checkInvariants, type Violation } from "../src/invariants/invariants.ts";
 import { LeadSessions, recordLeadStart } from "../src/lead/sessions.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { durationMs, iso, nowMs, setClock, setSystemOffset } from "../src/lib/time.ts";

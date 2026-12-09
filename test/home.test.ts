@@ -7,9 +7,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import { parse } from "../src/cli/args.ts";
 import { runIn } from "../src/cli/command.ts";
 import { event } from "../src/data/db.ts";
-import { AckError, acknowledgeInvariants } from "../src/evals/acks.ts";
-import { evalAck } from "../src/evals/cli.ts";
 import { createAsk } from "../src/inbox/asks.ts";
+import { AckError, acknowledgeInvariants } from "../src/invariants/acks.ts";
+import { evalAck } from "../src/invariants/cli.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { setClock } from "../src/lib/time.ts";
 import type { Ctx } from "../src/resources/registry.ts";
@@ -211,7 +211,7 @@ test("the whole system: inbox first, streams with progress and flags, workers by
   }
 });
 
-// Acknowledging a broken invariant (src/evals/acks.ts): the person has seen it, so Home stops listing it; a break after
+// Acknowledging a broken invariant (src/invariants/acks.ts): the person has seen it, so Home stops listing it; a break after
 // that shows again, and every other invariant is untouched. Only the person may.
 const broke = (invariant: string, what: string) => event(w.db, "conductor", "invariant_broken", null, { invariant, what });
 const invariantsOnHome = (at: number) =>

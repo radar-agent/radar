@@ -1,5 +1,5 @@
 // `radar eval`: on its own, a pointer to its verbs (eval/sycophancy.ts here; modules add others, such as
-// src/evals/cli.ts's).
+// src/invariants/cli.ts's).
 import { UsageError } from "../args.ts";
 import { defineCommand } from "../command.ts";
 

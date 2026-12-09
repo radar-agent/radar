@@ -148,7 +148,7 @@ function NeedsYou({ h }: { h: HomeSummary }) {
  *  break of the same rule (a later `at`) still shows. */
 const ackKey = (b: Broken) => `${b.invariant}@${b.at}`;
 
-/** What's broken. An invariant's row has Acknowledge (src/evals/acks.ts): you've seen it, so it goes until it breaks
+/** What's broken. An invariant's row has Acknowledge (src/invariants/acks.ts): you've seen it, so it goes until it breaks
  *  again. Holds and caps have none: they clear themselves. */
 function BrokenList({ items, onAck, acking }: { items: Broken[]; onAck: (b: Broken[]) => void; acking: boolean }) {
   const invariants = items.filter((b) => b.kind === "invariant" && b.invariant);
