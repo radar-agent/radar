@@ -5,7 +5,7 @@ import { dropAgentGithub } from "../forge/github/read-token.ts";
 import { RADAR_VERSION } from "../lib/version.ts";
 import { FORWARDED } from "../node/hub.ts";
 import { forwardCli } from "../node/node.ts";
-import { type Args, bool, flag, parse, UsageError } from "./args.ts";
+import { type Args, bool, flag, parse, ReadFlags, UsageError } from "./args.ts";
 import { badFlags, invoke, resolve } from "./command.ts";
 import { COMMANDS, ROOT } from "./commands/index.ts";
 import { type Ctx, openCtx } from "./context.ts";
@@ -43,10 +43,18 @@ export async function main(argv: string[]): Promise<number> {
     const { command } = found;
     // `radar <command> --help` shows what it does instead of doing it.
     if (bool(a, "help")) return out(helpFor(COMMANDS, command.name));
-    const args: Args = { pos: found.pos, flags: a.flags };
+    const read = new ReadFlags(a.flags);
+    const args: Args = { pos: found.pos, flags: read };
     const bad = badFlags(command, args);
     if (bad) throw new UsageError(bad);
-    return await invoke(command, args);
+    read.reset();
+    const code = await invoke(command, args);
+    const ignored = read.ignored();
+    if (ignored.length)
+      process.stderr.write(
+        `radar ${command.name} ignored ${ignored.map((f) => `--${f}`).join(", ")}: it doesn't take ${ignored.length > 1 ? "those" : "that"} here, so the result above isn't filtered or changed by ${ignored.length > 1 ? "them" : "it"} (radar ${command.name} --help)\n`,
+      );
+    return code;
   } catch (e) {
     if (e instanceof UsageError) {
       process.stderr.write(`radar: ${e.message}${e.section ? sectionText(COMMANDS, e.section) : ""}\n(run radar help)\n`);

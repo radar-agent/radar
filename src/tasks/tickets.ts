@@ -229,6 +229,9 @@ export function listTickets(db: Db, o: { status?: Status[]; repo?: string } = {}
   return listTicketRows(db, o);
 }
 
+/** The tickets an epic holds (its parent_of edges), open or not. */
+export const childIdsOf = (db: Db, id: string): string[] => relations.list(db, { src: id, kind: "parent_of" }).map((r) => r.dst);
+
 /** Open tickets that block `id` (its unresolved blockers). */
 export function blockersOf(db: Db, id: string): Ticket[] {
   return openSourcesOf(db, id, BLOCKING);

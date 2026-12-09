@@ -6,6 +6,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Added
 
+- `radar list --stream <name|general>`, `--parent <epic>` and `--branch <glob>`.
 - Screenshots and recordings in pull requests. An agent links a file it captured as ordinary markdown (`![After](/tmp/shots/after.png)`), and Radar uploads it to the repo's `radar-media` branch and rewrites the link before the text goes out: in a PR opened from a worker's draft or `radar pr create`, and in `radar pr edit`, `comment`, `reply` and `review`. Files are checked by their contents (PNG, JPEG, GIF, WebP, MP4, MOV, WebM, up to 25 MiB), and one bad file sends nothing. A review drafted for you keeps copies of its pictures and uploads them only when you post it. Workers whose change people see now put before and after screenshots in their draft (a **Screens** section), reviewers show what's wrong, and shepherds show a fix. GitHub and Forgejo/Gitea both host them (`Forge.attach`).
 
 - Checks you leave red: a repo's `ignore_checks` (Settings, **Checks you leave red**, or `radar repo set <repo> --ignore_checks "nightly-audit,Deploy / *"`) names CI checks that fail on purpose. Radar starts no round, step-back or question on them, and a pull request red only on them counts as green. Ask Radar ("ignore that failing workflow") and it sets it for you; it adds one only when you ask.
@@ -17,6 +18,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- A `radar` command given a flag it doesn't read says so on stderr after it runs (`radar list ignored --colour …`), so a filter it doesn't take can't pass for one that worked.
 - Radar ends a turn spent only on news with a one-dash reply (`—`) instead of no message, which some harnesses (pi) can't do.
 - Findings that survive two rounds on a pull request go to Radar first, in one question per pull request, and come to you when Radar passes them on or hasn't answered within `askLeadMs`. None is asked while a step-back on the pull request is open, and switching its shepherding off withdraws the question.
 

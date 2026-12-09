@@ -1,0 +1,41 @@
+// The command line as the lead uses it: filters that do what they say, and a flag a command ignores said out loud.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { createTicket } from "../src/tasks/tickets.ts";
+import { type World, world } from "./helpers.ts";
+
+let w: World;
+beforeEach(() => (w = world()));
+afterEach(() => w.cleanup());
+
+const radar = (...args: string[]) => {
+  const r = spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli/main.ts"), ...args], {
+    env: { ...process.env, RADAR_HOME: w.home.root },
+    encoding: "utf8",
+  });
+  return { out: r.stdout, err: r.stderr, code: r.status };
+};
+
+test("radar list filters by an epic's children and a branch pattern", () => {
+  const epic = createTicket(w.db, "human:me", { title: "Catalog", type: "epic" });
+  const a = createTicket(w.db, "human:me", { title: "Search slice", parent: epic.id });
+  const b = createTicket(w.db, "human:me", { title: "Unrelated" });
+  w.db.prepare("UPDATE tickets SET branch = ? WHERE id = ?").run(`radar/${b.id}`, b.id);
+
+  const kids = radar("list", "--parent", epic.id);
+  assert.match(kids.out, new RegExp(a.id));
+  assert.doesNotMatch(kids.out, new RegExp(b.id));
+  const branched = radar("list", "--branch", "radar/rd-*");
+  assert.match(branched.out, new RegExp(b.id));
+  assert.doesNotMatch(branched.out, new RegExp(a.id));
+  assert.equal(branched.err, "", "nothing ignored");
+});
+
+test("a flag a command doesn't read is reported as ignored, on stderr, after it ran", () => {
+  createTicket(w.db, "human:me", { title: "Anything" });
+  const r = radar("list", "--colour", "red");
+  assert.equal(r.code, 0);
+  assert.match(r.err, /radar list ignored --colour: it doesn't take that here/);
+});
