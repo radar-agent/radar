@@ -12,6 +12,7 @@
 //
 // Each layer can be switched off (src/harness/catalog.ts); a configuration runs only when all four are on. A usage limit
 // or a spending cap holds a connection, so work falls through to a role's next configuration.
+import type { Db } from "../data/db.ts";
 import type { Config, HarnessName, Tier } from "../lib/config.ts";
 import { parseRoute, type Route, RouteError, validateRoutes } from "../lib/config-sections.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../lib/effort.ts";
@@ -56,6 +57,7 @@ export function routesFor(
 
 /** What an advisor is asked: a role's configurations for a run, best first, and the ticket it's for. */
 export type RouteQuestion = {
+  db: Db;
   cfg: Config;
   role: string;
   ticket: { id: string; title: string; labels: string[]; repo: string | null };

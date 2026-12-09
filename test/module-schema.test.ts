@@ -18,7 +18,9 @@ const withSchema = (steps: string[]) =>
   loadModules([...MODULES, { id: "notes-extra", doc: "a test module with tables", register: () => MODULE_SCHEMA.add(steps) }]);
 
 const tables = (db: ReturnType<typeof openDb>) =>
-  (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'extra_%'").all() as { name: string }[]).map((t) => t.name);
+  (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'extra_%'").all() as { name: string }[]).map(
+    (t) => t.name,
+  );
 const version = (db: ReturnType<typeof openDb>) =>
   (db.prepare("SELECT version FROM module_migrations WHERE module = 'notes-extra'").get() as { version: number } | undefined)?.version;
 

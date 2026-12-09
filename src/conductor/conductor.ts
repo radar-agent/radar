@@ -493,7 +493,7 @@ export function harnessInstalled(c: Pick<ConductorCtx, "cfg" | "available">, h: 
  *  `fits`: on a worker machine, whether it has the configuration set up; `ownServer`: whether its connection is a server
  *  that machine runs (one this machine's discovery can't see, so it can't tell a server from a hosted catalog). */
 export function routeForTicket(
-  c: Pick<ConductorCtx, "cfg" | "home" | "available">,
+  c: Pick<ConductorCtx, "db" | "cfg" | "home" | "available">,
   t: Ticket,
   blocked: (account: string) => string | null,
   fits?: (r: Route) => string | null,
@@ -504,7 +504,7 @@ export function routeForTicket(
     c.cfg,
     c.home,
     { role, model: t.model, labels: t.labels },
-    { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer, advise: { cfg: c.cfg, role, ticket: t } },
+    { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer, advise: { db: c.db, cfg: c.cfg, role, ticket: t } },
   );
   return p.route ? { route: p.route, account: p.account, advice: p.advice } : p;
 }

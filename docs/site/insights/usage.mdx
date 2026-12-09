@@ -89,6 +89,33 @@ Each row is one role, one kind of work and one configuration (which model a task
 
 **The numbers suggest, they don't prove.** Each configuration got different tasks, so a model that was given the easy ones looks better than it is. Read the scorecard as a list of what's worth testing. Rounds on a pull request are counted on that PR's own task, so a coder's rows show none.
 
+## How Radar improves how roles run
+
+Radar is meant to get better at your work without you tuning it: when it finds a configuration that does a kind of work as well for less, it switches to it and tells you, with the numbers. You decide how far it may go, and anything you pin stays as you wrote it.
+
+Say Radar finds that Sonnet writes your docs as reliably as Opus at a fifth of the tokens. At the default level it puts Sonnet first for the coder's docs work and Radar (the agent you talk to) tells you something like "the coder's docs work now tries claude/subscription/sonnet@medium first: same success on 12 tasks, 4.8× fewer tokens". Other work keeps its routes. If you'd rather it hadn't, one command undoes it.
+
+```sh
+radar improve                                  # what's in effect, what waits for you, your limits
+radar improve level propose                    # changes wait for you instead of applying
+radar improve level off --role reviewer        # never change how the reviewer runs
+radar improve pin coder                        # keep the coder's routes exactly as you wrote them
+radar improve budget --share 10% --monthly-usd 50
+radar improve revert imp-3 --why "rounds went up"
+```
+
+| Control | What it does | Default |
+|---|---|---|
+| Level | `apply`: Radar applies what wins and tells you. `propose`: each change waits for `radar improve accept` or `reject`. `off`: nothing changes. Set for every role, or with `--role` for one (`radar improve level default --role R` makes a role follow every role's again) | apply |
+| Pin | A pinned role runs on its routes as you wrote them, over any change applied before the pin. Radar may still measure it | none pinned |
+| Budget | The share of each connection's use experiments may take (up to 50%), and a cap a month in dollars on metered connections | 10%, no cap |
+
+**Only you set these.** The level, pins and budget, and accepting or turning down a proposed change, are yours: Radar refuses them to every agent, the lead included, and its own checks (`radar eval invariants`) report any change made to a pinned role, past your level, or without its report. Anyone may undo an applied change, since undoing only goes back to what you had.
+
+How a change reaches work: before a task starts, Radar puts the change's configuration first for that role and kind of work. Your switches (`radar models`) and usage limits still decide what actually runs, and a task given its own model is never changed. Every change is in the event log (`improvement_applied`, `improvement_proposed`, `improvement_reverted`) with its report.
+
+What's built so far is the controls and the record of changes. Radar finding changes by testing configurations on your real work, and undoing one that doesn't hold up, come next ([the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/evals.md)).
+
 ## The Insights page
 
 The web UI has an **Insights** page in its sidebar, just above Activity.
