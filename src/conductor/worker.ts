@@ -46,7 +46,7 @@ import { adapter } from "../harness/registry.ts";
 import { parseRoute } from "../harness/routes.ts";
 import { wrap } from "../harness/transcript.ts";
 import { type Ask, createAsk, type NewAsk } from "../inbox/asks.ts";
-import { agentEnv } from "../lib/agent-env.ts";
+import { type AgentEnvSpec, agentEnv } from "../lib/agent-env.ts";
 import type { Logger } from "../lib/log.ts";
 import { exposed, redact, setKnown } from "../lib/redact.ts";
 import { local, nowMs } from "../lib/time.ts";
@@ -123,6 +123,18 @@ export function handBackExit(
     agentDown: isAgentDown(e.why) || (!!account && quickAgain(c.db, account)),
     quick: e.quick,
   });
+}
+
+/** The environment the agent runs with: the allowlist (src/lib/agent-env.ts) plus its checkout's variables (slotEnv)
+ *  set by name, since the allowlist passes RADAR_* but not COMPOSE_PROJECT_NAME. */
+export function agentRunEnv(
+  spec: AgentEnvSpec | "custom",
+  slot: Slot | null | undefined,
+  id: string,
+  extra: Record<string, string | undefined>,
+  o: { pass?: string[]; from?: NodeJS.ProcessEnv } = {},
+): Record<string, string> {
+  return agentEnv(spec, { ...(slot ? slotEnv(slot, id) : {}), ...extra }, o);
 }
 
 /** The handoff for a run that ended cleanly without `radar done`. Its last words are kept, since they're often its
@@ -766,8 +778,10 @@ export async function runAgent(
     if (h) toolEnds = adapter(h.name).hook.toolEnds;
     // An allowlisted environment, never a copy of ours: no tokens the person's shell exports, and no registry
     // credentials either (an install that needs them goes through `radar deps`, which adds them for that command).
-    const env = agentEnv(
+    const env = agentRunEnv(
       h ? adapter(h.name).env : "custom",
+      slot,
+      id,
       {
         ...hookEnv(s.role, id),
         RADAR_EPOCH: String(epoch),
