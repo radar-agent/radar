@@ -567,8 +567,9 @@ export type ReleaseOutcome =
   | { to: "done"; handoff?: string }
   | { to: "cancelled"; handoff?: string }
   /** The work stopped: back to todo. With an error it's a failed attempt, unless the agent was down; `quick` says it
-   *  died within seconds having spent nothing. `handedBack`: the run handed work back (the review gate ran on it). */
-  | { to: "todo"; handoff?: string; error?: string; agentDown?: boolean; quick?: boolean; handedBack?: boolean };
+   *  died within seconds having spent nothing. `handedBack`: the run handed work back (the review gate ran on it).
+   *  `retryAt`: not before then, whatever else holds (a checkout its branch can't ready yet). */
+  | { to: "todo"; handoff?: string; error?: string; agentDown?: boolean; quick?: boolean; handedBack?: boolean; retryAt?: number };
 
 export type RetryPolicy = { maxAttempts: number; retryBaseMs: number };
 export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 3, retryBaseMs: 30_000 };
@@ -615,7 +616,8 @@ export function release(
     const attempts = quickOnly ? Math.min(counted, Math.max(policy.maxAttempts - 1, 1)) : counted;
     const parked = failed && attempts >= policy.maxAttempts && !quickOnly;
     const to: Status = parked ? "backlog" : out.to;
-    const deferUntil = failed && !parked ? now + policy.retryBaseMs * 2 ** (attempts - 1) : null;
+    const deferUntil =
+      failed && !parked ? now + policy.retryBaseMs * 2 ** (attempts - 1) : out.to === "todo" ? (out.retryAt ?? null) : null;
     tickets.releaseRow(db, id, { status: to, attempts, deferUntil, lastError: error ?? t.last_error, handoff: out.handoff ?? null, now });
     event(db, actor, "released", id, {
       epoch,

@@ -163,14 +163,33 @@ export class FakeLeadTab implements LeadIO {
   /** Everything Radar typed (send-text and run), whether or not it went in. */
   typed: string[] = [];
   enters = 0;
+  /** Claude Code's prompt suggestion: drawn dim (SGR 2) in an empty box; typing replaces it, and Enter on an empty box
+   *  sends it as if the person had typed it. */
+  suggestion: string | null = null;
+  /** The suggestion shown after each of the agent's turns. */
+  suggestAfterTurn: string | null = null;
+  /** Calls into the tab that are lost whole: neither their text nor their Enter arrive. */
+  drop = 0;
   async leadPane() {
     return this.status === null ? null : { id: "p-lead", agentStatus: this.status };
   }
   async screen(_?: string) {
-    return [...this.history.slice(-12), "────────────────", `> ${this.box}`, "────────────────", "  ? for shortcuts"].join("\n");
+    const input = this.box || (this.suggestion ? `\x1b[2m${this.suggestion}\x1b[0m` : "");
+    return [
+      ...this.history.slice(-12),
+      "────────────────",
+      `\x1b[38;2;153;153;153m>\x1b[0m ${input}`,
+      "────────────────",
+      "  ? for shortcuts",
+    ].join("\n");
   }
   async type(_: string, text: string) {
     this.typed.push(text);
+    if (this.drop > 0) {
+      this.drop--;
+      return;
+    }
+    this.suggestion = null;
     if (text.includes("\n")) {
       this.pasted = text;
       this.box += `[Pasted text #1 +${text.split("\n").length} lines]`;
@@ -181,6 +200,11 @@ export class FakeLeadTab implements LeadIO {
   }
   async run(_: string, line: string) {
     this.typed.push(line);
+    if (this.drop > 0) {
+      this.drop--;
+      return;
+    }
+    this.suggestion = null;
     this.box += line;
     this.enter();
   }
@@ -190,6 +214,8 @@ export class FakeLeadTab implements LeadIO {
       this.swallow--;
       return;
     }
+    if (!this.box && this.suggestion) this.box = this.suggestion;
+    this.suggestion = null;
     if (!this.box) return;
     const text = this.pasted ?? this.box;
     this.sent.push(text);
@@ -203,11 +229,13 @@ export class FakeLeadTab implements LeadIO {
   personTypes(s: string) {
     this.box = s;
     this.pasted = null;
+    this.suggestion = null;
   }
   /** The agent answers and its turn ends. */
   answer(text: string) {
     this.history.push(`● ${text}`);
     this.status = "idle";
+    this.suggestion = this.suggestAfterTurn;
   }
 }
 

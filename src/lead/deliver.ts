@@ -26,7 +26,7 @@ import { leadDeliveries } from "../data/queries/lead.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import type { TuiSpec } from "../harness/harness.ts";
-import { promptBox } from "../harness/kit.ts";
+import { plainScreen, promptBox } from "../harness/kit.ts";
 import { adapterOf } from "../harness/registry.ts";
 import { nowMs } from "../lib/time.ts";
 import { leadAsked } from "./pulse.ts";
@@ -36,6 +36,7 @@ export type LeadPane = { id: string; agentStatus: string };
 /** How Radar reaches the lead's tab: Herdr in production (src/herdr/wake-io.ts), a fake in tests. */
 export interface LeadIO {
   leadPane(): Promise<LeadPane | null>;
+  /** What the tab shows, with its styling (SGR escapes): the harness's `tui` tells its own faint text from what was typed. */
   screen(paneId: string): Promise<string>;
   /** Types text into the input box without sending it (several lines go as one bracketed paste). */
   type(paneId: string, text: string): Promise<void>;
@@ -120,10 +121,11 @@ export function currentLeadHarness(db: Db): string | null {
 /** What Radar typed into the lead's tab in the last hour: one of these left in the box is Radar's own, stuck. */
 const ownTexts = (db: Db) => new Set(leadDeliveries(db, nowMs() - 3_600_000).map((r) => r.p.text ?? ""));
 
-/** Whether `text` shows on the screen above an empty input box: the line went in. */
-const seenAbove = (screen: string, text: string) => {
+/** How many times the start of `text` shows on the screen. A line went in when it shows more often than it did
+ *  before it was typed, so the same line from an earlier delivery, still in the history, proves nothing. */
+const shown = (screen: string, text: string) => {
   const head = flat(text.split("\n").find((l) => l.trim()) ?? "").slice(0, 40);
-  return head !== "" && flat(screen).includes(head);
+  return head === "" ? 0 : flat(plainScreen(screen)).split(head).length - 1;
 };
 
 /** One look at the lead's tab, and the delivery of `text` when the tab is ready for it. Call it again (next tick)
@@ -148,8 +150,9 @@ async function attempt(io: LeadIO, text: string, o: DeliverOpts): Promise<Delive
   const pane = await io.leadPane();
   if (!pane) return wait("no lead tab is open");
   // The box is watched whatever the agent is doing: two looks in a row empty and still, wherever they fell.
-  const screen = await io.screen(pane.id);
-  const input = tui.input(screen);
+  const styled = await io.screen(pane.id);
+  const input = tui.input(styled);
+  const screen = plainScreen(styled);
   const prev = { input: st.input, screen: st.screen };
   st.input = input;
   st.screen = screen;
@@ -175,6 +178,7 @@ async function attempt(io: LeadIO, text: string, o: DeliverOpts): Promise<Delive
   if (nowMs() - (cursors.get(o.db, LOCK)?.seq ?? 0) < LOCK_MS) return wait("another of Radar's messages is going into the tab");
   cursors.set(o.db, LOCK, nowMs());
   try {
+    const before = shown(screen, text);
     if (!text.includes("\n") && io.run && tui.submit === "enter") await io.run(pane.id, text);
     else {
       await io.type(pane.id, text);
@@ -184,7 +188,7 @@ async function attempt(io: LeadIO, text: string, o: DeliverOpts): Promise<Delive
       }
       await io.keys(pane.id, [tui.submit]);
     }
-    return await confirmed(io, tui, pane.id, text, o, record);
+    return await confirmed(io, tui, pane.id, text, before, o, record);
   } catch (e) {
     record("failed", { pane: pane.id, why: (e as Error).message });
     return { outcome: "failed", why: (e as Error).message };
@@ -204,14 +208,15 @@ async function shows(io: LeadIO, tui: TuiSpec, pane: string, o: DeliverOpts): Pr
   return false;
 }
 
-/** Whether the turn started: the agent went to working, or the line shows above an empty box. */
-async function started(io: LeadIO, tui: TuiSpec, pane: string, text: string, o: DeliverOpts): Promise<boolean> {
+/** Whether the turn started: the agent went to working, or the line shows above an empty box more often than the
+ *  `before` times it showed already. */
+async function started(io: LeadIO, tui: TuiSpec, pane: string, text: string, before: number, o: DeliverOpts): Promise<boolean> {
   for (let i = 0; i < CONFIRM_LOOKS; i++) {
     await (o.pause ?? sleep)(CONFIRM_MS);
     const p = await io.leadPane();
     if (p?.agentStatus === "working") return true;
     const screen = await io.screen(pane);
-    if (!hasDraft(screen, tui) && seenAbove(screen, text)) return true;
+    if (!hasDraft(screen, tui) && shown(screen, text) > before) return true;
   }
   return false;
 }
@@ -222,15 +227,21 @@ async function confirmed(
   tui: TuiSpec,
   pane: string,
   text: string,
+  before: number,
   o: DeliverOpts,
   record: (outcome: "delivered" | "failed", extra?: Record<string, unknown>) => void,
 ): Promise<Delivery> {
   let retried = false;
-  let ok = await started(io, tui, pane, text, o);
+  let ok = await started(io, tui, pane, text, before, o);
+  // Enter on a box with nothing typed in it can send the harness's own suggestion as if the person wrote it.
+  if (!ok && !hasDraft(await io.screen(pane), tui)) {
+    record("failed", { pane, why: "what was typed never showed in the input box" });
+    return { outcome: "failed", why: "what was typed never showed in the lead's input box" };
+  }
   if (!ok) {
     retried = true;
     await io.keys(pane, [tui.submit]);
-    ok = await started(io, tui, pane, text, o);
+    ok = await started(io, tui, pane, text, before, o);
   }
   if (!ok) {
     record("failed", { pane, why: "the turn didn't start, after Enter twice" });
@@ -255,8 +266,10 @@ async function sendStuck(
     return { outcome: "waiting", why: "another of Radar's messages is going in" };
   cursors.set(o.db, LOCK, nowMs());
   try {
+    // The stuck line shows in the box itself: once sent it shows above instead, as often as it showed in all.
+    const before = shown(await io.screen(pane), stuck) - 1;
     await io.keys(pane, [tui.submit]);
-    const ok = await started(io, tui, pane, stuck, o);
+    const ok = await started(io, tui, pane, stuck, before, o);
     if (stuck === text) {
       if (ok) record("delivered", { pane, retried: true, stuck: true });
       else record("failed", { pane, why: "it's stuck in the input box: Enter didn't send it" });

@@ -316,24 +316,63 @@ export function chatParts(l: Record<string, unknown>): SessionPart[] {
   return out;
 }
 
+// A terminal escape: CSI (`ESC [ … final`), OSC (`ESC ] … BEL` or `ESC ] … ESC \`), or a two-byte escape.
+const ESCAPE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+
+/** A screen as text, its styling and other escapes removed. */
+export const plainScreen = (screen: string) => screen.replace(ESCAPE, "");
+
+/** One line of a screen as its characters, each with whether it's drawn faint (SGR 2, until 22 or a reset). */
+export function styledCells(line: string): { ch: string; dim: boolean }[] {
+  const cells: { ch: string; dim: boolean }[] = [];
+  let dim = false;
+  let at = 0;
+  for (const m of line.matchAll(ESCAPE)) {
+    for (const ch of line.slice(at, m.index)) cells.push({ ch, dim });
+    at = m.index + m[0].length;
+    const sgr = /^\x1b\[([0-9;:]*)m$/.exec(m[0]);
+    if (!sgr) continue;
+    const ps = !sgr[1] ? [0] : sgr[1].split(";").map((p) => Number(p.split(":")[0]) || 0);
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      if (p === 0 || p === 22) dim = false;
+      else if (p === 2) dim = true;
+      // Extended colours carry their own numbers (38;5;n, 38;2;r;g;b): a 2 among them isn't faint.
+      else if (p === 38 || p === 48 || p === 58) i += ps[i + 1] === 5 ? 2 : ps[i + 1] === 2 ? 4 : 0;
+    }
+  }
+  for (const ch of line.slice(at)) cells.push({ ch, dim });
+  return cells;
+}
+
 /** The input box as the agent TUIs draw it: the lowest prompt line on the screen (`> `, `❯ `, `› `, inside a box's
- *  `│` or not), read bottom up so earlier messages shown with the same `> ` never read as a draft. A placeholder
- *  (`Try "…"`) is an empty box; a selection menu (`❯ 1. Yes`) reads as text, so nothing is typed into a question. */
+ *  `│` or not), read bottom up so earlier messages shown with the same `> ` never read as a draft. Text drawn faint
+ *  there is the TUI's own (a placeholder, a suggested next prompt), so the box is empty, as it is with a plain
+ *  placeholder (`Try "…"`); a selection menu (`❯ 1. Yes`) reads as text, so nothing is typed into a question. The
+ *  screen may carry its styling (`LeadIO.screen`). */
 export function promptBox(o: { submit?: string; placeholder?: RegExp; lines?: number } = {}): TuiSpec {
   const placeholder = o.placeholder ?? /^Try "/;
   return {
     submit: o.submit ?? "enter",
     input(screen) {
-      const lines = screen
-        .replace(/\s+$/, "")
-        .split("\n")
-        .slice(-(o.lines ?? 15))
-        .reverse();
-      for (const l of lines) {
+      const lines = screen.split("\n");
+      while (lines.length && plainScreen(lines.at(-1) ?? "").trim() === "") lines.pop();
+      for (const raw of lines.slice(-(o.lines ?? 15)).reverse()) {
+        const cells = styledCells(raw);
+        const l = cells.map((c) => c.ch).join("");
         const m = /^[\s│┃|]*[>❯›](?:\s+(.*?))?[\s│┃|]*$/.exec(l);
         if (!m) continue;
         const text = (m[1] ?? "").trim();
-        return placeholder.test(text) ? "" : text;
+        if (!text || placeholder.test(text)) return "";
+        // Array.from counts characters as styledCells does, so a wide border glyph doesn't shift the index.
+        const glyph = Array.from(l).findIndex((ch) => /[>❯›]/.test(ch));
+        const own = cells
+          .slice(glyph + 1)
+          .filter((c) => !c.dim)
+          .map((c) => c.ch)
+          .join("")
+          .replace(/[\s│┃|]+/g, "");
+        return own ? text : "";
       }
       return null;
     },

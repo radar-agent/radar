@@ -188,7 +188,7 @@ function fakeApi(id: string, epoch: number): WorkerApi & { ends: (RunEnd & { qui
   return api;
 }
 
-test("a checkout that won't get ready stops the run before the agent, costs no attempt, and rules the machine out for the repo", {
+test("a checkout that won't get ready stops the run before the agent, costs no attempt, holds back that ticket, and rules the machine out for the repo when a second ticket fails too", {
   timeout: 30_000,
 }, async () => {
   addRepo(w.pc, { path: w.clone, pool_size: 1, steps: { up: { run: ["sh", "-c", "echo 'port 5432 already in use' >&2; exit 1"] } } });
@@ -216,24 +216,55 @@ test("a checkout that won't get ready stops the run before the agent, costs no a
   assert.equal(end.setup?.step, "up");
   assert.match(end.setup?.output ?? "", /5432 already in use/);
 
-  // The hub settles it: back to the queue without an attempt, the machine ruled out for this repo, the lead told.
-  finishRun({ db: w.db, home: w.home, cfg: { ...w.cfg, budget: NO_BUDGET }, log }, t.id, epoch, end);
+  // The hub settles it: back to the queue without an attempt. One ticket's failure may be its branch's: only that
+  // ticket waits, ten minutes, and the repo's other work goes on.
+  const hub = { db: w.db, home: w.home, cfg: { ...w.cfg, budget: NO_BUDGET }, log };
+  finishRun(hub, t.id, epoch, end);
   const after = getTicket(w.db, t.id)!;
   assert.equal(after.status, "todo");
   assert.equal(after.attempts, 0);
-  assert.match(unhealthy(w.db, "local", "clone") ?? "", /clone's up step failed on local/);
-  assert.equal(unhealthy(w.db, "local", "other"), null, "only that repo");
-  assert.equal(unhealthy(w.db, "local", "clone", nowMs() + 11 * 60_000), null, "tried again after ten minutes");
-  assert.match(
+  assert.ok(after.defer_until && Math.abs(after.defer_until - (nowMs() + 10 * 60_000)) < 5_000, "the ticket waits ten minutes");
+  assert.equal(unhealthy(w.db, "local", "clone"), null, "the machine still takes the repo's other work");
+  const news = () =>
     leadEvents(w.db, 0)
       .items.map((i) => i.text)
-      .join("\n"),
-    /clone's up step failed on local \(port 5432 already in use\)/,
-  );
+      .join("\n");
+  assert.match(news(), new RegExp(`clone's up step failed on local \\(port 5432 already in use\\).*Only ${t.id} waits`));
+
+  // A second ticket fails the same step there: it's the repo's step or the machine, and the lead is told to take it to
+  // the person. With no other machine, ruling this one out would stop the repo's work that can still run, so the
+  // second ticket waits on its own too.
+  const failOn = (title: string) => {
+    const x = createTicket(w.db, "human:me", { title, repo: "clone" });
+    const e = claim(w.db, "conductor", x.id, `worker-${x.id}`, w.cfg.leaseMs).epoch;
+    w.db.prepare("INSERT INTO workers (ticket, epoch, cwd, started_at, machine) VALUES (?, ?, '', ?, 'local')").run(x.id, e, nowMs());
+    lease(w.pc, x.id, { deps: false });
+    finishRun(hub, x.id, e, end);
+    return getTicket(w.db, x.id)!;
+  };
+  const t2 = failOn("Needs a database too");
+  assert.ok(t2.defer_until, "it waits");
+  assert.equal(unhealthy(w.db, "local", "clone"), null, "the only machine is never ruled out");
+  assert.match(news(), new RegExp(`${t2.id} waits until .*It failed for other tickets too.*tell the person now`));
+
+  // With another machine that takes the repo's work, a failure spread across tickets rules this one out: the next
+  // ticket goes there at once.
+  const now = nowMs();
+  w.db
+    .prepare(
+      "INSERT INTO machines (name, kind, enabled, labels, notes, created_at, updated_at, token_hash, last_seen) VALUES ('box', 'node', 1, '[]', '', ?, ?, 'h', ?)",
+    )
+    .run(now, now, now);
+  const t3 = failOn("Needs a database as well");
+  assert.equal(t3.defer_until, null, "a machine's fault holds no ticket back: it goes elsewhere");
+  assert.match(news(), /it goes to another machine \(box\), and local gets no clone work until/);
+  assert.match(unhealthy(w.db, "local", "clone") ?? "", /clone's up step failed on local/);
+  assert.equal(unhealthy(w.db, "box", "clone"), null);
+  assert.equal(unhealthy(w.db, "local", "clone", nowMs() + 41 * 60_000), null, "tried again after forty minutes (its third failure)");
 
   const all = listMachines(w.db);
   const place = placeTicket(all, { labels: [] }, new Map(), 4, (m) => unhealthy(w.db, m.name, "clone"));
-  assert.equal(place.machine, null);
+  assert.equal(place.machine?.name, "box", "placed on the machine that can ready it");
 
   // A run that readies its checkout there clears it; so does radar machine recheck.
   markHealthy(w.db, "local", "clone");

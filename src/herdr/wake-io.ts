@@ -46,7 +46,7 @@ export class HerdrWakeIO implements LeadIO {
   }
 
   async screen(paneId: string): Promise<string> {
-    const r = run(this.bin, ["pane", "read", paneId, "--source", "visible"], { timeoutMs: 10_000 });
+    const r = run(this.bin, ["pane", "read", paneId, "--source", "visible", "--format", "ansi"], { timeoutMs: 10_000 });
     return r.ok ? r.stdout : "";
   }
 

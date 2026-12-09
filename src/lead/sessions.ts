@@ -27,6 +27,7 @@ import * as jobRuns from "../data/tables/job-runs.ts";
 import { budgetHold } from "../harness/catalog.ts";
 import { isAgentDown } from "../harness/down.ts";
 import { agentsFailing, LIMIT_HOLD_MS } from "../harness/holds.ts";
+import { plainScreen } from "../harness/kit.ts";
 import { adapterOf, harnessLabel, installed } from "../harness/registry.ts";
 import { accountOf, type Route, routesFor, routeText } from "../harness/routes.ts";
 import { Herdr, herdrRunning } from "../herdr/client.ts";
@@ -534,12 +535,13 @@ export class LeadSessions {
       live.quiet = { screen: null, since: now };
       return false;
     }
-    const screen = await io.screen(pane.id);
+    const styled = await io.screen(pane.id);
+    const screen = plainScreen(styled);
     if (screen !== live.quiet.screen) {
       live.quiet = { screen, since: now };
       return false;
     }
-    const input = tuiOf(live.picked.h.name).input(screen);
+    const input = tuiOf(live.picked.h.name).input(styled);
     if (input) return false; // the person's draft (or a menu): never switched out from under it
     return now - live.quiet.since >= LEAD_QUIET_MS;
   }

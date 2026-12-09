@@ -138,7 +138,7 @@ radar patch config config --budget '{"minFreeGiB": 20, "minFreeInodePct": 5, "do
 
 ### "my-app's up step failed on local" (or setup, or health)
 
-A repo's [checkout steps](/docs/scaling/checkout-setup) didn't get the checkout ready, so the agent didn't start. The task goes back without spending an attempt, and that machine gets no more of the repo's work for a while (ten minutes, doubling to four hours). `radar machine list` shows the end of what the step printed; `radar logs --task <id>` has all of it. Fix the step (`radar repo step <repo>`) or the machine (a port in use, Docker not running), then `radar machine recheck <machine>`.
+A repo's [checkout steps](/docs/scaling/checkout-setup) didn't get the checkout ready, so the agent didn't start. The task goes back without spending an attempt and waits a while (ten minutes, doubling to four hours). If the step fails for other tasks too, that machine gets none of the repo's work for a while, unless it's the only machine that can take it ([when a step fails](/docs/scaling/checkout-setup#when-a-step-fails)). If only some branches fail, the step probably needs something those branches don't have yet: make it skip what isn't there. `radar machine list` shows the end of what the step printed; `radar logs --task <id>` has all of it. Fix the step (`radar repo step <repo>`) or the machine (a port in use, Docker not running), then `radar machine recheck <machine>`.
 
 ## Agents
 

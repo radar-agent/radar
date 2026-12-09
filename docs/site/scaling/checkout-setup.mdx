@@ -87,13 +87,16 @@ Then queue a ticket on the repo and watch its worker's pane in the **workers** t
 
 ## When a step fails
 
-A failed `setup`, `up` or `health` step (or one past its time limit) stops the run before the agent starts. Radar treats that as a problem with the machine, not with the task, so:
+A failed `setup`, `up` or `health` step (or one past its time limit) stops the run before the agent starts. The agent did nothing wrong, so the ticket goes back on the queue without spending one of its attempts. What happens next depends on who's likely at fault:
 
-- the ticket goes back on the queue without spending one of its attempts, and runs on another machine if there is one;
-- that machine gets no more of that repo's work for ten minutes, then twice as long after each further failure, up to four hours, then tries again;
-- Radar tells you which step failed, on which machine, and the end of what it printed. `radar now`, `radar machine list` and the web UI's **Machines** page show it too, and `radar logs --task <id>` has all of it.
+- **One task's branch.** A step can fail on one branch and work on others. Say you add an `up` step for a `compose.yaml` that's on `main` but not on an older branch. The first failure on a machine is blamed on that task alone: it waits ten minutes, then twice as long after each further failure, up to four hours. The repo's other work goes on.
+- **The step or the machine.** When the step fails there for a second task too, before any run gets its checkout ready, it isn't one branch. If another machine can take the repo's work, this machine gets none of it for a while (the same ten minutes, doubling to four hours), and the tickets go to the other machine. If it's the only machine, it keeps taking the repo's work, so tasks whose checkouts do get ready still run, and each failing task waits on its own.
+
+Either way, Radar tells you which step failed, on which machine, and the end of what it printed. `radar now`, `radar machine list` and the web UI's **Machines** page show a machine that's taking none of a repo's work, and `radar logs --task <id>` has all of what the step printed.
 
 Fix the step (`radar repo step <repo>`) or the machine (a port in use, Docker not running), then `radar machine recheck <machine>` to try again now instead of waiting. The next run that gets its checkout ready clears the failure by itself.
+
+A step runs on the task's own branch before its agent starts, so an agent can't fix a branch the step fails on, not even by rebasing it. When a step needs something only newer branches have, make it skip what isn't there: `test -f app/compose.yaml || exit 0; docker compose -f app/compose.yaml up --wait`.
 
 A failed `down` never holds up a release. Radar logs it, and the next time the conductor (the part of Radar that starts tasks when they're ready) or a worker machine starts, it stops any `radar-*` compose project that no checkout holds.
 

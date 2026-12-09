@@ -29,6 +29,26 @@ test("an agent's input box, read bottom up: empty (a placeholder too), a draft, 
   for (const a of ADAPTERS) assert.ok(a.tui && typeof a.tui.input === "function" && a.tui.submit, `${a.name} says how its input box reads`);
 });
 
+test("an input box read with its styling: text drawn faint is the TUI's own suggestion, an empty box; typed text isn't", () => {
+  const tui = promptBox();
+  const line = (rest: string) =>
+    [
+      "Radar",
+      "\x1b[0m────────",
+      `\x1b[0m\x1b[38;2;153;153;153m❯ \x1b[0m${rest}\r`,
+      "────────",
+      "\x1b[2m  ? for shortcuts\x1b[0m",
+      "\x1b[0m",
+    ].join("\n");
+  assert.equal(tui.input(line("\x1b[2mrun the tests again\x1b[0m")), "", "a dim suggestion is an empty box");
+  assert.ok(!hasDraft(line("\x1b[2mrun the tests again\x1b[0m")));
+  assert.equal(tui.input(line("\x1b[1;2mrun the tests\x1b[22m")), "", "faint with bold is still faint");
+  assert.equal(tui.input(line("half a thought")), "half a thought", "typed text");
+  assert.equal(tui.input(line("\x1b[38;2;2;2;2mhalf a thought\x1b[0m")), "half a thought", "a 2 inside an extended colour isn't faint");
+  assert.equal(tui.input(line("\x1b[2mfix\x1b[0m the build")), "fix the build", "anything typed makes it a draft");
+  assert.equal(tui.input(line("\x1b]8;;https://x.test\x07link\x1b]8;;\x07")), "link", "other escapes are dropped");
+});
+
 test("what was typed into Grok Build's sessions in a folder, since a time, from its prompt history", () => {
   const dir = mkdtempSync(join(tmpdir(), "radar-grok-typed-"));
   try {

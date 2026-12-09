@@ -68,6 +68,20 @@ const first = (s: string | null | undefined, n = 160) => {
   return l.length > n ? `${l.slice(0, n - 1)}…` : l;
 };
 
+/** The lead's line for a checkout step that failed: whom it was blamed on (src/machines/health.ts), and what waits. */
+function setupNews(p: Record<string, unknown>, ticket: string | null, out: string): string {
+  const head = `${p.repo}'s ${p.step} step failed on ${p.machine}${out ? ` (${first(out, 200)})` : ""}, so ${ticket}'s agent didn't start (no attempt spent)`;
+  const until = local(Number(p.retry_at), "time");
+  const steps = `the steps are the person's (radar repo step ${p.repo})`;
+  if (p.blame === "ticket" && !p.spread)
+    return `${head}. Only ${ticket} waits, until ${until}; ${p.repo}'s other work goes on. If its branch lacks something the step needs (added on its base since), no agent can rebase it, as the step runs first: ${steps}, so tell them the step should skip what isn't there`;
+  const where =
+    p.blame === "ticket"
+      ? `${ticket} waits until ${until}, and ${p.repo}'s tickets that can ready a checkout still run`
+      : `it goes to another machine${Array.isArray(p.elsewhere) ? ` (${(p.elsewhere as string[]).join(", ")})` : ""}, and ${p.machine} gets no ${p.repo} work until ${until}`;
+  return `${head}: ${where}. It failed for other tickets too, so it's the repo's step or the machine, not one branch: tell the person now, with the output; ${steps}, and radar machine recheck ${p.machine} ${p.repo} tries again once it's fixed`;
+}
+
 /** What needs the lead since event `after`. Things the person or the lead did themselves aren't news to the lead. */
 export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.askLeadMs): { items: LeadItem[]; last: number } {
   const rows = leadNewsEvents(db, after);
@@ -278,7 +292,7 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
       items.push({
         seq: r.seq,
         at: r.at,
-        text: `${p.repo}'s ${p.step} step failed on ${p.machine}${out ? ` (${first(out, 200)})` : ""}, so ${r.ticket}'s agent didn't start: it goes to another machine (no attempt spent), and ${p.machine} gets no ${p.repo} work until ${local(Number(p.retry_at), "time")}. If it's the repo's step, not the machine, tell the person (radar repo step ${p.repo})`,
+        text: setupNews(p, r.ticket, out),
       });
     } else if (r.kind === "docker_over") {
       const g = (n: unknown) => `${(Number(n) / 1e9).toFixed(1)} GB`;
