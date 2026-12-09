@@ -22,6 +22,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Radar's own answer to a question, given from its session, no longer comes back to it as news that you answered.
 - A pull request that couldn't open after review because the PR below it in a stack needed a checkout and none was free now opens by itself once one frees, as one opened from the inbox does.
 - The review gate no longer passes a change no reviewer reviewed. When no code-reviewer can run, the change goes to review saying so, with nothing pushed or landed, and it's reviewed when it's handed back again.
 - Accepting a pull request's step-back with a new brief (`radar proposal accept <id> --brief "…"`) queues the pull request's next round on that brief. It used to put the read-only step-back back in the queue, where it could only propose again. Rejecting one now closes it too, and the rounds resume.

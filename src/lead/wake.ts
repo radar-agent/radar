@@ -27,6 +27,7 @@ import {
 import * as asks from "../data/tables/asks.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import { getAsk } from "../inbox/asks.ts";
+import { isLead } from "../tasks/tickets.ts";
 import { type Config, DEFAULT_CONFIG } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
@@ -176,7 +177,8 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         at: r.at,
         text: `${r.ticket} ${quote(title(r.ticket))}: every ask on it is answered, so it's back on the queue with the answers in its handoff. Nothing to do unless it shouldn't run (radar status ${r.ticket} backlog)`,
       });
-    } else if (r.kind === "answered" && r.actor.startsWith("human:")) {
+    } else if (r.kind === "answered" && r.actor.startsWith("human:") && !isLead(r.actor)) {
+      // The lead's own answers (`human:<you> via lead` from its attended session) aren't news to it.
       // A ticket that waited on the answer requeues itself once every ask is in (answers_in); any other ticket's next
       // step is the lead's call.
       const t = ticketRow(r.ticket);
