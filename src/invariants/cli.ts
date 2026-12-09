@@ -5,7 +5,7 @@ import { defineCommand } from "../cli/command.ts";
 import { out } from "../cli/output.ts";
 import { local } from "../lib/time.ts";
 import { acknowledgeInvariants } from "./acks.ts";
-import { checkInvariants, INVARIANTS, type Violation } from "./invariants.ts";
+import { allInvariants, checkInvariants, type Violation } from "./invariants.ts";
 
 export const evalInvariants = defineCommand({
   name: "eval invariants",
@@ -26,14 +26,16 @@ export const evalInvariants = defineCommand({
     if (bool(a, "json")) return out(JSON.stringify(found, null, 2));
     const by = new Map<string, Violation[]>();
     for (const x of found) by.set(x.invariant, [...(by.get(x.invariant) ?? []), x]);
-    const lines = INVARIANTS.filter((i) => !flags(a, "only").length || flags(a, "only").includes(i.id)).map((i) => {
-      const vs = by.get(i.id) ?? [];
-      return [
-        `${vs.length ? "✗" : "✓"} ${i.id}: ${i.says}`,
-        ...vs.slice(0, 5).map((x) => `    ${local(x.at)}  ${x.what}`),
-        ...(vs.length > 5 ? [`    … and ${vs.length - 5} more`] : []),
-      ].join("\n");
-    });
+    const lines = allInvariants()
+      .filter((i) => !flags(a, "only").length || flags(a, "only").includes(i.id))
+      .map((i) => {
+        const vs = by.get(i.id) ?? [];
+        return [
+          `${vs.length ? "✗" : "✓"} ${i.id}: ${i.says}`,
+          ...vs.slice(0, 5).map((x) => `    ${local(x.at)}  ${x.what}`),
+          ...(vs.length > 5 ? [`    … and ${vs.length - 5} more`] : []),
+        ].join("\n");
+      });
     lines.push(
       "",
       found.length

@@ -1,9 +1,10 @@
-// The table contracts (src/data/tables/<table>.ts) against the live schema: after every migration, each table has a
+// The table contracts (src/data/tables/<table>.ts, or a module's src/<module>/data/<table>.ts) against the live schema:
+// after every migration, core's and each module's, each table has a
 // module, and each module's TypeBox row schema names exactly the table's columns, NULL where the column may be NULL,
 // with the column's type (a JSON column holds what it parses to, so only its nullability is checked).
 
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openDb } from "../src/data/db.ts";
@@ -29,7 +30,15 @@ const tables = (db.prepare("PRAGMA table_list").all() as { name: string; type: s
   .map((t) => t.name)
   .sort();
 
-const fileOf = (table: string) => join(import.meta.dirname, "..", "src", "data", "tables", `${table.replaceAll("_", "-")}.ts`);
+const SRC = join(import.meta.dirname, "..", "src");
+/** A table's adapter: core's in src/data/tables/, a module's in its own data/ folder. */
+const fileOf = (table: string) => {
+  const file = `${table.replaceAll("_", "-")}.ts`;
+  const core = join(SRC, "data", "tables", file);
+  if (existsSync(core)) return core;
+  const mod = readdirSync(SRC).find((d) => existsSync(join(SRC, d, "data", file)));
+  return mod ? join(SRC, mod, "data", file) : core;
+};
 
 test("data contract: every table has an adapter module", () => {
   assert.ok(tables.length > 40, `found ${tables.length} tables`);

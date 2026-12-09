@@ -1,5 +1,6 @@
 // Architecture rules, checked on the source (one entry each in RULES):
-//   - all SQL lives in src/data/, and src/data/ imports nothing in src/ but src/lib/;
+//   - all SQL lives in src/data/ (or a listed module's own src/<module>/data/), and the data layer imports nothing in
+//     src/ but src/lib/ and src/data/;
 //   - src/ is layered: every folder is in one layer of LAYERS, and a module imports only its own layer or lower;
 //   - the import graph has no cycles.
 //
@@ -55,7 +56,9 @@ function matches(s: Source, patterns: RegExp[]): Violation[] {
 const perFile = (applies: (path: string) => boolean, check: (s: Source) => Violation[]) => () =>
   sources.filter((s) => applies(s.path)).flatMap(check);
 
-const inData = (p: string) => p.startsWith("src/data/");
+/** A listed module's own data layer (src/<module>/data/): its tables and queries, held to src/data/'s rules. */
+const moduleData = (p: string) => /^src\/([a-z0-9-]+)\/data\//.exec(p)?.[1];
+const inData = (p: string) => p.startsWith("src/data/") || listed.includes(moduleData(p) ?? "");
 
 /** One import of a module in src/ (or, for a file outside src/, any relative one). `to` is the imported file, from the
  *  repo's root; `typeOnly`: `import type` or `export type`, which Node never loads. */
@@ -145,6 +148,8 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "render",
       "stance",
       "review",
+      // what an invariant is, which modules add theirs to (filled by modules; checked by invariants)
+      "audit",
       "invariants",
       "evals",
       "onboarding",
@@ -172,7 +177,11 @@ const FILE_LAYERS: Record<string, string> = { "module.ts": "interfaces", "cli.ts
 // A module's commands and routes may also sit in its own `cli/` and `web/` folders (src/<module>/cli/…).
 const byName = (path: string): string | undefined =>
   FILE_LAYERS[path.split("/").at(-1) ?? ""] ??
-  (/^src\/[^/]+\/(cli|web)\//.test(path) && folderOf(path) !== "cli" ? "interfaces" : undefined);
+  (/^src\/[^/]+\/(cli|web)\//.test(path) && folderOf(path) !== "cli"
+    ? "interfaces"
+    : moduleData(path) && folderOf(path) !== "data"
+      ? "data"
+      : undefined);
 const layerOfPath = (path: string): number | undefined => {
   const named = byName(path);
   return named ? LAYERS.findIndex((l) => l.name === named) : layerOf.get(folderOf(path));
@@ -281,11 +290,17 @@ const RULES: Rule[] = [
     ),
   },
   {
-    name: "src/data/ imports nothing from src/ but src/lib/",
+    name: "src/data/ imports nothing from src/ but src/lib/ (a module's data/, also its own data/)",
     why: "the data layer is dumb CRUD and queries: no business rules, and no way for a cycle to run through it (types included)",
     find: perFile(inData, (s) =>
       importsOf(s, true)
-        .filter((i) => i.to.startsWith("src/") && !i.to.startsWith("src/data/") && !i.to.startsWith("src/lib/"))
+        .filter(
+          (i) =>
+            i.to.startsWith("src/") &&
+            !i.to.startsWith("src/data/") &&
+            !i.to.startsWith("src/lib/") &&
+            !(moduleData(s.path) && moduleData(i.to) === moduleData(s.path)),
+        )
         .map((i) => ({ ...i, path: s.path })),
     ),
   },

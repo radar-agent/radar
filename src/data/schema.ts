@@ -1,9 +1,24 @@
-// The schema: every migration in order, and the repair that adds what an edited migration left out. Only src/data/db.ts
-// applies them (openDb); `radar doctor` reports and repairs drift.
+// The schema: core's migrations in order, each module's own (MODULE_SCHEMA), and the repair that adds what an edited
+// migration left out. Only src/data/db.ts applies them (openDb); `radar doctor` reports and repairs drift.
 
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { point } from "../lib/modules.ts";
 import type { Db } from "./db.ts";
+
+/** A module's tables: its migrations in order, each run once (`module_migrations` keeps how far each module got). A
+ *  module's tables are its own: no core table refers to them, and a removed module's stay, unread. */
+export const MODULE_SCHEMA = point<string[]>("schema");
+
+/** Each loaded module's migrations, by module id, in load order. */
+export function moduleMigrations(): [string, string[]][] {
+  const by = new Map<string, string[]>();
+  for (const o of MODULE_SCHEMA.owned()) by.set(o.module, [...(by.get(o.module) ?? []), ...o.item]);
+  return [...by];
+}
+
+/** Every migration a fresh database gets: core's, then each loaded module's. */
+const allMigrations = () => [...MIGRATIONS, ...moduleMigrations().flatMap(([, m]) => m)];
 
 export const MIGRATIONS: string[] = [
   // 1: tickets, relations, events, repos, slots.
@@ -839,10 +854,23 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE repos ADD COLUMN ignore_checks TEXT NOT NULL DEFAULT '[]';
   `,
+  // 48: how far each module's own migrations have run (MODULE_SCHEMA).
+  `
+  CREATE TABLE module_migrations (
+    module  TEXT PRIMARY KEY,
+    version INTEGER NOT NULL
+  );
+  `,
 ];
 
-let hashed: number | undefined;
-export const schemaHash = () => (hashed ??= createHash("sha256").update(MIGRATIONS.join("\0")).digest().readInt32BE(0));
+const hashes = new Map<string, number>();
+/** A hash of every migration's text: when it changes, openDb compares the database with a fresh build. */
+export const schemaHash = () => {
+  const text = allMigrations().join("\0");
+  let h = hashes.get(text);
+  if (h === undefined) hashes.set(text, (h = createHash("sha256").update(text).digest().readInt32BE(0)));
+  return h;
+};
 
 type Col = { tbl: string; name: string; type: string; notnull: number; dflt_value: string | null };
 const columns = (db: Db) =>
@@ -858,7 +886,7 @@ export type Drift = { table: string; column?: string; index?: string; fixable: b
 export function schemaDrift(db: Db): Drift[] {
   const fresh = new DatabaseSync(":memory:");
   try {
-    for (const m of MIGRATIONS) fresh.exec(m);
+    for (const m of allMigrations()) fresh.exec(m);
     const have = new Set(columns(db).map((c) => `${c.tbl}.${c.name}`));
     const tables = new Set(
       (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name),
@@ -892,7 +920,7 @@ export function repairSchema(db: Db): Drift[] {
   if (!drift.length) return [];
   const fresh = new DatabaseSync(":memory:");
   try {
-    for (const m of MIGRATIONS) fresh.exec(m);
+    for (const m of allMigrations()) fresh.exec(m);
     const sql = (type: string, name: string) =>
       (fresh.prepare("SELECT sql FROM sqlite_master WHERE type = ? AND name = ?").get(type, name) as { sql: string }).sql;
     const col = new Map(columns(fresh).map((c) => [`${c.tbl}.${c.name}`, c]));

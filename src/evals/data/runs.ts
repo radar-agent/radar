@@ -1,7 +1,7 @@
 // Queries the evals module (src/evals/) folds into its scorecard: each worker run with what it spent, and each ticket's
 // signs of how its work went. Nothing is stored: the scorecard is read from the ledger and the event log when asked.
-import type { Db } from "../db.ts";
-import { stmt } from "../db.ts";
+import type { Db } from "../../data/db.ts";
+import { stmt } from "../../data/db.ts";
 
 /** One worker run: its ticket, the configuration it ran on, how it ended and what it spent. */
 export type ScoredRun = {

@@ -5,11 +5,11 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { redactValue } from "../lib/redact.ts";
 import { nowMs } from "../lib/time.ts";
-import { MIGRATIONS, repairSchema, schemaHash } from "./schema.ts";
+import { MIGRATIONS, moduleMigrations, repairSchema, schemaHash } from "./schema.ts";
 
 export type Db = DatabaseSync;
 
-export { type Drift, MIGRATIONS, repairSchema, schemaDrift } from "./schema.ts";
+export { type Drift, MIGRATIONS, MODULE_SCHEMA, repairSchema, schemaDrift } from "./schema.ts";
 
 const statements = new WeakMap<Db, Map<string, StatementSync>>();
 
@@ -41,6 +41,17 @@ function migrate(db: Db): void {
       db.exec(MIGRATIONS[v] as string);
       db.exec(`PRAGMA user_version = ${v + 1}`);
     });
+  }
+  for (const [module, steps] of moduleMigrations()) {
+    const at =
+      (db.prepare("SELECT version FROM module_migrations WHERE module = ?").get(module) as { version: number } | undefined)?.version ?? 0;
+    for (let v = at; v < steps.length; v++)
+      tx(db, () => {
+        db.exec(steps[v] as string);
+        db.prepare(
+          "INSERT INTO module_migrations (module, version) VALUES (?, ?) ON CONFLICT(module) DO UPDATE SET version = excluded.version",
+        ).run(module, v + 1);
+      });
   }
   // Each migration runs once by number, so one edited after it ran leaves the database short of what the code expects.
   // When the migrations' text changes (by hash), compare with a fresh build and add what's missing.

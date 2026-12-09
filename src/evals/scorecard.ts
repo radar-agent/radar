@@ -3,7 +3,7 @@
 // runs nothing. It's confounded: configurations got different tickets, so its numbers point at what's worth testing,
 // they don't prove a configuration better.
 import type { Db } from "../data/db.ts";
-import { type ScoredRun, scoredRuns, ticketEventCounts } from "../data/queries/evals.ts";
+import { type ScoredRun, scoredRuns, ticketEventCounts } from "./data/runs.ts";
 
 /** A run handed its ticket back (to the person, or as done). */
 const HANDED_BACK = new Set(["done", "review"]);

@@ -6,6 +6,7 @@
 // An invariant reads only the event log and the tables' current state. It never trusts the code that wrote the
 // events: "a round counts when a worker runs it" is checked by finding the run, not by asking the follower.
 
+import { INVARIANT_RULES, type Invariant, type InvariantSettings, type Violation } from "../audit/invariant.ts";
 import { type Db, event } from "../data/db.ts";
 import * as q from "../data/queries/invariants.ts";
 import { openPanes } from "../data/queries/panes.ts";
@@ -17,7 +18,7 @@ import * as prs from "../data/tables/prs.ts";
 import { isAgentDown, isUsageLimit, resetTime } from "../harness/down.ts";
 import { QUICK_CRASH_MS } from "../harness/holds.ts";
 import { ADAPTERS } from "../harness/registry.ts";
-import { CLEAN_OUTCOMES, dueAt, type Graces, OVERDUE_SLACK_MS } from "../herdr/panes.ts";
+import { CLEAN_OUTCOMES, dueAt, OVERDUE_SLACK_MS } from "../herdr/panes.ts";
 import { DEFAULT_CONFIG } from "../lib/config.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { unlandedCommits } from "../pool/land.ts";
@@ -31,10 +32,8 @@ import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets, stepBackT
 /** The harnesses that keep a usage ledger: each adapter's harness says whether it can read one (`ledger`). */
 const ledgerHarnesses = () => ADAPTERS.filter((a) => typeof a.create(DEFAULT_CONFIG).ledger === "function").map((a) => a.name);
 
-export type Violation = { invariant: string; at: number; seq: number; what: string };
-/** The settings an invariant may need (a pane's grace): the running config's, else the defaults. */
-export type InvariantSettings = Graces;
-export type Invariant = { id: string; says: string; incident: string; check(db: Db, since: number, s?: InvariantSettings): Violation[] };
+export type { Invariant, InvariantSettings, Violation };
+
 const DEFAULT_SETTINGS: InvariantSettings = { tabGraceMs: DEFAULT_CONFIG.tabGraceMs, failedTabGraceMs: DEFAULT_CONFIG.failedTabGraceMs };
 
 type Ev = { seq: number; at: number; actor: string; kind: string; ticket: string | null; p: Record<string, unknown> };
@@ -755,10 +754,14 @@ export const INVARIANTS: Invariant[] = [
   },
 ];
 
+/** Radar's own invariants, then each loaded module's. */
+export const allInvariants = (): Invariant[] => [...INVARIANTS, ...INVARIANT_RULES.list()];
+
 /** Every violation since `since` (epoch ms), oldest first. */
 export function checkInvariants(db: Db, since = 0, only?: string[], settings: InvariantSettings = DEFAULT_SETTINGS): Violation[] {
   const s = { tabGraceMs: settings.tabGraceMs, failedTabGraceMs: settings.failedTabGraceMs };
-  return INVARIANTS.filter((i) => !only?.length || only.includes(i.id))
+  return allInvariants()
+    .filter((i) => !only?.length || only.includes(i.id))
     .flatMap((i) => i.check(db, since, s))
     .sort((a, b) => a.seq - b.seq || a.at - b.at);
 }
