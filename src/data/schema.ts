@@ -834,6 +834,11 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX outbox_status ON outbox (status, created_at);
   `,
+  // 47: checks the person leaves red in a repo (a JSON list of names; * matches any run of characters): the PR
+  // follower reads them as not failing (src/prs/prs.ts).
+  `
+  ALTER TABLE repos ADD COLUMN ignore_checks TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 let hashed: number | undefined;

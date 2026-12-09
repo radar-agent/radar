@@ -7,7 +7,11 @@ import type { ForgeKind } from "../lib/config-sections.ts";
 
 export type { ForgeKind };
 
-export type Check = { name: string; state: "pass" | "fail" | "pending" | "skipped"; url: string | null };
+/** `ignored`: the person leaves this check red in its repo (the repo's ignore_checks); set by core on a read, never by
+ *  a forge. A failing check that's ignored isn't failing (`fails`). */
+export type Check = { name: string; state: "pass" | "fail" | "pending" | "skipped"; url: string | null; ignored?: boolean };
+/** Whether a check fails and counts: failed, and not one the person leaves red. */
+export const fails = (c: Check): boolean => c.state === "fail" && !c.ignored;
 /** `trusted: false` when the forge says the author has no standing in the repo (on GitHub: not its owner, a member, a
  *  collaborator or an installed app). Such comments are shown, never turned into work: they would be a stranger's
  *  instructions to an agent with a shell. Absent when the forge doesn't say. */
@@ -102,8 +106,10 @@ export interface Forge {
     prId: string,
     r: { event: "COMMENT" | "REQUEST_CHANGES" | "APPROVE"; body: string; comments: { path: string; line: number; body: string }[] },
   ): string;
-  /** Re-runs the CI behind `failed` (the PR's failing checks); returns what it re-ran (run or job ids). */
-  rerunFailed(pr: PrRef, failed: Check[]): string[];
+  /** Re-runs the CI behind `failed` (the PR's failing checks); returns what it re-ran (run or job ids). With
+   *  `beyondSha`, a failure the read didn't list (past the checks it reads) counts too: every failed CI run on that
+   *  commit is re-run, where the forge can list them. */
+  rerunFailed(pr: PrRef, failed: Check[], beyondSha?: string): string[];
   /** Adds and removes labels on a PR, by name (a label that doesn't exist on the repo is an error, never created). */
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void;
   /** The repository's id and default branch, and an open PR from `head` if there is one: one read before opening. */

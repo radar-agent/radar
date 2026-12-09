@@ -112,8 +112,11 @@ export class FakeGitHub implements Forge {
     return "https://github.com/acme/app/pull/9#review-1";
   }
   reran: string[][] = [];
-  rerunFailed(_pr: PrRef, failed: { url: string | null }[]) {
+  /** The failed runs on each commit that `beyondSha` reruns find (a failure past the checks the read lists). */
+  failedRuns = new Map<string, string[]>();
+  rerunFailed(_pr: PrRef, failed: { url: string | null }[], beyondSha?: string) {
     const runs = failed.map((f) => /runs\/(\d+)/.exec(f.url ?? "")?.[1]).filter((x): x is string => !!x);
+    for (const id of beyondSha ? (this.failedRuns.get(beyondSha) ?? []) : []) if (!runs.includes(id)) runs.push(id);
     this.reran.push(runs);
     return runs;
   }

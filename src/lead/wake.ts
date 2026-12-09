@@ -234,8 +234,23 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
               ? `${p.pr} merged, and the build of ${sha} on ${p.base} is green${r.ticket ? `: ${r.ticket} is done` : ""}`
               : `${p.pr} merged, but the build of ${sha} on ${p.base} didn't pass or fail within a day; Radar stopped waiting${r.ticket ? ` and closed ${r.ticket}` : ""}`,
       });
+    } else if (r.kind === "lead_pending") {
+      const due = (p.items as { kind: string; id: string; since: number; text: string }[] | undefined) ?? [];
+      const mins = (since: number) => Math.max(1, Math.round((r.at - since) / 60_000));
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `Still waiting on your decision (radar now lists them all):${due.map((x) => `\n  - ${x.text} (${mins(x.since)} min)`).join("")}\n  Answer or pass on each ask (radar answer | radar ask escalate), decide each proposal (radar proposal accept|reject <id> --why "…"), and land, requeue or close what's assigned to you`,
+      });
     } else if (r.kind === "pr_escalated") {
-      items.push({ seq: r.seq, at: r.at, text: `${p.pr} still has ${p.item} after two rounds; it's in the person's inbox` });
+      const found = (p.items as string[] | undefined) ?? [String(p.item)];
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: p.ask
+          ? `${p.pr} still has ${found.join(", ")} after two rounds: ${p.ask} asks you what should happen. Answer it (radar answer ${p.ask} 1 gives each one more round, with any guidance), or pass it on with what you know (radar ask escalate ${p.ask} --why "…")`
+          : `${p.pr} still has ${found.join(", ")} after two rounds; it's in the person's inbox`,
+      });
     } else if (r.kind === "pr_review_drafted") {
       items.push({ seq: r.seq, at: r.at, text: `a review of ${p.pr} is drafted and waiting for the person to post (${p.ask})` });
     } else if (r.kind === "pr_reviewed") {

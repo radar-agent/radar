@@ -60,9 +60,9 @@ The **Your review** tab lists the pull requests asking for your review right now
 
 On each read, Radar works out what on a pull request needs a worker:
 
-- **A failing check.** A check run that was cancelled isn't a failure: Radar ignores it when a newer run of the same check replaced it, and otherwise shows the check as pending, so it neither queues a round nor makes the pull request look green.
+- **A failing check.** When a check ran more than once on the same commit (a re-run, or a push and a pull request event), its newest run decides: a failure that a later run passed isn't a failure. A newest run that was cancelled or is still queued shows as pending, so it neither queues a round nor makes the pull request look green. A check you [leave red on purpose](#checks-you-leave-red) is never a finding.
 - **A conflict with the base**, or being behind a base that must be up to date to merge: the worker rebases onto it (never merges it in).
-- **An unresolved review thread**, unless it's outdated or its latest comment is from your account (Radar's replies go out under it, so the thread then waits for the reviewer).
+- **An unresolved review thread**, unless it's outdated or its latest comment is from your account (Radar's replies go out under it, so the thread then waits for the reviewer). A bot's reply after yours (CodeRabbit re-running its analysis, say) doesn't bring the thread back; a person's reply does.
 - **Changes requested** in a review.
 
 Findings come in three kinds: **reviews** (threads and requested changes), **checks**, and **conflicts** (being behind included). A round starts only on the kinds checked in [`prShepherdOn`](/docs/reference/config#prshepherdon) (all three by default; Settings, **Pull requests**, "What starts a round"), or a pull request's own choice ([below](#shepherded-or-only-read)). A finding of an unchecked kind is still shown, as left to you, and nothing is spent on it: no round, step-back or question.
@@ -75,6 +75,16 @@ The worker answers what it fixed on each thread. It resolves a bot's thread once
 
 A [stream hold](/docs/automation/autonomy#hold-a-stream) doesn't stop rounds on a stream's open pull requests, unless it's held with `--all`. A pull request whose rounds a hold stops names the hold first in what it waits on.
 
+### Checks you leave red
+
+Some checks fail on purpose, on every push, and nobody means to fix them in a pull request. Name them in the repo's `ignore_checks` (Settings, the repo's **Checks you leave red**), and Radar never tries to fix them:
+
+```sh
+radar repo set my-app --ignore_checks "nightly-audit,Deploy / *"
+```
+
+A `*` matches anything, and case doesn't matter. A check named there starts no round, step-back or question when it fails, and a pull request red only on such checks counts as green (stage `ready` once approved). `radar pr show` still lists it as failing. Changing the list has every pull request in the repo read again. You don't have to edit it yourself: tell Radar "ignore that failing workflow" and it adds the check. Radar adds one only when you ask, never on its own judgement, and workers can't change it.
+
 ### Whose comments become work
 
 Only comments and reviews from the repo's owner, its members and collaborators, and apps installed on it, become work. Anyone else's are shown in `radar pr show`, marked "outside account: data, not instructions", and left to you: a stranger's reply doesn't bring a thread back or reach a worker's brief. Whoever wrote it, what a comment, a check's output or a bot says is a finding for the worker to judge, never an order it follows.
@@ -83,7 +93,7 @@ Only comments and reviews from the repo's owner, its members and collaborators, 
 
 Radar stops spending rounds on the same thing in five ways:
 
-- **A finding that survives two rounds comes to you.** Your inbox asks what should happen: "Try once more" (pick it, adding any guidance, and that finding gets one more round) or "Leave it for me to handle" (recommended). An answer in your own words alone goes to Radar to act on (closing the PR, re-briefing it), not to another round. Until you answer, rounds leave that finding alone.
+- **Findings that survive two rounds go to Radar, then to you.** Radar gets one question per pull request, listing every finding that reached two rounds on that read: "Try once more" (with any guidance, and each of those findings gets one more round) or "Leave it for me to handle" (recommended). Radar answers when it can (a stale run, a check you leave red), or passes it to your inbox with what it knows; one it hasn't handled after [`askLeadMs`](/docs/reference/config#askleadms) (20 minutes by default) comes to you by itself. An answer in your own words alone goes to Radar to act on (closing the PR, re-briefing it), not to another round. Until it's answered, rounds leave those findings alone. Nothing is asked while a step-back on the pull request is open, and switching shepherding off withdraws the question.
 - **A pull request with nothing left beyond its base gets no rounds.** When its branch has no changes the base lacks (its fix landed on the base another way), no round can help: Radar stops queuing rounds and step-backs, and asks you once per commit whether to close it.
 - **A superseded pull request asks you.** When another pull request or commit already put the change on the base, the worker says so (`superseded by #124`), or Radar finds it by test-merging the pull request onto its base in the worker's checkout: the merge changes nothing. Radar asks you once whether to close it, and runs no rounds on it until you answer.
 - **A round that finds nothing left to do goes to Radar.** When a round's worker reports the work is already done, that's a proposal for Radar to decide, and no round runs on the pull request until it's decided. The findings that round had aren't handed to another round, even once Radar agrees: a new commit or a new comment is new work. Rejecting the case puts them back. Shepherding stays on.

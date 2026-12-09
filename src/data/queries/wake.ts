@@ -59,6 +59,7 @@ export const LEAD_NEWS_KINDS = [
   "stream_hold_overdue",
   "plan_applied",
   "plan_failed",
+  "lead_pending",
 ] as const;
 
 /** Events after `after` of the kinds that can be news to the lead, in order, payloads as stored. */

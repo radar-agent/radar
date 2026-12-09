@@ -18,6 +18,7 @@
 //   branch_prefix  prefix for new tickets' branches (`radar/`). Existing tickets keep their branch.
 //   land           pr | local: how its tickets' work lands by default (LANDS, landing()).
 //   land_by        lead (default) | person: who takes local work once its review passes (LAND_BY, landedBy()).
+//   ignore_checks  checks the person leaves red (names, * a wildcard): the PR follower reads them as not failing.
 
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -66,6 +67,9 @@ export type Repo = {
   risk: "standard" | "full";
   land: Land;
   land_by: LandBy;
+  /** Checks the person leaves red on purpose (names; `*` matches any run of characters): a PR follower reads them as
+   *  not failing, so they start no round, step-back or ask, and a PR red only on them reads as green. */
+  ignore_checks: string[];
   created_at: number;
   updated_at: number | null;
 };
@@ -99,6 +103,21 @@ export function landedBy(db: Db, repo: Pick<Repo, "land_by" | "name">, t: Stream
   return { by: repo.land_by === "person" ? "person" : "lead", from: `repo ${repo.name}` };
 }
 
+/** Whether the person leaves check `name` red in this repo (its `ignore_checks`; `*` matches any run of characters,
+ *  case ignored). */
+export function ignoresCheck(repo: Pick<Repo, "ignore_checks">, name: string): boolean {
+  return (repo.ignore_checks ?? []).some((p) =>
+    new RegExp(
+      `^${p
+        .trim()
+        .split("*")
+        .map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+        .join(".*")}$`,
+      "i",
+    ).test(name),
+  );
+}
+
 /** The fields a patch may change (`name` is create-only). */
 export type RepoPatch = Partial<Omit<Repo, "name" | "created_at" | "updated_at">>;
 
@@ -120,6 +139,7 @@ function fromRow(r: repos.RepoRow): Repo {
     risk: r.risk === "full" ? "full" : "standard",
     land: r.land === "local" ? "local" : "pr",
     land_by: r.land_by === "person" ? "person" : "lead",
+    ignore_checks: Array.isArray(r.ignore_checks) ? r.ignore_checks.map(String) : [],
     created_at: Number(r.created_at),
     updated_at: r.updated_at == null ? null : Number(r.updated_at),
   };
@@ -177,6 +197,8 @@ export function validateRepo(r: Repo): void {
   if (r.trunk_push !== undefined && !TRUNK_PUSH.includes(r.trunk_push))
     throw new PoolError(`trunk_push is one of ${TRUNK_PUSH.join(", ")}`);
   if (!PUSH_ON.includes(r.push_on)) throw new PoolError(`push_on is one of ${PUSH_ON.join(", ")}`);
+  if (r.ignore_checks !== undefined && (!Array.isArray(r.ignore_checks) || r.ignore_checks.some((x) => typeof x !== "string" || !x.trim())))
+    throw new PoolError('ignore_checks is a list of check names, e.g. ["nightly-audit", "Deploy / *"]');
   if (r.push_on !== "never" && r.push_remote === null) throw new PoolError(`push_on ${r.push_on} needs a push_remote`);
   if (!refExists(r.path, r.base) && !refExists(r.path, `${r.fetch_remote}/${r.base}`))
     throw new PoolError(`base ${r.base} doesn't exist in ${r.path} (locally or on ${r.fetch_remote})`);
@@ -216,6 +238,7 @@ export function addRepo(c: PoolCtx, a: NewRepo): Repo {
     risk: a.risk ?? "standard",
     land: a.land ?? "pr",
     land_by: a.land_by ?? "lead",
+    ignore_checks: a.ignore_checks ?? [],
     created_at: nowMs(),
     updated_at: null,
   };
@@ -241,6 +264,7 @@ export function addRepo(c: PoolCtx, a: NewRepo): Repo {
       steps: r.steps,
       trunk_push: r.trunk_push,
       land_by: r.land_by,
+      ignore_checks: r.ignore_checks,
     });
     event(c.db, c.actor, "repo_created", null, { repo: r.name, ...r });
   });

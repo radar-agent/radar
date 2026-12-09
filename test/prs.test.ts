@@ -202,7 +202,7 @@ test("a PR's own worker labels it (run-cypress starts its CI) within the person'
   assert.throws(() => labelPr(c, worker, { ...row, kind: "review" }, { add: ["x"], remove: [] }), /someone else's PR/);
 });
 
-test("a finding that survives two rounds goes to the person instead of a third round; their guidance buys one more", () => {
+test("a finding that survives two rounds goes to the lead instead of a third round; guidance buys one more", () => {
   const { gh, c } = setup();
   const failing = (sha: string, at: string) =>
     snap(1, { headSha: sha, updatedAt: at, checks: [{ name: "e2e", state: "fail", url: null }] });
@@ -222,7 +222,8 @@ test("a finding that survives two rounds goes to the person instead of a third r
   assert.equal(getTicket(w.db, t)?.status, "done", "no third round");
   const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.some((x) => x.startsWith("pr-escalation:")));
   assert.ok(ask);
-  answerAsk(w.db, "human:t", ask.id, { choice: 0, text: "the e2e env is flaky on Mondays; rerun it" });
+  assert.equal(ask.for_whom, "lead", "the lead decides first, and passes it on when it's the person's call");
+  answerAsk(w.db, "agent:lead", ask.id, { choice: 0, text: "the e2e env is flaky on Mondays; rerun it" });
   syncPrs(c);
   assert.equal(getTicket(w.db, t)?.status, "todo", "one more round, with the answer in its handoff");
   assert.match(getTicket(w.db, t)?.handoff ?? "", /flaky on Mondays/);

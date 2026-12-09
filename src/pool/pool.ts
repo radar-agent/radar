@@ -29,6 +29,7 @@ import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Db, event, tx } from "../data/db.ts";
 import { openTicketIdsInRepo } from "../data/queries/pool.ts";
+import * as prs from "../data/tables/prs.ts";
 import * as repos from "../data/tables/repos.ts";
 import * as slots from "../data/tables/slots.ts";
 import * as tickets from "../data/tables/tickets.ts";
@@ -761,6 +762,7 @@ const COLUMNS: (keyof RepoPatch)[] = [
   "risk",
   "land",
   "land_by",
+  "ignore_checks",
 ];
 
 /** Changes the repo's fields in `patch`; returns the repo and any slots it moved to trash. */
@@ -790,6 +792,8 @@ export function updateRepo(c: PoolCtx, name: string, patch: RepoPatch): { repo: 
   tx(c.db, () => {
     const set = Object.fromEntries(changed.map((k) => [k, k === "fetch" ? (next[k] ? 1 : 0) : next[k]])) as repos.RepoPatch;
     repos.patch(c.db, name, { ...set, updated_at: nowMs() });
+    // Which checks count as failing changed: each of the repo's PRs is read afresh on the next poll.
+    if (changed.includes("ignore_checks")) prs.patchWhere(c.db, { repo: name }, { fingerprint: null });
     event(c.db, c.actor, "repo_updated", null, {
       repo: name,
       changes: Object.fromEntries(changed.map((k) => [k, [old[k], next[k]]])),

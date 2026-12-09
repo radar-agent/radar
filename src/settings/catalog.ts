@@ -882,6 +882,23 @@ export const SETTINGS: Setting[] = [
     ],
   },
   {
+    key: "ignore_checks",
+    scope: "repo",
+    group: "repo-work",
+    label: "Checks you leave red",
+    kind: "list",
+    summary: "CI checks in this repo that fail on purpose, which Radar never tries to fix on a pull request.",
+    detail:
+      "A check named here (a * matches anything) starts no round, step-back or question when it fails, and a pull request red only on such checks counts as green. `radar pr show` still lists it. Ask Radar (“ignore that failing workflow”) and it sets it for you.",
+    asks: [
+      "ignore that failing workflow",
+      "ignore a failing check",
+      "stop fixing this check",
+      "this check is always red",
+      "radar keeps working on a check i leave red",
+    ],
+  },
+  {
     key: "trunk_push",
     scope: "repo",
     group: "repo-work",
