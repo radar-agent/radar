@@ -58,6 +58,37 @@ radar usage --by waste --since 30d --role shepherd
 
 It takes the same scope flags as the other breakdowns.
 
+## Which model does each kind of work best
+
+When you run more than one model, you'll want to know which one earns its cost on which work. The scorecard answers from the work Radar has already done, without running anything new. Say your agents have written docs on both Opus and Sonnet for a month: the scorecard shows Sonnet handed back nearly as many of them at a fifth of the tokens and a third of the time.
+
+```sh
+radar eval scorecard                    # the last 30 days, every role
+radar eval scorecard --role coder --since 7d
+radar eval scorecard --since all --json
+```
+
+```
+coder
+  type  configuration                      runs  handed back  tickets done  rounds  step-backs  tokens/run  $/run  min/run
+  docs  claude/subscription/sonnet@medium    14          93%         11/12       0           0        380k  $0.40        4
+  docs  claude/subscription/opus@high         9         100%           9/9       0           0        2.1M  $3.10       11
+  fix   claude/subscription/opus@high        31          87%         24/27       0           2        3.4M  $4.80       14
+```
+
+Each row is one role, one kind of work and one configuration (which model a task ran on, and how it's paid for). The kind of work comes from the task's labels (`docs`, `tests`, `bug` or `fix`, `feature`, `refactor`, `research`), then from a prefix on its title (`fix: …`, `docs: …`), and is `other` for the rest, or `research` for a task outside a repo.
+
+| Column | What it counts |
+|---|---|
+| runs | Runs on this configuration that ended in the period |
+| handed back | Of the runs that handed their task back or failed, the share that handed it back. A run that was stopped, or put back on the queue without spending an attempt, counts neither way |
+| tickets done | Of the tasks whose first run was on this configuration, how many are done |
+| rounds, step-backs | PR rounds and step-backs on those tasks |
+| tokens/run, min/run | The median run's tokens (every class, cache reads included) and minutes |
+| $/run | The average run's tokens at the provider's list price. On a subscription that's what the same work would cost metered, not what you pay |
+
+**The numbers suggest, they don't prove.** Each configuration got different tasks, so a model that was given the easy ones looks better than it is. Read the scorecard as a list of what's worth testing. Rounds on a pull request are counted on that PR's own task, so a coder's rows show none.
+
 ## The Insights page
 
 The web UI has an **Insights** page in its sidebar, just above Activity.

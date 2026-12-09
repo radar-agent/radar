@@ -146,6 +146,7 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "stance",
       "review",
       "invariants",
+      "evals",
       "onboarding",
     ],
   },

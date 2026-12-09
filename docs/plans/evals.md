@@ -203,7 +203,7 @@ Small first, each step useful on its own.
 
 | # | What | Size |
 |---|---|---|
-| 1 | `radar eval scorecard`: the online fold per role × task type × configuration, with the confounding warning. No new runs. Task types. | 1 PR |
+| 1 | Built: `radar eval scorecard` (`src/evals/`, the evals module): the online fold per role × task type × configuration, with the confounding warning. No new runs. Task types from labels and title prefixes. | 1 PR |
 | 2 | The improvement level, pins, the exploration budget and the quality floor (settings, `radar role pin`); `experiments` and `improvements` tables; the invariants that guard them. | 1 PR |
 | 3 | Experiments on real work for routes: random assignment within a type, Thompson sampling, early stopping, the fallback to the current route; apply at level 2, propose at 1; the watch after applying and the automatic revert; news, `radar improve`, `why`, `revert`. | 2 to 3 PRs |
 | 4 | Limits, the frontier and weights; presets; per-role settings; routes per task type. | 2 PRs |
