@@ -180,8 +180,10 @@ export const INVARIANTS: Invariant[] = [
     check(db, since) {
       return events(db, ["workers_held"], since).flatMap((h) => {
         if (!isUsageLimit(String(h.p.why))) return [];
-        // An hourly probe before the stated reset is by design (one-probe-after-hold covers it), not a hold cut short.
+        // An hourly probe before the stated reset is by design (one-probe-after-hold covers it), not a hold cut short;
+        // so is a probe into a limit that states no reset (a spend cap), which holds longer each time it's met again.
         if (Number(h.p.resets) > Number(h.p.until)) return [];
+        if (resetTime(String(h.p.why), h.at) === null) return [];
         const until = Number(h.p.until);
         const next = q.firstExitAfter(db, until, h.seq, holdAccount(h));
         if (!next) return [];

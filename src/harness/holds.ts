@@ -9,8 +9,28 @@ import { isAgentDown, isLoggedOut, isUsageLimit, resetTime } from "./down.ts";
 export const CRASH_RUN = 3;
 export const HOLD_MS = 10 * 60_000;
 
-/** How long a usage limit holds when its message gives no reset time. */
+/** How long a usage limit holds when its message gives no reset time (a spend cap, credits run out): at first. Each
+ *  probe that meets it again doubles the hold, up to LIMIT_HOLD_MAX_MS, since only the person lifts such a limit
+ *  (`radar resume <connection>` once they have). */
 export const LIMIT_HOLD_MS = 30 * 60_000;
+export const LIMIT_HOLD_MAX_MS = 8 * 60 * 60_000;
+/** How many of a connection's latest exits are read to find its run of unstated limits. */
+const UNSTATED_STREAK = 50;
+
+/** The hold after the newest of `exits` (newest first), all on one connection: LIMIT_HOLD_MS, doubled for every exit
+ *  in the run of unstated usage limits ending with it that came after the hold before it had ended (a probe). */
+function unstatedHoldMs(exits: { at: number; payload: unknown }[]): number {
+  const run: number[] = [];
+  for (const e of exits) {
+    const why = (e.payload as { why?: string }).why;
+    if (!isUsageLimit(why) || resetTime(why as string, e.at) !== null) break;
+    run.unshift(e.at);
+  }
+  let hold = LIMIT_HOLD_MS;
+  for (let i = 1; i < run.length; i++)
+    if ((run[i] as number) >= (run[i - 1] as number) + hold) hold = Math.min(hold * 2, LIMIT_HOLD_MAX_MS);
+  return hold;
+}
 /** A usage-limit hold lets a probe through this often before the stated reset, since a limit can lift early. A probe
  *  into a limit still in force costs its ticket no attempt, and the hold goes on. */
 export const LIMIT_PROBE_MS = 60 * 60_000;
@@ -51,7 +71,12 @@ export function agentsFailing(
   if (!newest) return null;
   // A limit or a lost login holds however long the run lasted.
   if (isUsageLimit(newest.why)) {
-    const resets = Math.max(resetTime(newest.why as string, newest.at) ?? newest.at + LIMIT_HOLD_MS, newest.at + 60_000);
+    const stated = resetTime(newest.why as string, newest.at);
+    if (stated === null) {
+      const until = newest.at + unstatedHoldMs(agentExitsSince(db, resumed, UNSTATED_STREAK, account));
+      return until > now ? { since: newest.at, until, why: newest.why as string, kind: "limit" } : null;
+    }
+    const resets = Math.max(stated, newest.at + 60_000);
     const until = Math.min(resets, newest.at + LIMIT_PROBE_MS);
     return until > now ? { since: newest.at, until, resets, why: newest.why as string, kind: "limit" } : null;
   }

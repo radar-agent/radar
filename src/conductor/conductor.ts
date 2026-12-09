@@ -19,7 +19,16 @@ import { watchInvariants } from "../evals/invariants.ts";
 import type { Forge } from "../forge/forge.ts";
 import { budgetHold, budgetsOf, layerOff } from "../harness/catalog.ts";
 import { isAgentDown, isLoggedOut, isUsageLimit, resetTime } from "../harness/down.ts";
-import { agentsFailing, CRASH_RUN, HOLD_MS, LIMIT_HOLD_MS, LIMIT_PROBE_MS, probing, QUICK_CRASH_MS } from "../harness/holds.ts";
+import {
+  agentsFailing,
+  CRASH_RUN,
+  HOLD_MS,
+  LIMIT_HOLD_MAX_MS,
+  LIMIT_HOLD_MS,
+  LIMIT_PROBE_MS,
+  probing,
+  QUICK_CRASH_MS,
+} from "../harness/holds.ts";
 import { adapter, harnessLabel, installed as harnessOnPath, modelInfo } from "../harness/registry.ts";
 import { accountOf, pickRoute, type Route, routesFor, routeText } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
@@ -539,10 +548,13 @@ function heldMessage(account: string, held: NonNullable<ReturnType<typeof agents
   const checks = adapterOf(account)?.limitCheck
     ? " Radar checks every 5 minutes whether it has lifted (a one-word request), and starts work on it again as soon as it has."
     : "";
-  if (held.kind === "limit")
-    return held.resets && held.resets > held.until
+  if (held.kind === "limit") {
+    if (!held.resets)
+      return `not starting work on ${who}: it hit a limit that doesn't say when it resets, such as a spend cap (${held.why}).${checks} One worker tries at ${local(held.until)}; each try that meets it again doubles the wait, up to ${LIMIT_HOLD_MAX_MS / 3600_000} hours. Once the person has raised it, radar resume ${account} starts work on it again. Roles with another route fall through to it.`;
+    return held.resets > held.until
       ? `not starting work on ${who}: it hit a usage limit (${held.why}).${checks} One worker tries at ${local(held.until)} in case it was lifted early, and every hour after until ${local(held.resets)}. ${rest}`
       : `not starting work on ${who} until ${local(held.until)}: it hit a usage limit (${held.why}).${checks} ${rest}`;
+  }
   if (held.kind === "login")
     return `not starting work on ${who}: it isn't logged in (${held.why}). Log in, then radar resume; otherwise one tries again at ${local(held.until, "time")}. ${rest}`;
   return `not starting work on ${who} until ${local(held.until)}: the last ${CRASH_RUN} died within seconds having spent nothing (${held.why}). One try after that. ${rest}`;

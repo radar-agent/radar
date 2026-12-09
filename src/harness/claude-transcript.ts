@@ -12,6 +12,8 @@
 //                      and the tool schemas it sends, prompt_snapshot), deferred-tool listings, hook output, the
 //                      repo's instruction files, reminders. Read for the categories, never stored.
 // Subagents: subagents/agent-<id>.jsonl, with agent-<id>.meta.json naming the tool call that started it (toolUseId).
+// Claude Code's own model calls (a compaction's summary): subagents/<agent>/*.jsonl.record, a `model_call` attachment
+// sent and one that came back with its usage (foldModelCalls).
 //
 // The categories (src/usage/categories.ts): each thread (the main one, each subagent's) carries what it has said so far,
 // characters / 4 by category, until a compaction; a request's estimate is what its thread held when it started.
@@ -296,6 +298,61 @@ function userCat(text: string, e: Entry): Category {
   return "user";
 }
 
+/** The requests in a record of Claude Code's own model calls (a compaction's summary): a `model_call` attachment with
+ *  `sent` (the request, at its start) and one with `came` (its answer and final usage). Only answered calls count. */
+export function foldModelCalls(lines: string[], file: string): Req[] {
+  const out: Req[] = [];
+  let sent: { at: number; model: string | null } | null = null;
+  for (const [i, line] of lines.entries()) {
+    let e: Entry;
+    try {
+      e = JSON.parse(line) as Entry;
+    } catch {
+      continue;
+    }
+    const a = e.attachment;
+    if (e.type !== "attachment" || a?.type !== "model_call") continue;
+    const at = e.timestamp ? epochOf(e.timestamp) : Number.NaN;
+    if (!Number.isFinite(at)) continue;
+    if (a.sent) {
+      const model = (a.sent as { model?: unknown }).model;
+      sent = { at, model: typeof model === "string" ? model : null };
+      continue;
+    }
+    const came = a.came as { requestId?: string; usage?: Record<string, unknown> } | undefined;
+    if (!came?.usage) continue;
+    const u = came.usage;
+    const start = sent?.at ?? at;
+    out.push({
+      key: `${file}:${came.requestId ?? i}`,
+      parentTool: null,
+      at: start,
+      first: at,
+      last: at,
+      ms: at - start,
+      ttftMs: null,
+      model: sent?.model ?? null,
+      input: num(u.input_tokens),
+      cacheRead: num(u.cache_read_input_tokens),
+      cacheWrite: num(u.cache_creation_input_tokens),
+      output: num(u.output_tokens),
+      tools: 0,
+      compacted: false,
+      est: null,
+      gen: null,
+      settled: true,
+      line: i,
+      toolIds: [],
+      thinkChars: 0,
+      thinkTokens: null,
+      textChars: 0,
+      callChars: 0,
+    });
+    sent = null;
+  }
+  return out;
+}
+
 /** Folds a session's transcript and its subagents' into one run's rows, numbered by when each request started.
  *  `idleMs`: a transcript untouched this long is finished, so its last request counts as settled too. */
 export function foldTranscript(path: string, session: string, o: { idleMs?: number; now?: number } = {}): Ledger | null {
@@ -314,6 +371,16 @@ export function foldTranscript(path: string, session: string, o: { idleMs?: numb
       } catch {}
       parts.push({ ...foldLines(readFileSync(join(sub, f), "utf8").split("\n"), parent, f), idle: idle(join(sub, f)) });
     }
+  if (existsSync(sub))
+    for (const d of readdirSync(sub, { withFileTypes: true }).filter((x) => x.isDirectory()))
+      for (const f of readdirSync(join(sub, d.name))
+        .filter((n) => n.endsWith(".jsonl.record"))
+        .sort())
+        parts.push({
+          requests: foldModelCalls(readFileSync(join(sub, d.name, f), "utf8").split("\n"), `${d.name}/${f}`),
+          tools: [],
+          idle: false,
+        });
   for (const p of parts) if (p.idle) for (const r of p.requests) r.settled = true;
   const reqs = parts.flatMap((p) => p.requests).sort((a, b) => a.at - b.at || a.first - b.first);
   const seqOf = new Map(reqs.map((r, i) => [r.key, i + 1]));
