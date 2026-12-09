@@ -11,10 +11,10 @@ export default defineCommand({
   name: "mcp-auth",
   hidden: true,
   context: { proc: "mcp-auth", console: "off" },
-  run: (c, a) => {
+  run: async (c, a) => {
     const header = serviceByMcp(a.pos[0] ?? "", c.cfg)?.mcp?.authHeader;
     if (!header) throw new UsageError("radar mcp-auth <an MCP server that signs in with a secret from Radar's vault>");
-    process.stdout.write(JSON.stringify(header(c)));
+    process.stdout.write(JSON.stringify(await header(c)));
     return 0;
   },
 });

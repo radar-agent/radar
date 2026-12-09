@@ -38,7 +38,7 @@ With `read`, Radar connects to Linear's read-only server instead, which offers o
 radar mcp add notion
 ```
 
-Notion's hosted server is built in. It signs in with OAuth: start Radar, run `/mcp` in Radar's tab once, and pick `notion`. On a Notion Business or Enterprise plan, a workspace owner can instead make an MCP token (Notion's developer portal, **New MCP token**): `radar secret set NOTION_MCP_TOKEN`, then `radar mcp add notion --secret NOTION_MCP_TOKEN`.
+Notion's hosted server is built in. It signs in with OAuth: run `radar mcp login notion`, sign in to Notion in the browser tab that opens, and Radar holds the sign-in for every harness it runs on. On a Notion Business or Enterprise plan, a workspace owner can instead make an MCP token (Notion's developer portal, **New MCP token**): `radar secret set NOTION_MCP_TOKEN`, then `radar mcp add notion --secret NOTION_MCP_TOKEN`.
 
 ## Add any other MCP server
 
@@ -47,7 +47,7 @@ Notion's hosted server is built in. It signs in with OAuth: start Radar, run `/m
 
 ### Choose how it runs
 
-A **hosted** server is an address (`--url`, `https://`; plain `http://` only on this machine). It signs in with nothing, with a token from Radar's vault sent as a header (`--secret`), or with OAuth that the agent runs itself (`--oauth`). A **local** server is a command (`--command`) that runs on this machine; with `--secret NAME` it starts with that secret in its environment, under the same name.
+A **hosted** server is an address (`--url`, `https://`; plain `http://` only on this machine). It signs in with nothing, with a token from Radar's vault sent as a header (`--secret`), or with OAuth (`--oauth`), which you sign Radar in to once with `radar mcp login <name>`. A **local** server is a command (`--command`) that runs on this machine; with `--secret NAME` it starts with that secret in its environment, under the same name.
 
 </Step>
 <Step>
@@ -144,20 +144,31 @@ Radar gets a server's tools when the AI coding tool it runs in (its harness) can
 | Harness | MCP servers |
 |---|---|
 | Claude Code | every one |
-| Codex | every one. A server that signs in with a token from the vault (Linear, or one added with `--secret`) goes through Radar's relay, `radar mcp-proxy`, which adds the token to each request. An OAuth server signs in once with `codex mcp login <name>` |
+| Codex | every one. A server that signs in with a token from the vault, or with Radar's OAuth sign-in, goes through Radar's relay, `radar mcp-proxy`, which adds the token to each request |
 | pi, Grok Build | none yet |
 
 Only the servers you added with `radar mcp` (and Linear) reach Radar's agents. The MCP servers in your own Claude Code or Codex settings stay out.
 
-<Callout title="Known issue: OAuth sign-ins don't survive a switch of harness">
-A server that signs in with OAuth (`--oauth`, and the built-in `notion`) keeps its sign-in in the harness, not in Radar: Claude Code holds it for Claude Code, Codex for Codex. So when Radar switches harness (a usage limit moves it from Claude Code to another agent, and back), the server can ask you to sign in again, and on pi or Grok Build it isn't there at all. Servers that sign in with a token from the vault (`--secret`) aren't affected. The fix, Radar holding the sign-in itself and giving it to every harness, is on the [roadmap](https://github.com/radar-agent/radar/blob/main/docs/ROADMAP.md).
-</Callout>
+## Sign in once, for every harness
+
+A server that signs in with OAuth (`--oauth`, and the built-in `notion`) would otherwise keep its sign-in inside each AI coding tool: when a usage limit moved Radar from Claude Code to Codex and back, you'd be asked to sign in again. Sign Radar in instead:
+
+```sh
+radar mcp login notion
+```
+
+Your browser opens the server's own sign-in page. Once you approve, Radar keeps the tokens in its vault and renews them before they run out, and every agent reaches the server with that sign-in, on whichever harness it runs. `radar mcp list` shows `OAuth, Radar's sign-in` for it.
+
+- **What Radar does**: it finds the server's sign-in page from the server itself, registers itself as an app there, and asks for a token for that server alone. If the server doesn't let apps register, make an OAuth app on its site and pass `--client-id <id>` (Radar asks for the app's secret, if it has one, at a hidden prompt).
+- **When the sign-in ends** (you revoke it on the server, or it expires): the server's check fails with `radar mcp login <name>` as the fix. Run it again.
+- **To go back** to signing in inside each harness: `radar mcp logout <name>`.
+- Without a Radar sign-in, the server still works the old way: Claude Code and Codex each ask you to sign in (`/mcp` in Radar's tab, or `codex mcp login <name>`).
 
 ## How tokens stay out of reach
 
 - A hosted server's token never sits in a config file, an argument or the agent's environment. Claude Code runs `radar mcp-auth <name>` for the header when it connects. Codex starts `radar mcp-proxy <name>`, a small local relay that reads the token from the vault and adds it to every request it passes on. Agents can't run either command themselves.
 - A local server starts through `radar mcp-run <name>`, which adds its secret to that process alone.
-- The guardrail refuses an agent that runs either command itself, and refuses `radar mcp add|remove` to every agent: adding a server is yours.
+- The guardrail refuses an agent that runs either command itself, and refuses `radar mcp add|remove|login|logout` to every agent: adding a server and signing in to it are yours.
 
 ## Next
 

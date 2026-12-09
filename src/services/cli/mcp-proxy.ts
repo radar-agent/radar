@@ -16,7 +16,8 @@ export default defineCommand({
     const mcp = serviceByMcp(name, c.cfg)?.mcp;
     const spec = mcp?.server(c.db);
     if (!mcp || !spec || !isHosted(spec)) throw new UsageError("radar mcp-proxy <a hosted MCP server from radar mcp list>");
-    const header = spec.auth === "header" && mcp.authHeader ? () => mcp.authHeader?.(c) ?? {} : () => ({});
+    const sign = spec.auth === "header" ? mcp.authHeader : undefined;
+    const header = (retry: boolean) => sign?.(c, { retry }) ?? {};
     await runProxy({
       url: spec.url,
       header,

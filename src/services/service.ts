@@ -128,7 +128,8 @@ export type Service = {
     /** Whether one of its tools only reads; anything else is a change, recorded, and refused while access is read. */
     reads?: (tool: string) => boolean;
     /** The header a `header` server gets on each request, for `radar mcp-auth <name>`. */
-    authHeader?: (v: { db: Db; home: Home }) => Record<string, string>;
+    /** The header that signs a request in; `retry` after a 401 (a sign-in that refreshes refreshes now). */
+    authHeader?: (v: { db: Db; home: Home }, o?: { retry?: boolean }) => Record<string, string> | Promise<Record<string, string>>;
   };
 };
 

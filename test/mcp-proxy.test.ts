@@ -58,7 +58,7 @@ async function fakeServer(o: { refuseFirst?: boolean } = {}) {
 }
 
 /** Runs the proxy over these lines and returns what it wrote, one message a line. */
-async function relay(url: string, lines: unknown[], header: () => Record<string, string>) {
+async function relay(url: string, lines: unknown[], header: (retry: boolean) => Record<string, string>) {
   const input = new PassThrough();
   const output = new PassThrough();
   let written = "";
@@ -134,13 +134,10 @@ beforeEach(() => {
 });
 afterEach(() => w.cleanup());
 
-test("mcp proxy: an agent can't run it, the lead included", () => {
-  for (const role of ["lead", "coder"]) {
-    const d = decide(
-      { tool: "bash", name: "Bash", input: { command: "radar mcp-proxy linear" }, cwd: w.home.root },
-      loadRole(w.home, role),
-      w.home,
-    );
-    assert.equal(d.allow, false, role);
-  }
+test("mcp proxy, login, logout: an agent can't run them, the lead included", () => {
+  for (const role of ["lead", "coder"])
+    for (const command of ["radar mcp-proxy linear", "radar mcp login wiki", "radar mcp logout wiki"]) {
+      const d = decide({ tool: "bash", name: "Bash", input: { command }, cwd: w.home.root }, loadRole(w.home, role), w.home);
+      assert.equal(d.allow, false, `${role}: ${command}`);
+    }
 });

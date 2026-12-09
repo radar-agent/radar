@@ -13,6 +13,7 @@ import type { McpServerSpec } from "../harness/mcp.ts";
 import type { Config, McpServerDef } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { readSecret } from "../secrets/vault.ts";
+import { oauthHeader, radarSignedIn } from "./mcp-oauth.ts";
 import { optionOf, type Service, verbReads } from "./service.ts";
 
 /** Servers Radar knows how to reach, so `radar mcp add notion` needs nothing more. */
@@ -24,7 +25,7 @@ export const PRESETS: Record<string, { def: McpServerDef; how: string }> = {
       auth: "oauth",
       doc: "Pages, databases, search and comments in your Notion workspace, through Notion's own MCP server.",
     },
-    how: "Signs in with OAuth: start the lead, run /mcp in its tab and pick notion (once). On a Business or Enterprise plan a workspace owner can instead make an MCP token (Notion's developer portal, New MCP token): radar secret set NOTION_MCP_TOKEN, then radar mcp add notion --secret NOTION_MCP_TOKEN.",
+    how: "Signs in with OAuth: radar mcp login notion, once, for every harness. On a Business or Enterprise plan a workspace owner can instead make an MCP token (Notion's developer portal, New MCP token): radar secret set NOTION_MCP_TOKEN, then radar mcp add notion --secret NOTION_MCP_TOKEN.",
   },
 };
 
@@ -53,9 +54,10 @@ export function mcpRunEnv(v: { db: Db; home: Home }, m: McpServerDef): Record<st
   return { [m.secret]: value };
 }
 
-/** The server as Radar gives it to an agent: no credential, only how it signs in. */
-export function serverConfig(m: McpServerDef): McpServerSpec {
-  if (m.url) return { url: m.url, auth: authOf(m) };
+/** The server as Radar gives it to an agent: no credential, only how it signs in. An OAuth server Radar is signed in to
+ *  (radar mcp login) signs in with a header from Radar, so no harness asks the person to sign in again. */
+export function serverConfig(m: McpServerDef, db?: Db): McpServerSpec {
+  if (m.url) return { url: m.url, auth: authOf(m) === "oauth" && db && radarSignedIn(db, m.name) ? "header" : authOf(m) };
   return { command: m.command as string[], secret: Boolean(m.secret) };
 }
 
@@ -97,7 +99,7 @@ export function customService(m: McpServerDef): Service {
       (m.secret
         ? `radar secret set ${m.secret}`
         : auth === "oauth"
-          ? "start the lead and run /mcp in its tab to sign in (once)"
+          ? `radar mcp login ${m.name} (or sign in in the agent: /mcp in the lead's tab)`
           : "nothing to set up"),
     options: [
       {
@@ -115,16 +117,24 @@ export function customService(m: McpServerDef): Service {
     mcp: {
       name: m.name,
       roles: m.roles ?? ["lead"],
-      server: (db) => (optionOf(db, s, "access") === "off" ? null : serverConfig(m)),
+      server: (db) => (optionOf(db, s, "access") === "off" ? null : serverConfig(m, db)),
       reads: (tool) => mcpReads(m, tool),
       ...(auth === "header" ? { authHeader: (v: { db: Db; home: Home }) => mcpAuthHeader(v, m) } : {}),
+      ...(auth === "oauth"
+        ? { authHeader: (v: { db: Db; home: Home }, o?: { retry?: boolean }) => oauthHeader(v, s, { force: o?.retry }) }
+        : {}),
     },
     async check(c) {
       if (!m.url) return { ok: true, account: `runs \`${(m.command as string[]).join(" ")}\` on this machine` };
+      if (auth === "oauth" && radarSignedIn(c.db, m.name)) {
+        const r = await handshake(m.url, await oauthHeader(c, s)).catch((e: Error) => ({ ok: false, status: 0, why: e.message }));
+        if (r.ok) return { ok: true, account: `${"name" in r && r.name ? r.name : m.url}, signed in by Radar` };
+        return { ok: false, why: "why" in r ? r.why : `${m.url} answered ${r.status} (radar mcp login ${m.name})` };
+      }
       if (auth === "oauth") {
         const r = await handshake(m.url, {});
         return r.status === 401 || r.ok
-          ? { ok: true, account: "signs in with OAuth in the agent (/mcp in the lead's tab)" }
+          ? { ok: true, account: `reachable; signs in with OAuth in each harness until radar mcp login ${m.name}` }
           : { ok: false, why: `${m.url} answered ${r.status}` };
       }
       const r = await handshake(m.url, auth === "header" ? mcpAuthHeader(c, m) : {});

@@ -77,7 +77,7 @@ export default {
         reason: "that's how an agent's MCP connection gets its credential; agents use the server's tools, never its credential",
       },
       {
-        test: /\bradar\s+mcp\s+(add|remove)\b|\bradar\s+connect\b/,
+        test: /\bradar\s+mcp\s+(add|remove|login|logout)\b|\bradar\s+connect\b/,
         reason:
           "removing repos or checkouts, and connecting tools, registries, servers and webhooks (which take credentials), are the person's",
       },

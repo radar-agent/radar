@@ -15,7 +15,7 @@ import type { Readable, Writable } from "node:stream";
 export type ProxyOptions = {
   url: string;
   /** The headers that sign each request in; asked again after a 401. */
-  header: () => Promise<Record<string, string>> | Record<string, string>;
+  header: (retry: boolean) => Promise<Record<string, string>> | Record<string, string>;
   input: Readable;
   output: Writable;
   fetch?: typeof fetch;
@@ -50,7 +50,7 @@ export async function runProxy(o: ProxyOptions): Promise<void> {
   const http = o.fetch ?? fetch;
   let session: string | null = null;
   let version: string | null = null;
-  let header = await o.header();
+  let header = await o.header(false);
   const write = (m: unknown) => o.output.write(`${JSON.stringify(m)}\n`);
   const fail = (m: Message, why: string) => {
     o.warn?.(why);
@@ -73,7 +73,7 @@ export async function runProxy(o: ProxyOptions): Promise<void> {
   async function relay(m: Message): Promise<void> {
     let r = await post(m);
     if (r.status === 401) {
-      header = await o.header();
+      header = await o.header(true);
       r = await post(m);
     }
     if (r.status === 202) return;

@@ -3,6 +3,7 @@
 import { defineCommand } from "../../../cli/command.ts";
 import { out } from "../../../cli/output.ts";
 import { authOf, customService } from "../../custom.ts";
+import { radarSignedIn } from "../../mcp-oauth.ts";
 import { checkService, optionOf } from "../../service.ts";
 import { MCP_CONTEXT } from "./shared.ts";
 
@@ -27,7 +28,7 @@ export default defineCommand({
             : `not connected: ${s.connect}`;
       lines.push(`${m.name.padEnd(10)} ${m.url ?? (m.command as string[]).join(" ")}`);
       lines.push(
-        `           signs in: ${authOf(m) === "header" ? `${m.secret} from the vault` : authOf(m)}; for ${(m.roles ?? ["lead"]).join(", ")}; agents may: ${optionOf(c.db, s, "access")}; ${state}`,
+        `           signs in: ${authOf(m) === "header" ? `${m.secret} from the vault` : authOf(m) === "oauth" ? (radarSignedIn(c.db, m.name) ? "OAuth, Radar's sign-in" : `OAuth in each harness (radar mcp login ${m.name}: once, for all)`) : authOf(m)}; for ${(m.roles ?? ["lead"]).join(", ")}; agents may: ${optionOf(c.db, s, "access")}; ${state}`,
       );
     }
     return out(lines.join("\n"));

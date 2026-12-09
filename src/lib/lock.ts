@@ -15,6 +15,39 @@ export const pidAlive = (pid: number) => {
   }
 };
 
+/** Takes the lock, or says how long to wait before trying again (null: taken). */
+function tryTake(path: string, deadline: number, name: string): boolean {
+  try {
+    mkdirSync(path);
+    writeFileSync(join(path, "pid"), String(process.pid));
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    let holder = 0;
+    try {
+      holder = Number(readFileSync(join(path, "pid"), "utf8"));
+    } catch {}
+    if (holder && !pidAlive(holder)) {
+      rmSync(path, { recursive: true, force: true });
+      return tryTake(path, deadline, name);
+    }
+    if (nowMs() > deadline) throw new Error(`timed out waiting for lock ${name} (held by pid ${holder})`);
+    return false;
+  }
+}
+
+/** withLock for async work: waits without blocking the event loop. */
+export async function withLockAsync<T>(dir: string, name: string, fn: () => Promise<T>, o: { waitMs?: number } = {}): Promise<T> {
+  const path = join(dir, `${name}.lock`);
+  const deadline = nowMs() + (o.waitMs ?? 60_000);
+  while (!tryTake(path, deadline, name)) await new Promise((r) => setTimeout(r, 100));
+  try {
+    return await fn();
+  } finally {
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
 export function withLock<T>(dir: string, name: string, fn: () => T, o: { waitMs?: number; onWait?: () => void } = {}): T {
   const path = join(dir, `${name}.lock`);
   const deadline = nowMs() + (o.waitMs ?? 30 * 60_000);
