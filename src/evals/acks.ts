@@ -5,16 +5,13 @@
 // keep every break, and the lead hears each one as it's found (src/lead/wake.ts), before anyone could acknowledge it.
 import { type Db, event, tx } from "../data/db.ts";
 import { acknowledgedThrough, latestBreaks } from "../data/queries/invariants.ts";
+import { isPerson } from "../lib/actor.ts";
 
 export class AckError extends Error {
   override name = "AckError";
 }
 
-/** The person themselves: in a terminal (`human:<you>`) or the web UI (`human:<you> via ui`). Not an agent, and not the
- *  lead's attended session (`human:<you> via lead`): an agent never acknowledges a broken rule, its own or another's,
- *  since that takes it off the person's view. */
-export const isPerson = (actor: string) => actor.startsWith("human:") && (!actor.includes(" via ") || actor.endsWith(" via ui"));
-
+/** An agent never acknowledges a broken rule, its own or another's, since that takes it off the person's view. */
 export const PERSON_ONLY = "acknowledging a broken invariant is the person's: an agent never takes one off their view";
 
 /** How far each invariant's breaks are acknowledged (epoch ms), by name. */

@@ -4,18 +4,12 @@
 // tables and functions the other pages use: a count here is the length of the list it links to.
 
 import type { Db } from "../data/db.ts";
-import {
-  exitAccountsSince,
-  invariantsBrokenSince,
-  machinesLastSeen,
-  runningWorkers,
-  usageSince as usageRows,
-} from "../data/queries/home.ts";
-import { acksThrough } from "../evals/acks.ts";
+import { exitAccountsSince, machinesLastSeen, runningWorkers, usageSince as usageRows } from "../data/queries/home.ts";
 import { budgetHold } from "../harness/catalog.ts";
 import { agentsFailing } from "../harness/holds.ts";
 import { inboxItems, type Kind, LABEL } from "../inbox/inbox.ts";
 import { type Config, loadConfig } from "../lib/config.ts";
+import { point } from "../lib/modules.ts";
 import { local, nowMs, systemZone } from "../lib/time.ts";
 import { healthRows } from "../machines/health.ts";
 import { LOCAL, listMachines } from "../machines/machines.ts";
@@ -69,6 +63,9 @@ export type Broken = {
   at: number;
   until: number | null;
 };
+
+/** What modules add to Home's broken list, read on each load. */
+export const HOME_BROKEN = point<(c: Ctx, now: number) => Broken[]>("home-broken");
 
 export type HomeSummary = {
   at: number;
@@ -213,25 +210,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
     .map((h) => ({ machine: h.machine, repo: h.repo, step: h.step, until: h.retry_at }));
 
   // What's broken.
-  const broken: Broken[] = [];
-  const inv = invariantsBrokenSince(db, now - 7 * 86_400_000);
-  // Breaks the person acknowledged are off this page (src/evals/acks.ts); one after that shows again.
-  const acked = acksThrough(db);
-  const named = new Set<string>();
-  for (const e of inv) {
-    const p = JSON.parse(e.payload) as { invariant?: string; what?: string };
-    const k = p.invariant ?? "?";
-    if (named.has(k) || e.at <= (acked.get(k) ?? -1)) continue;
-    named.add(k);
-    broken.push({
-      kind: "invariant",
-      invariant: k,
-      text: `Radar broke one of its own rules (${k}): ${String(p.what ?? "").split("\n")[0]}`,
-      href: "#/activity",
-      at: e.at,
-      until: null,
-    });
-  }
+  const broken: Broken[] = HOME_BROKEN.list().flatMap((f) => f(c, now));
   for (const s of streams.filter((x) => x.overdue && x.held))
     broken.push({
       kind: "hold-overdue",

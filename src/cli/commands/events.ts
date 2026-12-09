@@ -1,6 +1,6 @@
 // `radar events`: what needs the lead since it last looked (src/lead/wake.ts).
 
-import { LEAD_NEWS_KINDS, takeNews } from "../../lead/wake.ts";
+import { leadNewsKinds, takeNews } from "../../lead/wake.ts";
 import { local, parseWhen } from "../../lib/time.ts";
 import { bool, flag, UsageError } from "../args.ts";
 import { defineCommand } from "../command.ts";
@@ -13,10 +13,11 @@ function kinds(v: string | undefined, name: string): string[] | null {
     .split(",")
     .map((k) => k.trim())
     .filter(Boolean);
-  const bad = list.filter((k) => !(LEAD_NEWS_KINDS as readonly string[]).includes(k));
+  const all = leadNewsKinds();
+  const bad = list.filter((k) => !all.includes(k));
   if (bad.length)
     throw new UsageError(
-      `${name}: ${bad.join(", ")} isn't news, so radar events never shows it. To look it up in the event log: radar get event --kind ${bad[0]} [--ticket <id>]. News kinds: ${LEAD_NEWS_KINDS.join(", ")}`,
+      `${name}: ${bad.join(", ")} isn't news, so radar events never shows it. To look it up in the event log: radar get event --kind ${bad[0]} [--ticket <id>]. News kinds: ${all.join(", ")}`,
     );
   return list;
 }

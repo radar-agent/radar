@@ -18,6 +18,7 @@ import { RADAR_TOOL } from "../harness/kit.ts";
 import { adapter } from "../harness/registry.ts";
 import type { Home } from "../lib/home.ts";
 import { APP_ROOT } from "../lib/home.ts";
+import { point } from "../lib/modules.ts";
 import type { Role } from "../roles/roles.ts";
 import {
   canon,
@@ -118,7 +119,12 @@ const READ_ONLY = new Set([
   "radar rule",
 ]);
 
-type Rule = { test: RegExp; reason: string };
+/** A shell command an agent may not run: `test` matches the command with its quoted text taken out, `reason` is what
+ *  the agent is told. */
+export type Rule = { test: RegExp; reason: string };
+
+/** Rules modules add (src/lib/modules.ts), checked after core's. */
+export const BASH_RULES = point<Rule>("bash-deny");
 
 /** Where tools keep credentials in your home directory. Agents never read these, by any tool. */
 const CREDENTIAL_FILES = [
@@ -238,13 +244,6 @@ const BASH_DENY: Rule[] = [
   {
     test: /\bradar(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+outbox(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+send\b/,
     reason: "a held message goes out only when the person approves it in their inbox: tell them it's waiting",
-  },
-  // Acknowledging a broken invariant takes it off the person's Home page, so an agent doing it would hide Radar's own
-  // bugs. Matches flags between the words (`radar --json eval -- ack`); src/evals/acks.ts refuses an agent's actor too.
-  {
-    test: /\bradar(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+eval(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+ack\b/,
-    reason:
-      "acknowledging a broken invariant is the person's: an agent never takes one off their view. Tell them what broke (they acknowledge it on Home or with radar eval ack)",
   },
   {
     test: /(^|[\s;&|(])(RADAR_TICKET|RADAR_ROLE|RADAR_EPOCH|RADAR_HOME)=/,
@@ -595,7 +594,7 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
     // The rules judge what runs, not text being written: a note that mentions `git push` isn't a push. `code` keeps
     // quotes for reading words; `cmd` has none, for the rules that match text.
     const { code, flat: cmd } = normalizeCommand(withoutText(raw));
-    for (const r of BASH_DENY) if (r.test.test(cmd)) return deny(r.reason);
+    for (const r of [...BASH_DENY, ...BASH_RULES.list()]) if (r.test.test(cmd)) return deny(r.reason);
     const gh = ghProblem(code);
     if (gh) return deny(gh);
     for (const seg of segments(code)) {

@@ -1,7 +1,7 @@
 // Every command `radar` has, statically: the dispatcher (src/cli/main.ts) resolves a command line against this list,
 // and `radar help` (src/cli/help.ts) is built from it. A new command is a file under commands/ and a line here.
 import { BUILT_IN } from "../../services/index.ts";
-import type { Command } from "../command.ts";
+import { type Command, MODULE_COMMANDS } from "../command.ts";
 import { serviceCommands } from "../services.ts";
 import answer from "./answer.ts";
 import askEscalate from "./ask/escalate.ts";
@@ -22,8 +22,6 @@ import done from "./done.ts";
 import draftDiscard from "./draft/discard.ts";
 import draftFinish from "./draft/finish.ts";
 import draft from "./draft.ts";
-import evalAck from "./eval/ack.ts";
-import evalInvariants from "./eval/invariants.ts";
 import evalSycophancy from "./eval/sycophancy.ts";
 import evalCmd from "./eval.ts";
 import events from "./events.ts";
@@ -242,8 +240,6 @@ export const COMMANDS: Command[] = [
   draftDiscard,
   draftFinish,
   evalCmd,
-  evalAck,
-  evalInvariants,
   evalSycophancy,
   events,
   finding,
@@ -437,4 +433,7 @@ export const COMMANDS: Command[] = [
   write,
 ];
 COMMANDS.push(...serviceCommands(BUILT_IN));
-COMMANDS.push(helpCommand(() => COMMANDS));
+COMMANDS.push(helpCommand(() => commands()));
+
+/** Every command: core's and the loaded modules'. */
+export const commands = (): Command[] => [...COMMANDS, ...MODULE_COMMANDS.list()];

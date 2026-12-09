@@ -20,6 +20,7 @@ import {
   lastEventSeq,
   lastLandFailedPayload,
   leadNewsEvents,
+  type NewsEvent,
   ticketOutcome,
   ticketState,
   ticketTitle,
@@ -29,15 +30,23 @@ import * as cursors from "../data/tables/cursors.ts";
 import { getAsk } from "../inbox/asks.ts";
 import { type Config, DEFAULT_CONFIG } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
+import { point } from "../lib/modules.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { isLead } from "../tasks/tickets.ts";
 import { currentLeadHarness, DeliverState, deliverToLead, type LeadIO } from "./deliver.ts";
 
-/** One line of news; `kind` is the event kind it comes from (LEAD_NEWS_KINDS). `quiet`: it reaches the lead with its
+/** One line of news; `kind` is the event kind it comes from (leadNewsKinds()). `quiet`: it reaches the lead with its
  *  next news or turn, and never wakes it on its own. */
 export type LeadItem = { seq: number; at: number; text: string; kind?: string; quiet?: boolean };
 
-export { LEAD_NEWS_KINDS };
+/** A kind of event a module makes news of: `text` is the line the lead reads, from the event's payload, or null when
+ *  this one isn't news. */
+export type NewsKind = { kind: string; text: (payload: Record<string, unknown>, event: NewsEvent) => string | null; quiet?: boolean };
+export const NEWS = point<NewsKind>("lead-news");
+
+/** Every event kind that can be news to the lead: core's and the loaded modules' (`radar events --kinds` picks among
+ *  them). */
+export const leadNewsKinds = (): string[] => [...LEAD_NEWS_KINDS, ...NEWS.list().map((n) => n.kind)];
 
 const cursorOf = (db: Db, name = "lead"): number | null => cursors.get(db, name)?.seq ?? null;
 export const setCursor = (db: Db, seq: number, name = "lead") => cursors.advance(db, name, seq);
@@ -60,7 +69,8 @@ export function leadCursor(db: Db): number {
 }
 
 const quote = (s: string, n = 90) => `“${s.length > n ? `${s.slice(0, n - 1)}…` : s}”`;
-const first = (s: string | null | undefined, n = 160) => {
+/** A text's first non-blank line, cut to `n` characters: how news quotes an error or a handoff. */
+export const first = (s: string | null | undefined, n = 160) => {
   const l =
     (s ?? "")
       .trim()
@@ -85,7 +95,8 @@ function setupNews(p: Record<string, unknown>, ticket: string | null, out: strin
 
 /** What needs the lead since event `after`. Things the person or the lead did themselves aren't news to the lead. */
 export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.askLeadMs): { items: LeadItem[]; last: number } {
-  const rows = leadNewsEvents(db, after);
+  const rows = leadNewsEvents(db, after, leadNewsKinds());
+  const fromModules = new Map(NEWS.list().map((n) => [n.kind, n]));
   const title = (id: string | null) => (id ? (ticketTitle(db, id) ?? "") : "");
   const ticketRow = (id: string | null) => (id ? ticketState(db, id) : undefined);
   const items: LeadItem[] = [];
@@ -95,7 +106,11 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
   for (const r of rows) {
     const byPersonOrLead = r.actor.startsWith("human:") || r.actor === "agent:lead";
     const p = JSON.parse(r.payload) as Record<string, unknown>;
-    if (r.kind === "released" && !byPersonOrLead) {
+    const news = fromModules.get(r.kind);
+    if (news) {
+      const text = news.text(p, r);
+      if (text) items.push({ seq: r.seq, at: r.at, text, kind: r.kind, ...(news.quiet ? { quiet: true } : {}) });
+    } else if (r.kind === "released" && !byPersonOrLead) {
       const t = ticketRow(r.ticket);
       const to = p.to as string;
       const name = `${r.ticket} ${quote(title(r.ticket))}`;
@@ -353,12 +368,6 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         seq: r.seq,
         at: r.at,
         text: `plan pass ${r.ticket} for ${p.stream === "general" ? "General" : `stream ${p.stream}`} couldn't be applied: ${first(String(p.why ?? ""), 200)}. Plan that stream's next batch yourself`,
-      });
-    } else if (r.kind === "invariant_broken") {
-      items.push({
-        seq: r.seq,
-        at: r.at,
-        text: `Radar broke one of its own rules (${p.invariant}): ${first(String(p.what ?? ""), 200)}. Tell the person; it's a Radar bug (radar eval invariants)`,
       });
     } else if (r.kind === "service_news") {
       // A service's news (src/services/): a send's outcome, a message for Radar. Its own words, whoever's actor.

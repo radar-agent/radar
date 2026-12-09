@@ -15,7 +15,6 @@ import { budgetReachedNoted, runningAway, runsByAccount, runsOnAccount } from ".
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
-import { watchInvariants } from "../evals/invariants.ts";
 import type { Forge } from "../forge/forge.ts";
 import { budgetHold, budgetsOf } from "../harness/catalog.ts";
 import { isAgentDown, isLoggedOut, isUsageLimit, resetTime } from "../harness/down.ts";
@@ -70,6 +69,7 @@ import { listStreams, StreamRoom } from "../tasks/streams.ts";
 import { claim, readyTickets, release, staleClaims, type Ticket } from "../tasks/tickets.ts";
 import { foldLead } from "../usage/lead.ts";
 import { clockTick } from "./clock.ts";
+import { runJobs } from "./jobs.ts";
 import { escalate, filePlan, needsPlan, planRefused } from "./small.ts";
 
 /** label: a short id (the ticket); title: what it's doing, shown on its pane; group: share a tab with others of the
@@ -718,11 +718,7 @@ export async function runConductor(c: ConductorCtx, signal: AbortSignal): Promis
       const r = await tick(c);
       await c.prWatcher?.tick().catch((e) => c.log.warn("pr.watch_failed", (e as Error).message));
       await c.services?.tick().catch((e) => c.log.warn("service.tick_failed", (e as Error).message));
-      try {
-        watchInvariants(c.db, nowMs(), c.log, c.cfg); // Radar checking its own processes (src/evals/invariants.ts), hourly
-      } catch (e) {
-        c.log.warn("invariant.check_failed", (e as Error).message);
-      }
+      await runJobs(c); // what modules add to the loop (src/conductor/jobs.ts)
       try {
         foldLead(c); // Radar's own conversation into the usage ledger (src/usage/lead.ts), every few minutes
       } catch (e) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { COMMANDS } from "../src/cli/commands/index.ts";
+import { commands } from "../src/cli/commands/index.ts";
 import { helpText } from "../src/cli/help.ts";
 import { operatingSection } from "../src/context/compile.ts";
 import { clearHeartbeat, conductorState, setupProblems, situation, writeHeartbeat } from "../src/context/situation.ts";
@@ -21,7 +21,7 @@ test("the operating manual names only commands that exist, and fills in the tick
   assert.doesNotMatch(text, /\{\{/, "every placeholder filled");
   assert.match(text, /backlog → todo \| cancelled/);
   assert.match(text, /in_progress → review/);
-  const help = helpText(COMMANDS);
+  const help = helpText(commands());
   const known = new Set([...help.matchAll(/^\s+radar ([a-z]+)/gm)].map((m) => m[1]));
   for (const [, cmd] of text.matchAll(/`radar ([a-z]+)/g))
     assert.ok(known.has(cmd), `the manual mentions radar ${cmd}, which isn't a command`);

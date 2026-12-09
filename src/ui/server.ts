@@ -14,7 +14,6 @@ import { peek, TellError, tell } from "../conductor/tell.ts";
 import { event } from "../data/db.ts";
 import { machinesLastSeen } from "../data/queries/home.ts";
 import { lastEventSeq, machineWorkers, slotCounts, usageByHarnessRole } from "../data/queries/ui.ts";
-import { AckError, acknowledgeInvariants, isPerson, PERSON_ONLY } from "../evals/acks.ts";
 import type { ForgeKind } from "../forge/forge.ts";
 import { normalForgeHost } from "../forge/hosts.ts";
 import { addForge, ForgeSetupError, forgeViews, hookForge, removeForge } from "../forge/manage.ts";
@@ -31,6 +30,7 @@ import { FORMATS } from "../ingest/read.ts";
 import { LeadChatError, LeadLine, LeadTranscript, leadMessages, seenIn } from "../lead/chat.ts";
 import type { LeadIO } from "../lead/deliver.ts";
 import { digest } from "../learn/sleep.ts";
+import { isPerson } from "../lib/actor.ts";
 import { DEFAULT_CONFIG, loadConfig, patchConfig } from "../lib/config.ts";
 import { APP_ROOT } from "../lib/home.ts";
 import { listLayered } from "../lib/layers.ts";
@@ -61,6 +61,7 @@ import { InsightScopeError, insights, parseInsightScope, topRuns } from "../usag
 import { BY, type By, usageReport } from "../usage/report.ts";
 import { fleet, SINCE, workerView } from "./fleet.ts";
 import { homeSummary } from "./home.ts";
+import { HttpError, UI_ROUTES } from "./routes.ts";
 import { parseScope, ScopeError, streamList, streamPage, workGraph } from "./work.ts";
 
 const STATIC = join(APP_ROOT, "ui");
@@ -80,14 +81,6 @@ const NOT_BUILT = `<!doctype html><meta charset="utf-8"><title>Radar</title><bod
 /** A `lines` query parameter: a whole number from 1 to `max`, else `dflt` (`abc`, 0 or -5 would read a whole file). */
 const lines = (v: string | undefined, dflt: number, max: number): number =>
   v && /^\d+$/.test(v) && Number(v) > 0 ? Math.min(max, Number(v)) : dflt;
-
-class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
 
 /** `style` pins the UI to one style (`radar ui --style S`); without it the page wears the uiStyle setting, read on
  *  every load, so changing it in Settings shows on the next refresh, no restart. */
@@ -344,20 +337,9 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       }
       // The home page: the whole system at a glance (src/ui/home.ts).
       if (path === "/api/home") return json(res, 200, homeSummary(c));
-      // Acknowledging a broken invariant (src/evals/acks.ts): `{ invariant, through? }` (through: the break the page
-      // showed) or `{ all: true }`. The person's only.
-      if (path === "/api/invariants/ack" && req.method === "POST") {
-        if (!isPerson(uc.actor)) throw new HttpError(403, PERSON_ONLY);
-        const b = await body(req);
-        const invariant = typeof b.invariant === "string" ? b.invariant.trim() : "";
-        if (!b.all && !invariant) throw new HttpError(400, "name an invariant, or all");
-        const through = typeof b.through === "number" ? b.through : undefined;
-        const acked = acknowledgeInvariants(c.db, uc.actor, b.all ? "all" : [{ invariant, ...(through !== undefined ? { through } : {}) }]);
-        return json(res, 200, {
-          acknowledged: acked,
-          message: acked.length ? `Acknowledged ${acked.map((a) => a.invariant).join(", ")}` : "Already acknowledged",
-        });
-      }
+      // Routes modules add (src/ui/routes.ts).
+      const added = UI_ROUTES.list().find((r) => r.path === path && r.method === req.method);
+      if (added) return json(res, 200, await added.handle({ c, actor: uc.actor, query: q, body: () => body(req) }));
       // Talking to Radar (src/lead/chat.ts): where its tab stands and the messages sent from here; its conversation;
       // a message for it (typed into its tab when it's at rest, else queued); taking a queued one back.
       if (path === "/api/lead" && req.method === "GET") {
@@ -411,7 +393,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       }
       // Ending a stream's hold (General's too): `{ name }`. The person's only, as any hold's banner offers it.
       if (path === "/api/streams/resume" && req.method === "POST") {
-        if (!isPerson(uc.actor)) throw new HttpError(403, PERSON_ONLY);
+        if (!isPerson(uc.actor)) throw new HttpError(403, "ending a hold is the person's: ask them");
         const b = await body(req);
         const name = typeof b.name === "string" ? b.name.trim() : "";
         if (!name) throw new HttpError(400, "name a stream (general: General)");
@@ -822,8 +804,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
               e instanceof TrustError ||
               e instanceof MachineError ||
               e instanceof ForgeSetupError ||
-              e instanceof RoleError ||
-              e instanceof AckError
+              e instanceof RoleError
             ? 400
             : 500;
       if (status === 500) c.log.error("ui.error", (e as Error).stack ?? String(e));

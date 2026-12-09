@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import { resolve } from "../src/cli/command.ts";
-import { COMMANDS } from "../src/cli/commands/index.ts";
+import { commands } from "../src/cli/commands/index.ts";
 import { situation } from "../src/context/situation.ts";
 import { DEFAULT_CONFIG } from "../src/lib/config.ts";
 import { consoleLogger } from "../src/lib/log.ts";
@@ -33,7 +33,7 @@ for (const s of BUILT_IN)
     assert.equal(new Set(verbs).size, verbs.length, "each verb once");
     for (const a of s.actions ?? []) {
       assert.match(helpOf(a.help)[0] ?? "", new RegExp(`^radar ${s.id} ${a.verb}\\b`), `${a.verb}'s help starts with its command`);
-      assert.equal(resolve(COMMANDS, [s.id, a.verb])?.command.name, `${s.id} ${a.verb}`, `radar ${s.id} ${a.verb} runs it`);
+      assert.equal(resolve(commands(), [s.id, a.verb])?.command.name, `${s.id} ${a.verb}`, `radar ${s.id} ${a.verb} runs it`);
       assert.ok(!a.run !== !a.send, `${a.verb} either runs or sends, not both`);
       if (a.send) assert.equal(a.access, "write", `${a.verb} sends, so it writes`);
       assert.equal(actionRefused(s, a, "lead"), null, "the lead may run it");

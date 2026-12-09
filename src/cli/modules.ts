@@ -4,6 +4,9 @@
 // Each line is `(await import("../<id>/module.ts")).default,`, the module's folder named once.
 import { loadModules, type Module } from "../lib/modules.ts";
 
-export const MODULES: Module[] = [];
+// biome-ignore format: one module per line, so taking one out is deleting its line
+export const MODULES: Module[] = [
+  (await import("../evals/module.ts")).default,
+];
 
 export const loaded = loadModules(MODULES);

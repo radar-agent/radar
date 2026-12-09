@@ -7,7 +7,7 @@ import { FORWARDED } from "../node/hub.ts";
 import { forwardCli } from "../node/node.ts";
 import { type Args, bool, flag, parse, ReadFlags, UsageError } from "./args.ts";
 import { badFlags, invoke, resolve } from "./command.ts";
-import { COMMANDS, ROOT } from "./commands/index.ts";
+import { commands, ROOT } from "./commands/index.ts";
 import { type Ctx, openCtx } from "./context.ts";
 import "./modules.ts";
 import { helpFor, sectionText } from "./help.ts";
@@ -39,11 +39,11 @@ export async function main(argv: string[]): Promise<number> {
         throw new UsageError(`radar ${cmd} isn't available on a worker machine: hand back, and say in your handoff what's needed`);
     }
     if (cmd === undefined && bool(a, "version")) return out(RADAR_VERSION);
-    const found = cmd === undefined ? { command: ROOT, pos: [] } : resolve(COMMANDS, a.pos);
+    const found = cmd === undefined ? { command: ROOT, pos: [] } : resolve(commands(), a.pos);
     if (!found) throw new UsageError(`unknown command ${cmd}`);
     const { command } = found;
     // `radar <command> --help` shows what it does instead of doing it.
-    if (bool(a, "help")) return out(helpFor(COMMANDS, command.name));
+    if (bool(a, "help")) return out(helpFor(commands(), command.name));
     const read = new ReadFlags(a.flags);
     const args: Args = { pos: found.pos, flags: read };
     const bad = badFlags(command, args);
@@ -58,7 +58,7 @@ export async function main(argv: string[]): Promise<number> {
     return code;
   } catch (e) {
     if (e instanceof UsageError) {
-      process.stderr.write(`radar: ${e.message}${e.section ? sectionText(COMMANDS, e.section) : ""}\n(run radar help)\n`);
+      process.stderr.write(`radar: ${e.message}${e.section ? sectionText(commands(), e.section) : ""}\n(run radar help)\n`);
       return 2;
     }
     process.stderr.write(`radar: ${e instanceof Error ? e.message : String(e)}\n`);

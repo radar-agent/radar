@@ -1,6 +1,6 @@
 # Plan: every piece can be taken out
 
-Status: the rule is written (`docs/ARCHITECTURE.md`, "Modules"; `AGENTS.md`), and step 1 is built: the contract (`src/lib/modules.ts`), the list (`src/cli/modules.ts`), the architecture rules and `pnpm check:removable`. No module is on it yet; the code doesn't follow the rule in the places below. This plan is the audit of where it doesn't (2026-12-09), the contract that fixes it, and the order of the refactors.
+Status: the rule is written (`docs/ARCHITECTURE.md`, "Modules"; `AGENTS.md`), and steps 1 and 2 are built: the contract (`src/lib/modules.ts`), the list (`src/cli/modules.ts`), the architecture rules, `pnpm check:removable`, the first extension points, and evals as the first module on the list. Elsewhere the code doesn't follow the rule yet, in the places below. This plan is the audit of where it doesn't (2026-12-09), the contract that fixes it, and the order of the refactors.
 
 The rule, in one line: take out any one module, its folder and the line that registers it, and Radar still builds, starts and works, without that one thing.
 
@@ -62,7 +62,7 @@ Counting value imports between folders: `harness` is imported by 21 other folder
 | `routes`, `pages` | `src/ui/`, `packages/web` | the route chain, `App.tsx`, `Sidebar.tsx` |
 | `adapters` (harnesses, git hosts, services, MCP presets) | their registries | as now, opened up below |
 
-**Layers stay.** A module's folder may hold files at several layers (`module.ts` and its records in domain, `tick.ts` in orchestration, `cli.ts` and `routes.ts` in interfaces); the architecture test learns to place a file by its name inside a module. Each extension point's list sits in the layer that reads it.
+**Layers stay.** A module's folder holds files at several layers: its records and logic where they belong by what they import, and three files placed by name in the top layer, `module.ts` (its entry), `cli.ts` (its commands) and `web.ts` (its routes and what it adds to pages). Only those three may import `src/cli/` or `src/ui/`. Each extension point's list sits in the layer that reads it.
 
 **One composition root** lists the modules (`src/cli/modules.ts`), and registers each one's contributions before anything reads a registry. It's the only place a module is named: removing a module is its folder and its line there. The same `register` is how a module from a package will plug in later.
 
@@ -81,7 +81,15 @@ New rules in `test/architecture.test.ts`:
 Small, each one shippable, each leaving the code closer to the rule. Every step has its tests, and none changes what the person sees unless it says so.
 
 1. **Foundations** (built). The `Module` type and extension points (`src/lib/modules.ts`), the list of modules (`src/cli/modules.ts`, the composition root), `module.ts` placed in the top layer by name, the rules that only the list imports a module and nothing imports into a listed module's folder, `radar doctor` naming a module it couldn't load, and `pnpm check:removable`. The rules apply to listed modules only, so today's offenders don't need an allowlist: each joins the rules when it moves onto the list.
-2. **A pilot module: evals.** It touches the most kinds of extension point while being self-contained: invariants, a tick phase (the hourly check), news (`invariant_broken`), commands (`radar eval …`), routes and a page, policy (`eval ack` is the person's). Moving it proves the contract before the big ones.
+2. **A pilot module: evals.** Built. `src/evals/module.ts` fills the first extension points, each declared where it's read:
+   - `CONDUCTOR_JOBS` (`src/conductor/jobs.ts`): work on each pass of the loop, each at its own pace; one that throws is logged and the loop goes on (the hourly invariant check).
+   - `NEWS` (`src/lead/wake.ts`): a kind of event and the line the lead reads; `leadNewsKinds()` is core's kinds plus these (`invariant_broken`).
+   - `MODULE_COMMANDS` (`src/cli/command.ts`): commands, placed at the end of their `group`'s section of `radar help`; `commands()` is core's plus these (`radar eval invariants`, `radar eval ack`).
+   - `UI_ROUTES` (`src/ui/routes.ts`): web routes, checked after the server's own (`POST /api/invariants/ack`).
+   - `HOME_BROKEN` (`src/ui/home.ts`): items on Home's broken list (broken invariants not acknowledged).
+   - `BASH_RULES` (`src/policy/policy.ts`): shell commands agents may not run, checked after core's (`radar eval ack`).
+
+   `test/evals.test.ts` checks each with evals loaded and that none is left with it taken out; `pnpm check:removable` checks the rest builds and starts. Two pieces stay outside the folder until their steps: the Acknowledge button on Home's page (`packages/web`, step 5) and the queries and events it reads (`src/data/queries/invariants.ts`, step 7). `isPerson` moved to `src/lib/actor.ts`, shared by everything only the person may do.
 3. **What the lead is told and allowed:** `briefing`, `news`, `policy`, `toolGuards`/`promptHooks`, `glance`. Services already half-use this, so they move first, then PRs, memory, streams, machines, inbox. High value: today a removed feature leaves agents told about it and policed on it.
 4. **The conductor:** `tick` phases (`start.ts` and the inline calls), then `handback` stages (review, the plan check, publish), then `run` lifecycle (usage, small models, stuck detection), then `placer` (machines, with the node no longer importing the conductor's worker), then `host` (Herdr).
 5. **Interfaces:** `commands`, `routes` and `pages`, `inbox` sources, `resources`.

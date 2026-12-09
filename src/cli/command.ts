@@ -2,6 +2,7 @@
 // `run`. One per file under src/cli/commands/, at the path its name spells (`radar pr list` is commands/pr/list.ts; a
 // noun on its own, `radar pr`, is commands/pr.ts); commands/index.ts lists them all.
 import type { Level } from "../lib/log.ts";
+import { point } from "../lib/modules.ts";
 import type { Args } from "./args.ts";
 import { type Ctx, openCtx } from "./context.ts";
 
@@ -83,3 +84,6 @@ export function resolve(commands: readonly Command[], pos: string[]): { command:
   }
   return null;
 }
+
+/** Commands modules add (src/lib/modules.ts). Each sets `group`, the `radar help` section its entries go at the end of. */
+export const MODULE_COMMANDS = point<Command>("commands");

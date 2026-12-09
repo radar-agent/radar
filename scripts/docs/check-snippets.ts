@@ -14,7 +14,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { COMMANDS as REGISTRY } from "../../src/cli/commands/index.ts";
+import { commands as registry } from "../../src/cli/commands/index.ts";
+import "../../src/cli/modules.ts";
 import { harnessNames } from "../../src/harness/registry.ts";
 import { parseRoute } from "../../src/harness/routes.ts";
 import { DEFAULT_CONFIG, loadConfig } from "../../src/lib/config.ts";
@@ -33,8 +34,8 @@ const walk = (dir: string): string[] =>
  *  one-word other spelling (`machines`). */
 function commands(): Set<string> {
   const set = new Set<string>();
-  for (const c of REGISTRY) for (const n of [c.name, ...(c.aliases ?? [])]) if (n && !n.includes(" ")) set.add(n);
-  for (const c of REGISTRY) if (c.name) set.add(c.name.split(" ")[0] as string);
+  for (const c of registry()) for (const n of [c.name, ...(c.aliases ?? [])]) if (n && !n.includes(" ")) set.add(n);
+  for (const c of registry()) if (c.name) set.add(c.name.split(" ")[0] as string);
   if (set.size < 20) throw new Error(`check-snippets: found only ${set.size} commands in src/cli/commands/index.ts`);
   return set;
 }

@@ -14,6 +14,7 @@
 import { type Actor, type Db, event, tx } from "../data/db.ts";
 import * as rules from "../data/tables/rules.ts";
 import * as searchDocs from "../data/tables/search.ts";
+import { isPerson } from "../lib/actor.ts";
 import { newId } from "../lib/ids.ts";
 import { nowMs } from "../lib/time.ts";
 import { isRef, MemoryError } from "./notes.ts";
@@ -50,7 +51,6 @@ const isHuman = (actor: Actor) => actor.startsWith("human:");
 /** The person themselves, not through an agent's session: in a terminal, or in the web UI. `human:<you> via lead`
  *  may record a ruling the person states, but accepting an existing rule is the person's own act, so an agent misled
  *  by what it read can't make it a standing instruction. */
-const isPersonDirectly = (actor: Actor) => isHuman(actor) && (!actor.includes(" via ") || actor.endsWith(" via ui"));
 /** How many independent pieces of evidence move a candidate to proposed. */
 export const PROMOTE_AT = 3;
 
@@ -146,7 +146,7 @@ export function patchRule(db: Db, actor: Actor, id: string, p: RulePatch): Rule 
     if (p.status && p.status !== old.status) {
       if (!TRANSITIONS[old.status].includes(p.status))
         throw new MemoryError(`a ${old.status} rule can go to ${TRANSITIONS[old.status].join(", ")}, not ${p.status}`);
-      if (p.status === "accepted" && !isPersonDirectly(actor))
+      if (p.status === "accepted" && !isPerson(actor))
         throw new MemoryError(
           "only the person accepts a rule, in the inbox or with radar patch rule: ask them (radar ask), with the rule as the question",
         );

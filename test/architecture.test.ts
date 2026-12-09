@@ -163,12 +163,13 @@ const folderOf = (path: string) => path.split("/")[1] ?? "";
 const layerOf = new Map(LAYERS.flatMap((l, i) => l.folders.map((f) => [f, i] as const)));
 const layerName = (i: number) => LAYERS[i]?.name ?? "?";
 
-// Files placed by their name, whatever their folder: a module's `module.ts` registers all of its contributions, the
-// CLI's and the web UI's included, so it sits in the top layer.
-const FILE_LAYERS: Record<string, string> = { "module.ts": "interfaces" };
+// Files placed by their name, whatever their folder: a module's `module.ts` registers all of its contributions, and its
+// `cli.ts` and `web.ts` hold its commands and web routes, so all three sit in the top layer.
+const FILE_LAYERS: Record<string, string> = { "module.ts": "interfaces", "cli.ts": "interfaces", "web.ts": "interfaces" };
+const byName = (path: string): string | undefined => FILE_LAYERS[path.split("/").at(-1) ?? ""];
 const layerOfPath = (path: string): number | undefined => {
-  const byName = FILE_LAYERS[path.split("/").at(-1) ?? ""];
-  return byName ? LAYERS.findIndex((l) => l.name === byName) : layerOf.get(folderOf(path));
+  const named = byName(path);
+  return named ? LAYERS.findIndex((l) => l.name === named) : layerOf.get(folderOf(path));
 };
 
 // The modules (src/cli/modules.ts): one line each, `(await import("../<id>/module.ts")).default,`.
@@ -366,19 +367,19 @@ const RULES: Rule[] = [
       ),
   },
   {
-    name: "nothing outside src/cli/ imports src/cli/",
+    name: "nothing outside src/cli/ imports src/cli/, but a module's own commands and entry",
     why: "the CLI parses arguments and prints; what it calls is shared with the web UI and agents, so nothing may depend on it",
     find: () =>
       sources
-        .filter((s) => folderOf(s.path) !== "cli")
+        .filter((s) => folderOf(s.path) !== "cli" && !byName(s.path))
         .flatMap((s) => (imports.get(s.path) ?? []).filter((i) => folderOf(i.to) === "cli").map((i) => ({ ...i, path: s.path }))),
   },
   {
-    name: "nothing outside src/ui/ imports src/ui/, but `radar ui` starting its server",
+    name: "nothing outside src/ui/ imports src/ui/, but `radar ui` starting its server and a module's own routes and entry",
     why: "the web UI's API and pages serve the browser; what they call is shared with the CLI, so nothing may depend on them",
     find: () =>
       sources
-        .filter((s) => folderOf(s.path) !== "ui")
+        .filter((s) => folderOf(s.path) !== "ui" && !byName(s.path))
         .flatMap((s) =>
           (imports.get(s.path) ?? [])
             .filter((i) => folderOf(i.to) === "ui" && !(s.path === "src/cli/commands/ui.ts" && i.to === "src/ui/server.ts"))

@@ -64,7 +64,7 @@ export const SECTIONS: Section[] = [
   {
     id: "agents",
     title: "agents",
-    entries: ["context", "review", "eval sycophancy", "eval invariants", "eval ack", "classify", "usage", "usage#2", "usage#3"],
+    entries: ["context", "review", "eval sycophancy", "classify", "usage", "usage#2", "usage#3"],
   },
   {
     id: "voices",

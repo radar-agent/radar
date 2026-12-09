@@ -15,7 +15,7 @@ export const NewsEvent = Type.Object({
 });
 export type NewsEvent = Static<typeof NewsEvent>;
 
-/** The event kinds that can be news to the lead (`radar events --kinds` picks among them). */
+/** The event kinds core makes news of; modules add theirs (src/lead/wake.ts, NEWS). */
 export const LEAD_NEWS_KINDS = [
   "released",
   "service_news",
@@ -40,7 +40,6 @@ export const LEAD_NEWS_KINDS = [
   "pr_stepback",
   "review_stepback",
   "workers_held",
-  "invariant_broken",
   "budget_reached",
   "answered",
   "answers_in",
@@ -63,12 +62,12 @@ export const LEAD_NEWS_KINDS = [
   "lead_pending",
 ] as const;
 
-/** Events after `after` of the kinds that can be news to the lead, in order, payloads as stored. */
-export const leadNewsEvents = (db: Db, after: number) =>
+/** Events after `after` of the given kinds, in order, payloads as stored. */
+export const leadNewsEvents = (db: Db, after: number, kinds: readonly string[]) =>
   stmt(
     db,
-    `SELECT seq, at, actor, kind, ticket, payload FROM events WHERE seq > ? AND kind IN (${LEAD_NEWS_KINDS.map((k) => `'${k}'`).join(",")}) ORDER BY seq`,
-  ).all(after) as NewsEvent[];
+    "SELECT seq, at, actor, kind, ticket, payload FROM events WHERE seq > ? AND kind IN (SELECT value FROM json_each(?)) ORDER BY seq",
+  ).all(after, JSON.stringify(kinds)) as NewsEvent[];
 
 /** The last event's seq (0 for an empty log). */
 export const lastEventSeq = (db: Db) => (stmt(db, "SELECT COALESCE(MAX(seq), 0) AS s FROM events").get() as { s: number }).s;
