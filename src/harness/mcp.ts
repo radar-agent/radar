@@ -33,6 +33,13 @@ export function localLaunch(name: string, s: McpLocal): { command: string; args:
   return { command: s.command[0] as string, args: s.command.slice(1) };
 }
 
+/** How a harness starts the proxy for a hosted server (`radar mcp-proxy <name>`): a stdio server that adds the sign-in
+ *  to every request, for a harness that can't fetch a header itself. */
+export const proxyLaunch = (name: string): { command: string; args: string[] } => ({
+  command: process.execPath,
+  args: [BIN, "mcp-proxy", name],
+});
+
 /** The command that prints a header-signed server's header, for a harness that runs one per connection (Claude Code's
  *  `headersHelper`). */
 export const headerHelper = (name: string) => `${RADAR_CMD} mcp-auth ${name}`;

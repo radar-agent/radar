@@ -9,6 +9,7 @@ import mcpList from "./cli/mcp/list.ts";
 import mcpRemove from "./cli/mcp/remove.ts";
 import mcp from "./cli/mcp.ts";
 import mcpAuth from "./cli/mcp-auth.ts";
+import mcpProxy from "./cli/mcp-proxy.ts";
 import mcpRun from "./cli/mcp-run.ts";
 import outboxSend from "./cli/outbox/send.ts";
 import outbox from "./cli/outbox.ts";
@@ -24,6 +25,7 @@ export const COMMANDS: Command[] = [
   mcpList,
   mcpRemove,
   mcpAuth,
+  mcpProxy,
   mcpRun,
   outbox,
   outboxSend,

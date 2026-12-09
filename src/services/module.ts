@@ -73,7 +73,7 @@ export default {
     });
     BASH_RULES.add(
       {
-        test: /\bmcp-(auth|run)\b/,
+        test: /\bmcp-(auth|run|proxy)\b/,
         reason: "that's how an agent's MCP connection gets its credential; agents use the server's tools, never its credential",
       },
       {

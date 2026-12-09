@@ -1,6 +1,6 @@
 // MCP servers in one harness-neutral shape (src/harness/mcp.ts), and what each harness adapter makes of them: Claude
-// Code fetches a vault header with Radar's helper and signs in to OAuth itself; Codex can't fetch a header, so that
-// server is left out; a local server that needs a secret starts through `radar mcp-run` on both. No credential is in
+// Code fetches a vault header with Radar's helper and signs in to OAuth itself; Codex can't fetch a header, so it reaches
+// that server through Radar's proxy; a local server that needs a secret starts through `radar mcp-run` on both. No credential is in
 // any of it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -39,10 +39,10 @@ test("mcp: Claude Code gets every server, a header through Radar's helper and a 
   assert.deepEqual(cfg.mcpServers.plain, { type: "stdio", command: "plain-mcp", args: ["--stdio"] });
 });
 
-test("mcp: Codex gets what it can reach without a secret in its config; a vault-header server is left out", () => {
+test("mcp: Codex gets every server, a vault-header one through Radar's proxy", () => {
   const s = new CodexHarness(DEFAULT_CONFIG, { listMcp: () => [] }).interactiveCommand(lead).join(" ");
   assert.match(s, /notion=\{url="https:\/\/mcp\.notion\.com\/mcp"\}/);
   assert.match(s, /docs=\{url=/);
   assert.match(s, /files=\{command="[^"]+",args=\["[^"]*radar\.js","mcp-run","files"\]\}/);
-  assert.doesNotMatch(s, /linear/);
+  assert.match(s, /linear=\{command="[^"]+",args=\["[^"]*radar\.js","mcp-proxy","linear"\]\}/);
 });
