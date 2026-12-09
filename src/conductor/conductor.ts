@@ -194,11 +194,11 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     c.log.info("conductor.ask_escalated", `${id}: the lead didn't answer in time; it's in the person's inbox`);
   for (const id of requeueAnswered(c.db, actor))
     c.log.info("conductor.answers_in", `${id}: every ask is answered; back on the queue`, { task: id });
-  // Decisions the lead has left waiting (asks, proposals, work assigned to it): a reminder, so a missed news line
-  // doesn't leave them for days (src/lead/pending.ts).
   // PRs that failed to open only because every checkout was busy: opened again now that one may be free.
   for (const id of retryPrOpenings({ db: c.db, home: c.home, actor }, now))
     c.log.info("conductor.pr_retry", `${id}: opening its PR again (the pool was full last time)`, { task: id });
+  // Decisions the lead has left waiting (asks, proposals, work assigned to it): a reminder, so a missed news line
+  // doesn't leave them for days (src/lead/pending.ts).
   const reminded = remindLead(c.db, now);
   if (reminded.length)
     c.log.info("conductor.lead_pending", `reminded the lead of ${reminded.length} decision(s) waiting: ${reminded.join(", ")}`);
