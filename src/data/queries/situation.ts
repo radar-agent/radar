@@ -20,11 +20,11 @@ export const lastJobRun = (db: Db, job: string): JobRun | undefined =>
   stmt(db, "SELECT at, status, note FROM job_runs WHERE job = ? ORDER BY at DESC LIMIT 1").get(job) as JobRun | undefined;
 
 /** The latest workers_held event's payload, parsed. */
-export function lastHold(db: Db): { until: number; why: string } | null {
+export function lastHold(db: Db): { until: number; why: string; account?: string } | null {
   const held = stmt(db, "SELECT payload FROM events WHERE kind = 'workers_held' ORDER BY seq DESC LIMIT 1").get() as
     | { payload: string }
     | undefined;
-  return held ? (JSON.parse(held.payload) as { until: number; why: string }) : null;
+  return held ? (JSON.parse(held.payload) as { until: number; why: string; account?: string }) : null;
 }
 
 /** The seq of the latest event of `kind`, or null when there's none. */

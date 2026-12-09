@@ -25,8 +25,10 @@ import * as rules from "../data/tables/rules.ts";
 import * as sources from "../data/tables/sources.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workersTable from "../data/tables/workers.ts";
+import { layerOff } from "../harness/catalog.ts";
 import { agentsFailing } from "../harness/holds.ts";
-import { accountOf, parseRoute } from "../harness/routes.ts";
+import { installed, modelInfo } from "../harness/registry.ts";
+import { accountOf, parseRoute, pickRoute, routesFor, routeText } from "../harness/routes.ts";
 import { listAsks } from "../inbox/asks.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -157,7 +159,7 @@ export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
   const heldAt = lastSeqOf(db, "workers_held") ?? 0;
   if (h && h.until > nowMs() && heldAt > resumedAt)
     out.push(
-      `no workers are starting until ${local(h.until)}: the last few agents died within seconds having spent nothing (${h.why}). That's the agent (a usage limit, an outage, a login), not the tickets: don't requeue or rewrite them for it. They start again on their own; \`radar resume\` if the person says the limit is back`,
+      `${h.account ? `nothing starts on ${h.account} until ${local(h.until)}` : `no workers are starting until ${local(h.until)}`}: the last few agents died within seconds having spent nothing (${h.why}). That's the agent (a usage limit, an outage, a login), not the tickets: don't requeue or rewrite them for it.${h.account ? " Roles with another configuration fall through to it (Models, below, says what each starts on now)." : ""} They start again on their own; \`radar resume${h.account ? ` ${h.account}` : ""}\` if the person says the limit is back`,
     );
   for (const d of oftenDeparted(db, nowMs() - 30 * 86_400_000))
     out.push(
@@ -394,6 +396,24 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
   lines.push(
     `- Models: ${routed ? `configurations set for ${routed} role(s)` : `none chosen: every role runs on harness ${cfg.harness}`}${heldAccounts.length ? `; ${heldAccounts.join("; ")}: roles on it fall through to their next configuration` : ""}. \`radar models brief\` lists what you may use, with cost, speed and record.`,
   );
+  // While a connection is held: what each worker role starts on now, so nothing needs checking role by role.
+  if (heldAccounts.length) {
+    const now = nowMs();
+    const runsOn = listRoleInfo(c.home)
+      .filter((r) => r.kind === "worker")
+      .map((r) => {
+        const { routes, from } = routesFor(cfg, r.name, r.tier ?? "frontier", installed);
+        const legacy = from.startsWith("harness ");
+        const p = pickRoute(routes, {
+          available: (h) => legacy || installed(h),
+          held: (a) => (agentsFailing(db, now, a) ? "held" : null),
+          blocked: (x) => layerOff(cfg, x, { custom: modelInfo(x).custom, supported: modelInfo(x).efforts }),
+        });
+        if (!p.route) return `${r.name}: nothing can run (it waits)`;
+        return `${r.name} → ${routeText(p.route)}${p.index > 0 ? " (a fallback)" : ""}`;
+      });
+    if (runsOn.length) lines.push(`  Starting now, by role: ${runsOn.join("; ")}.`);
+  }
 
   // Roles the lead may give tickets: what each is and what it's for, so a ticket gets the right one (src/roles/).
   const workers = listRoleInfo(c.home).filter((r) => r.kind === "worker");

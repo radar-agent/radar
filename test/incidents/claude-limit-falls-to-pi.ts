@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { situation } from "../../src/context/situation.ts";
 import type { Incident } from "../sim.ts";
 
 const LIMIT = "You've hit your 5-hour limit · resets 11pm (America/Los_Angeles)";
@@ -30,6 +31,11 @@ export default {
       first.every((id) => sim.get(id).attempts === 0),
       "the limit cost no attempts",
     );
+    // The lead's briefing says which connection is held, not that nothing starts, and what each role starts on now.
+    const brief = situation({ db: sim.db, home: sim.w.home, cfg: sim.c.cfg });
+    assert.match(brief, /nothing starts on claude\/subscription until/);
+    assert.doesNotMatch(brief, /no workers are starting/);
+    assert.match(brief, /Starting now, by role: [^\n]*coder /);
     // Now pi's provider fails too: both accounts held, nothing more starts.
     for (const id of next) sim.end(id, { exit: 1, why: "OpenRouter: You've hit your limit · resets 11pm (America/Los_Angeles)" });
     assert.deepEqual(await sim.run("20m"), [], "every route held: work waits");
