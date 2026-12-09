@@ -2,9 +2,9 @@
 // prPollMs, which reads GitHub (one light request; batched full reads only for PRs that changed) and turns what it
 // finds into tickets:
 //   - Radar's own PRs and ones handed to it (`radar pr adopt`): one ticket per PR, role "shepherd", (re)queued with
-//     a brief listing what needs work, of the kinds that start rounds on it (prShepherdOn, or the PR's own list). A
-//     finding that survives two rounds goes to the person as an ask. Merged: the ticket waits on the base build of the
-//     merge commit (src/prs/closeout.ts). Closed: the ticket closes.
+//     a brief listing what needs work, of the kinds that start rounds on it (prShepherdOn, or the PR's own list).
+//     Findings that survive two rounds go to the lead in one ask per PR, and on to the person if it's theirs.
+//     Merged: the ticket waits on the base build of the merge commit (src/prs/closeout.ts). Closed: the ticket closes.
 //   - PRs where the person's review is requested: a "pr-reviewer" ticket per new head commit. The review is posted,
 //     or kept as a draft for the person to post from their inbox (config postReviews).
 // Workers act on GitHub only through `radar pr …`, which checks in code that the PR is their ticket's own.
@@ -20,6 +20,7 @@ import {
   lastRoundItems,
   lastRoundQueuedBy,
   lastSettled,
+  openStepBack,
   openTicketsInRepo,
   openTicketsWithBranch,
   parkedStepBacks,
@@ -30,11 +31,11 @@ import * as jobRuns from "../data/tables/job-runs.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
-import { type Forge, ForgeError, fingerprint, type PrRef, type PrSnap, prKey, type Thread } from "../forge/forge.ts";
+import { type Forge, ForgeError, fails, fingerprint, type PrRef, type PrSnap, prKey, type Thread } from "../forge/forge.ts";
 import { forgeRepo } from "../forge/hosts.ts";
 import { attachMedia, mediaProblem } from "../forge/media.ts";
 import { checkedSince, pushLeaks } from "../forge/outbound.ts";
-import { createAsk } from "../inbox/asks.ts";
+import { createAsk, listAsks, withdrawAsk } from "../inbox/asks.ts";
 import { agentEnv } from "../lib/agent-env.ts";
 import { type Config, ConfigError, type ShepherdTrigger, shepherdTriggers } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -45,7 +46,7 @@ import { run } from "../lib/run.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { AI_ATTRIBUTION } from "../policy/policy.ts";
 import { slotAt, slotEnv } from "../pool/pool.ts";
-import { landing, listRepos, type Repo } from "../pool/repos.ts";
+import { ignoresCheck, landing, listRepos, type Repo } from "../pool/repos.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { createTicket, getTicket, patchTicket, setStatus } from "../tasks/tickets.ts";
@@ -152,6 +153,11 @@ const counts = (c: { trusted?: boolean }) => c.trusted !== false;
 /** A thread's latest comment that counts: what its key follows, so a stranger's reply doesn't bring it back. */
 export const lastCounted = (t: Thread) => t.comments.filter(counts).at(-1);
 
+/** The forge says a check fails that isn't among those the read lists (past the first 50): only the overall state
+ *  shows it, and that counts a cancelled run as a failure, so it's read only when no listed check fails. */
+const beyondListed = (p: PrSnap & { rollup?: string | null; moreChecks?: boolean }): boolean =>
+  !p.checks.some((c) => c.state === "fail") && !!p.moreChecks && ["FAILURE", "ERROR"].includes(p.rollup ?? "");
+
 /** Everything on a PR that needs a worker, each with a stable key (a new commit or a new comment makes a new key). */
 export function workItems(p: PrSnap & { rollup?: string | null; moreChecks?: boolean }, viewer: string): Item[] {
   const items: Item[] = [];
@@ -169,16 +175,14 @@ export function workItems(p: PrSnap & { rollup?: string | null; moreChecks?: boo
       kind: "behind",
       text: `Behind ${p.baseRef}, which must be up to date to merge: rebase onto it.`,
     });
-  const failing = p.checks.filter((c) => c.state === "fail");
-  for (const c of failing)
+  for (const c of p.checks.filter(fails))
     items.push({
       key: `check:${c.name}:${p.headSha}`,
       fp: `check:${c.name}`,
       kind: "check",
       text: `Check failing: ${c.name}${c.url ? ` (${c.url})` : ""}`,
     });
-  // GitHub's overall state counts a cancelled run as a failure, so it's only read for the checks not listed.
-  if (!failing.length && p.moreChecks && ["FAILURE", "ERROR"].includes(p.rollup ?? ""))
+  if (beyondListed(p))
     items.push({
       key: `check:*:${p.headSha}`,
       fp: "check:*",
@@ -191,6 +195,17 @@ export function workItems(p: PrSnap & { rollup?: string | null; moreChecks?: boo
     const opener = t.comments[0];
     const last = lastCounted(t);
     if (t.isResolved || t.isOutdated || !opener || !counts(opener) || !last || last.author === viewer) continue;
+    // Answered, and only bots spoke since (a review bot re-running its analysis on the reply): not work until a person
+    // follows up.
+    const ours = t.comments.findLastIndex((x) => x.author === viewer);
+    if (
+      ours > 0 &&
+      t.comments
+        .slice(ours + 1)
+        .filter(counts)
+        .every((x) => isBot(x.author))
+    )
+      continue;
     const where = t.path ? `${t.path}${t.line ? `:${t.line}` : ""}` : "the PR";
     const convo = last !== opener ? ` (latest from ${last.author}: ${clip(last.body, 400)})` : "";
     // The thread (by id) is the finding: a new comment on it after a round is that finding coming back.
@@ -226,6 +241,11 @@ function waitingOn(p: PrSnap, before?: PrStatus | null): { settled: boolean; wai
   if (pending) return { settled: false, waiting: "checks still running" };
   if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha) return { settled: true, waiting: before.waiting };
   if (p.mergeable !== "MERGEABLE") return { settled: false, waiting: "the git host is still working out mergeability" };
+  // A failing check reaches here only once it's out of rounds (skipped, escalated, or of a kind not worked): the PR
+  // isn't green, and says what's left.
+  const failing = p.checks.filter(fails).map((c) => c.name);
+  if (failing.length || beyondListed(p))
+    return { settled: true, waiting: `failing ${failing.length ? failing.join(", ") : "a check past the first 50"}, left to you` };
   if (p.reviewDecision === "APPROVED") return { settled: true, waiting: "approved and green: ready for you to merge" };
   if (p.reviewDecision === "CHANGES_REQUESTED") return { settled: false, waiting: "changes requested" };
   return { settled: true, waiting: "green and mergeable: waiting for a review" };
@@ -251,7 +271,7 @@ export const STAGE_WORDS: Record<PrStage, string> = {
 export function prStage(p: PrSnap & { rollup?: string | null; moreChecks?: boolean }): PrStage {
   if (p.isDraft) return "other";
   const conflict = p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY" || p.mergeState === "BEHIND";
-  const failing = p.checks.some((c) => c.state === "fail") || (!!p.moreChecks && ["FAILURE", "ERROR"].includes(p.rollup ?? ""));
+  const failing = p.checks.some(fails) || beyondListed(p);
   const green = !conflict && !failing && p.mergeable === "MERGEABLE" && !p.checks.some((c) => c.state === "pending");
   // Each reviewer's latest verdict (a later comment-only review doesn't take back a request for changes).
   const verdict = new Map<string, string>();
@@ -393,7 +413,7 @@ export function syncPrs(c: PrCtx): SyncReport {
     }
     // The full read carries no mergeability on GitHub: the one asked apart, above, goes with it.
     const read = full.find((f) => prKey(f) === key);
-    const snap = read && { ...read, ...merge.get(key) };
+    const snap = read && leftRed({ ...read, ...merge.get(key) }, s.repo);
     if (!snap) {
       // Unchanged since the last read: nothing to decide, but "read at" moves.
       prs.touchReadAt(c.db, key, nowMs());
@@ -414,6 +434,13 @@ export function syncPrs(c: PrCtx): SyncReport {
   // Merged PRs waiting on the base build of their merge commit.
   followBaseBuilds(c, actor);
   return report;
+}
+
+/** The read with each failing check the person leaves red in its repo (ignore_checks) marked: it starts no round,
+ *  step-back or ask, and a PR red only on such checks reads as green. */
+function leftRed<T extends PrSnap>(snap: T, repo: Repo): T {
+  if (!repo.ignore_checks?.length) return snap;
+  return { ...snap, checks: snap.checks.map((x) => (x.state === "fail" && ignoresCheck(repo, x.name) ? { ...x, ignored: true } : x)) };
 }
 
 function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer: string, repo: Repo, report: SyncReport) {
@@ -460,28 +487,16 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
     prs.patch(c.db, row.key, { status: JSON.stringify(status) });
     return;
   }
+  // Two rounds didn't clear these: the lead decides (and passes them to the person when they're the person's call),
+  // in one ask for the PR, instead of a third identical attempt. Not while a step-back on the PR is open: it decides
+  // what happens to everything that isn't converging.
+  const over: Item[] = [];
+  const steppingBack = openStepBack(c.db, row.key) !== null;
   for (const i of worked) {
-    const h = done.get(i.key);
-    if ((h?.rounds ?? 0) >= 2) {
-      // Two rounds didn't clear it: the person decides, instead of a third identical attempt.
-      prItems.patch(c.db, { pr: row.key, item: i.key }, { disposition: "escalated", at: nowMs() });
-      createAsk(c.db, actor, {
-        question: `${row.key} still has this after two rounds of fixes: ${clip(i.text, 300)} What should happen?`,
-        why: "Radar stops after two attempts at the same finding rather than looping",
-        options: [
-          { choice: "Try once more (any guidance you add goes to the worker)", cost: "one more round" },
-          { choice: "Leave it for me to handle", cost: "none", risk: "it stays open on the PR" },
-        ],
-        recommend: 1,
-        context: [snap.url, `pr-escalation:${row.key}|${i.key}`],
-        ticket: row.ticket ?? undefined,
-      });
-      event(c.db, actor, "pr_escalated", row.ticket, { pr: row.key, item: i.key });
-      report.escalated.push(`${row.key} ${i.key}`);
-      continue;
-    }
-    items.push(i);
+    if (!steppingBack && (done.get(i.key)?.rounds ?? 0) >= 2) over.push(i);
+    else items.push(i);
   }
+  if (over.length) escalate(c, actor, row, snap, over, report);
   const before = prStatus(row);
   const { settled, waiting } = waitingOn(snap, before);
   // Not converging: no more rounds of the same; a read-only step back decides what to do instead.
@@ -556,6 +571,30 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
     event(c.db, actor, "pr_round_queued", t.id, { pr: row.key, round, items: items.map((i) => i.key) });
     report.queued.push(row.key);
   }
+}
+
+/** Findings that survived two rounds, set aside and put to the lead in one ask: "try once more" (any guidance goes to
+ *  the worker) gives every one of them one more round. Unanswered within askLeadMs, it goes on to the person. */
+function escalate(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, over: Item[], report: SyncReport) {
+  for (const i of over) prItems.patch(c.db, { pr: row.key, item: i.key }, { disposition: "escalated", at: nowMs() });
+  const what =
+    over.length === 1
+      ? `this after two rounds of fixes: ${clip((over[0] as Item).text, 300)}`
+      : `${over.length} findings after two rounds of fixes: ${over.map((i) => `(${clip(i.text, 140)})`).join(" ")}`;
+  const ask = createAsk(c.db, actor, {
+    question: `${row.key} still has ${what} What should happen?`,
+    why: "Radar stops after two attempts at the same finding rather than looping",
+    options: [
+      { choice: "Try once more (any guidance you add goes to the worker)", cost: "one more round" },
+      { choice: "Leave it for me to handle", cost: "none", risk: "it stays open on the PR" },
+    ],
+    recommend: 1,
+    context: [snap.url, ...over.map((i) => `pr-escalation:${row.key}|${i.key}`)],
+    ticket: row.ticket ?? undefined,
+    for: "lead",
+  });
+  event(c.db, actor, "pr_escalated", row.ticket, { pr: row.key, items: over.map((i) => i.key), ask: ask.id });
+  for (const i of over) report.escalated.push(`${row.key} ${i.key}`);
 }
 
 /** A shepherded PR whose head has nothing beyond its base (its changes are already there): no round can change that,
@@ -1211,11 +1250,13 @@ export function rerunFailed(c: { db: Db; cfg: Config; gh: Forge }, actor: Actor,
   const snap = prStatus(row)?.snap;
   const key = `rerun:${snap?.headSha}`;
   if (handled(c.db, row.key).has(key)) throw new PrError("already re-ran this commit's failures once: if it fails again, it's real");
-  const failed = (snap?.checks ?? []).filter((x) => x.state === "fail");
-  if (!failed.length) throw new PrError("no failed checks on this commit");
+  const failed = (snap?.checks ?? []).filter(fails);
+  // A failure past the checks the read lists shows only in the overall state: every failed run on the head is re-run.
+  const beyond = !!snap && beyondListed(snap);
+  if (!failed.length && !beyond) throw new PrError("no failed checks on this commit");
   const forge = c.gh.forRepo?.(row.owner, row.name) ?? c.gh;
   if (!forge.caps.rerunFailed) throw new PrError(`${forge.host} can't re-run CI from Radar: re-run it there, or push a fix`);
-  const runs = forge.rerunFailed(ref(row), failed);
+  const runs = forge.rerunFailed(ref(row), failed, beyond ? snap?.headSha : undefined);
   if (!runs.length) throw new PrError("no failed CI runs Radar can re-run on this commit (only GitHub Actions runs, on GitHub)");
   dispose(c.db, row.key, key, "fixed");
   event(c.db, actor, "pr_rerun", row.ticket, { pr: row.key, runs });
@@ -1393,6 +1434,9 @@ export function setShepherd(
       if (r.kind === "review" && r.head_sha) prItems.remove(db, { pr: r.key, item: `reviewed:${r.head_sha}` });
       // Its ticket's work already handed back: nothing more follows it.
       if (r.ticket && closeUnfollowedHandBack(db, actor, r.ticket)) parked.push(r.ticket);
+      // Nobody follows it now, so no finding on it waits on a decision.
+      for (const a of listAsks(db, { status: "open" }).filter((x) => x.context.some((ref) => ref.startsWith(`pr-escalation:${r.key}|`))))
+        withdrawAsk(db, actor, a.id, `shepherding ${r.key} is off`);
     } else {
       // A step-back parked when it was switched off runs again; its round or review is queued by the next read.
       const back = parkedStepBacks(db, r.key);

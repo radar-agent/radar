@@ -35,6 +35,7 @@ import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../her
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
 import { readyToTriage } from "../ingest/inbound.ts";
 import { dropsReady, unread } from "../ingest/ingest.ts";
+import { remindLead } from "../lead/pending.ts";
 import { type Config, followConfig, type HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
@@ -195,6 +196,11 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     c.log.info("conductor.ask_escalated", `${id}: the lead didn't answer in time; it's in the person's inbox`);
   for (const id of requeueAnswered(c.db, actor))
     c.log.info("conductor.answers_in", `${id}: every ask is answered; back on the queue`, { task: id });
+  // Decisions the lead has left waiting (asks, proposals, work assigned to it): a reminder, so a missed news line
+  // doesn't leave them for days (src/lead/pending.ts).
+  const reminded = remindLead(c.db, now);
+  if (reminded.length)
+    c.log.info("conductor.lead_pending", `reminded the lead of ${reminded.length} decision(s) waiting: ${reminded.join(", ")}`);
 
   // 0c. Meetings to read (files in the drop folder, or stored but unread) and messages from services to triage: an
   // `ingest` tab does it, never this loop.

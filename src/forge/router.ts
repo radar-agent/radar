@@ -164,8 +164,8 @@ export class ForgeRouter implements Forge {
   mergeBuild(pr: PrRef): MergeBuild | null {
     return this.forRepo(pr.owner, pr.name).mergeBuild(pr);
   }
-  rerunFailed(pr: PrRef, failed: Check[]): string[] {
-    return this.forRepo(pr.owner, pr.name).rerunFailed(pr, failed);
+  rerunFailed(pr: PrRef, failed: Check[], beyondSha?: string): string[] {
+    return this.forRepo(pr.owner, pr.name).rerunFailed(pr, failed, beyondSha);
   }
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void {
     this.forRepo(pr.owner, pr.name).label(pr, o);

@@ -24,12 +24,13 @@ export const RepoRow = Type.Object({
   steps: Type.Record(Type.String(), Type.Unknown()),
   trunk_push: Type.String(),
   land_by: Type.String(),
+  ignore_checks: Type.Array(Type.String()),
 });
 export type RepoRow = Static<typeof RepoRow>;
 export type RepoInsert = InsertOf<RepoRow, "name" | "path" | "pool_size" | "base" | "created_at">;
 export type RepoPatch = Partial<Omit<RepoRow, "name">>;
 
-export const table = defineTable({ name: "repos", row: RepoRow, key: ["name"], json: ["install", "lockfiles", "steps"] });
+export const table = defineTable({ name: "repos", row: RepoRow, key: ["name"], json: ["install", "lockfiles", "steps", "ignore_checks"] });
 
 export const get = (db: Db, name: string): RepoRow | undefined => table.get(db, { name });
 export const find = table.find;

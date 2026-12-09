@@ -22,11 +22,11 @@ import {
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
-import { type Forge, type MergeBuild, type PrSnap, prKey } from "../forge/forge.ts";
+import { type Forge, fails, type MergeBuild, type PrSnap, prKey } from "../forge/forge.ts";
 import { withdrawAsk } from "../inbox/asks.ts";
 import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
-import { findRepo } from "../pool/repos.ts";
+import { findRepo, ignoresCheck } from "../pool/repos.ts";
 import { createTicket, getTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
 
 type PrRow = prs.PrRow;
@@ -165,9 +165,12 @@ export function followBaseBuilds(c: { db: Db; gh: Forge; log: Logger }, actor: A
       c.log.warn("pr.base_build_failed", `couldn't read the base build of ${key}'s merge: ${(e as Error).message}`);
       continue;
     }
-    const checks = read?.checks ?? [];
-    const failing = checks.filter((x) => x.state === "fail").map((x) => x.name);
-    const passed = checks.length > 0 && checks.every((x) => x.state === "pass" || x.state === "skipped");
+    const repo = row.repo ? findRepo(c.db, row.repo) : null;
+    const checks = (read?.checks ?? []).map((x) =>
+      repo && x.state === "fail" && ignoresCheck(repo, x.name) ? { ...x, ignored: true } : x,
+    );
+    const failing = checks.filter(fails).map((x) => x.name);
+    const passed = checks.length > 0 && checks.every((x) => x.state === "pass" || x.state === "skipped" || x.ignored);
     const result: BaseBuild["result"] = failing.length
       ? "red"
       : passed

@@ -49,7 +49,7 @@ const PR = `fragment PR on PullRequest {
   ...L
   changedFiles
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) { pageInfo { hasNextPage } nodes {
-    __typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }
+    __typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt } } } } } } }
   reviewThreads(first: 50) { nodes { id isResolved isOutdated path line comments(last: 6) { nodes { id author { __typename login } authorAssociation body url createdAt } } } }
   reviews(last: 10) { nodes { id author { __typename login } authorAssociation state body submittedAt commit { oid } } }
 }
@@ -127,23 +127,29 @@ const checkState = (n: Node): Check["state"] => {
   return ["SUCCESS", "NEUTRAL"].includes(n.conclusion) ? "pass" : n.conclusion === "SKIPPED" ? "skipped" : "fail";
 };
 
-const cancelled = (n: Node) => n.__typename === "CheckRun" && n.conclusion === "CANCELLED";
+/** When a run (or a status) started: a run still queued, with no start yet, is the newest of its check. */
 const started = (n: Node): number => {
+  const at = n.startedAt ?? n.createdAt;
+  if (!at) return n.__typename === "CheckRun" && n.status !== "COMPLETED" ? Number.POSITIVE_INFINITY : 0;
   try {
-    return n.startedAt ? Temporal.Instant.from(n.startedAt).epochMilliseconds : 0;
+    return Temporal.Instant.from(at).epochMilliseconds;
   } catch {
     return 0;
   }
 };
 
-/** The head commit's checks. GitHub cancels a run when a newer run of the same check replaces it (a concurrency
- *  group; a push and a pull_request event on one commit). A cancelled run is dropped when the head has a newer run of
- *  that check; when it's the only one, the check is pending, so a check cancelled by hand never makes a PR green. */
+/** The head commit's checks, one per name: the newest run of each decides. A check runs more than once on one commit
+ *  (a re-run, a push and a pull_request event, a concurrency group cancelling the older run), and only the latest says
+ *  where it stands, so a failure a later run passed isn't a failure. A cancelled run is pending (checkState), so a
+ *  check whose only or newest run was cancelled never makes a PR green. On a tie the later-listed run wins. */
 export function checksOf(contexts: Node[]): Check[] {
   const name = (n: Node): string => n.name ?? n.context;
-  return contexts
-    .filter((n) => !cancelled(n) || !contexts.some((o) => o !== n && name(o) === name(n) && started(o) > started(n)))
-    .map((n) => ({ name: name(n), state: checkState(n), url: n.detailsUrl ?? n.targetUrl ?? null }));
+  const newest = new Map<string, Node>();
+  for (const n of contexts) {
+    const had = newest.get(name(n));
+    if (!had || started(n) >= started(had)) newest.set(name(n), n);
+  }
+  return [...newest.values()].map((n) => ({ name: name(n), state: checkState(n), url: n.detailsUrl ?? n.targetUrl ?? null }));
 }
 
 /** Whether a comment's author has standing in the repo: its owner, a member or collaborator, or an app installed on it. */
@@ -367,7 +373,7 @@ export class GhCli implements Forge {
   mergeBuild(pr: PrRef): MergeBuild | null {
     const d = this.graphql(
       `query($o: String!, $n: String!) { repository(owner: $o, name: $n) { pullRequest(number: ${Math.trunc(pr.number)}) { merged mergeCommit { oid statusCheckRollup { contexts(first: 50) { nodes {
-    __typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } }`,
+    __typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt } } } } } } } }`,
       { o: pr.owner, n: pr.name },
     );
     const p = d.repository?.pullRequest;
@@ -502,19 +508,25 @@ export class GhCli implements Forge {
       return `https://${this.host}/${repo.owner}/${repo.name}/blob/${commit.sha}/${file.name}?raw=true`;
     }
   }
-  /** The GitHub Actions runs behind the failing checks (their URLs name them), each re-run for its failed jobs. */
-  rerunFailed(pr: PrRef, failed: Check[]): string[] {
-    const runs = [...new Set(failed.map((x) => /\/actions\/runs\/(\d+)/.exec(x.url ?? "")?.[1]).filter((x): x is string => !!x))];
+  /** The GitHub Actions runs behind the failing checks (their URLs name them), each re-run for its failed jobs. With
+   *  `beyondSha`, also every failed run on that commit (`gh run list`): a failure past the checks the read lists. */
+  rerunFailed(pr: PrRef, failed: Check[], beyondSha?: string): string[] {
+    const repo = `${this.host === "github.com" ? "" : `${this.host}/`}${pr.owner}/${pr.name}`;
     const env = this.env();
+    const runs = new Set(failed.map((x) => /\/actions\/runs\/(\d+)/.exec(x.url ?? "")?.[1]).filter((x): x is string => !!x));
+    if (beyondSha) {
+      const r = run(this.bin, ["run", "list", "-c", beyondSha, "-s", "failure", "-L", "100", "--json", "databaseId", "-R", repo], {
+        timeoutMs: 60_000,
+        env,
+      });
+      if (!r.ok) throw new GitHubError(`run list ${beyondSha.slice(0, 10)}: ${r.stderr.trim()}`);
+      for (const x of JSON.parse(r.stdout || "[]") as { databaseId: number }[]) runs.add(String(x.databaseId));
+    }
     for (const id of runs) {
-      const r = run(
-        this.bin,
-        ["run", "rerun", id, "--failed", "-R", `${this.host === "github.com" ? "" : `${this.host}/`}${pr.owner}/${pr.name}`],
-        { timeoutMs: 60_000, env },
-      );
+      const r = run(this.bin, ["run", "rerun", id, "--failed", "-R", repo], { timeoutMs: 60_000, env });
       if (!r.ok) throw new GitHubError(`rerun ${id}: ${r.stderr.trim()}`);
     }
-    return runs;
+    return [...runs];
   }
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void {
     const env = this.env();

@@ -545,6 +545,11 @@ const repo: Resource = {
       values: LAND_BY,
       doc: "who takes its local work once the review passes, unless its stream says otherwise: lead (default; assigned to the lead, who lands it on its trunk, so it stays off your inbox) or person (it waits in your inbox for you to land)",
     },
+    ignore_checks: {
+      type: "list",
+      access: "rw",
+      doc: 'CI checks you leave red on purpose (names; * matches anything): a PR follower starts no round, step-back or ask on them, and a PR red only on them reads as green. Set by the person, or the lead when the person asks (radar repo set <repo> --ignore_checks "nightly-audit,Deploy / *")',
+    },
     slots: { type: "json", access: "ro", virtual: true, doc: "slot counts by state" },
     remotes: { type: "list", access: "ro", virtual: true, doc: "remotes the clone has (choices for fetch/push_remote)" },
     created_at: { type: "timestamp", access: "ro", doc: "" },

@@ -6,7 +6,8 @@
 // first (`for_whom` "lead"), which knows the brief, the code, your rules and your decisions, and answers it, or passes it
 // on to you (`escalateAsk`) when it really is your call. One the lead hasn't handled within `askLeadMs` goes on to you
 // by itself (the conductor, each tick), so a busy lead never holds work up. The lead's own asks, and Radar's (a PR
-// review to post), are yours from the start. The lead answers only its own; yours are only yours.
+// review to post), are yours from the start, except Radar's that the lead can settle (`for`: a PR finding that
+// survived two rounds). The lead answers only its own; yours are only yours.
 // The answer goes where the question came from: appended to the ticket's handoff, so the next worker starts with your
 // decision. A ticket whose worker stopped to ask (outcome "asked") goes back on the queue by itself once its last ask is
 // answered or withdrawn. Any other ticket stays where it is: what runs is the lead's call, and the lead hears the answer.
@@ -52,6 +53,9 @@ export type NewAsk = {
   options?: Option[];
   recommend?: number | null;
   context?: string[];
+  /** Who it goes to first, when not by who's asking (firstStop): Radar's own questions that the lead can settle, such
+   *  as a PR finding that survived two rounds, go to the lead, and on to the person after askLeadMs. */
+  for?: Ask["for_whom"];
 };
 
 const LEAD = "agent:lead";
@@ -79,6 +83,7 @@ export function createAsk(db: Db, actor: Actor, a: NewAsk): Ask {
   if (a.ticket && !getTicket(db, a.ticket)) throw new MemoryError(`no ticket ${a.ticket}`);
   for (const ref of a.context ?? [])
     if (!isRef(ref) && !ref.startsWith("/")) throw new MemoryError(`context ${ref}: a ref (kind:id), a URL or an absolute path`);
+  const to = a.for ?? firstStop(actor);
   return tx(db, () => {
     const id = a.id ?? newId("ask", (x) => Boolean(getAsk(db, x)));
     asks.insert(db, {
@@ -91,10 +96,10 @@ export function createAsk(db: Db, actor: Actor, a: NewAsk): Ask {
       context: a.context ?? [],
       asked_by: actor,
       created_at: nowMs(),
-      for_whom: firstStop(actor),
+      for_whom: to,
     });
     index(db, "ask", `ask:${id}`, a.question, [a.why ?? "", ...options.map((o) => o.choice)].join("\n"));
-    event(db, actor, "asked", a.ticket ?? null, { ask: id, question: a.question, for: firstStop(actor) });
+    event(db, actor, "asked", a.ticket ?? null, { ask: id, question: a.question, for: to });
     return getAsk(db, id) as Ask;
   });
 }
