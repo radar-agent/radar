@@ -12,30 +12,15 @@ import { type Db, event } from "../data/db.ts";
 import { latestPlan, openPlan, refusedPlan } from "../data/queries/conductor.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
-import { modelInfo } from "../harness/registry.ts";
-import { parseRoute, type Route, routeText } from "../harness/routes.ts";
-import type { Config } from "../lib/config.ts";
+import { ESCALATED } from "../harness/pick.ts";
 import type { Home } from "../lib/home.ts";
 import { run } from "../lib/run.ts";
 import { excluded } from "../review/gate.ts";
 import { loadRole } from "../roles/roles.ts";
 import { createTicket, getTicket, patchTicket, relate, type Ticket } from "../tasks/tickets.ts";
 
-/** The label on a ticket that left small models: it never runs on one again. */
-export const ESCALATED = "escalated";
 /** Failed code checks a small model gets before the ticket moves to a frontier model. */
 export const CHECK_TRIES = 2;
-
-/** Whether a configuration is a small model: tagged `small` on the Models page, or a model on a server you run (a local
- *  model) unless it's tagged `frontier`. */
-export function isSmall(cfg: Pick<Config, "catalog">, route: Route | string): boolean {
-  const r = typeof route === "string" ? parseRoute(route) : route;
-  const key = routeText({ ...r, effort: null });
-  const tags = cfg.catalog.models?.[key]?.tags ?? [];
-  if (tags.includes("small")) return true;
-  if (tags.includes("frontier")) return false;
-  return modelInfo(r).custom;
-}
 
 /** The configuration a ticket's run used (its workers row), or null. */
 export function routeOfRun(db: Db, id: string, epoch: number): string | null {

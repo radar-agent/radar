@@ -25,10 +25,10 @@ import * as rules from "../data/tables/rules.ts";
 import * as sources from "../data/tables/sources.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workersTable from "../data/tables/workers.ts";
-import { layerOff } from "../harness/catalog.ts";
 import { agentsFailing } from "../harness/holds.ts";
-import { installed, modelInfo } from "../harness/registry.ts";
-import { accountOf, parseRoute, pickRoute, routesFor, routeText } from "../harness/routes.ts";
+import { routeForWork } from "../harness/pick.ts";
+import { installed } from "../harness/registry.ts";
+import { accountOf, parseRoute, routeText } from "../harness/routes.ts";
 import { listAsks } from "../inbox/asks.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -402,13 +402,7 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
     const runsOn = listRoleInfo(c.home)
       .filter((r) => r.kind === "worker")
       .map((r) => {
-        const { routes, from } = routesFor(cfg, r.name, r.tier ?? "frontier", installed);
-        const legacy = from.startsWith("harness ");
-        const p = pickRoute(routes, {
-          available: (h) => legacy || installed(h),
-          held: (a) => (agentsFailing(db, now, a) ? "held" : null),
-          blocked: (x) => layerOff(cfg, x, { custom: modelInfo(x).custom, supported: modelInfo(x).efforts }),
-        });
+        const p = routeForWork(cfg, c.home, { role: r.name }, { installed, held: (a) => (agentsFailing(db, now, a) ? "held" : null) });
         if (!p.route) return `${r.name}: nothing can run (it waits)`;
         return `${r.name} → ${routeText(p.route)}${p.index > 0 ? " (a fallback)" : ""}`;
       });

@@ -42,6 +42,7 @@ import { type Harness, NO_USAGE } from "../harness/harness.ts";
 import { QUICK_CRASH_MS, quickAgain } from "../harness/holds.ts";
 import { harnessByName } from "../harness/index.ts";
 import { hookEnv, StreamFold } from "../harness/kit.ts";
+import { isSmall } from "../harness/pick.ts";
 import { adapter } from "../harness/registry.ts";
 import { parseRoute } from "../harness/routes.ts";
 import { wrap } from "../harness/transcript.ts";
@@ -65,7 +66,7 @@ import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets
 import { LiveTracker } from "../usage/live-context.ts";
 import { paneTitle } from "./conductor.ts";
 import { silence } from "./silence.ts";
-import { CHECK_TRIES, checkChange, escalate, isSmall, routeOfRun, specOf } from "./small.ts";
+import { CHECK_TRIES, checkChange, escalate, routeOfRun, specOf } from "./small.ts";
 import type { Beat, RunEnd, WorkerApi } from "./worker-api.ts";
 
 export type { WorkerCtx };

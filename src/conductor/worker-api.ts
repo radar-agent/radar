@@ -16,6 +16,7 @@ import { githubReadEnv, READ_TOKEN_NOTE } from "../forge/github/read-token.ts";
 import { effortFor } from "../harness/catalog.ts";
 import type { Ledger, Tool, Usage } from "../harness/harness.ts";
 import { connectionEnv, recordUsage } from "../harness/index.ts";
+import { isSmall } from "../harness/pick.ts";
 import { adapter, installed, modelInfo } from "../harness/registry.ts";
 import { accountOf, parseRoute, type Route, routesFor, routeText } from "../harness/routes.ts";
 import type { Tier } from "../lib/config.ts";
@@ -31,7 +32,7 @@ import { riskOf } from "../tasks/risk.ts";
 import { getTicket, heartbeat, mustGet, type Ticket, TicketError } from "../tasks/tickets.ts";
 import { contextRows, recordContext, recordLedger, usageTags } from "../usage/ledger.ts";
 import { type LiveSnapshot, recordLive } from "../usage/live-context.ts";
-import { isSmall, SMALL_NOTE, specOf } from "./small.ts";
+import { SMALL_NOTE, specOf } from "./small.ts";
 import { appendOutput, deliver } from "./tell.ts";
 import { banner, finishRun, howTo, recordExit, runAgent, type WorkerCtx } from "./worker.ts";
 

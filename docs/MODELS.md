@@ -108,7 +108,7 @@ A provider's own limits are the real ones. Radar's caps are the person's own bud
 
 **Workers** (`src/conductor/conductor.ts`, `src/conductor/worker.ts`):
 
-1. Each tick, the conductor places each ready ticket on a machine (`placeTicket`, `src/machines/machines.ts`), then picks its configuration: `routeForTicket` reads `routesFor(cfg, role, tier, installed, ticket.model)` (the ticket's own configuration, else its role's routes, else `*`'s, else the legacy setting) and takes the first one `pickRoute` lets through. With none, the ticket waits and the log says why (`conductor.no_route`).
+1. Each tick, the conductor places each ready ticket on a machine (`placeTicket`, `src/machines/machines.ts`), then picks its configuration: `routeForTicket` (through `routeForWork`, `src/harness/pick.ts`, the same choice the lead's briefing shows per role while a connection is held) reads `routesFor(cfg, role, tier, installed, ticket.model)` (the ticket's own configuration, else its role's routes, else `*`'s, else the legacy setting) and takes the first one `pickRoute` lets through. With none, the ticket waits and the log says why (`conductor.no_route`).
 2. After a quick death or a hold on a connection, one worker goes first on it (`probing(db, now, account)`); the rest follow once it has lasted past `QUICK_CRASH_MS`.
 3. The conductor starts `radar work` with `RADAR_ROUTE=<configuration>` in its environment and records the route, connection and machine on the `workers` row.
 4. The worker parses `RADAR_ROUTE`, picks the harness (`harnessByName`, from the registry), works out the effort (`effortFor`), adds the connection's environment (the adapter's `connectionEnv`: a key from the vault for a connection on an API key; on a subscription, any key the shell exports withheld), passes the connection itself to the harness (`RunSpec.connection`: Codex needs it to pick its provider), and runs. When it exits, `recordExit` records the connection, and `recordUsage` writes the configuration, connection and effort to `usage`.
@@ -133,7 +133,7 @@ A provider's own limits are the real ones. Radar's caps are the person's own bud
 
 ## Small models
 
-A small model (tagged `small` on the Models page, or any model on a server the person runs unless tagged `frontier`: `isSmall` in `src/conductor/small.ts`) is cheap and weak at judgement. Code work on one is guarded so its misses don't turn into frontier review rounds (`docs/plans/small-models.md`):
+A small model (tagged `small` on the Models page, or any model on a server the person runs unless tagged `frontier`: `isSmall` in `src/harness/pick.ts`) is cheap and weak at judgement. Code work on one is guarded so its misses don't turn into frontier review rounds (`docs/plans/small-models.md`):
 
 - **Planned first.** When the conductor would start a code ticket on a small model and it has no plan, it files a `planner` ticket (read-only, never on a small model) that blocks it, unless its brief already has a spec (`Files:` and `Lines:` lines, for a change too small to be worth a planning run). The plan's `Files:` and `Lines:` lines are the spec; the worker gets the plan in its prompt, with a checklist (`SMALL_NOTE`). A planner that says the work isn't for a small model (`--outcome propose`) moves it to a frontier model.
 - **Code checks before review** (`checkChange`, on every hand-back): commits on the ticket's branch, and a planned change inside its files and near its size. A miss goes back without a review (`check_failed`).
@@ -166,6 +166,7 @@ A small model (tagged `small` on the Models page, or any model on a server the p
 | `src/harness/index.ts` | `runRole` with fallback, or on a configuration it's given (`routeBlocked`); `connectionEnv`; `recordUsage` |
 | `src/harness/kit.ts`, `down.ts`, `holds.ts`, `src/lib/effort.ts` | What adapters share: the stream's reduction (`StreamFold`), the hook, run and connection environments, effort mapping; the agent being down (`isAgentDown`, `resetTime`, with each adapter's `down` words); holds per connection, read from the agent exits (`agentsFailing`, `probing`) |
 | `src/harness/claude.ts`, `pi.ts`, `codex.ts`, `grok/` | The adapters: discovery, model, effort, connections, hooks, error reporting, session logs. How to write one: `src/harness/README.md` |
+| `src/harness/pick.ts` | `routeForWork`: the configuration work starts on now (the conductor's and the briefing's), `isSmall` |
 | `src/conductor/conductor.ts` | `routeForTicket`, holding and probing per connection, caps reached |
 | `src/conductor/worker.ts` | A worker's run on its configuration |
 | `src/lead/fallback.ts`, `runLeadSessions` in `src/lead/sessions.ts` | The lead moving across configurations |

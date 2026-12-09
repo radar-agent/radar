@@ -17,7 +17,7 @@ import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
 import { watchInvariants } from "../evals/invariants.ts";
 import type { Forge } from "../forge/forge.ts";
-import { budgetHold, budgetsOf, layerOff } from "../harness/catalog.ts";
+import { budgetHold, budgetsOf } from "../harness/catalog.ts";
 import { isAgentDown, isLoggedOut, isUsageLimit, resetTime } from "../harness/down.ts";
 import {
   agentsFailing,
@@ -29,8 +29,9 @@ import {
   probing,
   QUICK_CRASH_MS,
 } from "../harness/holds.ts";
-import { adapter, harnessLabel, installed as harnessOnPath, modelInfo } from "../harness/registry.ts";
-import { accountOf, pickRoute, type Route, routesFor, routeText } from "../harness/routes.ts";
+import { isSmall, routeForWork } from "../harness/pick.ts";
+import { adapter, harnessLabel, installed as harnessOnPath } from "../harness/registry.ts";
+import { accountOf, type Route, routeText } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
 import { retryPrOpenings } from "../inbox/inbox.ts";
@@ -62,7 +63,6 @@ import {
 import { findRepo } from "../pool/repos.ts";
 import { sweepCompose } from "../pool/steps.ts";
 import { prFollowThrough, prGoneBeforeStart } from "../prs/closeout.ts";
-import { loadRole } from "../roles/roles.ts";
 import { startBlock } from "../tasks/autonomy.ts";
 import { driveTick } from "../tasks/drive.ts";
 import { endWorker, handOnUnansweredStops } from "../tasks/finish.ts";
@@ -70,7 +70,7 @@ import { listStreams, StreamRoom } from "../tasks/streams.ts";
 import { claim, readyTickets, release, staleClaims, type Ticket } from "../tasks/tickets.ts";
 import { foldLead } from "../usage/lead.ts";
 import { clockTick } from "./clock.ts";
-import { ESCALATED, escalate, filePlan, isSmall, needsPlan, planRefused } from "./small.ts";
+import { escalate, filePlan, needsPlan, planRefused } from "./small.ts";
 
 /** label: a short id (the ticket); title: what it's doing, shown on its pane; group: share a tab with others of the
  * group ("workers"), each in a pane, instead of a tab of its own; owner: what must end before the pane may close. */
@@ -521,27 +521,13 @@ export function routeForTicket(
   ownServer?: (r: Route) => boolean,
 ): { route: Route; account: string } | { route: null; why: string } {
   const role = t.role ?? (t.repo ? "coder" : "researcher");
-  let tier: "frontier" | "small" = "frontier";
-  try {
-    tier = loadRole(c.home, role).tier;
-  } catch {}
-  const r = routesFor(c.cfg, role, tier, (h) => harnessInstalled(c, h), t.model ?? null);
-  const legacy = r.from.startsWith("harness ");
-  const p = pickRoute(r.routes, {
-    available: (h) => legacy || harnessInstalled(c, h),
-    held: blocked,
-    // A layer you switched off (harness, connection, model, effort) never runs, whatever a list says.
-    // And on a worker machine, one it has set up (src/machines/machines.ts, nodeCanRun).
-    blocked: (x) => {
-      const info = modelInfo(x);
-      // A planner, and a ticket moved off small models, never run on one (src/conductor/small.ts).
-      if ((role === "planner" || t.labels.includes(ESCALATED)) && isSmall(c.cfg, x))
-        return role === "planner" ? "plans are written by a frontier model" : "moved off small models";
-      return layerOff(c.cfg, x, { custom: info.custom || Boolean(ownServer?.(x)), supported: info.efforts }) ?? fits?.(x) ?? null;
-    },
-  });
-  if (p.route) return { route: p.route, account: p.account };
-  return { route: null, why: `no route for ${role} can run now (${r.from}): ${p.skipped.map((x) => `${x.route}: ${x.why}`).join("; ")}` };
+  const p = routeForWork(
+    c.cfg,
+    c.home,
+    { role, model: t.model, labels: t.labels },
+    { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer },
+  );
+  return p.route ? { route: p.route, account: p.account } : p;
 }
 
 const adapterOf = (account: string) => {
