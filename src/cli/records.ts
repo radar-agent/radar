@@ -16,7 +16,10 @@ export function recordOp(c: Ctx, op: "get" | "create" | "patch" | "delete", a: A
   if (op === "get") return show(id ? perform(c, r.name, "get", { id }) : perform(c, r.name, "list", { filter: inputFrom(a) }));
   if (op === "create") return show(perform(c, r.name, "create", { input: inputFrom(a) }));
   if (op === "patch") {
-    const input = inputFrom(a);
+    const input = inputFrom(a, ["accept"]);
+    // A ticket's acceptance, as `radar new` takes it: one --accept per criterion, replacing the list.
+    const accept = r.name === "ticket" ? a.flags.get("accept") : undefined;
+    if (accept?.length) input.acceptance = JSON.stringify(accept.map((text) => ({ text, done: false })));
     const v = perform(c, r.name, "patch", { id: need(id, `${r.name} id`), input }) as Record_;
     // A running ticket's worker was asked to stop: wait for it to save its work and hand the ticket on.
     if (r.name === "ticket" && input.status && input.status !== "in_progress" && v.status === "in_progress") {

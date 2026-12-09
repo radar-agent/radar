@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createAsk } from "../src/inbox/asks.ts";
-import { createTicket } from "../src/tasks/tickets.ts";
+import { createTicket, getTicket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
 let w: World;
@@ -47,4 +47,18 @@ test("radar show takes any id: an ask's, a source's, a decision's, as radar get 
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /Ship the beta on Friday\?/);
   assert.match(radar("show", "rd-zzzzzz").err, /no ticket rd-zzzzzz/, "a ticket's id is still a ticket's");
+});
+
+test("radar patch ticket takes --accept as radar new does; a refused patch changes nothing and says so", () => {
+  const t = createTicket(w.db, "human:me", { title: "Tidy", brief: "old brief" });
+  const ok = radar("patch", "ticket", t.id, "--accept", "lint passes", "--accept", "no new deps");
+  assert.equal(ok.code, 0, ok.err);
+  assert.deepEqual(
+    getTicket(w.db, t.id)?.acceptance.map((x) => x.text),
+    ["lint passes", "no new deps"],
+  );
+  const bad = radar("patch", "ticket", t.id, "--brief", "new brief", "--status", "in_progress");
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.err, /nothing was changed/);
+  assert.equal(getTicket(w.db, t.id)?.brief, "old brief", "the brief given with it isn't applied either");
 });

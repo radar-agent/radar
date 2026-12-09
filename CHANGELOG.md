@@ -18,6 +18,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- `radar patch` applies all of a patch or none of it, and a refused one says nothing was changed. `radar patch ticket` takes `--accept "…"` (once per criterion, replacing the list), as `radar new` does.
 - `radar show <id>` takes any id: an ask's, a source's, a rule's, a decision's and so on show as `radar get` shows them, instead of "no ticket".
 - A `radar` command given a flag it doesn't read says so on stderr after it runs (`radar list ignored --colour …`), so a filter it doesn't take can't pass for one that worked.
 - Radar ends a turn spent only on news with a one-dash reply (`—`) instead of no message, which some harnesses (pi) can't do.

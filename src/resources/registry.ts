@@ -8,7 +8,7 @@
 // rule per fact no matter which interface you use. Every change appends an event; events themselves are read-only.
 
 import { existsSync, rmSync } from "node:fs";
-import { type Db, event } from "../data/db.ts";
+import { type Db, event, tx } from "../data/db.ts";
 import { openBlockerIds, relationsTouching } from "../data/queries/resources.ts";
 import * as events from "../data/tables/events.ts";
 import * as relations from "../data/tables/relations.ts";
@@ -1373,21 +1373,25 @@ export function perform(
         const input = prepareInput(r, "patch", o.input ?? {});
         if (!Object.keys(input).length) throw new ResourceError("nothing to change: pass --<field> <value>");
         if (!r.get(c, need())) throw new ResourceError(`no ${r.name} ${o.id}`);
-        return r.patch(c, need(), input);
+        // All of it or none: a refused field leaves the fields given with it unchanged too.
+        const patch = r.patch.bind(r);
+        return tx(c.db, () => patch(c, need(), input));
       }
       case "delete":
         if (!r.delete) throw new ResourceError(`can't delete a ${r.name}: ${operations(r).delete}`);
         return r.delete(c, need());
     }
   } catch (e) {
+    const none = op === "patch" ? " (nothing was changed)" : "";
     if (
       e instanceof TicketError ||
       e instanceof PoolError ||
       e instanceof ConfigError ||
       e instanceof MemoryError ||
-      e instanceof StreamError
+      e instanceof StreamError ||
+      e instanceof ResourceError
     )
-      throw new ResourceError(e.message);
+      throw new ResourceError(`${e.message}${none}`);
     throw e;
   }
 }
