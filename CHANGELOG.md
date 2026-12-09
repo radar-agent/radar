@@ -18,6 +18,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- `radar status <id> done|cancelled --why "…"` keeps the reason as the ticket's close reason.
+- `radar ask --ticket <id>` from outside that ticket's run says the ticket carries on, instead of that it waits on the answer.
 - `radar patch` applies all of a patch or none of it, and a refused one says nothing was changed. `radar patch ticket` takes `--accept "…"` (once per criterion, replacing the list), as `radar new` does.
 - `radar show <id>` takes any id: an ask's, a source's, a rule's, a decision's and so on show as `radar get` shows them, instead of "no ticket".
 - A `radar` command given a flag it doesn't read says so on stderr after it runs (`radar list ignored --colour …`), so a filter it doesn't take can't pass for one that worked.
@@ -26,6 +28,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- An agent's Python (or Node, Ruby…) fed to its interpreter by a heredoc is no longer read as shell: `if i>0:` was refused as a write to a file named `0`. A refused write now names the path.
 - A pull request's stage catches up after Radar replies on it, resolves a thread, comments or reviews: the next read is a full one. Resolving a thread doesn't change what the cheap read compares, so an approved pull request could stay in "feedback" and be left out of `radar pr list --stage ready`.
 - `radar pr show` counts checks you leave red apart from failing ones, so its count agrees with what the pull request waits on.
 - Answering **Close it** on a superseded pull request now closes it. Nothing used to act on that answer.

@@ -62,3 +62,19 @@ test("radar patch ticket takes --accept as radar new does; a refused patch chang
   assert.match(bad.err, /nothing was changed/);
   assert.equal(getTicket(w.db, t.id)?.brief, "old brief", "the brief given with it isn't applied either");
 });
+
+test("radar status <id> cancelled --why keeps the reason; the worker's handoff is left alone", () => {
+  const t = createTicket(w.db, "human:me", { title: "Old branch" });
+  w.db.prepare("UPDATE tickets SET handoff = 'what the worker said' WHERE id = ?").run(t.id);
+  const r = radar("status", t.id, "cancelled", "--why", "refiled on a clean branch");
+  assert.equal(r.code, 0, r.err);
+  assert.equal(getTicket(w.db, t.id)?.close_reason, "refiled on a clean branch");
+  assert.equal(getTicket(w.db, t.id)?.handoff, "what the worker said");
+});
+
+test("radar ask --ticket from outside the ticket's run says the ticket carries on", () => {
+  const t = createTicket(w.db, "human:me", { title: "Running" });
+  const r = radar("ask", "Should this wait?", "--ticket", t.id);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /linked to rd-[a-z0-9]{6}, which carries on as it is/);
+});
