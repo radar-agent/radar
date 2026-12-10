@@ -6,6 +6,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Added
 
+- Radar on pi gets your MCP servers: Radar's pi extension starts each one and gives pi its tools, under the same names as on Claude Code, so the same rules apply. Hosted servers go through `radar mcp-proxy` with Radar's sign-in; your own pi MCP servers stay out.
 - `radar pr diff [--files]`: a pull request's change from its base, read from git in Radar's clone. `radar pr show --body` adds its description, read with each full read (GitHub and Forgejo/Gitea).
 - `radar list --stream <name|general>`, `--parent <epic>` and `--branch <glob>`.
 - The groundwork for Radar as a small core plus modules that can each be taken out (`docs/ARCHITECTURE.md`, "Modules"; `docs/plans/modules.md`). `radar doctor` names a module that couldn't load and why; the rest of Radar keeps working without it.

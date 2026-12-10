@@ -47,7 +47,7 @@ What we want to build or improve next, grouped by where it moves Radar toward th
 
 ([plans/services.md](plans/services.md))
 
-- **Radar holds MCP sign-ins.** Built for Claude Code and Codex: `radar mcp login <name>` signs Radar in once, the tokens live and renew in its vault, and Codex reaches the server through `radar mcp-proxy`. Still to come: pi and Grok Build get no MCP servers yet (pi through Radar's own extension, which registers the proxy's tools), presets as data, and a Sign in button in the web UI.
+- **Radar holds MCP sign-ins.** Built for Claude Code and Codex: `radar mcp login <name>` signs Radar in once, the tokens live and renew in its vault, and Codex reaches the server through `radar mcp-proxy`. pi gets them through Radar's own extension. Still to come: Grok Build, presets as data, and a Sign in button in the web UI.
 - **Slack, both ways, with the first writes** ([plans/inbound.md](plans/inbound.md)): you drive Radar from a DM; other people's requests reach it to weigh; asks, ready PRs and escalations come to you as messages; replies and channel posts through approvals.
 - **Intercom and the customer loop** ([plans/inbound.md](plans/inbound.md)): customer conversations read and triaged into commitments and cases; each case researched (Datadog, the code, Linear), filed, fixed, shipped and closed out, with replies drafted for you to send.
 - **Subscriptions**: "when X happens, do Y", across services, with an editor in the web UI.
