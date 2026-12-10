@@ -34,7 +34,7 @@ Tools make an agent faster; they never become the only way to do its job. Every 
 ## 2. Radar's commands as tools (built; the `tools` module)
 
 - **One definition.** A command declares `tool` (`src/cli/command.ts`): a `doc` the model reads, `params` as a TypeBox object (each property a flag; those in `pos` its words, in order). Seven commands have one: `done`, `note`, `search`, `new`, `ask`, `finding`, `pr show`. A module's commands (`MODULE_COMMANDS`) become tools the same way.
-- **One server.** `src/tools/` adds an MCP server, `radar` (`radar tools serve`, stdio), through `MCP_SOURCES` to every role that has `bash`, with the run's home, role, ticket and epoch in its environment (`McpLocal.env`; Codex doesn't pass its own environment to servers). Tools reach agents as `mcp__radar__<command>` (`pr show` is `pr_show`). Claude Code and Codex get it as they get any MCP server; a local worker's run now gets its role's MCP servers too (`src/conductor/worker.ts`), the attended lead already did. A worker on another machine doesn't (its commands go through the hub); pi and Grok Build don't until step 3.
+- **One server.** `src/tools/` adds an MCP server, `radar` (`radar tools serve`, stdio), through `MCP_SOURCES` to every role that has `bash`, with the run's home, role, ticket and epoch in its environment (`McpLocal.env`; Codex doesn't pass its own environment to servers). Tools reach agents as `mcp__radar__<command>` (`pr show` is `pr_show`). Claude Code and Codex get it as they get any MCP server; a local worker's run now gets its role's MCP servers too (`src/conductor/worker.ts`), the attended lead already did. pi gets it through Radar's MCP bridge (step 3). A worker on another machine doesn't (its commands go through the hub), nor does Grok Build.
 - **Judged as the command it runs.** `CALL_AS` (`src/policy/policy.ts`) lets a module say a call stands for another: the tools module maps `mcp__radar__<tool>` to the shell command `radar <command> --flag=value -- words`, so the policy, the modules' guards, the stuck check and the ledger all see the command. Command words stay unquoted for the policy's rules; values are quoted. The server checks the policy and guards again itself before running, so a harness whose hook doesn't see MCP calls gets no way around them, then runs `radar …` with the run's environment and hands back its output.
 - **Taking it out.** Without the module: no server, no `CALL_AS` entry, no paragraph in the lead's manual, and `tool` on a command is unused data. Agents type the commands, as before. `pnpm check:removable` checks it.
 
@@ -42,7 +42,7 @@ Tools make an agent faster; they never become the only way to do its job. Every 
 
 1. Replies with a shape. **Built.**
 2. The tools module, seven commands. **Built.**
-3. **pi's MCP bridge** (`docs/plans/services.md` section 9, b2): Radar's extension starts each server in `RADAR_MCP` and registers its tools by name, so pi gets Radar's tools and every service's servers.
+3. pi's MCP bridge. **Built** (`defaults/harness/pi/radar-mcp.ts`; `docs/plans/services.md` section 9, b2): Radar's extension starts each server named in `--radar-mcp` while it loads and registers its tools by name, so pi gets Radar's tools and every service's servers.
 4. **More commands become tools** as they're touched, starting with `get` (its resources and filters as a schema), `pr edit`, `deps`, `handoff`. Each command's shell rules stay: a tool is judged as its command.
 
 ## Still to check

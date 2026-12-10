@@ -60,6 +60,11 @@ test("pi mcp: the adapter loads Radar's extension with the servers, hosted ones 
   assert.deepEqual(Object.keys(s).sort(), ["docs", "files", "wiki"]);
   assert.deepEqual(s.wiki?.args.slice(-2), ["mcp-proxy", "wiki"]);
   assert.deepEqual(s.files, { command: "files-mcp", args: ["--stdio"] });
+  assert.deepEqual(
+    piServers({ radar: { command: ["node", "radar.js", "tools", "serve"], secret: false, env: { RADAR_ROLE: "coder" } } }).radar,
+    { command: "node", args: ["radar.js", "tools", "serve"], env: { RADAR_ROLE: "coder" } },
+    "a server's variables (Radar's own tools server: its role and ticket) reach pi",
+  );
 
   const h = new PiHarness(DEFAULT_CONFIG);
   const spec = {

@@ -171,7 +171,7 @@ Agents also get one MCP server from Radar itself, named `radar`. It offers the R
 
 The tools are `done`, `note`, `search`, `new`, `ask`, `finding` and `pr show`, called as `mcp__radar__done`, `mcp__radar__pr_show` and so on. Each one runs the `radar` command of the same name, with the same result. The guardrail judges a tool call exactly as it judges that command typed in a shell, so a tool never lets an agent do more than the command would. Agents keep their shell: every command still works there, including the many that have no tool.
 
-- **Who gets it:** every agent whose role may run commands (its tools include `bash`), on Claude Code and Codex: Radar itself, and workers on this machine. pi and Grok Build agents, and workers on another machine, use their shell.
+- **Who gets it:** every agent whose role may run commands (its tools include `bash`), on Claude Code, Codex and pi: Radar itself, and workers on this machine. Grok Build agents, and workers on another machine, use their shell.
 - **How it starts:** the harness starts `radar tools serve` with the agent's role, task and Radar's home in its environment. You never run it.
 - **Without it:** nothing changes for the agents but speed. They type the same commands.
 
