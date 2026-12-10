@@ -13,7 +13,7 @@ Say Sam's team tracks bugs in Linear and keeps specs in Notion. Sam runs two com
 
 **MCP** (the Model Context Protocol) is a standard way for a tool to offer its features to AI agents. A tool that has an **MCP server** lists its actions (search issues, create a page) as tools an agent can call. Linear and Notion run hosted MCP servers; many other tools do too, and some run as a program on your own computer.
 
-Radar gives a server's tools to **Radar itself** (the agent you talk to), never to workers. A worker that needs something from one asks Radar, and Radar puts what it needs in the worker's brief.
+Radar gives a server's tools to **Radar itself** (the agent you talk to), never to workers. A worker that needs something from one asks Radar, and Radar puts what it needs in the worker's brief. Radar's own server, which offers Radar's commands as tools, is the exception: it goes to every agent that may run commands ([below](#radars-own-commands-as-tools)).
 
 ## Linear
 
@@ -164,6 +164,16 @@ Your browser opens the server's own sign-in page. Once you approve, Radar keeps 
 - **When the sign-in ends** (you revoke it on the server, or it expires): the server's check fails with `radar mcp login <name>` as the fix. Run it again.
 - **To go back** to signing in inside each harness: `radar mcp logout <name>`.
 - Without a Radar sign-in, the server still works the old way: Claude Code and Codex each ask you to sign in (`/mcp` in Radar's tab, or `codex mcp login <name>`).
+
+## Radar's own commands as tools
+
+Agents also get one MCP server from Radar itself, named `radar`. It offers the Radar commands agents use most as tools, so an agent fills in a command's fields instead of working out its flags from `radar help`, and a mistake is caught before the command runs.
+
+The tools are `done`, `note`, `search`, `new`, `ask`, `finding` and `pr show`, called as `mcp__radar__done`, `mcp__radar__pr_show` and so on. Each one runs the `radar` command of the same name, with the same result. The guardrail judges a tool call exactly as it judges that command typed in a shell, so a tool never lets an agent do more than the command would. Agents keep their shell: every command still works there, including the many that have no tool.
+
+- **Who gets it:** every agent whose role may run commands (its tools include `bash`), on Claude Code and Codex: Radar itself, and workers on this machine. pi and Grok Build agents, and workers on another machine, use their shell.
+- **How it starts:** the harness starts `radar tools serve` with the agent's role, task and Radar's home in its environment. You never run it.
+- **Without it:** nothing changes for the agents but speed. They type the same commands.
 
 ## How tokens stay out of reach
 

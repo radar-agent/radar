@@ -8,29 +8,34 @@
 // which puts it in the server's own environment. The policy engine refuses an agent running either itself.
 import type { Db } from "../data/db.ts";
 import type { Config } from "../lib/config.ts";
+import type { Home } from "../lib/home.ts";
 import { point } from "../lib/modules.ts";
 import { BIN, RADAR_CMD } from "../lib/self.ts";
 
 /** A hosted server: its URL, and how it signs in (`header`: a secret from Radar's vault, sent as a header on each
  *  request; `oauth`: a sign-in, today the harness's own). */
 export type McpHosted = { url: string; auth: "none" | "header" | "oauth" };
-/** A server this machine starts: its command, and whether it needs a secret from the vault in its environment. */
-export type McpLocal = { command: string[]; secret: boolean };
+/** A server this machine starts: its command, whether it needs a secret from the vault in its environment, and
+ *  variables it's started with (never a secret: a harness's config can be read back). */
+export type McpLocal = { command: string[]; secret: boolean; env?: Record<string, string> };
 export type McpServerSpec = McpHosted | McpLocal;
 
 export const isHosted = (s: McpServerSpec): s is McpHosted => "url" in s;
 
-export type McpSource = (c: { db: Db; cfg: Config }, role: string) => Record<string, McpServerSpec>;
+/** What a source knows about the run it gives servers to: `home`, and for a worker's run its `ticket` and `epoch`. */
+export type McpRun = { db: Db; cfg: Config; home?: Home; ticket?: string | null; epoch?: number | null };
+export type McpSource = (c: McpRun, role: string) => Record<string, McpServerSpec>;
 export const MCP_SOURCES = point<McpSource>("mcp-servers");
 
 /** Every server the role gets, from every source. */
-export const mcpFor = (c: { db: Db; cfg: Config }, role: string): Record<string, McpServerSpec> =>
+export const mcpFor = (c: McpRun, role: string): Record<string, McpServerSpec> =>
   Object.assign({}, ...MCP_SOURCES.list().map((s) => s(c, role)));
 
 /** How a harness starts a local server: through `radar mcp-run <name>` when it needs a secret, else its own command. */
-export function localLaunch(name: string, s: McpLocal): { command: string; args: string[] } {
-  if (s.secret) return { command: process.execPath, args: [BIN, "mcp-run", name] };
-  return { command: s.command[0] as string, args: s.command.slice(1) };
+export function localLaunch(name: string, s: McpLocal): { command: string; args: string[]; env?: Record<string, string> } {
+  const env = s.env && Object.keys(s.env).length ? { env: s.env } : {};
+  if (s.secret) return { command: process.execPath, args: [BIN, "mcp-run", name], ...env };
+  return { command: s.command[0] as string, args: s.command.slice(1), ...env };
 }
 
 /** How a harness starts the proxy for a hosted server (`radar mcp-proxy <name>`): a stdio server that adds the sign-in

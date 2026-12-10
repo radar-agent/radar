@@ -30,6 +30,7 @@ Read the doc for the system you're changing before you change it, and update it 
 | What's next, by theme | `docs/ROADMAP.md` | |
 | Plans not yet (fully) built: the long-tail adapters, worker machines across a real network, GitLab | `docs/plans/machines.md` | |
 | Plan: Radar on your phone (lead, inbox, work), pushes, usage limits before they're hit | `docs/plans/mobile.md` | |
+| Replies with a shape (a one-shot role's answer as a checked value), and Radar's commands as typed tools for agents (`mcp__radar__*`, never required: the shell always works) | `docs/plans/tools.md` | `src/harness/reply.ts`, `src/tools/`, `tool` in `src/cli/command.ts` |
 | Plan: getting work out of small models (a frontier planner first, code checks before review, moving early) | `docs/plans/small-models.md` | `src/conductor/small.ts` |
 | Plan: the team's issue tracker, and keeping Radar's ids out of everything pushed | `docs/plans/trackers.md` | |
 | Services: the contract, a folder per service, what Radar gives one (commands, connect, who may run what, the lead's briefing), adding one | `src/services/README.md` | `src/services/service.ts`, `src/services/<id>/`, `src/services/index.ts`, `test/services-contract.test.ts` |

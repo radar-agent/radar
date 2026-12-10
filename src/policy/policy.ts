@@ -43,8 +43,20 @@ export function normalizeAll(harness: string, payload: Record<string, unknown>):
   const cwd = String(payload.cwd ?? process.cwd());
   return adapter(harness)
     .hook.calls(payload)
-    .map(({ name, input }) => ({ tool: RADAR_TOOL[name.toLowerCase()] ?? "other", name: name || "?", input, cwd }));
+    .map(({ name, input }): Call => ({ tool: RADAR_TOOL[name.toLowerCase()] ?? "other", name: name || "?", input, cwd }))
+    .map((call) => {
+      for (const as of CALL_AS.list()) {
+        const same = as(call);
+        if (same) return same;
+      }
+      return call;
+    });
 }
+
+/** A tool call that stands for another, as modules declare (src/tools/: a Radar command called as a tool is the shell
+ *  command it runs). Everything after normalizing (the policy, guards, the stuck check, the ledger) judges and records
+ *  the call it stands for, so a tool is never allowed more than the call it replaces. Null: not one of its own. */
+export const CALL_AS = point<(call: Call) => Call | null>("call-as");
 /** The first of a payload's calls. */
 export const normalize = (harness: string, payload: Record<string, unknown>): Call => normalizeAll(harness, payload)[0] as Call;
 

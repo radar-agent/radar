@@ -10,6 +10,7 @@ export const MODULES: Module[] = [
   (await import("../services/module.ts")).default,
   (await import("../ingest/module.ts")).default,
   (await import("../evals/module.ts")).default,
+  (await import("../tools/module.ts")).default,
 ];
 
 export const loaded = loadModules(MODULES);

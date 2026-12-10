@@ -1,4 +1,5 @@
 // `radar pr show [--pr o/r#n]`: one PR as Radar last read it (no GitHub call).
+import { Type } from "typebox";
 import { fails, parsePrRef, prKey } from "../../../forge/forge.ts";
 import { local } from "../../../lib/time.ts";
 import { heldWaiting, prHold } from "../../../prs/hold.ts";
@@ -11,6 +12,13 @@ import { PR_CONTEXT, scoped } from "./shared.ts";
 export default defineCommand({
   name: "pr show",
   help: "radar pr show [--pr o/r#n] [--body]   one PR as Radar last read it: checks, open threads, what needs work (no GitHub call); --body adds its description",
+  tool: {
+    doc: "One pull request as Radar last read it: checks, open threads and what needs work. No call to the git host.",
+    params: Type.Object({
+      pr: Type.Optional(Type.String({ description: "owner/repo#n or its URL; by default your ticket's PR." })),
+      body: Type.Optional(Type.Boolean({ description: "Add the PR's description." })),
+    }),
+  },
   context: PR_CONTEXT,
   run: (c, a) => {
     const named = flag(a, "pr") ?? a.pos[0];

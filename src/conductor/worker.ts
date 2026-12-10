@@ -42,6 +42,7 @@ import { type Harness, NO_USAGE } from "../harness/harness.ts";
 import { QUICK_CRASH_MS, quickAgain } from "../harness/holds.ts";
 import { harnessByName } from "../harness/index.ts";
 import { hookEnv, StreamFold } from "../harness/kit.ts";
+import { mcpFor } from "../harness/mcp.ts";
 import { isSmall } from "../harness/pick.ts";
 import { adapter } from "../harness/registry.ts";
 import { parseRoute } from "../harness/routes.ts";
@@ -827,6 +828,9 @@ export async function runAgent(
       model: h ? adapter(h.name).modelArg(route) : null,
       connection: route.connection,
       scratchDir: scratchDir(),
+      // MCP servers modules give the role (src/harness/mcp.ts), on this machine only: a worker on another machine
+      // reaches Radar through the hub, which a local server's commands don't (it keeps its shell, which does).
+      ...(process.env.RADAR_NODE_URL ? {} : { mcp: mcpFor({ db: c.db, cfg: c.cfg, home: c.home, ticket: id, epoch }, s.role) }),
     };
     // Headless (default): the agent runs to completion; its steps print here as they happen; usage is recorded.
     const stream = !override && c.cfg.workerMode === "headless" ? (h as Harness).streamCommand(spec) : null;

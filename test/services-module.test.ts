@@ -75,7 +75,11 @@ test("services taken out: Radar runs without them, connects to nothing, and poli
   assert.ok(!INBOX_SOURCES.list().length);
   assert.ok(!leadNewsKinds().includes("service_news"));
   assert.ok(!CONDUCTOR_JOBS.list().some((j) => j.name === "services"));
-  assert.deepEqual(mcpFor(w, "lead"), {});
+  // No service gives a server; the tools module still gives its own (`radar`, Radar's commands as tools).
+  assert.deepEqual(
+    Object.keys(mcpFor(w, "lead")).filter((n) => n !== "radar"),
+    [],
+  );
   assert.deepEqual(TOOL_GUARDS.list(), []);
   assert.ok(!denied("radar outbox send ob-1"), "no rule for a command that isn't there");
 
