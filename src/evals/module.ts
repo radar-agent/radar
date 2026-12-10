@@ -7,6 +7,7 @@ import { INVARIANT_RULES } from "../audit/invariant.ts";
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
 import { GLANCE } from "../context/briefing.ts";
+import { CAPABILITIES } from "../context/capabilities.ts";
 import { MODULE_SCHEMA } from "../data/db.ts";
 import { ROUTE_ADVISORS } from "../harness/routes.ts";
 import { first, NEWS } from "../lead/wake.ts";
@@ -15,7 +16,7 @@ import type { Module } from "../lib/modules.ts";
 import { BASH_RULES } from "../policy/policy.ts";
 import { IMPROVE_COMMANDS } from "./cli/improve.ts";
 import { evalScorecard } from "./cli.ts";
-import { PERSON_ONLY } from "./controls.ts";
+import { ALL, levelFor, PERSON_ONLY } from "./controls.ts";
 import { EVALS_MIGRATIONS } from "./data/schema.ts";
 import { adviseRoutes, evalsJob } from "./experiments.ts";
 import { EVALS_INVARIANTS } from "./rules.ts";
@@ -28,6 +29,20 @@ export default {
   register() {
     MODULE_SCHEMA.add(EVALS_MIGRATIONS);
     INVARIANT_RULES.add(...EVALS_INVARIANTS);
+    CAPABILITIES.add({
+      id: "improve",
+      area: "Improving itself",
+      title: "Change which model a role tries first, from A/B tests on real work",
+      means:
+        "Radar tests challengers on a share of real tickets within your budget, applies what wins, tells you with the numbers, and reverts a change that doesn't hold up. At propose, each winner waits in your inbox.",
+      control: "radar improve level off|propose|apply (per role too), pins and budget: yours to set",
+      events: ["improve_level_set", "improve_pinned", "improve_unpinned", "improve_budget_set"],
+      state: (c) => {
+        const level = levelFor(c.db, ALL);
+        const now = `radar improve level ${["off", "propose", "apply"][level]}`;
+        return level === 2 ? { on: true, now } : { on: false, now, next: "the person sets radar improve level apply" };
+      },
+    });
     ROUTE_ADVISORS.add({ id: "evals", advise: (q) => adviseRoutes(q.db, q) });
     CONDUCTOR_JOBS.add({
       name: "evals",

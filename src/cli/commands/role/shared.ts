@@ -46,7 +46,9 @@ export function afterChange(c: Ctx, a: Args, r: RoleResult): string[] {
     lines.push("What widens it applied too: the person's autonomy ceiling is drive, so you grant it. Tell them what you gave it and why.");
   if (r.pending) {
     const ask = askGrant(c.db, c.home, c.actor, r.name, r.pending, flag(a, "why"));
-    lines.push(`Asked the person (${ask.id}): ${ask.question} It changes when they say yes; until then it keeps what it has.`);
+    lines.push(
+      `Asked the person (${ask.id}): ${ask.question} It changes when they say yes; until then it keeps what it has. (With General's ceiling at 4 you'd grant it yourself: radar autonomy.)`,
+    );
   }
   return lines;
 }

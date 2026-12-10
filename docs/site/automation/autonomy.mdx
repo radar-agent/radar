@@ -38,7 +38,7 @@ A **hold** is separate from the level. It stops a stream (or General) starting n
 
 <AutonomyDial />
 
-Level 4 (`drive`: milestone to milestone toward the stream's goal) isn't built yet, and setting it is refused:
+Level 4 (`drive`: milestone to milestone toward the stream's goal) isn't built yet, and setting the level to it is refused. A ceiling of 4 is allowed, and on General it already means one thing: Radar may grant roles more power itself ([below](#everything-radar-may-do-on-its-own)).
 
 <Output>
 
@@ -47,6 +47,30 @@ radar: autonomy 4 (drive) isn't built yet (drive comes next: docs/plans/driving.
 ```
 
 </Output>
+
+## Everything Radar may do on its own
+
+The levels are one part of a wider scale. This is every capability Radar has to act without asking you, what it means for you, and what decides it. Radar sees the same list in its briefing, so it always knows what it may do right now, and when you change one of these it's told at once, with what changed.
+
+```sh
+radar autonomy
+```
+
+| Area | Capability | What it means for you | What decides it |
+|---|---|---|---|
+| Work | Plan and queue work yourself | Radar files and queues tasks; at level 1 each batch waits in your inbox for a yes. At 0 what it files is a proposal you queue. | The level, 1 or more |
+| Work | Start the work you queue without the person's yes | Queued work starts on its own. | The level, 2 or more |
+| Work | Refill a workstream that runs dry with a plan pass | An empty stream gets its next batch planned and queued, even while Radar is busy. | The level, 3 (the default) |
+| Roles | Set up roles and write skills | Radar creates and changes roles (description, prompt, skills, tier, models) and writes skills. Every change can be undone ([Roles](/docs/using-radar/roles)). | Always on |
+| Roles | Grant a role more power yourself (tools, write access, commits, MCP servers, services) | Radar gives a role what its work needs without asking, and tells you what it gave and why. Below this, each grant is a question in your inbox. | General's ceiling at 4: `radar stream set general --autonomy-max 4`. Yours alone |
+| Pull requests | Open pull requests for reviewed work | Work that passes the review gate goes up as a PR, ready or draft. | [`prOpen`](/docs/reference/config#propen), [`prPowers`](/docs/reference/config#prpowers) |
+| Pull requests | Push fixes to a PR and reply to and resolve its review threads | The fix loop runs without stopping; a person's thread is only replied to, never resolved. | `prPowers` `push-reply` |
+| Pull requests | Post the reviews you write when the person is asked to review | Radar's reviews go up under your GitHub account. An approving review still always waits for you. | [`postReviews`](/docs/reference/config#postreviews) |
+| Pull requests | Approve or merge a pull request | Never Radar's: it has no command for it. | Always yours |
+| Messages | Send messages others will read (Slack, email…) without the person's OK | What Radar writes to other people goes out at once. A message that appears as you always waits. | Each service's grant: `radar services set <id> --grant <verb>=auto` |
+| Improving itself | Change which model a role tries first, from A/B tests on real work | Radar tests a challenger on a share of real tasks within your budget, applies what wins, tells you with the numbers, and undoes a change that doesn't hold up. | `radar improve level off\|propose\|apply`, pins and budget ([Radar improving itself](/docs/automation/improving)) |
+
+Radar raises or lowers a level itself, up to your ceiling, when the work calls for it, and says why. Everything else in this table is yours to set. A capability that comes from a module (messages from services, improving itself from evals) is listed only while that module is installed.
 
 ## Every checkpoint, and where to set it
 

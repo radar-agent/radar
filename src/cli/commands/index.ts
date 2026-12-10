@@ -4,6 +4,7 @@ import { type Command, MODULE_COMMANDS } from "../command.ts";
 import answer from "./answer.ts";
 import askEscalate from "./ask/escalate.ts";
 import ask from "./ask.ts";
+import autonomy from "./autonomy.ts";
 import block from "./block.ts";
 import claim from "./claim.ts";
 import classify from "./classify.ts";
@@ -291,6 +292,7 @@ export const COMMANDS: Command[] = [
   nodeStatus,
   nodeWorkRun,
   note,
+  autonomy,
   now,
   patch,
   peek,

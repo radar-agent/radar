@@ -53,7 +53,7 @@ export const SECTIONS: Section[] = [
   {
     id: "streams",
     title: "workstreams (named groups of work with workers and checkouts set aside; everything else is General)",
-    entries: ["stream list", "stream new", "stream set", "stream hold", "stream resume", "stream rm", "new#4"],
+    entries: ["autonomy", "stream list", "stream new", "stream set", "stream hold", "stream resume", "stream rm", "new#4"],
   },
   { id: "pool", entries: ["pool", "pool repair", "pool shrink", "pool docker", "trash empty", "land", "resume", "doctor"] },
   { id: "processes", title: "processes", entries: ["ui", "inbox", "meet", "lead", "conductor", "logs"] },
