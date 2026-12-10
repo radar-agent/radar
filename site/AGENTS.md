@@ -7,7 +7,7 @@ Fumadocs on React Router, built fully static and served by Cloudflare Workers st
 | What | Where |
 |---|---|
 | The pages (MDX), and their order (`meta.json`) | `docs/site/`, outside this folder, beside the code they describe |
-| The reference generated from Radar's code, the harness list, the per-harness quickstarts, the static files | `scripts/docs/generate.ts` (runs before every build; writes `.generated/`, `public/` and `docs/site/quickstart/<harness>.mdx`, all gitignored) |
+| The reference generated from Radar's code, the harness list, the per-harness quickstarts, the static files | `scripts/docs/generate.ts` (runs before every build; writes `.generated/`, `public/` and `docs/site/quickstart/<harness>.mdx`, all gitignored). The command reference is read from `radar help`, so it holds core's commands and every listed module's (`src/cli/modules.ts`); `check-snippets.ts` loads the same list. A module taken out drops its commands from both, and a page naming one then fails the snippet check |
 | Brand assets | `assets/` at the repo root; site-only ones in `assets/docs/`. Copied into `public/` at build: add them there, never in `public/` |
 | Static files that aren't assets (`_headers`, `robots.txt`) | `static/` |
 | The theme: colours, fonts, the plot-label and plot-grid utilities | `app/app.css` |

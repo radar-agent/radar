@@ -5,7 +5,7 @@ What we want to build or improve next, grouped by where it moves Radar toward th
 ## The work that matters most
 
 - **Plugins and skills with their requirements.** A Radar plugin is a Claude Code plugin; what it needs that the format doesn't cover (programs, platforms and runtimes, services, harness abilities) goes in `metadata.radar`. Radar says whether each skill can run here, installs what's missing with your OK, and gives every harness one copy. Team plugins come in from a git repo or a Claude Code or Codex marketplace ([plans/plugins.md](plans/plugins.md)).
-- **Every piece can be taken out.** Radar becomes a small core plus modules, each reaching the rest only through registries it fills: its own tables, config, commands, pages, briefing, news, rules and invariants. Remove any one and the rest still works; later, a module can be a package ([plans/modules.md](plans/modules.md)).
+- **Every piece can be taken out.** Radar is a small core plus modules, each reaching the rest only through extension points it fills, and `pnpm check:removable` takes each out in turn. Built: the contract and five modules (invariants, services, ingest, evals, tools). Next: seams in the conductor's loop and a worker's run (its phases, the review gate and publish as hand-back stages, usage and small models as run hooks, machine placement, Herdr as one host), so PRs, memory, workstreams and machines can move out as modules; then each module's settings as a config section, each module's own migrations, and later modules from packages ([plans/modules.md](plans/modules.md)).
 
 - **A priorities note.** One ranked note of what matters this month, kept by you and the lead. The lead triages proposals and follow-ups against it, and its briefing leads with it.
 - **Standing rulings for recurring calls.** The lead proposes a ruling for each kind of call it keeps bringing you (closing superseded PRs, which PRs get workers by default), and once you accept it, it stops asking.
@@ -21,6 +21,7 @@ What we want to build or improve next, grouped by where it moves Radar toward th
 - **The long tail of agents.** One data-driven adapter for agents whose hooks follow Claude Code's shape (Copilot CLI and Factory Droid first, then Qwen Code, Kimi, Kiro, Crush, Goose), native adapters for OpenCode and Antigravity CLI, and a generic ACP adapter for the rest. One without a hard veto is shown with a warning wherever it's chosen for a role that changes things ([plans/machines.md](plans/machines.md)).
 - **Small models that pay their way** ([plans/small-models.md](plans/small-models.md)): built, planning by a frontier model, code checks before review and moving early; next, retries on the small model's own tokens, a shorter prompt for small models, and the frontier cost each configuration causes.
 - **Codex, further.** Two Codex workers at once on its shared daemon, and its app-server (rate limits up front, `turn/steer`) if `codex exec` falls short.
+- **More of Radar's commands as tools.** Seven commands are typed tools today (the tools module, `mcp__radar__*`, on Claude Code, Codex and pi); `get`, `pr edit`, `deps` and `handoff` next, each still judged as its command ([plans/tools.md](plans/tools.md)).
 - **Plain settings for agents.** A place for values an agent needs that aren't secrets (a region, a site), so the vault holds only secrets and its leak check never flags a hostname.
 - **Worker machines across a real network.** The written list of failures run between two real computers, including a private-registry install on the node; then Python indexes and private git dependencies through the hub.
 - **Provisioning machines** on Proxmox, optional: any machine that runs Node, git and an agent can already be a node.
@@ -34,9 +35,10 @@ What we want to build or improve next, grouped by where it moves Radar toward th
 
 ([plans/evals.md](plans/evals.md))
 
-- **Experiments on real work, applied and reported.** For each role and kind of task, a small share of tickets runs on a challenger configuration, assigned at random, behind the same review gate. What wins replaces the role's routes, and Radar tells you what it gained ("same success, 4.8× cheaper, 2× faster") and how to undo it. Inside limits you set: an exploration budget, a quality floor, pins on what you set yourself, and a level (off, propose, apply).
+Built, as the evals module: the scorecard (`radar eval scorecard`), and A/B experiments on real work (`radar improve`): a share of a role's tickets runs on a challenger configuration, what wins goes first in the role's list, and Radar tells you what it gained and how to undo it, inside your level, pins and exploration budget. Next:
 
-- **A scorecard from what's recorded.** Each role on each configuration, from the ledger and the event log: tickets landed, rounds, step-backs, tokens, spend, time and your edits. Free to run; it points at what's worth measuring properly.
+- **Experiments, further.** Downstream cost (rounds) in the win rule, a failed challenger run costing its ticket no attempt, and candidates beyond a role's own list.
+- **A retro from sessions.** A job that reads recent lead and worker sessions and files what it finds as proposals, with friction (failed `radar` commands, raw database reads, sleep loops) counted per role and configuration on the scorecard.
 - **Benchmarks on your own work.** Suites built from tickets Radar landed and PRs you merged, run on several configurations, several times each, graded by the work's own tests, inside the pool and never pushed. Success, completeness, reliability, cost, tokens and speed, with error bars.
 - **Choosing with limits, the frontier and weights.** Floors and ceilings you set first, then the configurations nothing beats on every measure, then sliders per role for what you care about most.
 - **Honing roles and skills from their evidence.** Radar tries changes to a role (its prompt, tools, skills, configurations or memory) on held-out replays, then on real work, and keeps what wins, reporting each change. Later, new roles for kinds of work no role does well.
@@ -47,7 +49,7 @@ What we want to build or improve next, grouped by where it moves Radar toward th
 
 ([plans/services.md](plans/services.md))
 
-- **Radar holds MCP sign-ins.** Built for Claude Code and Codex: `radar mcp login <name>` signs Radar in once, the tokens live and renew in its vault, and Codex reaches the server through `radar mcp-proxy`. pi gets them through Radar's own extension. Still to come: Grok Build, presets as data, and a Sign in button in the web UI.
+- **MCP on every harness.** Built for Claude Code, Codex and pi: `radar mcp login <name>` signs Radar in once, the tokens live and renew in its vault, Codex and pi reach a hosted server through `radar mcp-proxy`, and pi gets its servers through Radar's own extension. Still to come: Grok Build, presets as data, and a Sign in button in the web UI.
 - **Slack, both ways, with the first writes** ([plans/inbound.md](plans/inbound.md)): you drive Radar from a DM; other people's requests reach it to weigh; asks, ready PRs and escalations come to you as messages; replies and channel posts through approvals.
 - **Intercom and the customer loop** ([plans/inbound.md](plans/inbound.md)): customer conversations read and triaged into commitments and cases; each case researched (Datadog, the code, Linear), filed, fixed, shipped and closed out, with replies drafted for you to send.
 - **Subscriptions**: "when X happens, do Y", across services, with an editor in the web UI.

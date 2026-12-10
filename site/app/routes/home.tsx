@@ -216,8 +216,9 @@ const DIFFERENT: { title: string; body: string; link?: { href: string; text: str
     body: "Reviewer agents read each change with fresh eyes, on up to two different models, and a verifier checks every problem they report against the code. Pull requests are followed through failing checks, conflicts and review threads to merge.",
   },
   {
-    title: "It learns your world",
-    body: "Notes and decisions with their evidence, rules learned from how you edit its work (accepted only by you), and what your meetings, Slack and customers say. It raises its strongest concern once, with evidence, then does it your way.",
+    title: "It learns your world, and gets better at it",
+    body: "Notes and decisions with their evidence, rules learned from how you edit its work (accepted only by you), and what your meetings, Slack and customers say. Its self-improvement (RSI) loop tests models on your real work and, within limits you set, switches to what does as well for less, telling you with the numbers.",
+    link: { href: "/docs/automation/improving", text: "Radar improving itself (RSI)" },
   },
   {
     title: "Every step on the record",
@@ -226,7 +227,7 @@ const DIFFERENT: { title: string; body: string; link?: { href: string; text: str
   },
   {
     title: "Any agent, any model, guardrails on all",
-    body: "Claude Code, Codex, pi or Grok Build, on a subscription, an API key or a model you run, on this machine or your others. Every action an agent takes is checked by plain code before it runs.",
+    body: "Claude Code, Codex, pi or Grok Build, on a subscription, an API key or a model you run, on this machine or your others, with your MCP servers signed in once in Radar rather than in each tool. Every action an agent takes is checked by plain code before it runs, and every feature beyond the core is a module you can take out.",
     link: { href: `${githubUrl}/blob/main/docs/ARCHITECTURE.md`, text: "The architecture" },
   },
 ];

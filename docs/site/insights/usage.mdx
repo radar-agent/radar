@@ -89,50 +89,9 @@ Each row is one role, one kind of work and one configuration (which model a task
 
 **The numbers suggest, they don't prove.** Each configuration got different tasks, so a model that was given the easy ones looks better than it is. Read the scorecard as a list of what's worth testing. Rounds on a pull request are counted on that PR's own task, so a coder's rows show none.
 
-## How Radar improves how roles run
+## Radar acting on the scorecard
 
-Radar is meant to get better at your work without you tuning it: when it finds a configuration that does a kind of work as well for less, it switches to it and tells you, with the numbers. You decide how far it may go, and anything you pin stays as you wrote it.
-
-Say Radar finds that Sonnet writes your docs as reliably as Opus at a fifth of the tokens. At the default level it puts Sonnet first for the coder's docs work and Radar (the agent you talk to) tells you something like "the coder's docs work now tries claude/subscription/sonnet@medium first: same success on 12 tasks, 4.8× fewer tokens". Other work keeps its routes. If you'd rather it hadn't, one command undoes it.
-
-```sh
-radar improve                                  # what's in effect, what waits for you, your limits
-radar improve level propose                    # changes wait for you instead of applying
-radar improve level off --role reviewer        # never change how the reviewer runs
-radar improve pin coder                        # keep the coder's routes exactly as you wrote them
-radar improve budget --share 10% --monthly-usd 50
-radar improve revert imp-3 --why "rounds went up"
-```
-
-| Control | What it does | Default |
-|---|---|---|
-| Level | `apply`: Radar applies what wins and tells you. `propose`: each change waits for `radar improve accept` or `reject`. `off`: nothing changes. Set for every role, or with `--role` for one (`radar improve level default --role R` makes a role follow every role's again) | apply |
-| Pin | A pinned role runs on its routes as you wrote them, over any change applied before the pin. Radar may still measure it | none pinned |
-| Budget | The share of each connection's use experiments may take (up to 50%), and a cap a month in dollars on metered connections | 10%, no cap |
-
-**Only you set these.** The level, pins and budget, and accepting or turning down a proposed change, are yours: Radar refuses them to every agent, the lead included, and its own checks (`radar eval invariants`) report any change made to a pinned role, past your level, or without its report. Anyone may undo an applied change, since undoing only goes back to what you had.
-
-How a change reaches work: before a task starts, Radar puts the change's configuration first for that role and kind of work. Your switches (`radar models`) and usage limits still decide what actually runs, and a task given its own model is never changed. Every change is in the event log (`improvement_applied`, `improvement_proposed`, `improvement_reverted`) with its report.
-
-### How Radar finds a change
-
-Radar tests on your real work. When a role lists more than one configuration (`radar models route coder …`), Radar may try the next one against the one it tries first, on one kind of work at a time:
-
-1. **It waits for a baseline.** A test starts only once the configuration tried first has finished six tasks of that kind in the last 30 days.
-2. **The challenger gets some of the tasks.** About half of new tasks of that kind are candidates; Radar then leans away from a challenger that's doing clearly worse, and stops when experiments have used their share of the connection's tokens over the last week (the budget). A task the challenger already ran never goes back to it, and a task labelled `no-experiment` never goes to one. Your switches and usage limits apply as always, and a challenger's work goes through the same review and checks.
-3. **The test ends when both sides have six tasks judged** (handed back, or failed). The challenger **wins** if it handed back about as often as the configuration it challenged (within the statistical margin) and used a fifth fewer tokens, cost a fifth less at list price, or ran a fifth faster. It **loses** if it handed back clearly less often, or saved nothing after 18 tasks. A test that gets too few tasks stops after 30 days. A configuration that lost isn't tried again for 30 days.
-4. **A win becomes a change** at your level: applied and reported, or waiting for you.
-5. **Radar keeps watching.** If the changed configuration's next tasks hand back clearly less often than it did in the test, Radar undoes the change and tells you why.
-
-```sh
-radar improve                  # running tests with their numbers so far, and the changes in effect
-radar improve why imp-3        # the change, its report, and the test behind it
-radar improve why exp-5
-```
-
-Radar settles tests and checks applied changes once an hour, while it's running work. Every step is an event: `experiment_started`, `route_advised` (with the test's tag on a challenger's run), `experiment_ended`, `improvement_applied`, `improvement_reverted`.
-
-**What it doesn't do yet.** Radar only tests configurations a role already lists, so adding a model means adding it to a role's routes. A task that fails on a challenger goes back to the configuration tried first, but the failure still counts as one of its attempts. Testing changes to a role's instructions, tools or skills, and replaying past work offline, come later ([the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/evals.md)).
+Radar uses the same numbers to improve how its roles run: within limits you set, it tests a role's next configuration on some real tasks, applies what wins and tells you with the numbers. [Radar improving itself](/docs/automation/improving) has how it works and your controls (`radar improve`).
 
 ## The Insights page
 

@@ -24,7 +24,7 @@ Every agent Radar starts (workers, reviewers, Radar itself) runs with a **hook**
   ]}
 />
 
-**It fails closed.** If Radar can't answer, or can't run at all (Node moved after an upgrade, a module failed to load), the action doesn't run, and the agent is told the guardrail couldn't run; `radar doctor` says why. The one exception is Codex, which lets an action through if the hook times out.
+**It fails closed.** If Radar can't answer, or can't run at all (Node moved after an upgrade, or its code failed to load), the action doesn't run, and the agent is told the guardrail couldn't run; `radar doctor` says why. The one exception is Codex, which lets an action through if the hook times out.
 
 **It reads commands the way the shell will:** variables set in the command, quotes and escapes, `cd`, redirections, wildcards, symlinks and case. `cat ~/.net?c`, `cd ~/.aws && cat credentials` and a symlink to a key are all the same read of a credential. Text a command only carries (a commit message, a ticket's brief, a heredoc written to a file) isn't judged as something that runs, so a note that mentions `git push` isn't a push.
 
@@ -85,7 +85,7 @@ Services are the outside tools you connect: Slack, Google Drive and Calendar, In
 
 - **Agents never hold a service's credential.** It stays in the vault, and an action reads it only when it runs.
 - **Who may run a service's commands** (`radar slack post`, `radar google read` and so on): you and Radar. Another role may run only the reads its service names it for (a researcher may read Intercom conversations), and workers none. This is checked in code, whatever the harness: a coder that tries is told to ask its lead.
-- **MCP tools** from a connected server go to Radar, never to workers. A server set to read-only (`radar services set <name> --access read`) has its tools that change things refused.
+- **MCP tools** from a connected server go to Radar, never to workers. A server set to read-only (`radar services set <name> --access read`) has its tools that change things refused. Radar's own server, `radar` (its commands as tools), goes to workers too: each call is judged as the command it runs, so it allows nothing the shell wouldn't.
 - **Customers' words are handled as private.** Intercom conversations reach a model with emails, phone, card and ID numbers masked, customers named by their Intercom id, and only on models whose providers don't train on what they're sent ([Models](/docs/concepts/models#models-that-may-train-on-your-code)).
 - **Every change is recorded**: each write to a service is a `service_call` event.
 

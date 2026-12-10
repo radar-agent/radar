@@ -2,6 +2,8 @@
 
 A forge is wherever a repo's pull requests live: GitHub (`github/`), Forgejo and Gitea (`gitea/`), GitLab (`gitlab/`, recognised but not followed yet). Each is one adapter (`ForgeAdapter`, `adapter.ts`) in its own folder, listed in `ADAPTERS` (`registry.ts`). An adapter declares facts about its forge (what it's called, how it's reached, which hosts it is without being connected) and builds the `Forge` that talks to it (`forge.ts`). Everything else is core and the same for every forge: which repo goes to which host (`hosts.ts`), one Forge in front of them all (`router.ts`), connecting hosts (`manage.ts`), webhooks (`hooks.ts`), checking what goes out (`outbound.ts`), and the PR follower above it all (`src/prs/`). Nothing outside an adapter's folder asks which forge it is: it asks the adapter.
 
+`ADAPTERS` is one of core's registries, the pattern Radar's modules follow (`docs/ARCHITECTURE.md`, "Core and modules"): an adapter fills in a contract, and core reaches it only through the registry. Git hosts aren't a module themselves: core and the PR follower (`src/prs/`) reach them through the registry, and the follower becoming a module of its own is planned (`docs/plans/modules.md`, step 3). Like a module, an adapter keeps everything about its forge in its own folder.
+
 Connecting a host, for people: `docs/site/automation/pull-requests.mdx` and `radar forge add`. This page is about writing an adapter.
 
 ## What every adapter must do
