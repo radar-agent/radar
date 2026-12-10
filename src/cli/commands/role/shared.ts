@@ -42,6 +42,8 @@ export function afterChange(c: Ctx, a: Args, r: RoleResult): string[] {
         .filter(Boolean)
     : [];
   if (models.length) lines.push(`Models: ${setRoleRoutes(c, r.name, models)[r.name]?.join(" → ")}`);
+  if (r.granted)
+    lines.push("What widens it applied too: the person's autonomy ceiling is drive, so you grant it. Tell them what you gave it and why.");
   if (r.pending) {
     const ask = askGrant(c.db, c.home, c.actor, r.name, r.pending, flag(a, "why"));
     lines.push(`Asked the person (${ask.id}): ${ask.question} It changes when they say yes; until then it keeps what it has.`);

@@ -64,11 +64,12 @@ The level is one of several places you choose to decide. Everything not on this 
 | Approving and merging | Always yours: Radar has no command to merge, and an approving review always waits for you | [What stays yours](/docs/automation/pull-requests#what-stays-yours) |
 | Local work landing on its trunk | Radar lands it, or it waits in your inbox | `--land-by` ([Keep work local](/docs/automation/land-locally)) |
 | Pushing or rewriting a trunk | Radar fast-forwards it, only you push, or Radar may also rebase it | `--trunk-push` ([Keep work local](/docs/automation/land-locally)) |
+| What a role may do | Radar asks you before it gives a role more tools, write access, committing, an MCP server or a service, or (with General's ceiling at 4) grants them itself | General's ceiling, [below](#who-sets-what) ([Roles](/docs/using-radar/roles#through-radar)) |
 | Messages others will read | Wait for your OK, go at once, or never | `radar services set <id> --grant` ([Tools and services](/docs/integrations/tools-and-services)) |
 
 ## Who sets what
 
-- **You set the ceiling.** No level above it applies, whatever is set. A stream's own is `--autonomy-max`. For General, and every stream without its own, it's [`autonomyMax`](/docs/reference/config#autonomymax) (default 3). No agent can change a ceiling.
+- **You set the ceiling.** No level above it applies, whatever is set. A stream's own is `--autonomy-max`. For General, and every stream without its own, it's [`autonomyMax`](/docs/reference/config#autonomymax) (default 3). No agent can change a ceiling. General's ceiling at 4 (`radar stream set general --autonomy-max 4`) also lets Radar set up roles on its own: it gives a role the tools, MCP servers and services it needs without asking you first ([Roles](/docs/using-radar/roles#through-radar)).
 - **Radar sets the level** for the task, at or below the ceiling, and has to say why (`--why`). Every change, by anyone, is an `autonomy_set` event in the event log (the record of everything that happened), with the reason.
 - **A level you set is pinned.** Radar may then lower it, but not raise it, until you unpin it. Pins are yours too.
 

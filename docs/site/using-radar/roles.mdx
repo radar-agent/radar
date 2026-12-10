@@ -228,6 +228,14 @@ radar role set bug-triage --tools read,grep,find,bash,web,edit,write --read-only
 
 Radar can't answer that question for you, and can't undo your change to what a role may do.
 
+To let Radar grant these itself, raise General's autonomy ceiling to drive, which only you can do:
+
+```sh
+radar stream set general --autonomy-max 4
+```
+
+Radar then sets up a role whole, without the question, and tells you what it gave the role and why. Each such change is in `radar role history`, recorded as granted under your ceiling. Lower the ceiling again and the questions come back.
+
 ## Take a change back
 
 Every change is kept, newest first:

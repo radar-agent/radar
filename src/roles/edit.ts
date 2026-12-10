@@ -6,7 +6,8 @@
 // What a role may do is the person's alone: an agent (the lead included) sets everything else at once, and anything
 // that widens what a role may do (more tools, read-only off, commits on, another MCP server or service) comes back as
 // `pending` for the person to grant (src/roles/grant.ts), so an agent can't talk itself into a shell. Narrowing applies
-// at once. A new role starts read-only with the research tools; one copied from another (`from`) takes its tools and
+// at once. When the person has set General's autonomy ceiling to drive (they let Radar go as far as it can), the agent's
+// change applies whole and is recorded as granted that way (`granted: "autonomy"`). A new role starts read-only with the research tools; one copied from another (`from`) takes its tools and
 // grants, but never what makes a role Radar itself (persona, configures).
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,8 +15,10 @@ import { listSkills } from "../context/skills.ts";
 import { type Actor, type Db, event } from "../data/db.ts";
 import { openTicketsOnRole, roleChange, roleChanges } from "../data/queries/roles.ts";
 import { TOOLS, type Tool } from "../harness/harness.ts";
+import { loadConfig } from "../lib/config.ts";
 import { APP_DEFAULTS, type Home } from "../lib/home.ts";
 import { frontmatter, readLayered, resolveFile } from "../lib/layers.ts";
+import { LEVELS } from "../tasks/autonomy.ts";
 import { describe, listRoles, loadRole, ROLE_KINDS, type Role, RoleError, type RoleKind } from "./roles.ts";
 
 /** A role as the CLI and the UI show it: the role, where its file is, and whether it's Radar's or yours. */
@@ -45,7 +48,7 @@ export type RolePatch = {
 };
 
 /** A role as written, after a change: the role, and what an agent asked for that only the person grants (null: none). */
-export type RoleResult = RoleInfo & { pending: RolePatch | null };
+export type RoleResult = RoleInfo & { pending: RolePatch | null; granted?: boolean };
 
 /** An ask's context ref for a grant (src/roles/grant.ts): the role and the change, whole, so the answer applies exactly
  * what was asked. */
@@ -81,13 +84,24 @@ function widening(data: Record<string, unknown>, patch: RolePatch): RolePatch {
   return w;
 }
 
-/** Splits an agent's change into what applies now and what waits for the person; the person's applies whole. */
-function split(actor: Actor, data: Record<string, unknown>, patch: RolePatch): { now: RolePatch; pending: RolePatch | null } {
-  if (!isAgent(actor)) return { now: patch, pending: null };
+/** An agent may widen a role on its own: the person set General's autonomy ceiling to drive. Only the person sets the
+ * ceiling (setAutonomy), and the lead may raise the level up to it, so the ceiling, not the level, decides. */
+export const agentGrants = (home: Home): boolean => loadConfig(home).autonomyMax >= LEVELS.indexOf("drive");
+
+/** Splits an agent's change into what applies now and what waits for the person; the person's applies whole, and so
+ * does an agent's when the person lets it grant (agentGrants). */
+function split(
+  home: Home,
+  actor: Actor,
+  data: Record<string, unknown>,
+  patch: RolePatch,
+): { now: RolePatch; pending: RolePatch | null; granted: boolean } {
+  if (!isAgent(actor)) return { now: patch, pending: null, granted: false };
+  if (agentGrants(home)) return { now: patch, pending: null, granted: Object.keys(widening(data, patch)).length > 0 };
   const pending = widening(data, patch);
   const now = { ...patch };
   for (const k of Object.keys(pending)) delete now[k as keyof RolePatch];
-  return { now, pending: Object.keys(pending).length ? pending : null };
+  return { now, pending: Object.keys(pending).length ? pending : null, granted: false };
 }
 const NAME = /^[a-z][a-z0-9-]{1,30}$/;
 const builtIn = (name: string) => existsSync(join(APP_DEFAULTS, "roles", `${name}.md`));
@@ -188,11 +202,12 @@ export function setRole(db: Db, home: Home, actor: Actor, name: string, patch: R
   if (patch.kind !== undefined && builtIn(name) && patch.kind !== loadRole(home, name).kind)
     throw new RoleError(`${name} is one of Radar's own ${loadRole(home, name).kind} roles: its kind stays`);
   const { data, body } = frontmatter(text);
-  const { now, pending } = split(actor, data, patch);
+  const { now, pending, granted } = split(home, actor, data, patch);
   const fields = Object.keys(now).filter((k) => now[k as keyof RolePatch] !== undefined);
   if (!fields.length) return { ...roleInfo(home, name), pending };
   apply(data, now);
-  return { ...write(db, home, actor, name, serialize(data, now.prompt ?? body), { fields }), pending };
+  const why = { fields, ...(granted ? { granted: "autonomy" } : {}) };
+  return { ...write(db, home, actor, name, serialize(data, now.prompt ?? body), why), pending, granted };
 }
 
 const STARTER = `You are a Radar worker on one ticket. Do what the ticket asks, within its brief, and say what you couldn't do or
@@ -232,9 +247,10 @@ export function createRole(db: Db, home: Home, actor: Actor, name: string, patch
     throw new RoleError(
       "a new role needs a description: what it's for, what it's best at and its limits, which is how the lead chooses it (--description \"…\")",
     );
-  const { now, pending } = split(actor, data, rest);
+  const { now, pending, granted } = split(home, actor, data, rest);
   apply(data, now);
-  return { ...write(db, home, actor, name, serialize(data, now.prompt ?? body), { created: true, from: from ?? null }), pending };
+  const why = { created: true, from: from ?? null, ...(granted ? { granted: "autonomy" } : {}) };
+  return { ...write(db, home, actor, name, serialize(data, now.prompt ?? body), why), pending, granted };
 }
 
 /** Removes your copy: a built-in role goes back to Radar's; one of yours is gone. One that open tickets name stays. */
@@ -288,7 +304,7 @@ export function restoreRole(db: Db, home: Home, actor: Actor, seq: number): stri
     if (!existsSync(path)) throw new RoleError(`${p.role} has no copy of yours to take back`);
     const current = readFileSync(path, "utf8");
     if (isAgent(actor) && !builtIn(p.role)) throw new RoleError("removing a role is the person's or the lead's through radar role remove");
-    if (isAgent(actor) && !sameTools(current, readFileSync(join(APP_DEFAULTS, "roles", `${p.role}.md`), "utf8")))
+    if (isAgent(actor) && !agentGrants(home) && !sameTools(current, readFileSync(join(APP_DEFAULTS, "roles", `${p.role}.md`), "utf8")))
       throw new RoleError(
         `restoring #${seq} would change what ${p.role} may do (its tools, read-only, commits, MCP servers or services): that's the person's`,
       );
@@ -297,7 +313,7 @@ export function restoreRole(db: Db, home: Home, actor: Actor, seq: number): stri
     return builtIn(p.role) ? `${p.role} is back to Radar's built-in role` : `${p.role} removed (it didn't exist before #${seq})`;
   }
   const now = existsSync(path) ? readFileSync(path, "utf8") : (readLayered(home, "roles", `${p.role}.md`) ?? "");
-  if (isAgent(actor) && !sameTools(now, p.previous))
+  if (isAgent(actor) && !agentGrants(home) && !sameTools(now, p.previous))
     throw new RoleError(
       `restoring #${seq} would change what ${p.role} may do (its tools, read-only, commits, MCP servers or services): that's the person's`,
     );

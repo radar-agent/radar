@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { situation } from "../src/context/situation.ts";
 import { listSkills, writeSkill } from "../src/context/skills.ts";
+import { patchConfig } from "../src/lib/config.ts";
 import { decide } from "../src/policy/policy.ts";
 import { createRole, listRoleInfo, removeRole, restoreRole, roleHistory, roleInfo, setRole } from "../src/roles/edit.ts";
 import { loadRole } from "../src/roles/roles.ts";
@@ -102,6 +103,22 @@ describe("roles", () => {
     assert.match(restoreRole(w.db, w.home, LEAD, budgetChange?.seq ?? 0), /back to what it was/);
     assert.equal(roleInfo(w.home, "researcher").budget, 6000);
     assert.equal(roleInfo(w.home, "researcher").readOnly, false, "the person's change stays");
+  });
+
+  test("with General's ceiling at drive, the lead grants what widens a role itself, and it's recorded as granted that way", () => {
+    patchConfig(w.home, { autonomyMax: 4 });
+    const r = setRole(w.db, w.home, LEAD, "researcher", { tools: ["read", "write", "bash"], read_only: false, mcp: ["notes"] });
+    assert.equal(r.pending, null);
+    assert.equal(r.granted, true);
+    assert.equal(roleInfo(w.home, "researcher").readOnly, false);
+    assert.deepEqual(roleInfo(w.home, "researcher").mcp, ["notes"]);
+    const e = w.db.prepare("SELECT payload FROM events WHERE kind = 'role_changed' ORDER BY seq DESC LIMIT 1").get() as { payload: string };
+    assert.equal(JSON.parse(e.payload).granted, "autonomy");
+    // A level the lead can raise itself isn't enough: below the drive ceiling, it asks again.
+    patchConfig(w.home, { autonomy: 3, autonomyMax: 3 });
+    assert.deepEqual(setRole(w.db, w.home, LEAD, "researcher", { commits: true, mcp: ["notes", "tracker"] }).pending, {
+      mcp: ["notes", "tracker"],
+    });
   });
 
   test("a role's skills must exist; the lead writes new ones, other agents don't", () => {
