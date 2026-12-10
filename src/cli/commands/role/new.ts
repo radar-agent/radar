@@ -3,15 +3,17 @@ import { createRole } from "../../../roles/edit.ts";
 import { flag, need } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
-import { patchOf, ROLE_CONTEXT } from "./shared.ts";
+import { afterChange, patchOf, ROLE_CONTEXT } from "./shared.ts";
 
 export default defineCommand({
   name: "role new",
   aliases: ["role create"],
   help: `radar role new <name> --description "…" [--from <role>] [--prompt "…"] [--tier frontier|small]
-                               [--skills a,b] [--domains a,b] [--budget N]   a role of your own; its description says what
-                               it's for, what it's best at and its limits (read-only research tools unless --from copies
-                               another's, or you set --tools)`,
+                               [--skills a,b] [--domains a,b] [--budget N] [--models "<configuration> …"]
+                               [--tools read,write,… --read-only true|false --commits true|false --mcp a,b --services a,b
+                               --why "…"]   a role of your own; its description says what it's for, what it's best
+                               at and its limits (read-only research tools unless --from copies another's; what widens
+                               a role, asked by an agent, waits for the person's yes in their inbox)`,
   context: ROLE_CONTEXT,
   run: (c, a) => {
     const r = createRole(c.db, c.home, c.actor, need(a.pos[0], "a name for the role"), {
@@ -19,7 +21,11 @@ export default defineCommand({
       ...(flag(a, "from") ? { from: flag(a, "from") as string } : {}),
     });
     return out(
-      `Created ${r.name}: ${r.tools.join(", ")}${r.readOnly ? " (read-only)" : ""}. The lead can give it tickets (--role ${r.name}); its models: radar models route ${r.name} …`,
+      [
+        `Created ${r.name}: ${r.tools.join(", ")}${r.readOnly ? " (read-only)" : ""}. The lead can give it tickets (--role ${r.name}).`,
+        ...afterChange(c, a, r),
+        ...(a.flags.has("models") ? [] : [`Its models: radar models route ${r.name} … (until then, the * list)`]),
+      ].join("\n"),
     );
   },
 });

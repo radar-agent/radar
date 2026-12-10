@@ -79,7 +79,9 @@ What each part means:
 
 | Part | What it is |
 |---|---|
-| **Tools** | What the agent may use: read files, search, run commands, edit, the web. **Read-only** means it may run only commands that change nothing. |
+| **Tools** | What the agent may use: read files, search, run commands, edit, the web. **Read-only** means it may run only commands that change nothing. **Commits** says whether it keeps what it changes (a reviewer doesn't). |
+| **MCP servers** | The connected tools it may call beyond the code: a [service](/docs/integrations/services)'s, or a server you added with `radar mcp add`. |
+| **Services** | The services whose read commands it may run (`radar <service> <verb>`). |
 | **Tier** | `frontier` or `small`: the size of model the role needs, used when it has no models of its own. |
 | **Budget** | How many tokens of starting context Radar may hand it: its instructions, your rules, its task and what memory has on it ([what an agent starts with](/docs/using-radar/memory#what-an-agent-starts-with)). |
 | **Skills** | The how-to guides it can load ([below](#skills)). |
@@ -117,7 +119,14 @@ A **skill** is a folder of how-to instructions: a `SKILL.md`, plus any pages it 
 | `writing` | Writing for a reader, with a guide for each channel and audience ([writing](/docs/using-radar/writing)) |
 | `planning`, `workstreams`, `roles`, `models`, `workers`, `landing`, `pull-requests`, `settings`, `memory` | Radar's own job: how to plan work, drive a workstream, design a role, choose models, oversee workers, land work, handle pull requests, change settings and keep memory |
 
-Your own go in `~/.radar/skills/<name>/SKILL.md`; one with the same name as Radar's replaces it.
+Your own go in `~/.radar/skills/<name>/SKILL.md`; one with the same name as Radar's replaces it. Write one from the command line, or ask Radar to:
+
+```sh
+radar skill new triage-bugs --description "Sorting a bug report: when one comes in and needs a label and an owner." --body "$(cat triage.md)"
+radar skill set triage-bugs --append-body "Label anything from the support inbox 'customer'."
+```
+
+You and Radar write skills; workers don't, since every role that lists a skill follows it.
 
 Skills are defined once and given to roles by name, so one skill can serve several roles and a role can have none:
 
@@ -153,7 +162,8 @@ radar role new bug-triage --description "Gives bug reports a first read before a
 <Output>
 
 ```text
-Created bug-triage: read, grep, find, bash, web (read-only). The lead can give it tickets (--role bug-triage); its models: radar models route bug-triage …
+Created bug-triage: read, grep, find, bash, web (read-only). The lead can give it tickets (--role bug-triage).
+Its models: radar models route bug-triage … (until then, the * list)
 ```
 
 </Output>
@@ -171,11 +181,10 @@ A copy takes the role's prompt and tools, but never what makes a role Radar itse
 
 ### Shape it
 
-Give it the prompt, skills and models it needs:
+Give it the prompt, skills and models it needs, in one command or several:
 
 ```sh
-radar role set bug-triage --prompt "$(cat triage-prompt.md)" --skills handoff,research
-radar models route bug-triage pi/openrouter/qwen/qwen3-coder
+radar role set bug-triage --prompt "$(cat triage-prompt.md)" --skills handoff,research --models "pi/openrouter/qwen/qwen3-coder"
 ```
 
 </Step>
@@ -193,8 +202,9 @@ radar role show bug-triage
 bug-triage (worker, yours)
   Gives bug reports a first read before anyone writes code: reproduces it, labels it, says who should take it. Read-only; fixes nothing.
   Tools: read, grep, find, bash, web (read-only) · tier frontier · budget 8000 tokens
+  Commits its work: no (what it leaves is discarded) · MCP servers: none of its own · services: none of its own
   Skills: handoff, research · rule domains: process
-  Models: the harness default (the * list)   radar models route bug-triage …
+  Models: pi/openrouter/qwen/qwen3-coder   radar models route bug-triage …
   File: /Users/you/.radar/roles/bug-triage.md
 …
 ```
@@ -208,15 +218,15 @@ bug-triage (worker, yours)
 
 ## Through Radar
 
-Ask Radar: "make a role for triaging bug reports" or "have researchers use a small model". It creates and changes roles when you ask, and suggests a new one when work keeps not fitting the roles there are.
+Ask Radar: "make a role for triaging bug reports that can label issues in Linear" or "have researchers use a small model". It creates and changes roles when you ask (description, prompt, skills, tier, models, and new skills when none fits), and suggests a new one when work keeps not fitting the roles there are.
 
-**What a role may do is yours.** Its tools and whether it's read-only change only on the Roles page or from your terminal:
+**What a role may do is yours.** When Radar sets up a role that needs more than it has (more tools, read-only off, committing its work, an MCP server or a service), that part comes to your inbox as one question, such as "Let the triage role use write; change files (read-only off); use linear's tools (MCP)?", and applies the moment you say yes. Until then the role keeps what it has. Taking something away doesn't wait for you. From your terminal or the Roles page, it applies at once:
 
 ```sh
-radar role set bug-triage --tools read,grep,find,bash,web,edit,write --read-only false
+radar role set bug-triage --tools read,grep,find,bash,web,edit,write --read-only false --mcp linear
 ```
 
-Radar can't set them, and can't undo your change to them, even when you ask it to.
+Radar can't answer that question for you, and can't undo your change to what a role may do.
 
 ## Take a change back
 

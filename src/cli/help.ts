@@ -137,6 +137,8 @@ export const SECTIONS: Section[] = [
       "role restore",
       "skill",
       "skill list",
+      "skill new",
+      "skill set",
       "skill stats",
     ],
   },

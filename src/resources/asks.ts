@@ -56,7 +56,13 @@ export const ask: Resource = {
   },
   patch(c, id, i) {
     const choice = typeof i.choose === "number" ? i.choose - 1 : undefined;
-    return answerAsk(c.db, c.actor, id, { choice, text: (i.answer as string | undefined) ?? undefined }) as unknown as Record_;
+    return answerAsk(
+      c.db,
+      c.actor,
+      id,
+      { choice, text: (i.answer as string | undefined) ?? undefined },
+      { home: c.home },
+    ) as unknown as Record_;
   },
   delete: (c, id) => withdrawAsk(c.db, c.actor, id, "withdrawn") as unknown as Record_,
 };

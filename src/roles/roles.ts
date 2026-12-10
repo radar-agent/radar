@@ -22,6 +22,11 @@ export type Role = {
   domains: string[];
   /** Skills the role can see (names); [] for none, ["*"] for all. */
   skills: string[];
+  /** MCP servers it gets the tools of, by name (a connected service's or one from `radar mcp add`), beside the roles
+   *  each server names itself. */
+  mcp: string[];
+  /** Services whose read actions it may run (`radar <service> <verb>`), beside the readers each service names. */
+  services: string[];
   /** Read-only roles may only run commands that don't change anything. */
   readOnly: boolean;
   /** false: the role works in a checkout without changing its history (a reviewer): no commits, merges, rebases or
@@ -71,6 +76,8 @@ export function loadRole(home: Home, name: string): Role {
     tier,
     domains: list(data.domains),
     skills: list(data.skills),
+    mcp: list(data.mcp),
+    services: list(data.services),
     readOnly: String(data.read_only ?? "false") === "true",
     commits: String(data.read_only ?? "false") !== "true" && String(data.commits ?? "true") !== "false",
     configures: list(data.configures),

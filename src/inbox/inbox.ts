@@ -113,7 +113,7 @@ function askItem(a: Ask): Item {
     label: `option ${i + 1}`,
     confirm: `Answer "${o.choice}"?`,
     run: (c) => {
-      answerAsk(c.db, c.actor, a.id, { choice: i });
+      answerAsk(c.db, c.actor, a.id, { choice: i }, { home: c.home });
       return `Answered ${a.id}: ${o.choice}${afterAnswer(c, a)}`;
     },
   }));
@@ -123,7 +123,7 @@ function askItem(a: Ask): Item {
       label: "take the recommendation",
       confirm: `Answer with the recommendation, "${a.options[a.recommend]?.choice}"?`,
       run: (c) => {
-        answerAsk(c.db, c.actor, a.id, { recommended: true });
+        answerAsk(c.db, c.actor, a.id, { recommended: true }, { home: c.home });
         return `Answered ${a.id} with the recommendation${afterAnswer(c, a)}`;
       },
     });
@@ -150,7 +150,7 @@ function askItem(a: Ask): Item {
     reply: {
       prompt: "Your answer",
       run: (c, text) => {
-        answerAsk(c.db, c.actor, a.id, { text });
+        answerAsk(c.db, c.actor, a.id, { text }, { home: c.home });
         return `Answered ${a.id} in your words${afterAnswer(c, a)}`;
       },
     },

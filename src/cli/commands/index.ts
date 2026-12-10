@@ -159,6 +159,8 @@ import secret from "./secret.ts";
 import settings from "./settings.ts";
 import show from "./show.ts";
 import skillList from "./skill/list.ts";
+import skillNew from "./skill/new.ts";
+import skillSet from "./skill/set.ts";
 import skillStats from "./skill/stats.ts";
 import skill from "./skill.ts";
 import sleep from "./sleep.ts";
@@ -344,6 +346,8 @@ export const COMMANDS: Command[] = [
   role,
   skill,
   skillList,
+  skillNew,
+  skillSet,
   skillStats,
   roleHistory,
   roleList,

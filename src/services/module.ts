@@ -19,7 +19,7 @@ import { COMMANDS, HELP } from "./cli.ts";
 import { outboxItems } from "./inbox.ts";
 import { allServices, serviceByMcp } from "./index.ts";
 import { sourceCtx } from "./pipelines.ts";
-import { mcpServers, optionOf, pollServices, serviceProblems, verbReads } from "./service.ts";
+import { mcpServers, optionOf, pollServices, roleGrants, serviceProblems, verbReads } from "./service.ts";
 import { ROUTES } from "./web.ts";
 
 /** An MCP tool call's server and tool, or null for any other call. */
@@ -43,7 +43,7 @@ export default {
     OPERATING.add(MANUAL);
     BRIEFING.add((c) => servicesBrief(c.db, allServices(c.cfg)));
     SETUP_PROBLEMS.add((c) => serviceProblems(c.db));
-    MCP_SOURCES.add((c, role) => mcpServers(c.db, allServices(c.cfg), role));
+    MCP_SOURCES.add((c, role) => mcpServers(c.db, allServices(c.cfg), role, roleGrants(c.home, role).mcp));
     // A service's news: a send's outcome, a message for Radar. Its own words, whoever's actor.
     NEWS.add({ kind: "service_news", text: (p) => `${p.service}: ${String(p.text ?? "")}` });
     CONDUCTOR_JOBS.add({

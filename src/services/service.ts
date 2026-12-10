@@ -17,6 +17,7 @@ import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { nowMs, zone } from "../lib/time.ts";
 import type { Pipelines } from "../pipelines/pipelines.ts";
+import { loadRole } from "../roles/roles.ts";
 import { getMeta } from "../secrets/vault.ts";
 
 /** `role`: the role of the agent asking (`lead`, `coder`…), or null for the person at their own shell. */
@@ -403,11 +404,22 @@ export function serviceProblems(db: Db): string[] {
   );
 }
 
-/** The MCP servers a role gets from connected services, by name. */
-export function mcpServers(db: Db, services: Service[], role: string): Record<string, McpServerSpec> {
+/** What a role's own file gives it here: MCP servers and services by name (src/roles: `mcp`, `services`). */
+export function roleGrants(home: Home | undefined, role: string | null | undefined): { mcp: string[]; services: string[] } {
+  if (!home || !role) return { mcp: [], services: [] };
+  try {
+    const r = loadRole(home, role);
+    return { mcp: r.mcp, services: r.services };
+  } catch {
+    return { mcp: [], services: [] };
+  }
+}
+
+/** The MCP servers a role gets from connected services, by name: those that name the role, and those it names (`mine`). */
+export function mcpServers(db: Db, services: Service[], role: string, mine: string[] = []): Record<string, McpServerSpec> {
   const out: Record<string, McpServerSpec> = {};
   for (const s of services) {
-    if (!s.mcp?.roles.includes(role) || !isConnected(db, s)) continue;
+    if (!s.mcp || !(s.mcp.roles.includes(role) || mine.includes(s.mcp.name)) || !isConnected(db, s)) continue;
     const server = s.mcp.server(db);
     if (server) out[s.mcp.name] = server;
   }

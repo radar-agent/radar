@@ -15,7 +15,7 @@ export default defineCommand({
     "radar mcp add notion             Notion's hosted server (OAuth: /mcp in the lead's tab once; or --secret NAME with an MCP token)",
     'radar mcp add <name> --url <https://…/mcp> [--secret NAME] [--header X-Api-Key] [--prefix "Bearer "] [--oauth]',
     `radar mcp add <name> --command "npx -y some-mcp-server" [--secret NAME]   a local server; the secret is its env var
-    [--reads <regex of tools that only read>] [--doc "what it's for"]   (its tools are the lead's: other roles ask it)`,
+    [--reads <regex of tools that only read>] [--doc "what it's for"]   (its tools are the lead's; another role's with --roles a,b or radar role set <role> --mcp <name>)`,
   ],
   context: MCP_CONTEXT,
   run: async (c, a) => {

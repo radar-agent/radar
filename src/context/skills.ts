@@ -3,7 +3,7 @@
 // fixed or dropped. A role's prompt lists its skills (src/context/compile.ts, skillsSection), and carries them whole
 // only while they're small: past that, the agent loads what applies.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Actor, type Db, event } from "../data/db.ts";
 import { roleStarts, skillLoads } from "../data/queries/skills.ts";
@@ -34,6 +34,39 @@ export function loadSkill(db: Db, home: Home, name: string, by: { actor: Actor; 
   if (!s) throw new SkillError(`no skill ${name}. Skills: ${all.map((x) => x.name).join(", ")}`);
   event(db, by.actor, "skill_loaded", by.ticket, { skill: s.name, role: by.role });
   return s;
+}
+
+export type SkillPatch = { description?: string; body?: string; append?: string };
+const SKILL_NAME = /^[a-z][a-z0-9-]{1,40}$/;
+
+/** Writes a skill of yours (~/.radar/skills/<name>/SKILL.md), new or changed; a built-in one gets your copy, which
+ * overrides it. The person and the lead write skills (as they write roles' prompts); no other agent does, since every
+ * role that lists a skill follows it. The text it replaced is in the event (`skill_changed`). */
+export function writeSkill(db: Db, home: Home, actor: Actor, name: string, p: SkillPatch, o: { create: boolean }): Skill {
+  const a = String(actor);
+  if (a.startsWith("agent:") && a !== "agent:lead")
+    throw new SkillError("skills are written by your lead (today, Radar) or the person: say what should change in your handoff");
+  if (!SKILL_NAME.test(name)) throw new SkillError("a skill's name is lowercase letters, digits and dashes, 2 to 41 characters");
+  const cur = listSkills(home).find((x) => x.name === name);
+  if (o.create && cur) throw new SkillError(`there's already a skill ${name} (radar skill set ${name} … to change it)`);
+  if (!o.create && !cur) throw new SkillError(`no skill ${name} (radar skill new ${name} --description "…" --body "…")`);
+  const description = (p.description ?? cur?.description ?? "").replace(/\s*\n\s*/g, " ").trim();
+  const body = [p.body ?? cur?.body ?? "", p.append ?? ""]
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .join("\n\n");
+  if (!description)
+    throw new SkillError(
+      'a skill needs a description: what it covers and when to load it, which is how agents choose it (--description "…")',
+    );
+  if (!body) throw new SkillError('a skill needs instructions (--body "…")');
+  const dir = join(home.skills, name);
+  const file = join(dir, "SKILL.md");
+  const previous = existsSync(file) ? readFileSync(file, "utf8") : null;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file, `---\nname: ${name}\ndescription: ${description}\n---\n${body}\n`);
+  event(db, actor, "skill_changed", null, { skill: name, previous, created: !cur });
+  return listSkills(home).find((x) => x.name === name) as Skill;
 }
 
 export type SkillStat = {

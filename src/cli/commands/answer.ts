@@ -12,10 +12,10 @@ export default defineCommand({
     const [id, ...words] = a.pos;
     const v = words.join(" ").trim();
     const r = /^\d+$/.test(v)
-      ? answerAsk(c.db, c.actor, need(id, "ask id"), { choice: Number(v) - 1 })
+      ? answerAsk(c.db, c.actor, need(id, "ask id"), { choice: Number(v) - 1 }, { home: c.home })
       : v === "r" || v === "recommended"
-        ? answerAsk(c.db, c.actor, need(id, "ask id"), { recommended: true })
-        : answerAsk(c.db, c.actor, need(id, "ask id"), { text: need(v, "an option number, r, or your answer") });
+        ? answerAsk(c.db, c.actor, need(id, "ask id"), { recommended: true }, { home: c.home })
+        : answerAsk(c.db, c.actor, need(id, "ask id"), { text: need(v, "an option number, r, or your answer") }, { home: c.home });
     return out(`${r.id} answered: ${r.answer}`);
   },
 });
