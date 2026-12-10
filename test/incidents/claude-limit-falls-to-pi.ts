@@ -32,10 +32,10 @@ export default {
       "the limit cost no attempts",
     );
     // The lead's briefing says which connection is held, not that nothing starts, and what each role starts on now.
-    const brief = situation({ db: sim.db, home: sim.w.home, cfg: sim.c.cfg });
+    const brief = situation({ db: sim.db, home: sim.w.home, cfg: sim.c.cfg, available: sim.c.available });
     assert.match(brief, /nothing starts on claude\/subscription until/);
     assert.doesNotMatch(brief, /no workers are starting/);
-    assert.match(brief, /Starting now, by role: [^\n]*coder /);
+    assert.match(brief, /Starting now, by role: [^\n]*coder → pi\/openrouter\/deepseek\/deepseek-v4\.1-flash \(a fallback\)/);
     // Now pi's provider fails too: both accounts held, nothing more starts.
     for (const id of next) sim.end(id, { exit: 1, why: "OpenRouter: You've hit your limit · resets 11pm (America/Los_Angeles)" });
     assert.deepEqual(await sim.run("20m"), [], "every route held: work waits");

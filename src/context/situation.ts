@@ -30,7 +30,7 @@ import { routeForWork } from "../harness/pick.ts";
 import { installed } from "../harness/registry.ts";
 import { accountOf, parseRoute, routeText } from "../harness/routes.ts";
 import { listAsks } from "../inbox/asks.ts";
-import type { Config } from "../lib/config.ts";
+import type { Config, HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { budgetProblem } from "../lib/hygiene.ts";
 import { local, nowMs } from "../lib/time.ts";
@@ -177,7 +177,10 @@ export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
 }
 
 /** The "right now" briefing. `since`: when the person last talked with Radar, for a "since then" line. */
-export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: number | null } = {}): string {
+export function situation(
+  c: { db: Db; home: Home; cfg: Config; available?: (h: HarnessName) => boolean },
+  o: { since?: number | null } = {},
+): string {
   const { db, home, cfg } = c;
   const count = (status: tickets.TicketRow["status"]) => tickets.count(db, { status });
   const lines: string[] = [`## Right now (as of ${local(nowMs())}; refresh with \`radar now\`)`];
@@ -402,7 +405,12 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
     const runsOn = listRoleInfo(c.home)
       .filter((r) => r.kind === "worker")
       .map((r) => {
-        const p = routeForWork(cfg, c.home, { role: r.name }, { installed, held: (a) => (agentsFailing(db, now, a) ? "held" : null) });
+        const p = routeForWork(
+          cfg,
+          c.home,
+          { role: r.name },
+          { installed: c.available ?? installed, held: (a) => (agentsFailing(db, now, a) ? "held" : null) },
+        );
         if (!p.route) return `${r.name}: nothing can run (it waits)`;
         return `${r.name} → ${routeText(p.route)}${p.index > 0 ? " (a fallback)" : ""}`;
       });
