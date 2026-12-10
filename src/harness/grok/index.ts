@@ -401,7 +401,17 @@ export const grokAdapter: HarnessAdapter = {
   label: "Grok Build",
   install: "curl -fsSL https://x.ai/cli/install.sh | bash, then grok login --device-auth (sign in with Cursor to use your Cursor plan)",
   docs: { support: "Community", blurb: "Your Cursor plan (Grok, Claude, GPT and Gemini models), or a Grok subscription." },
-  supports: { veto: "hard", steer: true, effort: true, cost: false, rateLimits: false, resume: false, background: false, mcp: false },
+  supports: {
+    veto: "hard",
+    steer: true,
+    effort: true,
+    cost: false,
+    rateLimits: false,
+    resume: false,
+    background: false,
+    mcp: false,
+    reply: false,
+  },
   notes: [
     "Signed in with Cursor, it runs on your Cursor plan's usage: a fallback when another connection hits its limit",
     "Grok Build reports tokens, not dollars: runs on a plan count as free",

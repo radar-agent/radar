@@ -18,4 +18,4 @@ Each item starts with its number (`[3]`), what it is, where it was said and who 
 
 Every item has `quote`: the exact words from its message that show it (copied, not paraphrased). An item whose quote isn't in its message is thrown away.
 
-Answer with JSON only: {"items": [{"n": 3, "kind": "request", "title": "…", "brief": "…", "quote": "…"}, {"n": 5, "kind": "commitment", "title": "…", "owner": "…", "mine": false, "due": null, "quote": "…"}]}
+Answer in the shape your task gives (its fields say what each holds).

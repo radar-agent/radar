@@ -106,9 +106,23 @@ export type RunSpec = {
   /** MCP servers from connected services, by name, harness-neutral (src/harness/mcp.ts); none unless a service grants
    *  the role. The adapter turns them into its own config. */
   mcp?: Record<string, McpServerSpec>;
+  /** A one-shot run's answer is a JSON value of this shape (a JSON Schema): a harness that `supports.reply` holds the
+   *  model to it and hands the value back as `RunResult.reply`; one that doesn't is told it in the prompt
+   *  (src/harness/reply.ts). Either way core checks the value against the schema. */
+  reply?: Record<string, unknown>;
 };
 
-export type RunResult = { ok: boolean; text: string; usage: Usage; model: string | null; ms: number; error?: string; session?: string };
+/** `reply`: the value a harness held to `RunSpec.reply` gave back, unchecked; absent when it gave none. */
+export type RunResult = {
+  ok: boolean;
+  text: string;
+  usage: Usage;
+  model: string | null;
+  ms: number;
+  error?: string;
+  session?: string;
+  reply?: unknown;
+};
 
 export type InteractiveSpec = Omit<RunSpec, "timeoutMs"> & {
   /** Where to write the system prompt and settings files the command refers to. */
@@ -198,7 +212,9 @@ export type DownWords = {
  *    must be declared, and must take Radar's session id).
  *  - background: the agent keeps commands running in the background (`radar events --wait`, when asked for).
  *  - mcp: it takes the MCP servers of connected services (RunSpec.mcp); without it, the role runs without them, and
- *    its switch says so (registry: harnessNotes). */
+ *    its switch says so (registry: harnessNotes).
+ *  - reply: a one-shot run can be held to a JSON Schema (RunSpec.reply) and hand back the value (RunResult.reply);
+ *    without it, the shape is asked for in the prompt and read from the reply's text. */
 export type Supports = {
   veto: "hard" | "advisory" | "none";
   steer: boolean;
@@ -208,6 +224,7 @@ export type Supports = {
   resume: boolean;
   background: boolean;
   mcp: boolean;
+  reply: boolean;
 };
 
 /** What Radar knows about a configuration's model without running anything. */
@@ -341,6 +358,8 @@ export type StreamEvent = {
   error?: string;
   session?: string;
   context?: { tokens: number; id: string | null };
+  /** The run's shaped reply (RunSpec.reply), when the stream carries it. */
+  reply?: unknown;
 };
 /** `quiet`: lines on its stderr that are never the reason it failed (Codex's "Reading additional input from stdin"). */
 export type StreamCommand = { argv: string[]; input?: string; parse: (line: string) => StreamEvent | null; quiet?: RegExp };

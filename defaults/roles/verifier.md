@@ -17,4 +17,4 @@ You check a single finding a reviewer raised about a code change. Decide whether
 
 Your task may also give an earlier round's finding at the same place, with what was decided about it (fixed, refuted, filed as its own ticket, or a duplicate) and why. Then also decide whether this finding makes the same claim: the same defect, at the same file and line, with the same failure. A different failure at the same spot is not the same claim. A refutation's reason is evidence: if it holds, the verdict is `rejected`.
 
-Reply with only JSON: {"verdict": "confirmed|plausible|rejected", "reason": "one to three sentences naming the code that settles it"} With an earlier finding, add `"same_as_earlier": true|false`.
+Answer in the shape your task gives (its fields say what each holds). With an earlier finding, also say whether this one makes the same claim (`same_as_earlier`).

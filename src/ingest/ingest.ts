@@ -8,12 +8,13 @@
 // Nothing here runs inside the conductor's loop: the drop folder is emptied by an `ingest` tab the conductor opens.
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
+import { type Static, Type } from "typebox";
 import { personSection } from "../context/compile.ts";
 import { type Actor, type Db, event, tx } from "../data/db.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as sources from "../data/tables/sources.ts";
 import type { Harness } from "../harness/harness.ts";
-import { parseJsonReply, runRole } from "../harness/index.ts";
+import { runRole } from "../harness/index.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { slugify } from "../lib/ids.ts";
@@ -27,16 +28,31 @@ import { contentHash, IngestError, readFile, readText } from "./read.ts";
 
 export type IngestCtx = { db: Db; home: Home; cfg: Config; log: Logger; actor: Actor; harness?: Harness };
 
-export type Extracted = {
-  title?: string;
-  date?: string | null;
-  attendees?: string[];
-  summary?: string;
-  commitments?: { owner?: string; mine?: boolean; text?: string; due?: string | null; line?: number }[];
-  decisions?: { title?: string; why?: string; line?: number }[];
-  learned?: { about?: string; claim?: string; line?: number }[];
-  open_questions?: { text?: string; line?: number }[];
-};
+const O = Type.Optional;
+const LINE = Type.Integer({ description: "The line of the transcript it comes from." });
+/** What the ingester hands back about a meeting (src/harness/reply.ts). Every field may be missing: `record` keeps
+ *  only what quotes the text. */
+export const EXTRACTED = Type.Object({
+  title: O(Type.String()),
+  date: O(Type.Union([Type.String({ description: "YYYY-MM-DD" }), Type.Null()])),
+  attendees: O(Type.Array(Type.String())),
+  summary: O(Type.String({ description: "Two or three sentences." })),
+  commitments: O(
+    Type.Array(
+      Type.Object({
+        owner: O(Type.String()),
+        mine: O(Type.Boolean({ description: "Whether the person Radar works for made it." })),
+        text: O(Type.String()),
+        due: O(Type.Union([Type.String(), Type.Null()])),
+        line: O(LINE),
+      }),
+    ),
+  ),
+  decisions: O(Type.Array(Type.Object({ title: O(Type.String()), why: O(Type.String()), line: O(LINE) }))),
+  learned: O(Type.Array(Type.Object({ about: O(Type.String()), claim: O(Type.String()), line: O(LINE) }))),
+  open_questions: O(Type.Array(Type.Object({ text: O(Type.String()), line: O(LINE) }))),
+});
+export type Extracted = Static<typeof EXTRACTED>;
 export type ExtractReport = {
   source: string;
   title: string;
@@ -106,15 +122,10 @@ export function extract(c: IngestCtx, id: string): ExtractReport {
     input: `${hint}\n\n${numbered}`,
     extra: { "who Radar works for": personSection(c.db) || "(not known yet)" },
     timeoutMs: 15 * 60_000,
+    reply: EXTRACTED,
   });
-  if (!r.ok) fail(r.error ?? "the extraction run failed");
-  let x: Extracted = {};
-  try {
-    x = parseJsonReply<Extracted>(r.text);
-  } catch (e) {
-    fail((e as Error).message);
-  }
-  return record(c, src, lines, x, r.usage.costUsd);
+  if (!r.ok || !r.reply) return fail(r.error ?? "the extraction run failed");
+  return record(c, src, lines, r.reply, r.usage.costUsd);
 }
 
 /** Writes what an extraction found. Separate from `extract` so tests (and other sources of extractions) can use it. */

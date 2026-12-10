@@ -1,5 +1,6 @@
 // Picking a harness, and running a role through it with the usage recorded.
 
+import type { Static, TSchema } from "typebox";
 import { type CompileOpts, compile } from "../context/compile.ts";
 import { type Db, event } from "../data/db.ts";
 import { insert as insertUsage } from "../data/tables/usage.ts";
@@ -16,6 +17,7 @@ import { isAgentDown } from "./down.ts";
 import { type Harness, NO_USAGE, type RunResult, type Tool } from "./harness.ts";
 import { agentsFailing } from "./holds.ts";
 import { ADAPTERS, adapter, adapterOf, dataUse, installed, makeHarness, modelInfo } from "./registry.ts";
+import { jsonSchema, readReply, replyAsk } from "./reply.ts";
 import { accountOf, type EffortLevel, harnessModel, type Route, routesFor, routeText } from "./routes.ts";
 
 export class HarnessError extends Error {
@@ -126,20 +128,24 @@ export function privateBlocked(c: Pick<AgentCtx, "cfg" | "home">, role: string):
  *  - connectionEnv: the connection's environment, when its key comes from somewhere connectionEnv doesn't read.
  *  - private: the input is someone's data that must stay out of training: only configurations known not to train
  *    on what they're sent run it (keepsPrivate), else the result fails with why. */
-export function runRole(
-  c: AgentCtx,
-  o: CompileOpts & {
-    input: string;
-    cwd?: string;
-    timeoutMs?: number;
-    tier?: Tier;
-    effort?: string | null;
-    route?: Route;
-    tools?: Tool[];
-    connectionEnv?: Record<string, string>;
-    private?: boolean;
-  },
-): RunResult & { contextTokens: number; ranOn: string } {
+export type RoleOpts = CompileOpts & {
+  input: string;
+  cwd?: string;
+  timeoutMs?: number;
+  tier?: Tier;
+  effort?: string | null;
+  route?: Route;
+  tools?: Tool[];
+  connectionEnv?: Record<string, string>;
+  private?: boolean;
+};
+export type RoleResult = RunResult & { contextTokens: number; ranOn: string };
+
+/** A one-shot role run. With `reply`, its answer is a value of that shape (src/harness/reply.ts): `reply` on the
+ *  result, checked; a run whose answer doesn't fit fails, with why. */
+export function runRole<S extends TSchema>(c: AgentCtx, o: RoleOpts & { reply: S }): Omit<RoleResult, "reply"> & { reply?: Static<S> };
+export function runRole(c: AgentCtx, o: RoleOpts): RoleResult;
+export function runRole(c: AgentCtx, o: RoleOpts & { reply?: TSchema }): RoleResult {
   const ctx = compile(c, o);
   const prompt = [ctx.prompt, o.input].filter(Boolean).join("\n\n");
   const tier = o.tier ?? ctx.role.tier;
@@ -214,10 +220,13 @@ export function runRole(
     ranOn = t.label;
     const log = c.log.with({ role: ctx.role.name, harness: t.h.name, ...(o.ticket ? { task: o.ticket.id } : {}) });
     log.info("agent.run", `running ${ctx.role.name} on ${t.label} (${ctx.tokens} tokens of context)`);
-    const r = t.h.runHeadless({
+    // A harness that holds a run to a schema gets it; any other is asked for the shape in the prompt.
+    const held = !!o.reply && !!adapterOf(t.h.name)?.supports.reply;
+    const raw = t.h.runHeadless({
       role: ctx.role.name,
       system: ctx.system,
-      prompt,
+      prompt: o.reply && !held ? `${prompt}\n\n${replyAsk(o.reply)}` : prompt,
+      ...(held && o.reply ? { reply: jsonSchema(o.reply) } : {}),
       cwd: o.cwd ?? c.home.root,
       tools: o.tools ?? ctx.role.tools,
       tier,
@@ -232,6 +241,8 @@ export function runRole(
         ...(t.route ? (o.connectionEnv ?? connectionEnv(c, t.route)) : {}),
       },
     });
+    const r = o.reply && raw.ok ? checked(o.reply, raw) : raw;
+    if (r !== raw) log.warn("agent.reply", `${ctx.role.name}'s answer on ${t.label} wasn't usable: ${r.error}`);
     // The usage ledger: starting context by section, then requests and tool calls from the transcript, then the cost.
     const id = o.ticket?.id ?? null;
     const epoch = o.ticket ? o.ticket.claim_epoch : null;
@@ -295,12 +306,8 @@ export function runRole(
   return { ...(last as RunResult), contextTokens: ctx.tokens, ranOn };
 }
 
-/** Pulls the first JSON object out of a model's reply (models sometimes wrap it in prose or a code fence). */
-export function parseJsonReply<T>(text: string): T {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text)?.[1];
-  const body = fenced ?? text;
-  const start = body.indexOf("{");
-  const end = body.lastIndexOf("}");
-  if (start < 0 || end < start) throw new HarnessError(`expected JSON, got: ${text.slice(0, 200)}`);
-  return JSON.parse(body.slice(start, end + 1)) as T;
+/** A run with its answer read as `schema` (`reply`), or failed with why it doesn't fit. */
+function checked(schema: TSchema, r: RunResult): RunResult {
+  const v = readReply(schema, r);
+  return v.ok ? { ...r, reply: v.value } : { ...r, ok: false, error: `unusable reply: ${v.error}`, reply: undefined };
 }

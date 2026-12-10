@@ -85,6 +85,9 @@ const TOOL_MAP: Record<Tool, string[]> = {
   artifacts: [], // claude.ai Artifacts are Claude Code's
 };
 const toolNames = (tools: Tool[]) => mappedTools(TOOL_MAP, tools);
+/** The tool Radar's pi extension registers for a shaped reply (RunSpec.reply): held to the schema in
+ *  RADAR_REPLY_SCHEMA, and ending the run when called. */
+export const PI_REPLY_TOOL = "submit_reply";
 const PI_EFFORTS = [...EFFORT_LEVELS];
 
 type PiMessage = {
@@ -134,6 +137,7 @@ export function piParser(tx: Transcript): StreamCommand["parse"] {
     }
     const failed = piLineError(ev);
     if (failed) return { print: `\x1b[31m✗ ${failed}\x1b[0m`, error: failed };
+    if (ev.type === "tool_execution_start" && ev.toolName === PI_REPLY_TOOL) return { reply: ev.args ?? {} };
     if (ev.type === "tool_execution_start") return { print: tx.tool(ev.toolName ?? "?", ev.args ?? {}, ev.toolCallId) };
     if (ev.type === "tool_execution_end") {
       const r = tx.result(ev.toolCallId, ev.result, ev.isError === true, ev.toolName);
@@ -191,12 +195,20 @@ export class PiHarness implements Harness {
   }
 
   private common(
-    spec: { tools: Tool[]; tier: RunSpec["tier"]; model?: string | null; effort?: RunSpec["effort"]; mcp?: RunSpec["mcp"] },
+    spec: {
+      tools: Tool[];
+      tier: RunSpec["tier"];
+      model?: string | null;
+      effort?: RunSpec["effort"];
+      mcp?: RunSpec["mcp"];
+      reply?: RunSpec["reply"];
+    },
     dir: string | null,
   ): string[] {
-    // --tools is pi's whole selection, applied after extensions load: Radar's MCP servers' tools are named in it.
+    // --tools is pi's whole selection, applied after extensions load, their tools included: Radar's MCP servers' tools
+    // and the reply tool are named in it when they're wanted.
     const servers = dir ? Object.keys(piServers(spec.mcp)) : [];
-    const tools = [...toolNames(spec.tools), ...servers.map((s) => `mcp__${s}__*`)];
+    const tools = [...toolNames(spec.tools), ...servers.map((s) => `mcp__${s}__*`), ...(spec.reply ? [PI_REPLY_TOOL] : [])];
     const model = specModel(this.cfg, "pi", spec);
     return [
       ...(tools.length ? ["--tools", tools.join(",")] : ["--no-tools"]),
@@ -210,10 +222,13 @@ export class PiHarness implements Harness {
   }
 
   runHeadless(spec: RunSpec): RunResult {
-    // A headless run has no scratch folder: the server list goes in one of its own, removed when the run ends.
-    const dir = Object.keys(piServers(spec.mcp)).length ? mkdtempSync(join(tmpdir(), "radar-pi-mcp-")) : null;
+    // A headless run has no scratch folder: the reply's schema (RADAR_REPLY_SCHEMA, read by the extension) and the MCP
+    // server list go in one of its own, removed when the run ends.
+    const dir = spec.reply || Object.keys(piServers(spec.mcp)).length ? mkdtempSync(join(tmpdir(), "radar-pi-")) : null;
     try {
-      return this.headless(spec, dir);
+      if (dir && spec.reply) writeFileSync(join(dir, "schema.json"), JSON.stringify(spec.reply));
+      const run = dir && spec.reply ? { ...spec, env: { ...spec.env, RADAR_REPLY_SCHEMA: join(dir, "schema.json") } } : spec;
+      return this.headless(run, dir);
     } finally {
       if (dir) rmSync(dir, { recursive: true, force: true });
     }
@@ -286,7 +301,17 @@ export const piAdapter: HarnessAdapter = {
   install: "npm i -g @earendil-works/pi-coding-agent, then pi auth login",
   docs: { support: "Maintained", blurb: "Any provider: OpenRouter, OpenAI, Google and more, or a model you run yourself." },
   // Its own MCP is off (--no-mcp); Radar's servers come through Radar's extension (radar-mcp.ts).
-  supports: { veto: "hard", steer: true, effort: true, cost: true, rateLimits: false, resume: false, background: false, mcp: true },
+  supports: {
+    veto: "hard",
+    steer: true,
+    effort: true,
+    cost: true,
+    rateLimits: false,
+    resume: false,
+    background: false,
+    mcp: true,
+    reply: true,
+  },
   notes: ["a provider key your shell exports reaches the agent's shell (pi has no scrub); keys saved through Radar or pi auth don't"],
   efforts: PI_EFFORTS,
   env: PI_ENV,

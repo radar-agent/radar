@@ -176,7 +176,10 @@ export class ClaudeHarness implements Harness {
     const sys = spec.tools.length ? ["--append-system-prompt", spec.system] : ["--system-prompt", spec.system];
     // A known session id, so ledger() can find its transcript.
     const session = randomUUID();
-    const args = ["-p", "--output-format", "json", "--session-id", session, ...sys, ...this.common(spec)];
+    // A shaped reply: Claude Code gives the model a StructuredOutput tool held to the schema, and returns its value as
+    // `structured_output`.
+    const reply = spec.reply ? ["--json-schema", JSON.stringify(spec.reply)] : [];
+    const args = ["-p", "--output-format", "json", "--session-id", session, ...sys, ...reply, ...this.common(spec)];
     const r = run("claude", args, {
       cwd: spec.cwd,
       input: spec.prompt,
@@ -188,6 +191,7 @@ export class ClaudeHarness implements Harness {
       is_error?: boolean;
       total_cost_usd?: number;
       subtype?: string;
+      structured_output?: unknown;
       usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
       modelUsage?: Record<string, unknown>;
     } = {};
@@ -212,6 +216,7 @@ export class ClaudeHarness implements Harness {
       model: Object.keys(out.modelUsage ?? {})[0] ?? specModel(this.cfg, "claude", spec),
       ms: r.ms,
       ...(out.is_error ? { error: out.result ?? out.subtype } : {}),
+      ...(spec.reply && out.structured_output !== undefined ? { reply: out.structured_output } : {}),
     };
   }
 
@@ -358,7 +363,17 @@ export const claudeAdapter: HarnessAdapter = {
     input: "Reply with the single word OK.",
   }),
   docs: { support: "Maintained", blurb: "Your Claude subscription, or an Anthropic API key." },
-  supports: { veto: "hard", steer: true, effort: true, cost: true, rateLimits: false, resume: true, background: true, mcp: true },
+  supports: {
+    veto: "hard",
+    steer: true,
+    effort: true,
+    cost: true,
+    rateLimits: false,
+    resume: true,
+    background: true,
+    mcp: true,
+    reply: true,
+  },
   notes: [],
   // Claude Code's Edit and Write tools ask for permission under .claude/ whatever the allow rules or a hook say, and a
   // worker has no one to answer.

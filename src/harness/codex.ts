@@ -491,7 +491,17 @@ export const codexAdapter: HarnessAdapter = {
   label: "Codex",
   install: "npm i -g @openai/codex, then codex login",
   docs: { support: "Maintained", blurb: "Your ChatGPT plan, an OpenAI key, or OpenRouter." },
-  supports: { veto: "hard", steer: true, effort: true, cost: false, rateLimits: false, resume: false, background: false, mcp: true },
+  supports: {
+    veto: "hard",
+    steer: true,
+    effort: true,
+    cost: false,
+    rateLimits: false,
+    resume: false,
+    background: false,
+    mcp: true,
+    reply: false,
+  },
   notes: [
     "Codex calls its hooks a guardrail rather than a complete boundary: read-only roles also run in its read-only sandbox (roles that write run without one, held by Radar's hook alone), and its web search (not hooked) is off unless a role uses the web",
     "Codex reports tokens, not dollars: OpenRouter runs are priced from the catalog, ChatGPT-plan runs count as free",
