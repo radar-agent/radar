@@ -18,6 +18,7 @@ import { RADAR_TOOL } from "../harness/kit.ts";
 import { adapter } from "../harness/registry.ts";
 import type { Home } from "../lib/home.ts";
 import { APP_ROOT } from "../lib/home.ts";
+import { point } from "../lib/modules.ts";
 import type { Role } from "../roles/roles.ts";
 import {
   canon,
@@ -42,8 +43,20 @@ export function normalizeAll(harness: string, payload: Record<string, unknown>):
   const cwd = String(payload.cwd ?? process.cwd());
   return adapter(harness)
     .hook.calls(payload)
-    .map(({ name, input }) => ({ tool: RADAR_TOOL[name.toLowerCase()] ?? "other", name: name || "?", input, cwd }));
+    .map(({ name, input }): Call => ({ tool: RADAR_TOOL[name.toLowerCase()] ?? "other", name: name || "?", input, cwd }))
+    .map((call) => {
+      for (const as of CALL_AS.list()) {
+        const same = as(call);
+        if (same) return same;
+      }
+      return call;
+    });
 }
+
+/** A tool call that stands for another, as modules declare (src/tools/: a Radar command called as a tool is the shell
+ *  command it runs). Everything after normalizing (the policy, guards, the stuck check, the ledger) judges and records
+ *  the call it stands for, so a tool is never allowed more than the call it replaces. Null: not one of its own. */
+export const CALL_AS = point<(call: Call) => Call | null>("call-as");
 /** The first of a payload's calls. */
 export const normalize = (harness: string, payload: Record<string, unknown>): Call => normalizeAll(harness, payload)[0] as Call;
 
@@ -118,7 +131,12 @@ const READ_ONLY = new Set([
   "radar rule",
 ]);
 
-type Rule = { test: RegExp; reason: string };
+/** A shell command an agent may not run: `test` matches the command with its quoted text taken out, `reason` is what
+ *  the agent is told. */
+export type Rule = { test: RegExp; reason: string };
+
+/** Rules modules add (src/lib/modules.ts), checked after core's. */
+export const BASH_RULES = point<Rule>("bash-deny");
 
 /** Where tools keep credentials in your home directory. Agents never read these, by any tool. */
 const CREDENTIAL_FILES = [
@@ -213,10 +231,6 @@ const BASH_DENY: Rule[] = [
     reason: "no reading .env files: secrets stay out of the conversation",
   },
   {
-    test: /\bmcp-(auth|run)\b/,
-    reason: "that's how an agent's MCP connection gets its credential; agents use the server's tools, never its credential",
-  },
-  {
     test: /\bradar\s+secrets?\b|\bvault\.env\b/,
     reason: "Radar's vault is the person's: agents never read or change secrets (ask them to run radar secret …)",
   },
@@ -230,21 +244,9 @@ const BASH_DENY: Rule[] = [
     reason: `no reading processes' environments: ${SECRETS_REASON}`,
   },
   {
-    test: /\bradar\s+delete\s+(config|repo|repos)\b|\bradar\s+repo\s+remove\b|\bradar\s+(trash|pool\s+shrink)\b|\bradar\s+registry\s+(add|remove)\b|\bradar\s+mcp\s+(add|remove)\b|\bradar\s+forges?\s+(add|remove|hook)\b|\bradar\s+connect\b/,
+    test: /\bradar\s+delete\s+(config|repo|repos)\b|\bradar\s+repo\s+remove\b|\bradar\s+(trash|pool\s+shrink)\b|\bradar\s+registry\s+(add|remove)\b|\bradar\s+forges?\s+(add|remove|hook)\b/,
     reason:
       "removing repos or checkouts, and connecting tools, registries, servers and webhooks (which take credentials), are the person's",
-  },
-  // Only what the person approved is sent, and only from their inbox (src/services/outbox.ts).
-  {
-    test: /\bradar(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+outbox(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+send\b/,
-    reason: "a held message goes out only when the person approves it in their inbox: tell them it's waiting",
-  },
-  // Acknowledging a broken invariant takes it off the person's Home page, so an agent doing it would hide Radar's own
-  // bugs. Matches flags between the words (`radar --json eval -- ack`); src/evals/acks.ts refuses an agent's actor too.
-  {
-    test: /\bradar(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+eval(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+ack\b/,
-    reason:
-      "acknowledging a broken invariant is the person's: an agent never takes one off their view. Tell them what broke (they acknowledge it on Home or with radar eval ack)",
   },
   {
     test: /(^|[\s;&|(])(RADAR_TICKET|RADAR_ROLE|RADAR_EPOCH|RADAR_HOME)=/,
@@ -595,7 +597,7 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
     // The rules judge what runs, not text being written: a note that mentions `git push` isn't a push. `code` keeps
     // quotes for reading words; `cmd` has none, for the rules that match text.
     const { code, flat: cmd } = normalizeCommand(withoutText(raw));
-    for (const r of BASH_DENY) if (r.test.test(cmd)) return deny(r.reason);
+    for (const r of [...BASH_DENY, ...BASH_RULES.list()]) if (r.test.test(cmd)) return deny(r.reason);
     const gh = ghProblem(code);
     if (gh) return deny(gh);
     for (const seg of segments(code)) {

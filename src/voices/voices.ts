@@ -7,12 +7,13 @@
 // Ways to build one: describe it (`radar voice describe`), write the card yourself (`radar patch voice`), learn it from
 // a corpus (`radar voice learn`), and fine-tune it by pasting back what you changed (`radar voice tune`).
 
+import { Type } from "typebox";
 import { type Actor, type Db, event, tx } from "../data/db.ts";
 import { patch as patchEdit } from "../data/tables/edits.ts";
 import * as rules from "../data/tables/rules.ts";
 import * as voiceExamples from "../data/tables/voice-examples.ts";
 import * as voices from "../data/tables/voices.ts";
-import { type AgentCtx, parseJsonReply, runRole } from "../harness/index.ts";
+import { type AgentCtx, runRole } from "../harness/index.ts";
 import { type Edit, lineDiff, recordEdit } from "../learn/edits.ts";
 import { newId } from "../lib/ids.ts";
 import { nowMs } from "../lib/time.ts";
@@ -144,7 +145,15 @@ export function addExamples(db: Db, actor: Actor, name: string, texts: string[],
   return getVoice(db, name) as Voice;
 }
 
-type CardReply = Partial<Card>;
+const O = Type.Optional;
+/** What the voice analyst hands back (src/harness/reply.ts): a card, any part of it. */
+const CARD = Type.Object({
+  traits: O(Type.Array(Type.String())),
+  do: O(Type.Array(Type.String())),
+  dont: O(Type.Array(Type.String())),
+  lexicon: O(Type.Array(Type.String({ description: "A characteristic word or phrase." }))),
+  notes: O(Type.String({ description: "One paragraph." })),
+});
 
 /** Learns a voice from a corpus: stats by code, the most typical passages as examples by code, then the voice analyst
  * (a small model) writes the card from those examples and stats. Creates the voice if it doesn't exist. */
@@ -165,9 +174,10 @@ export function learnVoice(
     role: "voice-analyst",
     task: `Describe the voice "${name}".`,
     input: `Measured habits of the full corpus: ${describeStats(stats)}.\n\nSamples:\n\n${examples.map((e, i) => `--- sample ${i + 1}\n${e}`).join("\n\n")}`,
+    reply: CARD,
   });
-  if (!r.ok) throw new MemoryError(`the voice analyst failed: ${r.error}`);
-  return patchVoice(c.db, c.actor, name, { card: parseJsonReply<CardReply>(r.text) });
+  if (!r.ok || !r.reply) throw new MemoryError(`the voice analyst failed: ${r.error}`);
+  return patchVoice(c.db, c.actor, name, { card: r.reply });
 }
 
 /** Builds (or rebuilds) a voice's card from a description in your words. */
@@ -177,12 +187,23 @@ export function describeVoice(c: AgentCtx & { actor: Actor }, name: string, desc
     role: "voice-analyst",
     task: `Describe the voice "${name}".`,
     input: `Description, in the owner's words:\n${description}`,
+    reply: CARD,
   });
-  if (!r.ok) throw new MemoryError(`the voice analyst failed: ${r.error}`);
-  return patchVoice(c.db, c.actor, name, { description, card: parseJsonReply<CardReply>(r.text) });
+  if (!r.ok || !r.reply) throw new MemoryError(`the voice analyst failed: ${r.error}`);
+  return patchVoice(c.db, c.actor, name, { description, card: r.reply });
 }
 
-type PrefReply = { preferences: { edit?: string; statement: string; matches_rule?: string | null; domain?: string }[] };
+/** What the consolidator hands back (src/harness/reply.ts): a preference per thing the edits show. */
+const PREFERENCES = Type.Object({
+  preferences: Type.Array(
+    Type.Object({
+      edit: O(Type.String({ description: "The edit's id." })),
+      statement: Type.String({ description: "The preference, as a short instruction that would have produced the person's version." }),
+      matches_rule: O(Type.Union([Type.String({ description: "The id of an existing rule that already says it." }), Type.Null()])),
+      domain: O(Type.Union([Type.Literal("code"), Type.Literal("comms"), Type.Literal("docs")])),
+    }),
+  ),
+});
 
 /** Fine-tunes a voice from an edit you made: the edit is recorded, your version becomes an example, and the
  * consolidator infers what the edit says about the voice. Each preference becomes a rule for this voice: `proposed`
@@ -219,9 +240,9 @@ export function inferPreferences(
   ]
     .filter(Boolean)
     .join("\n\n");
-  const r = runRole(c, { role: "consolidator", task: "Infer preferences from these edits.", input });
-  if (!r.ok) throw new MemoryError(`the consolidator failed: ${r.error}`);
-  const reply = parseJsonReply<PrefReply>(r.text);
+  const r = runRole(c, { role: "consolidator", task: "Infer preferences from these edits.", input, reply: PREFERENCES });
+  if (!r.ok || !r.reply) throw new MemoryError(`the consolidator failed: ${r.error}`);
+  const reply = r.reply;
   const touched: string[] = [];
   for (const p of reply.preferences ?? []) {
     const e = edits.find((x) => x.id === p.edit) ?? edits[0];

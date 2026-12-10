@@ -90,10 +90,7 @@ test("pi's own failure ends a worker's run as it ends a headless one; a message 
   );
 });
 
-test("pi says it starts without MCP servers, as Grok Build does", () => {
-  assert.equal(piAdapter.supports.mcp, false);
-  assert.ok(
-    harnessNotes(piAdapter).some((n) => /MCP/.test(n)),
-    "its switch says so",
-  );
+test("pi takes Radar's MCP servers (through Radar's extension), so its switch says nothing about MCP", () => {
+  assert.equal(piAdapter.supports.mcp, true);
+  assert.ok(!harnessNotes(piAdapter).some((n) => /MCP/.test(n)));
 });

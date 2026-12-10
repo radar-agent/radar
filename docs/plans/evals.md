@@ -1,6 +1,6 @@
-# Plan: benchmarking and tuning (evals)
+# Plan: Radar improving itself (evals)
 
-Status (2026-12-04): proposed, not for the first release. Nothing here is built except what "What Radar has today" lists.
+Status (2026-12-09): proposed. Nothing here is built except what "What Radar has today" lists. Revised so that Radar runs experiments and applies what wins on its own, within limits the person sets, and tells them what it changed and what it gained.
 
 ## The problem
 
@@ -13,7 +13,9 @@ A person running Radar chooses, for every role, which configurations it runs on 
 
 And "best" isn't one thing. One person wants the cheapest configuration that still lands the work; another wants the fastest; a third wants the work right first time and doesn't care what it costs. So Radar should measure several things, show the trade-offs between them honestly, and let the person say what they care about.
 
-The goal: a person can **benchmark** their Radar (how good is each role, on each configuration, at their own work, at what cost) and **tune** it (Radar proposes a change to a role or its configurations, shows the evidence, and the person accepts or doesn't).
+The goal is a system that gets better on its own. Radar keeps asking, of every role, skill and configuration: how could this be better, faster or cheaper on the work it actually does? It runs experiments to find out, applies what wins, and tells the person in plain numbers: "I moved docs tickets from Opus to Sonnet in an A/B test: same success, 4.8× cheaper, 2× faster." The person doesn't approve each change. They set the limits (what may be spent on experiments, what quality may never drop below, what's pinned) and Radar works inside them. Eventually a person adds a harness or switches on a model, and Radar finds where it fits, re-orders each role's configurations, tunes the roles' prompts and skills, and creates new roles for kinds of work no role does well.
+
+Concretely, Radar should **benchmark** (how good is each role, on each configuration, at this person's work, at what cost), **experiment** (try a challenger on a share of real work, or on replays of past work), **apply** (change the role, its routes or a skill when the evidence says so), **watch** (undo a change whose results don't hold) and **report** (every change, with its evidence and how to undo it).
 
 ## What the field has settled on
 
@@ -48,6 +50,21 @@ More than it looks. The evidence an eval needs is mostly recorded already.
 What's missing is the controlled experiment: the same task, run on several candidates, several times, graded the same way, and a way to read the result.
 
 ## The design
+
+### Who decides: Radar, inside the person's limits
+
+The same model as a workstream's autonomy (`src/tasks/autonomy.ts`): Radar acts by default, the person sets the ceiling and pins, and nothing a person pinned changes without them.
+
+- **The improvement level**, one setting, `improve` (with `improveMax`, the person's ceiling): 0 `off` (no experiments, nothing changes), 1 `propose` (Radar experiments and puts each winning change in the inbox), 2 `apply` (the default: Radar applies what wins and reports it). A role can have its own level.
+- **Pins.** A role's routes, prompt, tools or skills that the person set themselves are pinned: Radar may still measure them, and may tell the person what it found, but never changes them until unpinned. Pinning is one click on the change Radar reported, or `radar role pin`.
+- **Limits Radar never crosses**, set by the person with defaults:
+  - **The exploration budget**: the share of each connection's spend or usage window experiments may use (default 10%), and a monthly cap in dollars on metered connections. Holds and spending caps per connection apply as to any run.
+  - **The quality floor**: a change applies only if it's not worse on success or reliability by more than its error bars, and better on at least one measure the person weighs. Per-role limits ("success ≥ 80%") filter first, as below.
+  - **What's switched on**: only configurations the person switched on can be candidates (`layerOff`); a provider that may train on their code never is, unless they allowed it.
+  - **Person-only settings stay theirs**: the weights and limits, autonomy ceilings, pins, the person's own roles' permissions (`tools`, `read_only`).
+- **Every change is undoable and watched.** Each applied change is an `improvement_applied` event with the experiment behind it. For its first runs after applying, Radar compares production results with the experiment's; if they regress beyond the error bars it reverts on its own and says so. `radar improve revert <id>` undoes one by hand.
+
+Invariants keep this honest, like every unattended process: no experiment beyond the budget, no change to something pinned, no change applied without its report, no candidate that isn't switched on.
 
 ### Words
 
@@ -93,9 +110,30 @@ A trial is a normal run with three differences, and everything else (pool, polic
 
 - **It never leaves the machine.** An eval ticket has no remote: the policy engine denies `git push`, `gh` and forge writes for it, and it never opens a PR. Its checkout comes from the pool at the case's base commit. The hidden grader files are written into the checkout only after the worker hands back, then the tests run, then the checkout goes back to the pool. Disk stays bounded: an eval run takes pool slots like any work, never more than its share, never creates checkouts outside the pool.
 - **It's tagged.** Usage rows and events carry `kind: eval` and the eval run's id, so Insights shows eval spend separately and the online scorecard never counts eval runs as production evidence.
-- **It's budgeted up front.** Before anything starts, `radar eval run` prints the estimate (cases × candidates × trials, tokens and dollars from the cases' history or the role's average) and asks. The run carries a hard cap; reaching it stops new trials and reports what it has. Holds and spending caps per connection apply as always, and only configurations that are switched on can be candidates (`layerOff`).
+- **It's budgeted up front.** Each run has an estimate (cases × candidates × trials, tokens and dollars from the cases' history or the role's average) and a hard cap, and comes out of the exploration budget. Radar starts runs that fit in it on its own; a run that wouldn't fit asks the person first. Reaching the cap stops new trials and reports what it has. Holds and spending caps per connection apply as always, and only configurations that are switched on can be candidates (`layerOff`).
 
 Eval work runs at the lowest priority, behind real tickets, unless the person says otherwise. An overnight benchmark shouldn't take the workers a real PR needs.
+
+### Experiments on real work
+
+Replays of past work (above) are controlled but cost extra runs. Real work is the larger source of evidence, and it's already graded by what happens to it: the review gate's verdict, rounds to merge, merged without the person rewriting it, acceptance criteria met, tokens, time and downstream cost. So most experiments run on production work.
+
+- **Task types.** "Which model works best" depends on the work. Each ticket gets a type from what Radar already knows: its role, repo, labels, kind (fix, feature, docs, tests, research) and size. Results are kept per role × type × configuration, and a role's routes can differ by type (docs tickets on a cheaper model, migrations on the strongest).
+- **Assignment is random within a type.** For a role and type, a small share of tickets (inside the exploration budget) runs on a challenger instead of the current first route. Random assignment is what makes production evidence fair: the online scorecard's confounding (configurations got different tickets) goes away.
+- **Spending experiments where they can change the answer.** Choosing which challenger to try is a bandit problem: Thompson sampling over configurations per role and type, with the reward the person's weighted measures. A challenger that's clearly worse stops getting tickets after a few; one that's close gets more until the difference is settled. A new configuration the person switches on starts with a small share on the types it might suit, so adding a model is enough for Radar to find its place.
+- **Real work stays safe.** A challenger's work goes through the same review gate and checks as any run, so a weaker model costs rounds, not quality; those rounds are charged to it as downstream cost. Tickets in a stream the person pinned, and tickets they filed with `--no-experiment`, always run on the current route. A ticket that fails on a challenger is retried on the current route without costing it an attempt.
+- **Replays for what's risky.** A change to a role's prompt or tools, or a new role, is tested offline on replays first, and goes online only once it beats the current role on the held-out cases.
+
+### Telling the person what improved
+
+Every applied change reaches the person, through the lead and on the page, in plain numbers against what it replaced:
+
+> I moved the coder's docs tickets from claude/subscription/opus@high to claude/subscription/sonnet@medium after an A/B test on 24 tickets: same success (12/12 vs 12/12), 4.8× fewer tokens, 2.1× faster. Undo: radar improve revert imp-7, or pin the coder to keep its routes.
+
+- **News for the lead** (`improvement_applied`, `improvement_reverted`), which it passes on in its own words.
+- **An Improvements section** on Home and the Evals page: what changed this week, what it gained in total (tokens, dollars, time saved, success gained), what's being tried now and how much of the budget it's used.
+- **A weekly digest**, as quiet news: the running experiments, their standings, and what will likely change next.
+- Proposals (level 1, or a change too big for the level) go to the inbox with the same evidence.
 
 ### Grading
 
@@ -120,19 +158,21 @@ This is the "sliders" part, and the order matters.
 
    Presets set the sliders for the common cases: **Cheapest that passes** (success floor, then cost), **Fastest**, **Best** (success, completeness, reliability), **Balanced**. A preset is just slider positions, shown as such.
 
-Weights are kept **per role**, because what matters differs: a reviewer's success matters more than its cost; a researcher's speed matters more than its token count. They live in `config.json` as `eval.weights.<role>` and `eval.limits.<role>`, so they're person-only settings, never set by the lead.
+Weights are kept **per role**, because what matters differs: a reviewer's success matters more than its cost; a researcher's speed matters more than its token count. They live in `config.json` as `eval.weights.<role>` and `eval.limits.<role>`, so they're person-only settings, never set by the lead. Until the person sets them, every role uses **Balanced**, and Radar says so in its reports.
 
 ### Tuning
 
-Tuning is the loop that turns a scorecard into a change. Radar proposes, the person decides.
+Tuning is the loop that turns a scorecard into a change. At level 2 Radar applies it and reports it; at level 1 it proposes it.
 
-**Configurations** (first): for a role, the candidates are its switched-on configurations (the person can narrow them). Trying every one on every case is wasteful, so the run is staged, like successive halving: every candidate on a few cheap cases first; candidates that are clearly dominated (worse on everything by more than their error bars) stop; the rest get more cases. This captures most of what the "which model for which role" research gets from smarter search, with code a person can read. The result is a proposed change to the role's routes, in order, with the scorecard behind it.
+**Configurations** (first): for a role, the candidates are its switched-on configurations (the person can narrow them). Trying every one on every case is wasteful, so the run is staged, like successive halving: every candidate on a few cheap cases first; candidates that are clearly dominated (worse on everything by more than their error bars) stop; the rest get more cases. This captures most of what the "which model for which role" research gets from smarter search, with code a person can read. The result is a change to the role's routes, in order and per task type, with the scorecard behind it.
 
-**The role itself** (later): the candidates are role variants. A frontier model reads the transcripts of failed and low-scoring trials (the GEPA approach) and proposes a change to the prompt, tools, skills or budget, with its reasoning. Each proposal is a candidate. Cases are split: proposals are made from the **tuning split** and scored on the **held-out split**, and only the held-out score is shown. A proposal must beat the current role on the held-out split by more than its error bars, and not break a limit, to be put to the person.
+**The role itself** (later): the candidates are role variants. A frontier model reads the transcripts of failed and low-scoring trials (the GEPA approach) and proposes a change to the prompt, tools, skills or budget, with its reasoning. Each proposal is a candidate. Cases are split: proposals are made from the **tuning split** and scored on the **held-out split**, and only the held-out score is shown. A proposal must beat the current role on the held-out split by more than its error bars, and not break a limit, to go online as a challenger; it replaces the role once it wins there too.
+
+**New roles and skills** (later still): where a task type does poorly on every role (low success, many rounds), Radar drafts a role for it, from the closest existing role and the transcripts of what went wrong, and tests it the same way. A skill used by a role is tuned like a prompt. A role Radar created is marked as Radar's, so the person can tell it from theirs.
 
 This replaces two roadmap items: "Honing roles from their evidence" (the evidence is the online scorecard; the measurement is the eval) and "Replays that measure memory" (memory on, off and rules-only are three candidates of one role).
 
-**Nothing applies itself.** A tuning result is a proposal in the inbox: the diff to the role or its routes, the scorecard, the frontier, and a link to the trials' transcripts. The person accepts or doesn't. An accepted change records the eval run it came from, so a later "why does the coder run on Sonnet?" has an answer.
+**Every change carries its evidence.** An applied change (or a proposal, at level 1) holds the diff to the role or its routes, the scorecard, the frontier, and links to the runs behind it, so a later "why does the coder run on Sonnet?" has an answer: `radar improve why coder`.
 
 ### The online scorecard
 
@@ -142,15 +182,16 @@ It's **confounded**: configurations got different tickets, so the numbers sugges
 
 ### When to re-run
 
-- A new model shows up in discovery (`src/harness/offers.ts`) or the person switches one on: the lead suggests benchmarking it on the roles it might suit, with an estimate.
-- A role's prompt or skills change (by the person or an accepted proposal): the role's suite runs on the current configuration, so a regression shows before a week of production does.
+- A new model shows up in discovery (`src/harness/offers.ts`): the lead tells the person what it might suit. Once the person switches it on, it enters the experiments for those roles and types on its own.
+- A role's prompt or skills change (by the person or Radar): the role's suite runs on the current configuration, so a regression shows before a week of production does.
 - A contributor changing a shipped role runs its starter suite. That's a check in `pnpm check` only for the code-graded cases on a fake harness (the grader logic); real-model runs stay manual, as all real spend does.
 
 ### Surfaces
 
 - **CLI**: `radar eval scorecard`, `radar eval suites`, `radar eval case add --from-ticket|--from-pr`, `radar eval run <suite> --candidates a,b [--trials 3] [--budget 20]`, `radar eval report <run>`, `radar eval tune <role>`. The existing `radar eval sycophancy` becomes one shipped suite under the same runner.
 - **Web UI, an Evals page**: suites and their cases; a run's progress and spend live; the scorecard as a table with error bars; the frontier scatter; the sliders and limits, re-ranking as they move (no new runs needed: weights are applied to measurements already taken); a trial's transcript beside its grade.
-- **The lead**: knows the scorecard and the latest eval results for each role when choosing a configuration (`docs/MODELS.md`, "What the lead knows when choosing"), suggests runs, never starts one without the person (they cost money).
+- **The lead**: knows the scorecard, the running experiments and the latest changes for each role when choosing a configuration (`docs/MODELS.md`, "What the lead knows when choosing"), starts eval runs that fit the exploration budget, and tells the person what changed.
+- **CLI for changes**: `radar improve` (what's running, what changed, the budget), `radar improve why <role>`, `radar improve revert <id>`, `radar role pin <role> [--routes|--prompt|--skills]`.
 
 ### Data
 
@@ -162,19 +203,27 @@ Small first, each step useful on its own.
 
 | # | What | Size |
 |---|---|---|
-| 1 | `radar eval scorecard`: the online fold per role × configuration, with the confounding warning. No new runs. | 1 PR |
-| 2 | Cases from landed tickets and merged PRs (validated: fail at base, pass with the change); `eval_runs`, `eval_trials`; the trial path (no remote, pool checkout, hidden graders, `kind: eval`, budget estimate and cap, lowest priority); code graders only; `radar eval run` and `report` with `pass@1`, `pass^k`, bootstrap error bars, paired comparison. Configurations only. | 3 PRs |
-| 3 | Limits, the frontier and weights; presets; per-role settings; staged search; a routes proposal in the inbox. | 2 PRs |
-| 4 | Model graders with rubrics (writer, researcher, reviewer), pairwise both ways, cross-family judge, the person's agreement sampling; starter suites in `evals/`; sycophancy moved under the runner. | 2 PRs |
-| 5 | The Evals page. | 2 PRs |
-| 6 | Role tuning: reflective proposals from failed trials, tuning and held-out splits, memory variants as candidates. | 2 to 3 PRs |
-| 7 | Re-run triggers: new model in discovery, role changed. | 1 PR |
+| 1 | Built: `radar eval scorecard` (`src/evals/`, the evals module): the online fold per role × task type × configuration, with the confounding warning. No new runs. Task types from labels and title prefixes. | 1 PR |
+| 2 | Built: the improvement level, pins and the exploration budget (`radar improve level|pin|unpin|budget`, the person's only; kept in the module's own `improve_controls` and `improve_budget` tables rather than config.json until modules have config sections); `experiments` and `improvements` tables; `radar improve`, `accept`, `reject`, `revert`; the route advisor that puts an applied change first; invariants `improve-limits-are-the-persons`, `improve-respects-pins-and-level`, `improve-reported`. The quality floor is applied where changes are found, in step 3. | 1 PR |
+| 3 | Built (`src/evals/experiments.ts`): candidates are the switched-on configurations a role already lists; an experiment starts once the first has six judged runs of the type in 30 days; a coin flip then Thompson sampling on hand-back rates choose the challenger's tickets, inside the budget (challengers' share of each connection's tokens over a week; the monthly cap on metered connections); a ticket a challenger ran never gets one again, and `no-experiment` opts a ticket out; decided at six judged runs a side (won: not worse beyond one standard error and a fifth better on tokens, list-price cost or time; lost: worse by two, or no better at 18); the hourly job settles and watches (revert when the applied configuration's first 18 judged runs fall two standard errors below its test); news; `radar improve why`; invariant `improve-within-budget`. Not yet: the failed challenger run still costs its ticket an attempt; downstream cost (rounds) isn't in the win rule; candidates beyond a role's own list. Originally: Experiments on real work for routes: random assignment within a type, Thompson sampling, early stopping, the fallback to the current route; apply at level 2, propose at 1; the watch after applying and the automatic revert; news, `radar improve`, `why`, `revert`. | 2 to 3 PRs |
+| 3b | The retro: a conductor job that reads recent lead and worker sessions (workers keep their sessions, through each harness adapter) and files what it finds as proposals with the evidence attached; friction signals counted per role and configuration on the scorecard (raw database reads or greps of Radar's source, failed `radar` commands, sleep loops, prose replies to news), so a change to a prompt or a command shows whether it cut them. | 2 PRs |
+| 4 | Limits, the frontier and weights; presets; per-role settings; routes per task type. | 2 PRs |
+| 5 | Replays: cases from landed tickets and merged PRs (validated: fail at base, pass with the change); `eval_runs`, `eval_trials`; the trial path (no remote, pool checkout, hidden graders, `kind: eval`, budget, lowest priority); code graders; `radar eval run` and `report` with `pass@1`, `pass^k`, bootstrap error bars, paired comparison. | 3 PRs |
+| 6 | The Improvements section on Home, the Evals page, the weekly digest. | 2 PRs |
+| 7 | Model graders with rubrics (writer, researcher, reviewer), pairwise both ways, cross-family judge, the person's agreement sampling; starter suites in `evals/`; sycophancy moved under the runner. | 2 PRs |
+| 8 | Role and skill tuning: reflective proposals from failed work, tuning and held-out splits, replay then online; memory variants as candidates. | 2 to 3 PRs |
+| 9 | New roles for task types no role does well. | 2 PRs |
+
+Steps 1 to 3 are the first release of this: with them, Radar already finds cheaper or faster routes on real work and tells the person.
+
+**As a module** (`docs/plans/modules.md`): evals lives in `src/evals/` and reaches core only through extension points. It needs one new point, a route advisor read by `pickRoute` (which may pick a challenger among the switched-on routes for a ticket, and is told the outcome), plus ones the modules plan already lists: run outcomes (events), news, Home items, commands, routes and pages, and conductor jobs. Without the module, every role runs on its routes as written and nothing else changes.
 
 ## Considered, not chosen
 
 - **One blended score as the headline.** It hides the trade-off the person is choosing. The frontier and the limits come first; the weighted score only orders the frontier.
 - **Min-max normalisation across candidates.** Adding a candidate can reverse the ranking of the others. Ratios to the current configuration don't.
-- **Applying the winner automatically.** A tuning result changes what every future run costs and does; it's the person's call, like any change to a role.
+- **Asking the person before every change.** The point is a system that improves while they're away. Their control is the level, the limits and pins, the report on every change and one-step undo, the same as autonomy over their workstreams. A person who wants every change put to them sets the level to 1.
+- **Experiments only offline.** Replays are controlled but cost extra runs and lag behind the real mix of work. Random assignment on real work, behind the review gate, gives fair evidence at almost no extra cost.
 - **A model judge for code with tests.** Where a test can say whether it works, a judge only adds noise and cost.
 - **Inspect, promptfoo or another framework as a dependency.** Radar must evaluate itself through its own pool, policy and ledger, and stays dependency-light; their concepts (task, solver, scorer, sandbox) are borrowed.
 - **Public leaderboards as the source.** Useful as priors for which candidates to try first, not as the answer.

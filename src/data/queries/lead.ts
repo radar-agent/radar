@@ -50,3 +50,9 @@ export const leadActionsSince = (db: Db, since: number, limit = 30) =>
      WHERE (actor = 'agent:lead' OR actor LIKE '% via lead') AND at >= ?
        AND kind NOT IN ('lead_switched', 'agent_exit', 'lead_message') ORDER BY seq LIMIT ?`,
   ).all(since, limit) as { at: number; kind: string; ticket: string | null }[];
+
+/** The ids each `lead_pending` reminder since `since` listed: what the lead was reminded of lately (src/lead/pending.ts). */
+export const remindedSince = (db: Db, since: number): string[] =>
+  (stmt(db, `SELECT payload FROM events WHERE kind = 'lead_pending' AND at >= ? ORDER BY seq`).all(since) as { payload: string }[]).flatMap(
+    (r) => ((JSON.parse(r.payload) as { items?: { id: string }[] }).items ?? []).map((i) => i.id),
+  );

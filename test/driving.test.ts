@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { event } from "../src/data/db.ts";
-import { checkInvariants } from "../src/evals/invariants.ts";
 import { answerAsk, listAsks } from "../src/inbox/asks.ts";
+import { checkInvariants } from "../src/invariants/invariants.ts";
 import { leadEvents } from "../src/lead/wake.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { consoleLogger } from "../src/lib/log.ts";

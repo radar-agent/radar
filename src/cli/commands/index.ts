@@ -1,8 +1,6 @@
 // Every command `radar` has, statically: the dispatcher (src/cli/main.ts) resolves a command line against this list,
 // and `radar help` (src/cli/help.ts) is built from it. A new command is a file under commands/ and a line here.
-import { BUILT_IN } from "../../services/index.ts";
-import type { Command } from "../command.ts";
-import { serviceCommands } from "../services.ts";
+import { type Command, MODULE_COMMANDS } from "../command.ts";
 import answer from "./answer.ts";
 import askEscalate from "./ask/escalate.ts";
 import ask from "./ask.ts";
@@ -10,7 +8,6 @@ import block from "./block.ts";
 import claim from "./claim.ts";
 import classify from "./classify.ts";
 import conductor from "./conductor.ts";
-import connect from "./connect.ts";
 import context from "./context.ts";
 import create from "./create.ts";
 import deleteCmd from "./delete.ts";
@@ -22,8 +19,6 @@ import done from "./done.ts";
 import draftDiscard from "./draft/discard.ts";
 import draftFinish from "./draft/finish.ts";
 import draft from "./draft.ts";
-import evalAck from "./eval/ack.ts";
-import evalInvariants from "./eval/invariants.ts";
 import evalSycophancy from "./eval/sycophancy.ts";
 import evalCmd from "./eval.ts";
 import events from "./events.ts";
@@ -49,7 +44,6 @@ import identitySet from "./identity/set.ts";
 import identityShow from "./identity/show.ts";
 import identity from "./identity.ts";
 import inbox from "./inbox.ts";
-import ingest from "./ingest.ts";
 import init from "./init.ts";
 import land from "./land.ts";
 import lead from "./lead.ts";
@@ -61,12 +55,6 @@ import machineRecheck from "./machine/recheck.ts";
 import machineRemove from "./machine/remove.ts";
 import machineSet from "./machine/set.ts";
 import machine from "./machine.ts";
-import mcpAdd from "./mcp/add.ts";
-import mcpList from "./mcp/list.ts";
-import mcpRemove from "./mcp/remove.ts";
-import mcp from "./mcp.ts";
-import mcpAuth from "./mcp-auth.ts";
-import mcpRun from "./mcp-run.ts";
 import meet from "./meet.ts";
 import metrics from "./metrics.ts";
 import modelsAdd from "./models/add.ts";
@@ -99,8 +87,6 @@ import nodeWorkRun from "./node/work-run.ts";
 import node from "./node.ts";
 import note from "./note.ts";
 import now from "./now.ts";
-import outboxSend from "./outbox/send.ts";
-import outbox from "./outbox.ts";
 import patch from "./patch.ts";
 import peek from "./peek.ts";
 import poolDocker from "./pool/docker.ts";
@@ -170,9 +156,6 @@ import secretList from "./secret/list.ts";
 import secretRm from "./secret/rm.ts";
 import secretSet from "./secret/set.ts";
 import secret from "./secret.ts";
-import servicesRead from "./services/read.ts";
-import servicesSet from "./services/set.ts";
-import services from "./services.ts";
 import settings from "./settings.ts";
 import show from "./show.ts";
 import skillList from "./skill/list.ts";
@@ -229,7 +212,6 @@ export const COMMANDS: Command[] = [
   claim,
   classify,
   conductor,
-  connect,
   context,
   create,
   deleteCmd,
@@ -242,8 +224,6 @@ export const COMMANDS: Command[] = [
   draftDiscard,
   draftFinish,
   evalCmd,
-  evalAck,
-  evalInvariants,
   evalSycophancy,
   events,
   finding,
@@ -267,7 +247,6 @@ export const COMMANDS: Command[] = [
   identitySet,
   identityShow,
   inbox,
-  ingest,
   init,
   land,
   lead,
@@ -279,12 +258,6 @@ export const COMMANDS: Command[] = [
   machineRecheck,
   machineRemove,
   machineSet,
-  mcpAuth,
-  mcpRun,
-  mcp,
-  mcpAdd,
-  mcpList,
-  mcpRemove,
   meet,
   metrics,
   models,
@@ -389,9 +362,6 @@ export const COMMANDS: Command[] = [
   secretList,
   secretRm,
   secretSet,
-  services,
-  servicesRead,
-  servicesSet,
   settings,
   show,
   sleep,
@@ -422,8 +392,6 @@ export const COMMANDS: Command[] = [
   trunkPushRebased,
   trunkRebaseOntoBase,
   trunkStatus,
-  outbox,
-  outboxSend,
   ui,
   unblock,
   usage,
@@ -436,5 +404,7 @@ export const COMMANDS: Command[] = [
   work,
   write,
 ];
-COMMANDS.push(...serviceCommands(BUILT_IN));
-COMMANDS.push(helpCommand(() => COMMANDS));
+COMMANDS.push(helpCommand(() => commands()));
+
+/** Every command: core's and the loaded modules'. */
+export const commands = (): Command[] => [...COMMANDS, ...MODULE_COMMANDS.list()];

@@ -179,6 +179,7 @@ export class StreamFold {
   error: string | null = null;
   model: string | null;
   session: string | null = null;
+  reply: unknown = undefined;
   constructor(model: string | null = null) {
     this.model = model;
   }
@@ -190,6 +191,7 @@ export class StreamFold {
     if ("error" in ev) this.error = ev.error ? ev.error : null;
     if (ev.session) this.session = ev.session;
     if (ev.model) this.model = ev.model;
+    if (ev.reply !== undefined) this.reply = ev.reply;
     return ev;
   }
 }
@@ -226,6 +228,7 @@ export function headlessFromStream(
     ms: r.ms,
     ...(f.session ? { session: f.session } : {}),
     ...(error ? { error } : {}),
+    ...(f.reply !== undefined ? { reply: f.reply } : {}),
   };
 }
 

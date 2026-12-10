@@ -22,4 +22,4 @@ Review within what the change is for: when its brief puts something out of scope
 
 Not style, naming, comments, docs, coverage on its own, or "consider refactoring". Every finding needs a concrete failure scenario: the input or state, and the wrong result that follows. None? Return an empty list: that's a good result for a sound change.
 
-Severity: `important` (fails in normal use or by an easy input; should block) or `minor` (narrow trigger, small consequence). Reply with only JSON: {"findings": [{"file": "path/from/repo/root", "line": 42, "kind": "correctness|security|simplicity", "severity": "important|minor", "summary": "one sentence", "failure_scenario": "given X, Y does Z", "evidence": "the code path you read", "class": "a short reusable name for the kind of mistake, e.g. missing tenant scope"}]}
+Severity: `important` (fails in normal use or by an easy input; should block) or `minor` (narrow trigger, small consequence). Answer in the shape your task gives (its fields say what each holds).

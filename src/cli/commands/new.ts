@@ -1,5 +1,7 @@
 // `radar new "<title>"`: file a ticket (the ticket resource's create, src/resources/).
+
 import { readFileSync } from "node:fs";
+import { Type } from "typebox";
 import { perform, type Record_ } from "../../resources/registry.ts";
 import { bool, flag, flags, need, pickFlags } from "../args.ts";
 import { defineCommand } from "../command.ts";
@@ -17,6 +19,22 @@ export default defineCommand({
     "radar new … [--base <trunk>] [--land local|pr]   work from a local trunk and land back on it: never pushed, no PR (radar land)",
     "radar new … --stream <name>   put a ticket in a stream by hand",
   ],
+  tool: {
+    doc: "File a ticket. From a worker it's a proposal its lead (today, Radar) queues or not.",
+    pos: ["title"],
+    params: Type.Object({
+      title: Type.String(),
+      brief: Type.Optional(Type.String({ description: "What to do and why, for whoever picks it up." })),
+      repo: Type.Optional(Type.String({ description: "The repository it's in, by Radar's name for it." })),
+      type: Type.Optional(Type.Union(["task", "bug", "epic", "chore"].map((k) => Type.Literal(k)))),
+      priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 4, description: "0 is most urgent." })),
+      accept: Type.Optional(Type.Array(Type.String({ description: "One acceptance criterion." }))),
+      blocked_by: Type.Optional(Type.Array(Type.String({ description: "A ticket it waits on." }))),
+      parent: Type.Optional(Type.String({ description: "Its parent ticket." })),
+      backlog: Type.Optional(Type.Boolean({ description: "Park it in the backlog; give why." })),
+      why: Type.Optional(Type.String({ description: "With backlog: what it waits on." })),
+    }),
+  },
   context: { proc: "cli" },
   run: (c, a) => {
     const input: Record_ = {

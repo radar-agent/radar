@@ -15,7 +15,6 @@ import { budgetReachedNoted, runningAway, runsByAccount, runsOnAccount } from ".
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
-import { watchInvariants } from "../evals/invariants.ts";
 import type { Forge } from "../forge/forge.ts";
 import { budgetHold, budgetsOf } from "../harness/catalog.ts";
 import { isAgentDown, isLoggedOut, isUsageLimit, resetTime } from "../harness/down.ts";
@@ -31,12 +30,10 @@ import {
 } from "../harness/holds.ts";
 import { isSmall, routeForWork } from "../harness/pick.ts";
 import { adapter, harnessLabel, installed as harnessOnPath } from "../harness/registry.ts";
-import { accountOf, type Route, routeText } from "../harness/routes.ts";
+import { accountOf, type Route, type RouteAdvised, routeText } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
 import { retryPrOpenings } from "../inbox/inbox.ts";
-import { readyToTriage } from "../ingest/inbound.ts";
-import { dropsReady, unread } from "../ingest/ingest.ts";
 import { remindLead } from "../lead/pending.ts";
 import { type Config, followConfig, type HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -70,6 +67,7 @@ import { listStreams, StreamRoom } from "../tasks/streams.ts";
 import { claim, readyTickets, release, staleClaims, type Ticket } from "../tasks/tickets.ts";
 import { foldLead } from "../usage/lead.ts";
 import { clockTick } from "./clock.ts";
+import { runJobs } from "./jobs.ts";
 import { escalate, filePlan, needsPlan, planRefused } from "./small.ts";
 
 /** label: a short id (the ticket); title: what it's doing, shown on its pane; group: share a tab with others of the
@@ -118,14 +116,12 @@ export type ConductorCtx = {
   prWatcher?: { tick(): Promise<unknown> };
   /** The git hosts: asked whether a PR is still open before work tied to it starts (src/prs/closeout.ts). */
   gh?: Forge;
-  /** Polls connected services' sources (src/services). */
-  services?: { tick(): Promise<unknown> };
   /** Checks, in the background, whether a connection held for a usage limit still is (src/conductor/limit-check.ts);
    *  the real conductor passes it, tests their own or none. */
   limitCheck?: (account: string) => void;
 };
 
-const JOB_TITLES: Record<string, string> = { ingest: "Reading meetings", sleep: "Sleep pass: learning from your edits" };
+const JOB_TITLES: Record<string, string> = { sleep: "Sleep pass: learning from your edits" };
 
 /** What a worker's pane is called: what it's doing first (that's what you scan for), its ticket id last. */
 export function paneTitle(t: { id: string; title: string }, max = 52): string {
@@ -198,37 +194,14 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     c.log.info("conductor.ask_escalated", `${id}: the lead didn't answer in time; it's in the person's inbox`);
   for (const id of requeueAnswered(c.db, actor))
     c.log.info("conductor.answers_in", `${id}: every ask is answered; back on the queue`, { task: id });
-  // Decisions the lead has left waiting (asks, proposals, work assigned to it): a reminder, so a missed news line
-  // doesn't leave them for days (src/lead/pending.ts).
   // PRs that failed to open only because every checkout was busy: opened again now that one may be free.
   for (const id of retryPrOpenings({ db: c.db, home: c.home, actor }, now))
     c.log.info("conductor.pr_retry", `${id}: opening its PR again (the pool was full last time)`, { task: id });
+  // Decisions the lead has left waiting (asks, proposals, work assigned to it): a reminder, so a missed news line
+  // doesn't leave them for days (src/lead/pending.ts).
   const reminded = remindLead(c.db, now);
   if (reminded.length)
     c.log.info("conductor.lead_pending", `reminded the lead of ${reminded.length} decision(s) waiting: ${reminded.join(", ")}`);
-
-  // 0c. Meetings to read (files in the drop folder, or stored but unread) and messages from services to triage: an
-  // `ingest` tab does it, never this loop.
-  if (dropsReady(c.home, now).length || unread(c.db).length || readyToTriage(c).ids.length) {
-    const last = jobRuns.find(c.db, { job: "ingest" }, { order: [["at", "desc"]] });
-    if (!(last?.status === "started" && now - last.at < 30 * 60_000)) {
-      jobRuns.insert(c.db, { job: "ingest", at: now, status: "started", note: "meetings or messages to read" });
-      try {
-        await c.launcher.start({
-          label: "ingest",
-          title: JOB_TITLES.ingest,
-          group: "workers",
-          cwd: c.home.root,
-          env: { ...c.baseEnv, RADAR_HOME: c.home.root },
-          command: `${c.jobCommand?.("ingest") ?? "radar ingest"} && exit`,
-          owner: { kind: "job", job: "ingest" },
-        });
-        c.log.info("conductor.job", "opened the ingest tab: meetings to read");
-      } catch (e) {
-        c.log.error("conductor.job_failed", `couldn't start ingest: ${(e as Error).message}`);
-      }
-    }
-  }
 
   // 1a. Stops someone asked of a running worker that it never answered (it's gone, or hung): hand those tickets on
   // where they were asked to go now, rather than when the lease runs out and as a failed attempt.
@@ -431,7 +404,10 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     // The first machine with room, the labels it needs, and a configuration it can run. A worker machine runs only what
     // it has set up (its harness, its logins and keys, a server with the model), unless the hub supplies the key.
     let candidates = hubRoom ? machines : nodes;
-    let chosen: { machine: (typeof machines)[number]; picked: { route: Route; account: string } } | null = null;
+    let chosen: {
+      machine: (typeof machines)[number];
+      picked: { route: Route; account: string; advice: RouteAdvised | null };
+    } | null = null;
     for (;;) {
       const place = placeTicket(candidates, t, onMachine, c.cfg.maxWorkers, (m) => (t.repo ? unhealthy(c.db, m.name, t.repo, now) : null));
       if (!place.machine) {
@@ -487,6 +463,14 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
       : await startOne(c, t, actor, policy, now, picked, groups);
     if (ok) {
       report.started.push(t.id);
+      // Which advisor chose this run's configuration, so what it measures can find its runs.
+      if (picked.advice)
+        event(c.db, actor, "route_advised", t.id, {
+          by: picked.advice.by,
+          note: picked.advice.note,
+          route: routeText(picked.route),
+          ...(picked.advice.tag ? { tag: picked.advice.tag } : {}),
+        });
       room--;
       if (!onNode) hubFree--;
       streams.took(stream, onNode || "why" in worker ? null : worker.via);
@@ -514,20 +498,20 @@ export function harnessInstalled(c: Pick<ConductorCtx, "cfg" | "available">, h: 
  *  `fits`: on a worker machine, whether it has the configuration set up; `ownServer`: whether its connection is a server
  *  that machine runs (one this machine's discovery can't see, so it can't tell a server from a hosted catalog). */
 export function routeForTicket(
-  c: Pick<ConductorCtx, "cfg" | "home" | "available">,
+  c: Pick<ConductorCtx, "db" | "cfg" | "home" | "available">,
   t: Ticket,
   blocked: (account: string) => string | null,
   fits?: (r: Route) => string | null,
   ownServer?: (r: Route) => boolean,
-): { route: Route; account: string } | { route: null; why: string } {
+): { route: Route; account: string; advice: RouteAdvised | null } | { route: null; why: string } {
   const role = t.role ?? (t.repo ? "coder" : "researcher");
   const p = routeForWork(
     c.cfg,
     c.home,
     { role, model: t.model, labels: t.labels },
-    { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer },
+    { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer, advise: { db: c.db, cfg: c.cfg, role, ticket: t } },
   );
-  return p.route ? { route: p.route, account: p.account } : p;
+  return p.route ? { route: p.route, account: p.account, advice: p.advice } : p;
 }
 
 const adapterOf = (account: string) => {
@@ -717,12 +701,7 @@ export async function runConductor(c: ConductorCtx, signal: AbortSignal): Promis
       writeHeartbeat(c.home, startedAt);
       const r = await tick(c);
       await c.prWatcher?.tick().catch((e) => c.log.warn("pr.watch_failed", (e as Error).message));
-      await c.services?.tick().catch((e) => c.log.warn("service.tick_failed", (e as Error).message));
-      try {
-        watchInvariants(c.db, nowMs(), c.log, c.cfg); // Radar checking its own processes (src/evals/invariants.ts), hourly
-      } catch (e) {
-        c.log.warn("invariant.check_failed", (e as Error).message);
-      }
+      await runJobs(c); // what modules add to the loop (src/conductor/jobs.ts)
       try {
         foldLead(c); // Radar's own conversation into the usage ledger (src/usage/lead.ts), every few minutes
       } catch (e) {

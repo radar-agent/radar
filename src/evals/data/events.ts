@@ -1,0 +1,23 @@
+// The event log as the evals module's invariants read it: its own kinds, in order, payloads parsed.
+
+import type { Db } from "../../data/db.ts";
+import { stmt } from "../../data/db.ts";
+
+export type EvalEvent = { seq: number; at: number; actor: string; kind: string; p: Record<string, unknown> };
+
+/** Every event of these kinds, oldest first. */
+export const eventsOf = (db: Db, kinds: string[]): EvalEvent[] =>
+  (
+    stmt(db, `SELECT seq, at, actor, kind, payload FROM events WHERE kind IN (${kinds.map(() => "?").join(",")}) ORDER BY seq`).all(
+      ...kinds,
+    ) as { seq: number; at: number; actor: string; kind: string; payload: string }[]
+  ).map((r) => ({ seq: r.seq, at: r.at, actor: r.actor, kind: r.kind, p: JSON.parse(r.payload) as Record<string, unknown> }));
+
+/** The runs Radar started on an experiment's challenger: each `route_advised` event the evals advisor tagged, since
+ *  `since`, with the configuration the run actually got. */
+export const challengerStarts = (db: Db, since: number) =>
+  stmt(
+    db,
+    `SELECT ticket, at, json_extract(payload, '$.tag.experiment') AS experiment, json_extract(payload, '$.route') AS route
+       FROM events WHERE kind = 'route_advised' AND json_extract(payload, '$.tag.arm') = 'challenger' AND at >= ? ORDER BY seq`,
+  ).all(since) as { ticket: string; at: number; experiment: string; route: string }[];

@@ -197,7 +197,7 @@ The repo installs from a private package registry, and Radar's installs don't re
 
 ### Radar doesn't have an MCP server's tools
 
-Agents get a server's tools when they start: restart Radar (`radar stop`, then `radar`) after `radar mcp add`. `radar mcp` says whether the server works. Radar on pi or Grok Build gets no MCP servers yet, and on Codex it gets none that sign in with a token from the vault. Workers never get them: they ask Radar.
+Agents get a server's tools when they start: restart Radar (`radar stop`, then `radar`) after `radar mcp add`. `radar mcp` says whether the server works. Radar on Grok Build gets no MCP servers yet. On pi, a server that signs in with OAuth needs `radar mcp login <name>` first. Workers never get them: they ask Radar.
 
 ### An MCP server asks you to sign in again after Radar switched harness
 

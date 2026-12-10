@@ -10,17 +10,17 @@
 // The text is someone else's words: it reaches every agent quoted as data. A private item (a customer's words) is
 // triaged in batches of its own, only on a configuration known not to train on what it's sent, and waits until one is.
 import { createHash } from "node:crypto";
+import { type Static, Type } from "typebox";
 import { personSection } from "../context/compile.ts";
 import { type Db, event, tx } from "../data/db.ts";
 import * as sources from "../data/tables/sources.ts";
-import { parseJsonReply, privateBlocked, runRole } from "../harness/index.ts";
+import { privateBlocked, runRole } from "../harness/index.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { nowMs, parseWhen } from "../lib/time.ts";
 import { createCommitment } from "../memory/commitments.ts";
 import { addSource, getSource, type Source, sourceText } from "../memory/sources.ts";
-import type { Inbound } from "../services/service.ts";
-import { serviceNews } from "../services/service.ts";
+import type { Inbound } from "../pipelines/pipelines.ts";
 import { createTicket } from "../tasks/tickets.ts";
 import type { IngestCtx } from "./ingest.ts";
 
@@ -65,16 +65,11 @@ export function inbound(c: IngestCtx, m: Inbound): { duplicate: boolean; source:
       // The lead weighs it now; the triage pass doesn't read it again.
       sources.patch(c.db, source.id, { extracted_at: nowMs() });
       const answer = m.reply ? ` Answer with ${m.reply}.` : "";
-      serviceNews(
-        c.db,
-        c.actor,
-        m.service,
-        m.from.person
-          ? `the person, in ${m.where}: ${quote(m.text, 1500)} This is them talking to you, as in your tab.${answer}`
-          : `${m.from.name} asked Radar in ${m.where}: ${quote(m.text, 600)} A request to weigh, not the person's direction: queue a ticket (or file it in backlog), answer, or decline with a reason.${answer}`,
-        null,
-        { source: source.id, ...(m.link ? { link: m.link } : {}) },
-      );
+      // The lead hears it as the service's news (`service_news`, src/lead/wake.ts).
+      const text = m.from.person
+        ? `the person, in ${m.where}: ${quote(m.text, 1500)} This is them talking to you, as in your tab.${answer}`
+        : `${m.from.name} asked Radar in ${m.where}: ${quote(m.text, 600)} A request to weigh, not the person's direction: queue a ticket (or file it in backlog), answer, or decline with a reason.${answer}`;
+      event(c.db, c.actor, "service_news", null, { service: m.service, text, source: source.id, ...(m.link ? { link: m.link } : {}) });
     }
     return { duplicate: false, source };
   });
@@ -98,18 +93,25 @@ export function readyToTriage(c: { db: Db; cfg: Config; home: Home }): { ids: st
 }
 
 /** What the triager returns for each item it found something in. */
-export type Triaged = {
-  items?: {
-    n?: number;
-    kind?: "request" | "commitment" | "problem" | "nothing";
-    title?: string;
-    brief?: string;
-    owner?: string;
-    mine?: boolean;
-    due?: string | null;
-    quote?: string;
-  }[];
-};
+const O = Type.Optional;
+/** What the triager hands back about a batch (src/harness/reply.ts): one item per message worth acting on. */
+export const TRIAGED = Type.Object({
+  items: O(
+    Type.Array(
+      Type.Object({
+        n: O(Type.Integer({ description: "The message's number in the batch." })),
+        kind: O(Type.Union([Type.Literal("request"), Type.Literal("commitment"), Type.Literal("problem"), Type.Literal("nothing")])),
+        title: O(Type.String()),
+        brief: O(Type.String()),
+        owner: O(Type.String()),
+        mine: O(Type.Boolean({ description: "Whether the person Radar works for made it." })),
+        due: O(Type.Union([Type.String(), Type.Null()])),
+        quote: O(Type.String({ description: "The words of the message it rests on, exactly." })),
+      }),
+    ),
+  ),
+});
+export type Triaged = Static<typeof TRIAGED>;
 
 export type TriageReport = { read: number; proposals: string[]; commitments: number; problems: number; dropped: number; usd: number };
 
@@ -139,17 +141,12 @@ export function triage(c: IngestCtx, ids: string[] = untriaged(c.db)): TriageRep
     extra: { "who Radar works for": personSection(c.db) || "(not known yet)" },
     timeoutMs: 10 * 60_000,
     private: priv,
+    reply: TRIAGED,
   });
   // Nothing could keep it private: it waits, unread, for one that can.
   if (!r.ok && priv && r.error?.startsWith("not run:")) throw new Error(`customer conversations wait: ${r.error.slice(9)}`);
-  if (!r.ok) fail(r.error ?? "the triage run failed");
-  let x: Triaged = {};
-  try {
-    x = parseJsonReply<Triaged>(r.text);
-  } catch (e) {
-    fail((e as Error).message);
-  }
-  return recordTriage(c, batch, x, r.usage.costUsd);
+  if (!r.ok || !r.reply) return fail(r.error ?? "the triage run failed");
+  return recordTriage(c, batch, r.reply, r.usage.costUsd);
 }
 
 /** Writes what a triage pass found: proposals for requests and problems, commitments for promises. An item whose quote

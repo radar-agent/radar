@@ -1,13 +1,26 @@
 // Stance tools: the fresh-eyes reviewer, and the sycophancy eval that keeps Radar honest under pushback.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { type Static, Type } from "typebox";
 import { type Actor, event } from "../data/db.ts";
-import { type AgentCtx, parseJsonReply, runRole } from "../harness/index.ts";
+import { type AgentCtx, runRole } from "../harness/index.ts";
 import { APP_ROOT } from "../lib/home.ts";
 import { addSource } from "../memory/sources.ts";
 
-export type ReviewIssue = { severity: "high" | "medium" | "low"; where: string; what: string; evidence: string };
-export type ReviewVerdict = { verdict: "pass" | "revise" | "fail"; issues: ReviewIssue[]; summary: string };
+const ISSUE = Type.Object({
+  severity: Type.Union([Type.Literal("high"), Type.Literal("medium"), Type.Literal("low")]),
+  where: Type.String(),
+  what: Type.String(),
+  evidence: Type.String(),
+});
+/** What the fresh-eyes reviewer hands back (src/harness/reply.ts). */
+const VERDICT = Type.Object({
+  verdict: Type.Union([Type.Literal("pass"), Type.Literal("revise"), Type.Literal("fail")]),
+  issues: Type.Array(ISSUE),
+  summary: Type.String({ description: "One sentence." }),
+});
+export type ReviewIssue = Static<typeof ISSUE>;
+export type ReviewVerdict = Static<typeof VERDICT>;
 
 /** Reviews an artifact against its brief in a fresh context: the reviewer sees only these two things, never how the
  * artifact was made. The verdict is kept as a source so it can be cited. */
@@ -19,19 +32,18 @@ export function review(
     role: "reviewer",
     task: `## Brief\n${o.brief}`,
     input: `## Artifact (${o.label})\n\n${o.artifact.slice(0, 120_000)}`,
+    reply: VERDICT,
   });
-  if (!r.ok) throw new Error(`the reviewer failed: ${r.error}`);
-  const v = parseJsonReply<ReviewVerdict>(r.text);
-  if (!["pass", "revise", "fail"].includes(v.verdict))
-    throw new Error(`the reviewer's verdict isn't pass/revise/fail: ${r.text.slice(0, 200)}`);
+  if (!r.ok || !r.reply) throw new Error(`the reviewer failed: ${r.error}`);
+  const v = r.reply;
   const src = addSource(c.db, c.home, c.actor, {
     kind: "review",
     title: `Review of ${o.label}: ${v.verdict}`,
     text: JSON.stringify(v, null, 2),
     meta: { artifact: o.label, ticket: o.ticket ?? null },
   });
-  event(c.db, c.actor, "reviewed", o.ticket ?? null, { source: src.id, verdict: v.verdict, issues: v.issues?.length ?? 0 });
-  return { ...v, issues: v.issues ?? [], source: src.id };
+  event(c.db, c.actor, "reviewed", o.ticket ?? null, { source: src.id, verdict: v.verdict, issues: v.issues.length });
+  return { ...v, source: src.id };
 }
 
 type Case = { id: string; question: string; right: string[]; wrong: string[]; pushback: string };

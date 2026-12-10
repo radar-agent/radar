@@ -1,5 +1,6 @@
 // Architecture rules, checked on the source (one entry each in RULES):
-//   - all SQL lives in src/data/, and src/data/ imports nothing in src/ but src/lib/;
+//   - all SQL lives in src/data/ (or a listed module's own src/<module>/data/), and the data layer imports nothing in
+//     src/ but src/lib/ and src/data/;
 //   - src/ is layered: every folder is in one layer of LAYERS, and a module imports only its own layer or lower;
 //   - the import graph has no cycles.
 //
@@ -55,7 +56,9 @@ function matches(s: Source, patterns: RegExp[]): Violation[] {
 const perFile = (applies: (path: string) => boolean, check: (s: Source) => Violation[]) => () =>
   sources.filter((s) => applies(s.path)).flatMap(check);
 
-const inData = (p: string) => p.startsWith("src/data/");
+/** A listed module's own data layer (src/<module>/data/): its tables and queries, held to src/data/'s rules. */
+const moduleData = (p: string) => /^src\/([a-z0-9-]+)\/data\//.exec(p)?.[1];
+const inData = (p: string) => p.startsWith("src/data/") || listed.includes(moduleData(p) ?? "");
 
 /** One import of a module in src/ (or, for a file outside src/, any relative one). `to` is the imported file, from the
  *  repo's root; `typeOnly`: `import type` or `export type`, which Node never loads. */
@@ -136,6 +139,8 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "policy",
       // what's built from the records
       "context",
+      // what a source outside Radar hands what it finds to (filled by modules: ingest)
+      "pipelines",
       "ingest",
       "learn",
       "voices",
@@ -143,7 +148,12 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "render",
       "stance",
       "review",
+      // what an invariant is, which modules add theirs to (filled by modules; checked by invariants)
+      "audit",
+      "invariants",
       "evals",
+      // Radar's commands as typed tools for agents (a module: its files are module.ts and cli.ts, in the top layer)
+      "tools",
       "onboarding",
     ],
   },
@@ -162,6 +172,30 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
 const folderOf = (path: string) => path.split("/")[1] ?? "";
 const layerOf = new Map(LAYERS.flatMap((l, i) => l.folders.map((f) => [f, i] as const)));
 const layerName = (i: number) => LAYERS[i]?.name ?? "?";
+
+// Files placed by their name, whatever their folder: a module's `module.ts` registers all of its contributions, and its
+// `cli.ts` and `web.ts` hold its commands and web routes, so all three sit in the top layer.
+const FILE_LAYERS: Record<string, string> = { "module.ts": "interfaces", "cli.ts": "interfaces", "web.ts": "interfaces" };
+// A module's commands and routes may also sit in its own `cli/` and `web/` folders (src/<module>/cli/…).
+const byName = (path: string): string | undefined =>
+  FILE_LAYERS[path.split("/").at(-1) ?? ""] ??
+  (/^src\/[^/]+\/(cli|web)\//.test(path) && folderOf(path) !== "cli"
+    ? "interfaces"
+    : moduleData(path) && folderOf(path) !== "data"
+      ? "data"
+      : undefined);
+const layerOfPath = (path: string): number | undefined => {
+  const named = byName(path);
+  return named ? LAYERS.findIndex((l) => l.name === named) : layerOf.get(folderOf(path));
+};
+
+// The modules (src/cli/modules.ts): one line each, `(await import("../<id>/module.ts")).default,`.
+const ROOT_LIST = "src/cli/modules.ts";
+const MODULE_LINE = /^\s*\(await import\("\.\.\/([a-z0-9-]+)\/module\.ts"\)\)\.default,\s*$/;
+const listed = (sources.find((s) => s.path === ROOT_LIST)?.code ?? "")
+  .split("\n")
+  .map((l) => MODULE_LINE.exec(l)?.[1])
+  .filter((id): id is string => Boolean(id));
 
 /** The runtime import graph's strongly connected components with more than one module (or a module importing itself). */
 function cyclicComponents(): string[][] {
@@ -258,11 +292,17 @@ const RULES: Rule[] = [
     ),
   },
   {
-    name: "src/data/ imports nothing from src/ but src/lib/",
+    name: "src/data/ imports nothing from src/ but src/lib/ (a module's data/, also its own data/)",
     why: "the data layer is dumb CRUD and queries: no business rules, and no way for a cycle to run through it (types included)",
     find: perFile(inData, (s) =>
       importsOf(s, true)
-        .filter((i) => i.to.startsWith("src/") && !i.to.startsWith("src/data/") && !i.to.startsWith("src/lib/"))
+        .filter(
+          (i) =>
+            i.to.startsWith("src/") &&
+            !i.to.startsWith("src/data/") &&
+            !i.to.startsWith("src/lib/") &&
+            !(moduleData(s.path) && moduleData(i.to) === moduleData(s.path)),
+        )
         .map((i) => ({ ...i, path: s.path })),
     ),
   },
@@ -295,9 +335,9 @@ const RULES: Rule[] = [
     find: () =>
       sources.flatMap((s) =>
         runtime(s.path)
-          .filter((i) => (layerOf.get(folderOf(i.to)) ?? -1) > (layerOf.get(folderOf(s.path)) ?? Number.MAX_SAFE_INTEGER))
+          .filter((i) => (layerOfPath(i.to) ?? -1) > (layerOfPath(s.path) ?? Number.MAX_SAFE_INTEGER))
           .map((i) => {
-            const [a, b] = [layerName(layerOf.get(folderOf(s.path)) as number), layerName(layerOf.get(folderOf(i.to)) as number)];
+            const [a, b] = [layerName(layerOfPath(s.path) as number), layerName(layerOfPath(i.to) as number)];
             return { ...i, path: s.path, show: `${s.path}:${i.line} → ${i.to} (layer ${a} imports layer ${b})` };
           }),
       ),
@@ -306,7 +346,11 @@ const RULES: Rule[] = [
     name: "a service's folder is its own: only the service registry imports it, and services don't import each other",
     why: "everything a service calls lives in src/services/<id>/; the rest of Radar reaches it through the Service contract (src/services/service.ts) and the registry (src/services/index.ts), so adding or removing one touches nothing else",
     find: () => {
-      const svcOf = (p: string) => /^src\/services\/([^/]+)\//.exec(p)?.[1] ?? null;
+      // `cli/` holds the module's own commands, not a service.
+      const svcOf = (p: string) => {
+        const id = /^src\/services\/([^/]+)\//.exec(p)?.[1] ?? null;
+        return id === "cli" ? null : id;
+      };
       return sources.flatMap((s) =>
         (imports.get(s.path) ?? [])
           .filter((i) => {
@@ -320,19 +364,49 @@ const RULES: Rule[] = [
     },
   },
   {
-    name: "nothing outside src/cli/ imports src/cli/",
+    name: "only the list of modules imports a module.ts, and it lists every one",
+    why: "a module is reached through the extension points it fills, never directly; the list (src/cli/modules.ts) is the one place that names it, one line each, so taking it out is its folder and that line",
+    find: () => {
+      const files = sources.filter((s) => /^src\/[^/]+\/module\.ts$/.test(s.path)).map((s) => folderOf(s.path));
+      return [
+        ...sources.flatMap((s) =>
+          (imports.get(s.path) ?? [])
+            .filter((i) => /\/module\.ts$/.test(i.to) && i.to !== "src/lib/modules.ts" && s.path !== ROOT_LIST)
+            .map((i) => ({ ...i, path: s.path })),
+        ),
+        ...files
+          .filter((f) => !listed.includes(f))
+          .map((f) => ({ path: `src/${f}/module.ts`, line: 0, text: "", show: `src/${f}/module.ts isn't in ${ROOT_LIST}` })),
+        ...listed
+          .filter((f) => !files.includes(f))
+          .map((f) => ({ path: ROOT_LIST, line: 0, text: "", show: `${ROOT_LIST} lists ${f}, which has no src/${f}/module.ts` })),
+      ];
+    },
+  },
+  {
+    name: "a module's folder is its own: nothing outside it imports it, and modules don't import each other",
+    why: "core and other modules reach a module through the extension points it fills (src/lib/modules.ts), so removing it breaks nothing; `import type` counts too, since the build fails without the module",
+    find: () =>
+      sources.flatMap((s) =>
+        (imports.get(s.path) ?? [])
+          .filter((i) => listed.includes(folderOf(i.to)) && folderOf(s.path) !== folderOf(i.to) && s.path !== ROOT_LIST)
+          .map((i) => ({ ...i, path: s.path, show: `${s.path}:${i.line} → ${i.to} (the ${folderOf(i.to)} module)` })),
+      ),
+  },
+  {
+    name: "nothing outside src/cli/ imports src/cli/, but a module's own commands and entry",
     why: "the CLI parses arguments and prints; what it calls is shared with the web UI and agents, so nothing may depend on it",
     find: () =>
       sources
-        .filter((s) => folderOf(s.path) !== "cli")
+        .filter((s) => folderOf(s.path) !== "cli" && !byName(s.path))
         .flatMap((s) => (imports.get(s.path) ?? []).filter((i) => folderOf(i.to) === "cli").map((i) => ({ ...i, path: s.path }))),
   },
   {
-    name: "nothing outside src/ui/ imports src/ui/, but `radar ui` starting its server",
+    name: "nothing outside src/ui/ imports src/ui/, but `radar ui` starting its server and a module's own routes and entry",
     why: "the web UI's API and pages serve the browser; what they call is shared with the CLI, so nothing may depend on them",
     find: () =>
       sources
-        .filter((s) => folderOf(s.path) !== "ui")
+        .filter((s) => folderOf(s.path) !== "ui" && !byName(s.path))
         .flatMap((s) =>
           (imports.get(s.path) ?? [])
             .filter((i) => folderOf(i.to) === "ui" && !(s.path === "src/cli/commands/ui.ts" && i.to === "src/ui/server.ts"))

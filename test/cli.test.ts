@@ -7,8 +7,8 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { type Command, resolve } from "../src/cli/command.ts";
-import { COMMANDS, ROOT } from "../src/cli/commands/index.ts";
-import { helpFor, helpText, SECTIONS, sectionText } from "../src/cli/help.ts";
+import { COMMANDS, commands, ROOT } from "../src/cli/commands/index.ts";
+import { helpFor, helpText, sections, sectionText } from "../src/cli/help.ts";
 import { APP_ROOT } from "../src/lib/home.ts";
 
 const DIR = join(APP_ROOT, "src", "cli", "commands");
@@ -24,7 +24,7 @@ const walk = (dir: string): string[] =>
 const entries = (c: Command) => (c.help === undefined ? [] : typeof c.help === "string" ? [c.help] : c.help);
 
 test("each file under commands/ is one command, named by its path, and in the registry", async () => {
-  const registered = new Set(COMMANDS);
+  const registered = new Set(COMMANDS); // core's: a module's commands live in its own folder
   for (const file of walk(DIR)) {
     const rel = relative(DIR, file).replace(/\.ts$/, "");
     const { default: c } = (await import(pathToFileURL(file).href)) as { default: Command };
@@ -37,7 +37,7 @@ test("each file under commands/ is one command, named by its path, and in the re
 
 test("no two commands share a name or another spelling", () => {
   const seen = new Map<string, string>();
-  for (const c of COMMANDS)
+  for (const c of commands())
     for (const n of [c.name, ...(c.aliases ?? [])]) {
       assert.ok(!seen.has(n), `"${n}" is both ${seen.get(n)} and ${c.name}`);
       seen.set(n, c.name || "(root)");
@@ -46,32 +46,32 @@ test("no two commands share a name or another spelling", () => {
 
 test("every help entry is placed in radar help exactly once, and every placement is an entry", () => {
   const placed = new Map<string, number>();
-  for (const s of SECTIONS)
+  for (const s of sections())
     for (const e of s.entries) if (typeof e === "string") placed.set(e.includes("#") ? e : `${e}#1`, (placed.get(e) ?? 0) + 1);
-  const byName = new Map(COMMANDS.map((c) => [c.name, c]));
+  const byName = new Map(commands().map((c) => [c.name, c]));
   for (const [ref, n] of placed) {
     const [name = "", i = "1"] = ref.split("#");
     assert.equal(n, 1, `${ref} is placed ${n} times`);
     assert.ok(byName.has(name), `radar help places ${ref}, which no command is`);
     assert.ok(entries(byName.get(name) as Command)[Number(i) - 1] !== undefined, `${name} has no help entry ${i}`);
   }
-  for (const c of COMMANDS) {
+  for (const c of commands()) {
     if (c.hidden) assert.equal(entries(c).length, 0, `${c.name} is hidden but has help`);
     if (c.group)
       assert.ok(
-        SECTIONS.some((s) => s.id === c.group),
+        sections().some((s) => s.id === c.group),
         `${c.name}'s group ${c.group} is no section of radar help`,
       );
     else
       for (let i = 1; i <= entries(c).length; i++)
         assert.ok(placed.has(`${c.name}#${i}`), `${c.name}'s help entry ${i} isn't in radar help`);
   }
-  assert.doesNotThrow(() => helpText(COMMANDS));
+  assert.doesNotThrow(() => helpText(commands()));
 });
 
 test("the words people type find the command they always found", () => {
   const at = (...pos: string[]) => {
-    const r = resolve(COMMANDS, pos);
+    const r = resolve(commands(), pos);
     return r && { name: r.command.name, pos: r.pos };
   };
   assert.deepEqual(at("pr", "list", "--x"), { name: "pr list", pos: ["--x"] });
@@ -89,11 +89,11 @@ test("the words people type find the command they always found", () => {
 });
 
 test("radar <command> --help shows that command's entries under their section", () => {
-  assert.match(helpFor(COMMANDS, "pr list"), /^pull requests[^\n]*\n {2}radar pr list/);
-  assert.match(helpFor(COMMANDS, "pr"), /radar pr list[\s\S]*radar pr show/, "a noun shows all its verbs");
-  assert.match(helpFor(COMMANDS, "pr drop"), /radar pr drop/, "a verb documented on another's line");
-  assert.match(helpFor(COMMANDS, "hook"), /isn't in radar help/);
-  assert.equal(helpFor(COMMANDS, ""), helpText(COMMANDS));
-  assert.equal(helpFor(COMMANDS, "help"), helpText(COMMANDS));
-  assert.match(sectionText(COMMANDS, "pr"), /^\n.*radar pr list/s);
+  assert.match(helpFor(commands(), "pr list"), /^pull requests[^\n]*\n {2}radar pr list/);
+  assert.match(helpFor(commands(), "pr"), /radar pr list[\s\S]*radar pr show/, "a noun shows all its verbs");
+  assert.match(helpFor(commands(), "pr drop"), /radar pr drop/, "a verb documented on another's line");
+  assert.match(helpFor(commands(), "hook"), /isn't in radar help/);
+  assert.equal(helpFor(commands(), ""), helpText(commands()));
+  assert.equal(helpFor(commands(), "help"), helpText(commands()));
+  assert.match(sectionText(commands(), "pr"), /^\n.*radar pr list/s);
 });

@@ -9,7 +9,7 @@
 
 import type { Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
-import { eventsOfKinds } from "../data/queries/invariants.ts";
+import { remindedSince } from "../data/queries/lead.ts";
 import { listAsks } from "../inbox/asks.ts";
 import { nowMs } from "../lib/time.ts";
 import { listTickets } from "../tasks/tickets.ts";
@@ -48,11 +48,7 @@ export function leadPending(db: Db): Pending[] {
 /** Reminds the lead of every decision that has waited PENDING_MS and wasn't in a reminder in the last
  *  REMIND_EVERY_MS: one `lead_pending` event listing them. Returns the ids it reminded of. */
 export function remindLead(db: Db, now = nowMs()): string[] {
-  const recent = new Set(
-    eventsOfKinds(db, ["lead_pending"], now - REMIND_EVERY_MS).flatMap((e) =>
-      ((e.p.items as { id: string }[] | undefined) ?? []).map((i) => i.id),
-    ),
-  );
+  const recent = new Set(remindedSince(db, now - REMIND_EVERY_MS));
   const due = leadPending(db).filter((x) => now - x.since >= PENDING_MS && !recent.has(x.id));
   if (!due.length) return [];
   event(db, "conductor", "lead_pending", null, {

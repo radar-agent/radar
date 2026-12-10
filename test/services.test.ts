@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
+import { claudeServer, type McpServerSpec } from "../src/harness/mcp.ts";
 import { unread } from "../src/ingest/ingest.ts";
 import { DEFAULT_CONFIG } from "../src/lib/config.ts";
 import { consoleLogger } from "../src/lib/log.ts";
@@ -143,13 +144,17 @@ test("Linear comes from Linear's own MCP server, for the lead only; its key reac
   assert.deepEqual(mcpServers(w.db, SERVICES, "lead"), {}, "not connected: nothing");
   setSecret(w, "human:me", "LINEAR_API_KEY", "lin_api_testkeyvalue0000000000000000000000");
   const lead = mcpServers(w.db, SERVICES, "lead");
-  assert.equal(lead.linear?.url, "https://mcp.linear.app/mcp");
-  assert.match(String(lead.linear?.headersHelper), /mcp-auth linear$/);
+  assert.deepEqual(lead.linear, { url: "https://mcp.linear.app/mcp", auth: "header" });
+  assert.match(
+    String(claudeServer("linear", lead.linear as McpServerSpec).headersHelper),
+    /mcp-auth linear$/,
+    "Claude Code fetches the header",
+  );
   assert.doesNotMatch(JSON.stringify(lead), /lin_api_/, "no key in the config");
   assert.deepEqual(mcpServers(w.db, SERVICES, "coder"), {}, "workers don't get it");
   assert.deepEqual(linearService.mcp?.authHeader?.(w), { Authorization: "Bearer lin_api_testkeyvalue0000000000000000000000" });
   setOption(w.db, "human:me", linearService, "access", "read");
-  assert.equal(mcpServers(w.db, SERVICES, "lead").linear?.url, "https://mcp.linear.app/mcp/readonly");
+  assert.deepEqual(mcpServers(w.db, SERVICES, "lead").linear, { url: "https://mcp.linear.app/mcp/readonly", auth: "header" });
   setOption(w.db, "human:me", linearService, "access", "off");
   assert.deepEqual(mcpServers(w.db, SERVICES, "lead"), {});
 
@@ -161,7 +166,7 @@ test("Linear comes from Linear's own MCP server, for the lead only; its key reac
     tools: ["read"],
     tier: "frontier",
     scratchDir: w.home.root,
-    mcp: { linear: { type: "http", url: "u" } },
+    mcp: { linear: { url: "u", auth: "header" } },
   });
   assert.ok(argv.includes("mcp__linear"), "the whole server is allowed");
   assert.match(argv[argv.indexOf("--mcp-config") + 1] as string, /"linear"/);
@@ -209,18 +214,16 @@ test("any MCP server connects from config: Notion by name, others by URL or comm
   setSecret(w, "human:me", "FILES_KEY", "files-secret-value-123456");
 
   const lead = mcpServers(w.db, allServices(cfg), "lead");
-  assert.deepEqual(
-    lead.notion,
-    { type: "http", url: "https://mcp.notion.com/mcp" },
-    "Notion signs in with OAuth in the agent: Radar holds nothing",
-  );
-  assert.deepEqual(lead.wiki, { type: "http", url: "https://wiki.example.com/mcp", headersHelper: lead.wiki?.headersHelper });
-  assert.match(String(lead.wiki?.headersHelper), /mcp-auth wiki$/);
-  assert.deepEqual(
-    lead.files,
-    { type: "stdio", command: process.execPath, args: [BIN, "mcp-run", "files"] },
-    "a local server with a secret starts through Radar",
-  );
+  assert.deepEqual(lead.notion, { url: "https://mcp.notion.com/mcp", auth: "oauth" });
+  assert.deepEqual(lead.wiki, { url: "https://wiki.example.com/mcp", auth: "header" });
+  assert.deepEqual(lead.files, { command: ["npx", "-y", "files-mcp"], secret: true });
+  // In Claude Code's shape: OAuth signs in in the agent (Radar holds nothing yet), a header comes from the helper, a
+  // local server with a secret starts through Radar.
+  const claude = (n: string) => claudeServer(n, lead[n] as McpServerSpec);
+  assert.deepEqual(claude("notion"), { type: "http", url: "https://mcp.notion.com/mcp" });
+  assert.deepEqual(claude("wiki"), { type: "http", url: "https://wiki.example.com/mcp", headersHelper: claude("wiki").headersHelper });
+  assert.match(String(claude("wiki").headersHelper), /mcp-auth wiki$/);
+  assert.deepEqual(claude("files"), { type: "stdio", command: process.execPath, args: [BIN, "mcp-run", "files"] });
   assert.doesNotMatch(JSON.stringify(lead), /secret-value/, "no secret in any config");
   assert.deepEqual(Object.keys(mcpServers(w.db, allServices(cfg), "coder")), ["files"], "each server goes to the roles it names");
   assert.deepEqual(mcpAuthHeader(w, internal), { "X-Api-Key": "wiki-secret-value-123456" }, "a named header carries the bare value");

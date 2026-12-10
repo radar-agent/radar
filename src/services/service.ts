@@ -11,10 +11,12 @@ import { type Db, event } from "../data/db.ts";
 import { lastJobRunAt, lastOkJobNote, serviceFoundSince } from "../data/queries/services.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as services from "../data/tables/services.ts";
+import type { McpServerSpec } from "../harness/mcp.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { nowMs, zone } from "../lib/time.ts";
+import type { Pipelines } from "../pipelines/pipelines.ts";
 import { getMeta } from "../secrets/vault.ts";
 
 /** `role`: the role of the agent asking (`lead`, `coder`…), or null for the person at their own shell. */
@@ -83,39 +85,6 @@ export type SetupIO = {
   interactive: boolean;
 };
 
-/** A message or conversation that came in through a service (src/ingest/inbound.ts). */
-export type Inbound = {
-  service: string;
-  /** Its id in the service (a channel and timestamp, a conversation and its last part), so it's stored once. */
-  key: string;
-  from: { id: string; name: string /** the person Radar works for */; person: boolean };
-  /** Where it was said, for people: "#support", "a DM to Radar", "a conversation with Dana (Acme)". */
-  where: string;
-  link?: string | null;
-  text: string;
-  at: number;
-  /** Said to Radar (a DM, a mention, a reply in Radar's thread): the lead hears it at once. Otherwise only the triage
-   *  pass reads it. */
-  toRadar: boolean;
-  /** How the lead answers it: the command, without its text (`radar slack reply <link> --body <file>`). */
-  reply?: string | null;
-  /** message: someone's words in a channel or DM; conversation: a customer's conversation with the team. */
-  kind?: "message" | "conversation";
-  /** Someone's data that must stay out of training (a customer's words): only configurations known not to train on
-   *  what they're sent read it. The service redacts contact details before handing it in. */
-  private?: boolean;
-  meta?: Record<string, unknown>;
-};
-
-/** Radar's pipelines a source hands what it finds to (src/services/pipelines.ts), so a service never reaches into them
- *  itself. Each is idempotent: the same text twice is stored once. */
-export type Pipelines = {
-  /** A meeting's notes or transcript, for the meeting pipeline (commitments, decisions, what was learned). */
-  meeting: (m: { text: string; name: string; title: string; meta: Record<string, unknown> }) => { duplicate: boolean };
-  /** A message or conversation: news for the lead when it's said to Radar, otherwise read by the triage pass. */
-  inbound: (m: Inbound) => { duplicate: boolean };
-};
-
 export type SourceCtx = ServiceCtx & { pipes: Pipelines };
 
 export type Source = {
@@ -150,16 +119,17 @@ export type Service = {
   /** A cheap call proving the credentials work: who it's connected as, or why not. */
   check: (c: ServiceCtx) => Promise<{ ok: boolean; account?: string | null; why?: string }>;
   sources: Source[];
-  /** An MCP server the service's tools come from, given to the roles named, in Claude Code's config format. Any
-   * credential comes from a headersHelper, never the config itself. */
+  /** An MCP server the service's tools come from, given to the roles named, harness-neutral (src/harness/mcp.ts): what
+   * it is and how it signs in. No credential is ever in it; each harness adapter decides how its agent reaches it. */
   mcp?: {
     name: string;
     roles: string[];
-    server: (db: Db) => Record<string, unknown> | null;
+    server: (db: Db) => McpServerSpec | null;
     /** Whether one of its tools only reads; anything else is a change, recorded, and refused while access is read. */
     reads?: (tool: string) => boolean;
-    /** The header Claude Code sends it, for `radar mcp-auth <name>` (its headersHelper). */
-    authHeader?: (v: { db: Db; home: Home }) => Record<string, string>;
+    /** The header a `header` server gets on each request, for `radar mcp-auth <name>`. */
+    /** The header that signs a request in; `retry` after a 401 (a sign-in that refreshes refreshes now). */
+    authHeader?: (v: { db: Db; home: Home }, o?: { retry?: boolean }) => Record<string, string> | Promise<Record<string, string>>;
   };
 };
 
@@ -433,9 +403,9 @@ export function serviceProblems(db: Db): string[] {
   );
 }
 
-/** The MCP servers a role gets from connected services (name -> Claude Code server config). */
-export function mcpServers(db: Db, services: Service[], role: string): Record<string, Record<string, unknown>> {
-  const out: Record<string, Record<string, unknown>> = {};
+/** The MCP servers a role gets from connected services, by name. */
+export function mcpServers(db: Db, services: Service[], role: string): Record<string, McpServerSpec> {
+  const out: Record<string, McpServerSpec> = {};
   for (const s of services) {
     if (!s.mcp?.roles.includes(role) || !isConnected(db, s)) continue;
     const server = s.mcp.server(db);

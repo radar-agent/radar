@@ -294,7 +294,7 @@ exit 1
       tools: ["read", "bash"] as Tool[],
       tier: "frontier" as const,
       scratchDir: w.dir,
-      mcp: { github: { command: "gh-mcp", args: [] } },
+      mcp: { github: { command: ["gh-mcp"], secret: false } },
     };
     const sub = h.interactiveCommand({ ...lead, connection: "subscription" });
     const s = sub.join(" ");
@@ -355,7 +355,7 @@ test("how Codex lists your MCP servers is the harness's to be given: a test pass
     tools: ["read"] as Tool[],
     tier: "frontier" as const,
     scratchDir: w.dir,
-    mcp: { github: { command: "gh-mcp", args: [] } },
+    mcp: { github: { command: ["gh-mcp"], secret: false } },
   };
   const argv = h.interactiveCommand(lead);
   assert.deepEqual(asked, [w.dir], "asked once, for the lead's folder");

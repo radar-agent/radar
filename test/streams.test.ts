@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { MIGRATIONS } from "../src/data/db.ts";
-import { checkInvariants } from "../src/evals/invariants.ts";
+import { checkInvariants } from "../src/invariants/invariants.ts";
 import { addRepo, lease, updateRepo } from "../src/pool/pool.ts";
 import { createStream, deleteStream, patchStream, StreamRoom, streamOf, streamWarnings } from "../src/tasks/streams.ts";
 import { claim, createTicket, getTicket, relate, type Ticket } from "../src/tasks/tickets.ts";

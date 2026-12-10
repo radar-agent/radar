@@ -1,4 +1,4 @@
-// Queries the invariants (src/evals/invariants.ts) run on the event log and the tables. What counts as a violation,
+// Queries the invariants (src/invariants/invariants.ts) run on the event log and the tables. What counts as a violation,
 // and its message, stay with the invariant.
 
 import { type Static, Type } from "typebox";
@@ -369,3 +369,11 @@ export const repeatedAsks = (db: Db, since: number) =>
       AND o.question = a.question AND o.created_at <= a.created_at AND (o.answered_at IS NULL OR o.answered_at > a.created_at)
       WHERE a.ticket IS NOT NULL AND a.created_at >= ? AND (o.created_at < a.created_at OR o.id < a.id) ORDER BY a.created_at`,
   ).all(since) as { id: string; ticket: string; at: number; first: string }[];
+
+/** Broken invariants since `since`, newest first (payload as stored). */
+export function invariantsBrokenSince(db: Db, since: number): { at: number; payload: string }[] {
+  return stmt(db, "SELECT at, payload FROM events WHERE kind = 'invariant_broken' AND at > ? ORDER BY seq DESC").all(since) as {
+    at: number;
+    payload: string;
+  }[];
+}

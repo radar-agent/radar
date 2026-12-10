@@ -1,7 +1,9 @@
 // A command: its name (the words that run it, `pr list`), its entries in `radar help`, the context it runs in, and
 // `run`. One per file under src/cli/commands/, at the path its name spells (`radar pr list` is commands/pr/list.ts; a
 // noun on its own, `radar pr`, is commands/pr.ts); commands/index.ts lists them all.
+import type { TObject } from "typebox";
 import type { Level } from "../lib/log.ts";
+import { point } from "../lib/modules.ts";
 import type { Args } from "./args.ts";
 import { type Ctx, openCtx } from "./context.ts";
 
@@ -33,7 +35,14 @@ type Common = {
   flags?: readonly string[];
   /** What to say about a flag it doesn't take: where that's done instead. */
   unknownFlag?: string;
+  /** The command as a typed tool an agent may call instead of typing it (src/tools/): an accelerator, never the only
+   *  way. Optional; without the tools module it's unused, and agents type the command as before. */
+  tool?: CommandTool;
 };
+
+/** A command's arguments as a schema: each property a flag (`--name value`; true for a bare flag, an array for a
+ *  repeated one), except those in `pos`, which are its words, in that order. `doc` is what the model reads. */
+export type CommandTool = { doc: string; params: TObject; pos?: string[] };
 
 /** Why `a`'s flags don't fit command `c`, or null: only for a command that lists the flags it takes. */
 export function badFlags(c: Pick<Common, "name" | "flags" | "unknownFlag">, a: Args): string | null {
@@ -83,3 +92,6 @@ export function resolve(commands: readonly Command[], pos: string[]): { command:
   }
   return null;
 }
+
+/** Commands modules add (src/lib/modules.ts). Each sets `group`, the `radar help` section its entries go at the end of. */
+export const MODULE_COMMANDS = point<Command>("commands");

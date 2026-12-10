@@ -1,8 +1,8 @@
 // pi as a harness: a minimal agent runtime (under 1k tokens of its own prompt) that talks to any model provider.
 // Radar's guardrails ride on a pi extension shipped with the app (defaults/harness/pi/radar-guard.ts), which sends
 // every tool call and every typed prompt to the same `radar hook …` entry point Claude Code uses.
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEnvSpec } from "../lib/agent-env.ts";
 import type { Config } from "../lib/config.ts";
@@ -24,6 +24,7 @@ import {
   type Usage,
 } from "./harness.ts";
 import { chatMessage, chatParts, effortArg, foldStream, headlessFromStream, mappedTools, promptBox, runEnv } from "./kit.ts";
+import { isHosted, localLaunch, mapServers, proxyLaunch } from "./mcp.ts";
 import { discoverPi, PI_PROVIDERS, piAuthKind, piModelInfo, piOpenRouterPrivate } from "./offers.ts";
 import { Transcript } from "./transcript.ts";
 
@@ -54,6 +55,24 @@ export const PI_ENV: AgentEnvSpec = {
 };
 
 export const PI_GUARD = join(APP_DEFAULTS, "harness", "pi", "radar-guard.ts");
+/** Radar's MCP client for pi (pi itself starts with --no-mcp): loaded only when a run has servers. */
+export const PI_MCP = join(APP_DEFAULTS, "harness", "pi", "radar-mcp.ts");
+
+/** The servers in the shape pi's MCP extension starts them: everything over stdio, a hosted server through Radar's
+ *  proxy. A server that signs in with OAuth in the harness is left out: pi has no sign-in of its own for one (Radar's,
+ *  radar mcp login, makes it a header server, which reaches pi). */
+export function piServers(mcp: RunSpec["mcp"]) {
+  return mapServers(mcp, (name, s) => (isHosted(s) ? (s.auth === "oauth" ? null : proxyLaunch(name)) : localLaunch(name, s)));
+}
+
+/** The arguments that load the MCP extension with these servers, the list written in `dir`; none without servers. */
+function mcpArgs(mcp: RunSpec["mcp"], dir: string): string[] {
+  const servers = piServers(mcp);
+  if (!Object.keys(servers).length) return [];
+  const file = join(dir, "radar-mcp.json");
+  writeFileSync(file, JSON.stringify(servers));
+  return ["--extension", PI_MCP, "--radar-mcp", file];
+}
 
 const TOOL_MAP: Record<Tool, string[]> = {
   read: ["read", "ls"],
@@ -66,6 +85,9 @@ const TOOL_MAP: Record<Tool, string[]> = {
   artifacts: [], // claude.ai Artifacts are Claude Code's
 };
 const toolNames = (tools: Tool[]) => mappedTools(TOOL_MAP, tools);
+/** The tool Radar's pi extension registers for a shaped reply (RunSpec.reply): held to the schema in
+ *  RADAR_REPLY_SCHEMA, and ending the run when called. */
+export const PI_REPLY_TOOL = "submit_reply";
 const PI_EFFORTS = [...EFFORT_LEVELS];
 
 type PiMessage = {
@@ -115,6 +137,7 @@ export function piParser(tx: Transcript): StreamCommand["parse"] {
     }
     const failed = piLineError(ev);
     if (failed) return { print: `\x1b[31m✗ ${failed}\x1b[0m`, error: failed };
+    if (ev.type === "tool_execution_start" && ev.toolName === PI_REPLY_TOOL) return { reply: ev.args ?? {} };
     if (ev.type === "tool_execution_start") return { print: tx.tool(ev.toolName ?? "?", ev.args ?? {}, ev.toolCallId) };
     if (ev.type === "tool_execution_end") {
       const r = tx.result(ev.toolCallId, ev.result, ev.isError === true, ev.toolName);
@@ -171,20 +194,47 @@ export class PiHarness implements Harness {
     return onPath("pi");
   }
 
-  private common(spec: { tools: Tool[]; tier: RunSpec["tier"]; model?: string | null; effort?: RunSpec["effort"] }): string[] {
-    const tools = toolNames(spec.tools);
+  private common(
+    spec: {
+      tools: Tool[];
+      tier: RunSpec["tier"];
+      model?: string | null;
+      effort?: RunSpec["effort"];
+      mcp?: RunSpec["mcp"];
+      reply?: RunSpec["reply"];
+    },
+    dir: string | null,
+  ): string[] {
+    // --tools is pi's whole selection, applied after extensions load, their tools included: Radar's MCP servers' tools
+    // and the reply tool are named in it when they're wanted.
+    const servers = dir ? Object.keys(piServers(spec.mcp)) : [];
+    const tools = [...toolNames(spec.tools), ...servers.map((s) => `mcp__${s}__*`), ...(spec.reply ? [PI_REPLY_TOOL] : [])];
     const model = specModel(this.cfg, "pi", spec);
     return [
       ...(tools.length ? ["--tools", tools.join(",")] : ["--no-tools"]),
       "--extension",
       PI_GUARD,
       "--no-mcp",
+      ...(dir ? mcpArgs(spec.mcp, dir) : []),
       ...(model ? ["--model", model] : []),
       ...(spec.effort ? ["--thinking", effortArg(PI_EFFORTS, spec.effort) as string] : []),
     ];
   }
 
   runHeadless(spec: RunSpec): RunResult {
+    // A headless run has no scratch folder: the reply's schema (RADAR_REPLY_SCHEMA, read by the extension) and the MCP
+    // server list go in one of its own, removed when the run ends.
+    const dir = spec.reply || Object.keys(piServers(spec.mcp)).length ? mkdtempSync(join(tmpdir(), "radar-pi-")) : null;
+    try {
+      if (dir && spec.reply) writeFileSync(join(dir, "schema.json"), JSON.stringify(spec.reply));
+      const run = dir && spec.reply ? { ...spec, env: { ...spec.env, RADAR_REPLY_SCHEMA: join(dir, "schema.json") } } : spec;
+      return this.headless(run, dir);
+    } finally {
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  private headless(spec: RunSpec, dir: string | null): RunResult {
     const argv = [
       "pi",
       "--mode",
@@ -194,7 +244,7 @@ export class PiHarness implements Harness {
       "--no-skills",
       "--system-prompt",
       spec.system,
-      ...this.common(spec),
+      ...this.common(spec, dir),
       spec.prompt,
     ];
     return headlessFromStream(
@@ -212,7 +262,7 @@ export class PiHarness implements Harness {
     const sysFile = join(spec.scratchDir, `${spec.role}.system.md`);
     writeFileSync(sysFile, spec.system);
     return {
-      argv: ["pi", "--mode", "json", "--no-session", "--append-system-prompt", sysFile, ...this.common(spec), spec.prompt],
+      argv: ["pi", "--mode", "json", "--no-session", "--append-system-prompt", sysFile, ...this.common(spec, spec.scratchDir), spec.prompt],
       parse: piParser(new Transcript({ cwd: spec.cwd, label: spec.label ?? spec.role })),
     };
   }
@@ -226,7 +276,7 @@ export class PiHarness implements Harness {
       "--append-system-prompt",
       sysFile,
       ...(spec.session ? ["--session-id", spec.session.id] : []),
-      ...this.common(spec),
+      ...this.common(spec, spec.scratchDir),
       ...(spec.prompt.trim() ? [spec.prompt] : []),
     ];
   }
@@ -250,8 +300,18 @@ export const piAdapter: HarnessAdapter = {
   label: "pi",
   install: "npm i -g @earendil-works/pi-coding-agent, then pi auth login",
   docs: { support: "Maintained", blurb: "Any provider: OpenRouter, OpenAI, Google and more, or a model you run yourself." },
-  // It starts with --no-mcp, so no MCP servers from Radar's services.
-  supports: { veto: "hard", steer: true, effort: true, cost: true, rateLimits: false, resume: false, background: false, mcp: false },
+  // Its own MCP is off (--no-mcp); Radar's servers come through Radar's extension (radar-mcp.ts).
+  supports: {
+    veto: "hard",
+    steer: true,
+    effort: true,
+    cost: true,
+    rateLimits: false,
+    resume: false,
+    background: false,
+    mcp: true,
+    reply: true,
+  },
   notes: ["a provider key your shell exports reaches the agent's shell (pi has no scrub); keys saved through Radar or pi auth don't"],
   efforts: PI_EFFORTS,
   env: PI_ENV,

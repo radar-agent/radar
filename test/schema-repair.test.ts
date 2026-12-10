@@ -22,9 +22,11 @@ test("a database whose migration ran before it was edited gets the missing colum
       "INSERT INTO usage (at, harness, role, input, output, cache_read, cache_write, cost_usd, context_tokens, ms) VALUES (1, 'claude', 'coder', 1, 2, 3, 4, 0, 5, 6)",
     );
     assert.deepEqual(
-      schemaDrift(old).map((d) => `${d.table}.${d.column}`),
+      schemaDrift(old)
+        .filter((d) => d.column)
+        .map((d) => `${d.table}.${d.column}`),
       ["usage.session"],
-      "what the incident's database lacked",
+      "what the incident's database lacked (a module's tables are made on open)",
     );
     assert.throws(
       () => old.prepare("INSERT INTO usage (at, harness, role, session) VALUES (1,'x','y','s')").run(),

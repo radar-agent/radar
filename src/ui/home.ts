@@ -4,18 +4,12 @@
 // tables and functions the other pages use: a count here is the length of the list it links to.
 
 import type { Db } from "../data/db.ts";
-import {
-  exitAccountsSince,
-  invariantsBrokenSince,
-  machinesLastSeen,
-  runningWorkers,
-  usageSince as usageRows,
-} from "../data/queries/home.ts";
-import { acksThrough } from "../evals/acks.ts";
+import { exitAccountsSince, machinesLastSeen, runningWorkers, usageSince as usageRows } from "../data/queries/home.ts";
 import { budgetHold } from "../harness/catalog.ts";
 import { agentsFailing } from "../harness/holds.ts";
-import { inboxItems, type Kind, LABEL } from "../inbox/inbox.ts";
+import { inboxItems, type Kind, labelOf } from "../inbox/inbox.ts";
 import { type Config, loadConfig } from "../lib/config.ts";
+import { point } from "../lib/modules.ts";
 import { local, nowMs, systemZone } from "../lib/time.ts";
 import { healthRows } from "../machines/health.ts";
 import { LOCAL, listMachines } from "../machines/machines.ts";
@@ -70,6 +64,9 @@ export type Broken = {
   until: number | null;
 };
 
+/** What modules add to Home's broken list, read on each load. */
+export const HOME_BROKEN = point<(c: Ctx, now: number) => Broken[]>("home-broken");
+
 export type HomeSummary = {
   at: number;
   inbox: {
@@ -104,7 +101,9 @@ export type HomeSummary = {
 
 /** Which inbox item matters most: a call only the person can make, then work handed back, then what failed, then the
  *  rest; within a kind, the one waiting longest. */
-const KIND_RANK: Record<Kind, number> = { ask: 0, outbox: 1, review: 2, parked: 3, machine: 4, rule: 5, flag: 6 };
+/** Which item Home puts first: asks, then what a module waits on the person for (a message to send), then the rest. */
+const CORE_RANK: Record<string, number> = { ask: 0, review: 2, parked: 3, machine: 4, rule: 5, flag: 6 };
+const rankOf = (k: Kind) => CORE_RANK[k] ?? 1;
 
 /** Local midnight `days` days from the day `ms` is in. */
 function midnight(ms: number, days = 0): number {
@@ -137,7 +136,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
   const items = inboxItems(c);
   const byKind: Partial<Record<Kind, number>> = {};
   for (const i of items) byKind[i.kind] = (byKind[i.kind] ?? 0) + 1;
-  const top = [...items].sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.since - b.since)[0];
+  const top = [...items].sort((a, b) => rankOf(a.kind) - rankOf(b.kind) || a.since - b.since)[0];
 
   // Each workstream, General when it has open work.
   const streams: HomeStream[] = [];
@@ -213,25 +212,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
     .map((h) => ({ machine: h.machine, repo: h.repo, step: h.step, until: h.retry_at }));
 
   // What's broken.
-  const broken: Broken[] = [];
-  const inv = invariantsBrokenSince(db, now - 7 * 86_400_000);
-  // Breaks the person acknowledged are off this page (src/evals/acks.ts); one after that shows again.
-  const acked = acksThrough(db);
-  const named = new Set<string>();
-  for (const e of inv) {
-    const p = JSON.parse(e.payload) as { invariant?: string; what?: string };
-    const k = p.invariant ?? "?";
-    if (named.has(k) || e.at <= (acked.get(k) ?? -1)) continue;
-    named.add(k);
-    broken.push({
-      kind: "invariant",
-      invariant: k,
-      text: `Radar broke one of its own rules (${k}): ${String(p.what ?? "").split("\n")[0]}`,
-      href: "#/activity",
-      at: e.at,
-      until: null,
-    });
-  }
+  const broken: Broken[] = HOME_BROKEN.list().flatMap((f) => f(c, now));
   for (const s of streams.filter((x) => x.overdue && x.held))
     broken.push({
       kind: "hold-overdue",
@@ -278,7 +259,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
       count: items.length,
       byKind,
       top: top
-        ? { kind: top.kind, label: LABEL[top.kind], id: top.id, title: top.title, since: top.since, ticket: top.ticket ?? null }
+        ? { kind: top.kind, label: labelOf(top.kind), id: top.id, title: top.title, since: top.since, ticket: top.ticket ?? null }
         : null,
     },
     broken,

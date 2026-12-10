@@ -20,7 +20,7 @@ import { decidedFindingRows, findingLedger, openFindingRows } from "../data/quer
 import * as findings from "../data/tables/findings.ts";
 import * as reviewRuns from "../data/tables/review-runs.ts";
 import { isAgentDown } from "../harness/down.ts";
-import { parseJsonReply, routeBlocked, runRole } from "../harness/index.ts";
+import { routeBlocked, runRole } from "../harness/index.ts";
 import { adapter, installed } from "../harness/registry.ts";
 import { type Route, routesFor, routeText } from "../harness/routes.ts";
 import type { Config } from "../lib/config.ts";
@@ -36,19 +36,13 @@ import { loadRole } from "../roles/roles.ts";
 import { riskOf } from "../tasks/risk.ts";
 import { createTicket, type Ticket } from "../tasks/tickets.ts";
 import { learnFromFindings } from "./learn.ts";
+import { type Raw, REVIEW, VERDICT } from "./replies.ts";
+
+export type { Raw } from "./replies.ts";
+
 import { scanDiff } from "./secrets.ts";
 
 export type GateCtx = { db: Db; home: Home; cfg: Config; log: Logger };
-export type Raw = {
-  file: string;
-  line: number;
-  kind: string;
-  severity: string;
-  summary: string;
-  failure_scenario: string;
-  evidence?: string;
-  class?: string;
-};
 export type Finding = Raw & { id: string; source: string; verdict: string; reason: string; blocking: boolean; fingerprint: string };
 export type GateResult =
   | { status: "pass"; head: string; blocking: Finding[]; advisory: Finding[]; reviewers: string[] }
@@ -408,29 +402,11 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
         ticket: t,
         ...(full ? { tier: "frontier" as const } : {}),
         input: `The finding:\n${JSON.stringify(finding, null, 2)}${before}\n\nThe diff:\n\`\`\`diff\n${diff.slice(0, 200_000)}\n\`\`\``,
+        reply: VERDICT,
       });
-      try {
-        if (!r.ok) return { verdict: "plausible", reason: `the verifier failed: ${r.error ?? "unknown"}` };
-        // A missing or unknown verdict counts as plausible.
-        const v = parseJsonReply<{ verdict?: unknown; reason?: unknown; same_as_earlier?: unknown }>(r.text) ?? {};
-        const verdict =
-          typeof v.verdict === "string" && ["confirmed", "plausible", "rejected"].includes(v.verdict.toLowerCase())
-            ? v.verdict.toLowerCase()
-            : "plausible";
-        // Only a plain true counts as the same claim.
-        return {
-          verdict,
-          reason:
-            typeof v.reason === "string"
-              ? v.reason
-              : verdict === "plausible" && v.verdict === undefined
-                ? "the verifier gave no verdict"
-                : "",
-          ...(earlier ? { same: v.same_as_earlier === true } : {}),
-        };
-      } catch {
-        return { verdict: "plausible", reason: "the verifier's answer wasn't usable" };
-      }
+      // A verifier that failed, or whose answer didn't fit, leaves the finding plausible.
+      if (!r.ok || !r.reply) return { verdict: "plausible", reason: `the verifier failed: ${r.error ?? "unknown"}` };
+      return { verdict: r.reply.verdict, reason: r.reply.reason, ...(earlier ? { same: r.reply.same_as_earlier === true } : {}) };
     },
   };
 }
@@ -453,17 +429,14 @@ export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | 
       timeoutMs: REVIEW_TIMEOUT_MS,
       ticket: t,
       ...(route ? { route } : {}),
+      reply: REVIEW,
     });
-    if (!r.ok) {
+    // A review whose answer didn't fit its shape failed like any other: its place goes to the next model.
+    if (!r.ok || !r.reply) {
       c.log.warn("gate.reviewer", `the review (${r.ranOn}) failed: ${redact(r.error ?? "unknown").slice(0, 300)}`);
       return { got: null, down: isAgentDown(r.error) };
     }
-    try {
-      return { got: { source: r.ranOn || "reviewer", findings: parseJsonReply<{ findings: Raw[] }>(r.text).findings ?? [] }, down: false };
-    } catch (e) {
-      c.log.warn("gate.reviewer", `the review (${r.ranOn}) wasn't usable JSON: ${(e as Error).message}`);
-      return { got: null, down: false };
-    }
+    return { got: { source: r.ranOn || "reviewer", findings: r.reply.findings }, down: false };
   };
   const { routes, from } = routesFor(c.cfg, role, loadRole(c.home, role).tier, installed);
   // Models that reviewed, and models that failed for a reason of their own (not their connection being down).

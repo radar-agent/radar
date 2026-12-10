@@ -40,6 +40,7 @@ import {
   type Usage,
 } from "./harness.ts";
 import { claudeHooks, effortArg, foldStream, headlessFromStream, hubSecretOf, promptBox, runEnv, vaultConnectionEnv } from "./kit.ts";
+import { isHosted, localLaunch, mapServers, proxyLaunch } from "./mcp.ts";
 import { type ConnectionStatus, type Offer, piModelInfo } from "./offers.ts";
 import { Transcript } from "./transcript.ts";
 
@@ -353,14 +354,12 @@ export class CodexHarness implements Harness {
         ? OPENAI_KEYED
         : null;
     const effort = effortArg(CODEX_EFFORTS, spec.effort);
-    // A service's MCP servers, in Codex's shape. A server that signs in with a header from Radar's vault (headersHelper)
-    // is left out: Codex has no helper to fetch it, and its other ways would put the secret on the command line or in
-    // the agent's environment.
-    const mcp = Object.fromEntries(
-      Object.entries(spec.mcp ?? {})
-        .filter(([, s]) => !s.headersHelper)
-        .map(([n, s]) => [n, s.url ? { url: s.url } : { command: s.command, args: s.args, env: s.env }]),
-    ) as Record<string, unknown>;
+    // A service's MCP servers, in Codex's shape. One that signs in with a header from Radar's vault goes through Radar's
+    // proxy (radar mcp-proxy): Codex has no helper to fetch a header, and its other ways would put the secret on the
+    // command line or in the agent's environment.
+    const mcp = mapServers(spec.mcp, (name, s) =>
+      isHosted(s) ? (s.auth === "header" ? proxyLaunch(name) : { url: s.url }) : localLaunch(name, s),
+    );
     return [
       "--dangerously-bypass-hook-trust", // the hooks are Radar's own, passed here: nothing to review
       ...set("hooks.PreToolUse", hookCmd("pre-tool")),
@@ -492,7 +491,17 @@ export const codexAdapter: HarnessAdapter = {
   label: "Codex",
   install: "npm i -g @openai/codex, then codex login",
   docs: { support: "Maintained", blurb: "Your ChatGPT plan, an OpenAI key, or OpenRouter." },
-  supports: { veto: "hard", steer: true, effort: true, cost: false, rateLimits: false, resume: false, background: false, mcp: true },
+  supports: {
+    veto: "hard",
+    steer: true,
+    effort: true,
+    cost: false,
+    rateLimits: false,
+    resume: false,
+    background: false,
+    mcp: true,
+    reply: false,
+  },
   notes: [
     "Codex calls its hooks a guardrail rather than a complete boundary: read-only roles also run in its read-only sandbox (roles that write run without one, held by Radar's hook alone), and its web search (not hooked) is off unless a role uses the web",
     "Codex reports tokens, not dollars: OpenRouter runs are priced from the catalog, ChatGPT-plan runs count as free",

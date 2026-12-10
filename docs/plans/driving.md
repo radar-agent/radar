@@ -99,7 +99,7 @@ radar stream set ui --record-only off                                       # th
 6. **Autonomy levels 0 to 2, the ceiling and pins**, enforced by the conductor and the policy, settable from the CLI, with `autonomy_set` events.
 7. **Backlog needs a reason** for lead-filed tickets, and the "parked planned work" news.
 
-Invariants to add (`src/evals/invariants.ts`): no stream starts work above its level or ceiling; no ticket in a held stream starts; a starved stream that isn't held is reported within its window; no agent raises a ceiling or a pinned level.
+Invariants to add (`src/invariants/invariants.ts`): no stream starts work above its level or ceiling; no ticket in a held stream starts; a starved stream that isn't held is reported within its window; no agent raises a ceiling or a pinned level.
 
 ## Next: everything the person says and does reaches Radar
 

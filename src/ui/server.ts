@@ -7,14 +7,13 @@
 // anything that changes data must come from this page's own origin (stops cross-site requests).
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { basename, extname, join, normalize } from "node:path";
+import { extname, join, normalize } from "node:path";
 import { peek, TellError, tell } from "../conductor/tell.ts";
 import { event } from "../data/db.ts";
 import { machinesLastSeen } from "../data/queries/home.ts";
 import { lastEventSeq, machineWorkers, slotCounts, usageByHarnessRole } from "../data/queries/ui.ts";
-import { AckError, acknowledgeInvariants, isPerson, PERSON_ONLY } from "../evals/acks.ts";
 import type { ForgeKind } from "../forge/forge.ts";
 import { normalForgeHost } from "../forge/hosts.ts";
 import { addForge, ForgeSetupError, forgeViews, hookForge, removeForge } from "../forge/manage.ts";
@@ -26,11 +25,10 @@ import { OfferError, probeServer, removeProviderKey, removeServer, saveServer, s
 import { discover } from "../harness/registry.ts";
 import { RouteError } from "../harness/routes.ts";
 import { askAbout, inboxItems, itemContext, type Kind, snooze } from "../inbox/inbox.ts";
-import { ensureDropDir } from "../ingest/ingest.ts";
-import { FORMATS } from "../ingest/read.ts";
 import { LeadChatError, LeadLine, LeadTranscript, leadMessages, seenIn } from "../lead/chat.ts";
 import type { LeadIO } from "../lead/deliver.ts";
 import { digest } from "../learn/sleep.ts";
+import { isPerson } from "../lib/actor.ts";
 import { DEFAULT_CONFIG, loadConfig, patchConfig } from "../lib/config.ts";
 import { APP_ROOT } from "../lib/home.ts";
 import { listLayered } from "../lib/layers.ts";
@@ -49,9 +47,6 @@ import { type Ctx, operations, perform, RESOURCES, type Record_, ResourceError }
 import { loopMetrics } from "../review/learn.ts";
 import { createRole, listRoleInfo, type RolePatch, removeRole, restoreRole, roleHistory, setRole } from "../roles/edit.ts";
 import { RoleError } from "../roles/roles.ts";
-import { allServices, serviceById } from "../services/index.ts";
-import { sourceCtx } from "../services/pipelines.ts";
-import { checkService, pollServices, ServiceError, serviceView, setOption, setSchedule } from "../services/service.ts";
 import { GROUPS, SETTINGS } from "../settings/catalog.ts";
 import { listStyles, loadTokens, toCss, toThemeCss } from "../styles/tokens.ts";
 import { resumeStream } from "../tasks/autonomy.ts";
@@ -61,6 +56,7 @@ import { InsightScopeError, insights, parseInsightScope, topRuns } from "../usag
 import { BY, type By, usageReport } from "../usage/report.ts";
 import { fleet, SINCE, workerView } from "./fleet.ts";
 import { homeSummary } from "./home.ts";
+import { findRoute, HttpError } from "./routes.ts";
 import { parseScope, ScopeError, streamList, streamPage, workGraph } from "./work.ts";
 
 const STATIC = join(APP_ROOT, "ui");
@@ -80,14 +76,6 @@ const NOT_BUILT = `<!doctype html><meta charset="utf-8"><title>Radar</title><bod
 /** A `lines` query parameter: a whole number from 1 to `max`, else `dflt` (`abc`, 0 or -5 would read a whole file). */
 const lines = (v: string | undefined, dflt: number, max: number): number =>
   v && /^\d+$/.test(v) && Number(v) > 0 ? Math.min(max, Number(v)) : dflt;
-
-class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
 
 /** `style` pins the UI to one style (`radar ui --style S`); without it the page wears the uiStyle setting, read on
  *  every load, so changing it in Settings shows on the next refresh, no restart. */
@@ -344,20 +332,14 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       }
       // The home page: the whole system at a glance (src/ui/home.ts).
       if (path === "/api/home") return json(res, 200, homeSummary(c));
-      // Acknowledging a broken invariant (src/evals/acks.ts): `{ invariant, through? }` (through: the break the page
-      // showed) or `{ all: true }`. The person's only.
-      if (path === "/api/invariants/ack" && req.method === "POST") {
-        if (!isPerson(uc.actor)) throw new HttpError(403, PERSON_ONLY);
-        const b = await body(req);
-        const invariant = typeof b.invariant === "string" ? b.invariant.trim() : "";
-        if (!b.all && !invariant) throw new HttpError(400, "name an invariant, or all");
-        const through = typeof b.through === "number" ? b.through : undefined;
-        const acked = acknowledgeInvariants(c.db, uc.actor, b.all ? "all" : [{ invariant, ...(through !== undefined ? { through } : {}) }]);
-        return json(res, 200, {
-          acknowledged: acked,
-          message: acked.length ? `Acknowledged ${acked.map((a) => a.invariant).join(", ")}` : "Already acknowledged",
-        });
-      }
+      // Routes modules add (src/ui/routes.ts).
+      const added = findRoute(req.method ?? "GET", path);
+      if (added)
+        return json(
+          res,
+          200,
+          await added.route.handle({ c, actor: uc.actor, params: added.params, query: q, body: (limit) => body(req, limit) }),
+        );
       // Talking to Radar (src/lead/chat.ts): where its tab stands and the messages sent from here; its conversation;
       // a message for it (typed into its tab when it's at rest, else queued); taking a queued one back.
       if (path === "/api/lead" && req.method === "GET") {
@@ -411,7 +393,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       }
       // Ending a stream's hold (General's too): `{ name }`. The person's only, as any hold's banner offers it.
       if (path === "/api/streams/resume" && req.method === "POST") {
-        if (!isPerson(uc.actor)) throw new HttpError(403, PERSON_ONLY);
+        if (!isPerson(uc.actor)) throw new HttpError(403, "ending a hold is the person's: ask them");
         const b = await body(req);
         const name = typeof b.name === "string" ? b.name.trim() : "";
         if (!name) throw new HttpError(400, "name a stream (general: General)");
@@ -475,61 +457,6 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         const act = item.actions.find((a) => a.key === b.key);
         if (!act) throw new HttpError(404, "no such action on this item");
         return json(res, 200, { message: act.run(uc) });
-      }
-      if (path === "/api/ingest" && req.method === "POST") {
-        // A file dropped on the page goes to the drop folder; the conductor's ingest tab reads it, so this request
-        // returns at once instead of waiting a minute for the model.
-        const b = await body(req, 40_000_000);
-        const name = basename(String(b.name ?? ""))
-          .replace(/[^\w.@() -]+/g, "_")
-          .slice(0, 120);
-        const ext = extname(name).toLowerCase();
-        if (!name || !FORMATS.includes(ext)) throw new HttpError(400, `Radar reads ${FORMATS.join(", ")} files`);
-        const data = Buffer.from(String(b.data ?? ""), "base64");
-        if (data.length < 40) throw new HttpError(400, "that file is empty");
-        const dir = ensureDropDir(c.home);
-        const tmp = join(dir, `.${randomBytes(4).toString("hex")}.tmp`);
-        writeFileSync(tmp, data);
-        renameSync(tmp, join(dir, `${nowMs().toString(36)}-${name}`)); // a unique name: two files called notes.txt both arrive
-        event(c.db, uc.actor, "file_dropped", null, { file: name, bytes: data.length });
-        return json(res, 200, {
-          message: `Got ${name}. Radar reads it within a minute or two; what it finds shows up in Memory and the inbox.`,
-        });
-      }
-      // The config is read fresh: an MCP server added with `radar mcp add` shows up without restarting the UI.
-      if (path === "/api/services" && req.method === "GET")
-        return json(
-          res,
-          200,
-          allServices(loadConfig(c.home)).map((s) => serviceView(c.db, c.cfg, s)),
-        );
-      const sm = /^\/api\/services\/([a-z0-9-]+)(?:\/(check|read))?$/.exec(path);
-      if (sm) {
-        const s = serviceById(sm[1] as string, loadConfig(c.home));
-        if (!s) throw new HttpError(404, `no service ${sm[1]}`);
-        const sc = { db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor: uc.actor };
-        if (req.method === "PATCH" && !sm[2]) {
-          const { options, ...sched } = (await body(req)) as { options?: Record<string, string> } & Record<string, unknown>;
-          try {
-            for (const [k, v] of Object.entries(options ?? {})) setOption(c.db, uc.actor, s, k, String(v));
-            if (Object.keys(sched).length) setSchedule(c.db, uc.actor, s, sched as never);
-          } catch (e) {
-            if (e instanceof ServiceError) throw new HttpError(400, e.message);
-            throw e;
-          }
-          return json(res, 200, serviceView(c.db, c.cfg, s));
-        }
-        if (req.method === "POST" && sm[2] === "check") {
-          await checkService(sc, s);
-          return json(res, 200, serviceView(c.db, c.cfg, s));
-        }
-        if (req.method === "POST" && sm[2] === "read") {
-          const r = await pollServices(sourceCtx(sc), [s], nowMs(), { force: true });
-          return json(res, 200, {
-            ...serviceView(c.db, c.cfg, s),
-            message: r.found ? `Found ${r.found} new; Radar reads them next` : "Nothing new",
-          });
-        }
       }
       if (path === "/api/digest") return json(res, 200, digest(c.db));
       if (path === "/api/search")
@@ -822,8 +749,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
               e instanceof TrustError ||
               e instanceof MachineError ||
               e instanceof ForgeSetupError ||
-              e instanceof RoleError ||
-              e instanceof AckError
+              e instanceof RoleError
             ? 400
             : 500;
       if (status === 500) c.log.error("ui.error", (e as Error).stack ?? String(e));

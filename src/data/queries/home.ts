@@ -48,14 +48,6 @@ export function machinesLastSeen(db: Db): { name: string; last_seen: number | nu
   return stmt(db, "SELECT name, last_seen FROM machines").all() as { name: string; last_seen: number | null }[];
 }
 
-/** Broken invariants since `since`, newest first (payload as stored). */
-export function invariantsBrokenSince(db: Db, since: number): { at: number; payload: string }[] {
-  return stmt(db, "SELECT at, payload FROM events WHERE kind = 'invariant_broken' AND at > ? ORDER BY seq DESC").all(since) as {
-    at: number;
-    payload: string;
-  }[];
-}
-
 /** The connections agents exited on since `since`. */
 export function exitAccountsSince(db: Db, since: number): string[] {
   return (

@@ -11,6 +11,7 @@ import * as workerRows from "../data/tables/workers.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
+import { point } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { releaseSlot } from "../pool/pool.ts";
 import { endWorker } from "../tasks/finish.ts";
@@ -18,6 +19,9 @@ import { release } from "../tasks/tickets.ts";
 import { Herdr, herdrBin, herdrRunning } from "./client.ts";
 import { isGroupTab } from "./launcher.ts";
 import { markTabsClosed } from "./panes.ts";
+
+/** Labels of the tabs modules' conductor jobs open (the ingest tab), so they count as Radar's own. */
+export const JOB_TABS = point<string>("job-tabs");
 
 export type SessionOpts = { home: Home; cfg: Config; log: Logger; radarCmd: string; env: Record<string, string> };
 
@@ -124,7 +128,7 @@ export async function stopSession(
   const own = new Set([
     ...SESSION_TABS(o.radarCmd ?? "radar", { hub: true }).map((t) => t.label),
     ...o.cfg.schedule.map((j) => j.job),
-    "ingest",
+    ...JOB_TABS.list(),
   ]);
   const workerTabs = new Set(workerRows.openTabIds(o.db));
   let tabs: { tab_id: string; label: string }[] = [];
@@ -155,7 +159,7 @@ export async function stopSession(
   if (workers.length) say(`stopping ${workers.length} worker(s): ${workers.map((t) => t.label).join(", ")}`);
   for (const t of workers) await close(t);
 
-  // Every run ends with its claim (src/evals/invariants.ts, released-run-ends), so its pane is the sweep's to close if
+  // Every run ends with its claim (src/invariants/invariants.ts, released-run-ends), so its pane is the sweep's to close if
   // its tab didn't.
   const busy = inProgressClaims(o.db);
   for (const t of busy) {

@@ -16,9 +16,8 @@ import { nowMs } from "../lib/time.ts";
 import { type Decision, decide, normalizeAll } from "../policy/policy.ts";
 import { noteCall, noteResult } from "../policy/stuck.ts";
 import { loadRole, type Role } from "../roles/roles.ts";
-import { serviceByMcp } from "../services/index.ts";
-import { optionOf, verbReads } from "../services/service.ts";
 import { classify, stanceHint } from "../stance/classify.ts";
+import { TOOL_GUARDS } from "./guards.ts";
 
 /** `messages`: on a worker machine, this run's waiting messages, already fetched from the hub; absent on the hub, where
  *  they're read from the database. */
@@ -93,15 +92,13 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
       d = decide(x, role, c.home, { attribution });
       if (!d.allow) break;
     }
-    // A service's MCP server set to read-only allows only its reading tools.
-    const mcp = /^mcp__(.+?)__(.+)$/.exec(call.name);
-    const svc = mcp ? serviceByMcp(mcp[1] as string, cfg) : null;
-    const reads = mcp ? (svc?.mcp?.reads ?? verbReads)(mcp[2] as string) : true;
-    if (d.allow && svc && !reads && svc.options?.some((o) => o.key === "access") && optionOf(c.db, svc, "access") === "read")
-      d = {
-        allow: false,
-        reason: `${svc.name} is set to read-only for agents: ${mcp?.[2]} changes things there. Describe the change in your reply or handoff (the person can allow changes: radar services set ${svc.id} --access full)`,
-      };
+    // What modules check on top of the policy (src/hook/guards.ts).
+    const gc = { db: c.db, cfg, role, actor: `agent:${recordedRole(c)}`, ticket: c.env.RADAR_TICKET ?? null };
+    for (const g of TOOL_GUARDS.list()) {
+      if (!d.allow) break;
+      const reason = g.check?.(call, gc);
+      if (reason) d = { allow: false, reason };
+    }
     const ticket = c.env.RADAR_TICKET ?? null;
     const what =
       call.tool === "bash" ? String(call.input.command ?? "").slice(0, 200) : String(call.input.file_path ?? call.input.path ?? "");
@@ -120,13 +117,7 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
     const steer =
       d.allow && io.steerOn === "pre-tool" && ticket && Number.isInteger(epoch) && epoch > 0 ? takeMessage(c, ticket, epoch) : null;
     if (d.allow) {
-      // A change made through a service's MCP is recorded.
-      if (mcp && !reads)
-        event(c.db, `agent:${recordedRole(c)}`, "service_call", ticket, {
-          service: mcp[1],
-          tool: mcp[2],
-          input: JSON.stringify(call.input).slice(0, 1000),
-        });
+      for (const g of TOOL_GUARDS.list()) g.allowed?.(call, gc);
       c.log.debug("policy.allow", `${call.name} ${what}`, { role: recordedRole(c), task: ticket ?? undefined, harness });
       return io.allow(steer);
     }

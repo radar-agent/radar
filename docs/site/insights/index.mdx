@@ -30,6 +30,7 @@ Everything here comes from three records Radar writes as it works, all in the da
 | What spent tokens and produced nothing? | `radar usage --by waste` ([What bought nothing](/docs/insights/usage#what-bought-nothing)) |
 | Who did what to this task, and when? | `radar show <id>`, or the task's history ([The event log](/docs/insights/activity)) |
 | Did an agent try something it wasn't allowed to? | `radar get event --kind tool_denied`, `radar logs --level warn` ([The event log](/docs/insights/activity#refusals)) |
+| Which model does each kind of work best, for what it costs? | `radar eval scorecard` ([Usage and cost](/docs/insights/usage#which-model-does-each-kind-of-work-best)) |
 | Is Radar itself behaving as designed? | `radar eval invariants` ([The event log](/docs/insights/activity#checks-on-radar-itself)) |
 | How well is the work going: rounds, repeats, cost per task? | **Activity**, or `radar metrics` ([The event log](/docs/insights/activity#how-the-work-is-going)) |
 | What does Radar believe, and why? | `radar trace <belief>` ([Memory](/docs/using-radar/memory)) |

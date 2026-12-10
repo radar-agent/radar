@@ -179,3 +179,20 @@ test("a cap hit mid-review on one connection leaves the model to another connect
     codex.restore();
   }
 });
+
+test("a reviewer's sentence with a brace after its JSON is still its review; an answer without findings isn't one", () => {
+  // The reply a reviewer gave: its JSON, a blank line, then prose with a brace in it.
+  const codex = fakeCodex(answered('{"findings": []}\n\nI checked every `{ … }` block; none of them change behaviour.'));
+  const claude = fakeClaude('{"verdict": "pass"}');
+  try {
+    const out = review(["codex/subscription/gpt-5", "claude/subscription/sonnet", "claude/subscription/opus"]);
+    assert.deepEqual(
+      out.map((r) => [r.source, r.findings.length]),
+      [["codex/subscription/gpt-5", 0]],
+      "Codex reviewed and found nothing; neither Claude answer is a review, so no second review stands in as clean",
+    );
+    assert.deepEqual(claude.models(), ["sonnet", "opus"], "each unusable answer gave its place to the next model");
+  } finally {
+    codex.restore();
+  }
+});

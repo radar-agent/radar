@@ -5,6 +5,7 @@
 // can't: wake an idle session without anything typed into its tab.
 // RADAR_HOOK_CMD (set by Radar when it starts pi) is how to run radar.
 import { execFile, execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 type HookReply = { block?: boolean; reason?: string; text?: string; steer?: string };
 
@@ -57,8 +58,27 @@ function news(idle: boolean): Promise<string> {
   });
 }
 
+/** A one-shot run's shaped reply (RADAR_REPLY_SCHEMA, a JSON Schema file): a tool pi holds to the schema, telling the
+ *  model what's wrong until it fits, that ends the run when called. Radar reads its arguments from pi's event stream
+ *  (src/harness/pi.ts: PI_REPLY_TOOL). */
+// biome-ignore lint/suspicious/noExplicitAny: pi's ExtensionAPI isn't a dependency of Radar.
+function replyTool(pi: any): void {
+  const file = process.env.RADAR_REPLY_SCHEMA;
+  if (!file) return;
+  pi.registerTool({
+    name: "submit_reply",
+    label: "Submit reply",
+    description: "Give your answer. Call this once, when you're done; it ends your run. Your answer is its arguments, not text.",
+    parameters: JSON.parse(readFileSync(file, "utf8")),
+    async execute() {
+      return { content: [{ type: "text", text: "Received." }], details: {}, terminate: true };
+    },
+  });
+}
+
 // biome-ignore lint/suspicious/noExplicitAny: pi's ExtensionAPI isn't a dependency of Radar.
 export default function (pi: any) {
+  replyTool(pi);
   pi.on("tool_call", async (event: { toolName: string; input: Record<string, unknown> }, ctx: { cwd?: string }) => {
     const r = ask("pre-tool", { tool: event.toolName, input: event.input, cwd: ctx?.cwd ?? process.cwd() });
     if (r.block) return { block: true, reason: r.reason ?? "blocked by Radar's policy" };

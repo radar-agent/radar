@@ -18,4 +18,4 @@ Each line of the text starts with its number (`L12:`). Every item you return cit
 
 Be selective: a one-hour meeting usually has a handful of each, not dozens. Use the people's own words where you can.
 
-Answer with JSON only: {"title": "…", "date": "YYYY-MM-DD or null", "attendees": ["…"], "summary": "two or three sentences", "commitments": [{"owner": "…", "mine": false, "text": "…", "due": null, "line": 12}], "decisions": [{"title": "…", "why": "…", "line": 30}], "learned": [{"about": "…", "claim": "…", "line": 41}], "open_questions": [{"text": "…", "line": 55}]}
+Answer in the shape your task gives (its fields say what each holds).

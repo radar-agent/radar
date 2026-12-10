@@ -35,6 +35,7 @@ import { loadRole, type Role } from "../roles/roles.ts";
 import { contextPath } from "../tasks/context.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { TRANSITIONS } from "../tasks/tickets.ts";
+import { GLANCE, OPERATING } from "./briefing.ts";
 import { situation } from "./situation.ts";
 
 export const tokens = (s: string) => Math.ceil(s.length / 4);
@@ -179,7 +180,21 @@ export function operatingSection(home: Home): string {
     .filter(([, to]) => to.length)
     .map(([from, to]) => `${from} → ${to.join(" | ")}`)
     .join("; ");
-  return text.replaceAll("{{lifecycle}}", moves).replaceAll("{{home}}", home.root);
+  return text
+    .replaceAll("{{lifecycle}}", moves)
+    .replaceAll("{{home}}", home.root)
+    .replace(
+      /^\{\{glance\}\}\n/m,
+      GLANCE.list()
+        .map((l) => `${l}\n`)
+        .join(""),
+    )
+    .replace(
+      /^\{\{modules\}\}\n/m,
+      OPERATING.list()
+        .map((p) => `${p}\n`)
+        .join("\n"),
+    );
 }
 
 /** When the person last talked with the lead (the end of that conversation), for "since you last talked". */

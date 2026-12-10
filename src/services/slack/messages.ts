@@ -4,7 +4,8 @@
 //
 // The cursor is each conversation's newest timestamp read, and each followed thread's. A conversation seen for the
 // first time starts from now: Radar doesn't read back through history.
-import type { Inbound, Source, SourceCtx } from "../service.ts";
+import type { Inbound } from "../../pipelines/pipelines.ts";
+import type { Source, SourceCtx } from "../service.ts";
 import {
   type Conversation,
   followThread,

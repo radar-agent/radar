@@ -6,7 +6,7 @@ import type { Home } from "../lib/home.ts";
 import { loadRole } from "../roles/roles.ts";
 import { layerOff } from "./catalog.ts";
 import { modelInfo } from "./registry.ts";
-import { parseRoute, pickRoute, type Route, routesFor, routeText } from "./routes.ts";
+import { advise, parseRoute, pickRoute, type Route, type RouteQuestion, routesFor, routeText } from "./routes.ts";
 
 /** The label on a ticket that left small models: it never runs on one again. */
 export const ESCALATED = "escalated";
@@ -36,15 +36,19 @@ export function routeForWork(
     held: (account: string) => string | null;
     fits?: (r: Route) => string | null;
     ownServer?: (r: Route) => boolean;
+    /** Asks the route advisors (ROUTE_ADVISORS) to reorder or add to the list: only where the run will start, and
+     *  never over the work's own model. */
+    advise?: Omit<RouteQuestion, "routes">;
   },
-): { route: Route; account: string; index: number } | { route: null; why: string } {
+): { route: Route; account: string; index: number; advice: ReturnType<typeof advise>["advice"] } | { route: null; why: string } {
   let tier: "frontier" | "small" = "frontier";
   try {
     tier = loadRole(home, w.role).tier;
   } catch {}
   const r = routesFor(cfg, w.role, tier, o.installed, w.model ?? null);
   const legacy = r.from.startsWith("harness ");
-  const p = pickRoute(r.routes, {
+  const a = o.advise && !w.model ? advise({ ...o.advise, routes: r.routes }) : { routes: r.routes, advice: null };
+  const p = pickRoute(a.routes, {
     available: (h) => legacy || o.installed(h),
     held: o.held,
     blocked: (x) => {
@@ -54,6 +58,6 @@ export function routeForWork(
       return layerOff(cfg, x, { custom: info.custom || Boolean(o.ownServer?.(x)), supported: info.efforts }) ?? o.fits?.(x) ?? null;
     },
   });
-  if (p.route) return { route: p.route, account: p.account, index: p.index };
+  if (p.route) return { route: p.route, account: p.account, index: p.index, advice: a.advice };
   return { route: null, why: `no route for ${w.role} can run now (${r.from}): ${p.skipped.map((x) => `${x.route}: ${x.why}`).join("; ")}` };
 }

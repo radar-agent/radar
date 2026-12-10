@@ -1,11 +1,10 @@
 // Linear, through Linear's hosted MCP server (https://linear.app/docs/mcp). The lead gets it; workers don't.
 //
-// The server accepts a Linear API key as a bearer token, which Claude Code fetches with `radar mcp-auth linear` (its
-// headersHelper, answered by authHeader below), so the key never sits in a config file, an argument or the agent's
-// environment. The policy engine refuses an agent running that command itself.
+// The server accepts a Linear API key as a bearer token: the server is `auth: "header"`, and the header comes from
+// `radar mcp-auth linear` (answered by authHeader below), so the key never sits in a config file, an argument or the
+// agent's environment. The policy engine refuses an agent running that command itself.
 import type { Db } from "../../data/db.ts";
 import type { Home } from "../../lib/home.ts";
-import { RADAR_CMD } from "../../lib/self.ts";
 import { readSecret } from "../../secrets/vault.ts";
 import { optionOf, type Service } from "../service.ts";
 
@@ -44,7 +43,7 @@ export const linearService: Service = {
     server(db) {
       const access = optionOf(db, linearService, "access");
       if (access === "off") return null;
-      return { type: "http", url: access === "read" ? `${MCP_URL}/readonly` : MCP_URL, headersHelper: `${RADAR_CMD} mcp-auth linear` };
+      return { url: access === "read" ? `${MCP_URL}/readonly` : MCP_URL, auth: "header" };
     },
   },
   async check(c) {
