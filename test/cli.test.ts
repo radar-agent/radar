@@ -69,6 +69,17 @@ test("every help entry is placed in radar help exactly once, and every placement
   assert.doesNotThrow(() => helpText(commands()));
 });
 
+test("every command an agent may type can be looked up: radar <command> --help and radar help <command> find it", () => {
+  const all = commands();
+  for (const c of all) {
+    if (c.hidden || !c.name) continue;
+    assert.doesNotMatch(helpFor(all, c.name), /isn't in radar help/, `radar ${c.name} --help finds nothing`);
+  }
+  const help = resolve(all, ["help", "rule", "depart"]);
+  assert.deepEqual(help && { name: help.command.name, pos: help.pos }, { name: "help", pos: ["rule", "depart"] });
+  assert.match(helpFor(all, "rule"), /radar rule depart <rule id>/, "a noun's help lists its verbs");
+});
+
 test("the words people type find the command they always found", () => {
   const at = (...pos: string[]) => {
     const r = resolve(commands(), pos);

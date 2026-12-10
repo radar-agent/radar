@@ -199,6 +199,21 @@ export function prepareInput(r: Resource, op: "create" | "patch", input: Record_
   return out;
 }
 
+/** Text fields with `add` after what they hold now, a blank line apart: a patch that adds to a brief or a body
+ *  rather than replacing it. */
+function appended(r: Resource, cur: Record_, input: Record_, add: Record<string, string>): Record_ {
+  const out: Record_ = {};
+  for (const [k, text] of Object.entries(add)) {
+    const f = r.fields[k];
+    if (!f) throw new ResourceError(`${r.name} has no field ${k} (fields: ${Object.keys(r.fields).join(", ")})`);
+    if (f.type !== "text" && f.type !== "string") throw new ResourceError(`${r.name}.${k} isn't text, so nothing can be appended to it`);
+    if (k in input) throw new ResourceError(`${r.name}.${k}: set it or append to it, not both`);
+    const was = typeof cur[k] === "string" ? (cur[k] as string).trimEnd() : "";
+    out[k] = was ? `${was}\n\n${text.trim()}` : text.trim();
+  }
+  return out;
+}
+
 const pc = (c: Ctx): PoolCtx => ({ db: c.db, home: c.home, log: c.log, actor: c.actor, budget: c.cfg.budget });
 const pick = (o: Record_, keys: string[]) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, o[k]]));
 
@@ -1373,7 +1388,7 @@ export function perform(
   c: Ctx,
   name: string,
   op: "list" | "get" | "create" | "patch" | "delete",
-  o: { id?: string; input?: Record_; filter?: Record<string, string> } = {},
+  o: { id?: string; input?: Record_; append?: Record<string, string>; filter?: Record<string, string> } = {},
 ): Record_ | Record_[] {
   const r = resource(name);
   const need = () => {
@@ -1394,12 +1409,16 @@ export function perform(
         return r.create(c, prepareInput(r, "create", o.input ?? {}));
       case "patch": {
         if (!r.patch) throw new ResourceError(`can't patch a ${r.name}: ${operations(r).patch}`);
-        const input = prepareInput(r, "patch", o.input ?? {});
-        if (!Object.keys(input).length) throw new ResourceError("nothing to change: pass --<field> <value>");
-        if (!r.get(c, need())) throw new ResourceError(`no ${r.name} ${o.id}`);
-        // All of it or none: a refused field leaves the fields given with it unchanged too.
         const patch = r.patch.bind(r);
-        return tx(c.db, () => patch(c, need(), input));
+        // All of it or none: a refused field leaves the fields given with it unchanged too. An append reads the field
+        // in the same transaction, so nothing written meanwhile is lost.
+        return tx(c.db, () => {
+          const cur = r.get(c, need());
+          if (!cur) throw new ResourceError(`no ${r.name} ${o.id}`);
+          const input = prepareInput(r, "patch", { ...(o.input ?? {}), ...appended(r, cur, o.input ?? {}, o.append ?? {}) });
+          if (!Object.keys(input).length) throw new ResourceError("nothing to change: pass --<field> <value> or --append-<field> <text>");
+          return patch(c, need(), input);
+        });
       }
       case "delete":
         if (!r.delete) throw new ResourceError(`can't delete a ${r.name}: ${operations(r).delete}`);

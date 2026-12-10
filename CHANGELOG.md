@@ -4,6 +4,17 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- `radar models route <role>` with no configurations shows that role's list, why any of them can't start now (held, over a cap, switched off), and the one its work starts on now; with no role, every role's. `radar models brief` ends with the roles not on their first configuration and where their work goes now.
+- `radar patch <kind> <id> --append-<field> "<text>"` adds to a text field (a ticket's brief) instead of replacing it, in the same all-or-nothing patch.
+- `radar help <command>` shows that command's entries, as `radar <command> --help` does. `radar rule depart` is in `radar help` (under memory), and takes `--ticket <id>` for a departure the lead records on a worker's behalf.
+
+### Fixed
+
+- A usage limit is news to Radar once per connection: another worker meeting a hold already in force extends it (the event says `continues`) without announcing it again.
+- The briefing's Needs fixing names every held connection with its own reason (a usage limit, a lost login, or agents dying at start) and until when, instead of only the newest hold, which it described as agents dying within seconds even for a limit met after half an hour of work.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

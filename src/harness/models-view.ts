@@ -371,13 +371,27 @@ export function modelsBrief(c: { db: Db; home: Home; cfg: Config }): string {
       : "";
     return `  - ${m.route}${cn.held ? ` (HELD until ${local(cn.held.until)})` : ""}: ${price(m)}${where}; ${trains(m)}${efforts.length ? `; effort ${efforts.join("/")}` : ""}${recordOf(m.stats)}${m.tags.length ? `; tags: ${m.tags.join(", ")}` : ""}${m.notes ? `; the person's note: ${m.notes}` : ""}`;
   });
+  // Roles not starting on their first configuration (a hold, a cap, a switch): where their work goes now.
+  const moved = v.groups.flatMap((g) => g.roles).filter((r) => r.routes[0]?.state !== "ok");
   return [
     `Configurations switched on (${on.length}${on.length > 25 ? ", the first 25" : ""}; write them harness/connection/model[@effort]):`,
     ...lines,
+    moved.length
+      ? `Roles not on their first configuration now (radar models route <role> shows any role's list):\n${moved.map((r) => `  - ${roleRouteLine(r)}`).join("\n")}`
+      : "Every role starts on its first configuration (radar models route <role> shows its list).",
     v.privacy.noTraining
       ? "The person has chosen never to use models that may train on what they're sent: those above all run under that rule."
       : "When choosing, prefer models that aren't trained on what they're sent; never route the person's code to one marked MAY TRAIN without asking.",
   ].join("\n");
+}
+
+/** A role's configurations, best first, with why one can't start now, and the one its work starts on now (the first
+ *  that can, as the Models page shows). */
+export function roleRouteLine(r: RoleView): string {
+  const from = r.from === "its own" ? "its own list" : r.from === "default" ? "the * list" : r.from;
+  const now = r.routes.find((x) => x.state === "ok");
+  const list = r.routes.map((x) => (x.state === "ok" ? x.route : `${x.route} (${x.state}: ${x.why})`)).join(" → ");
+  return `${r.name} (${from}): ${list}; starts on ${now ? now.route : "nothing now (it waits)"}`;
 }
 
 const recordOf = (s: Scorecard | null) =>

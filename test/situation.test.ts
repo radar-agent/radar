@@ -22,7 +22,8 @@ test("the operating manual names only commands that exist, and fills in the tick
   assert.match(text, /backlog → todo \| cancelled/);
   assert.match(text, /in_progress → review/);
   const help = helpText(commands());
-  const known = new Set([...help.matchAll(/^\s+radar ([a-z]+)/gm)].map((m) => m[1]));
+  // What radar help lists, and radar help itself.
+  const known = new Set([...[...help.matchAll(/^\s+radar ([a-z]+)/gm)].map((m) => m[1]), "help"]);
   for (const [, cmd] of text.matchAll(/`radar ([a-z]+)/g))
     assert.ok(known.has(cmd), `the manual mentions radar ${cmd}, which isn't a command`);
   // The lead's skills hold the how-to the manual points at: what they name must exist too.

@@ -33,7 +33,7 @@ export default {
     );
     // The lead's briefing says which connection is held, not that nothing starts, and what each role starts on now.
     const brief = situation({ db: sim.db, home: sim.w.home, cfg: sim.c.cfg, available: sim.c.available });
-    assert.match(brief, /nothing starts on claude\/subscription until/);
+    assert.match(brief, /claude\/subscription hit a usage limit \(.*?\): nothing starts on it until/);
     assert.doesNotMatch(brief, /no workers are starting/);
     assert.match(brief, /Starting now, by role: [^\n]*coder → pi\/openrouter\/deepseek\/deepseek-v4\.1-flash \(a fallback\)/);
     // Now pi's provider fails too: both accounts held, nothing more starts.

@@ -8,23 +8,13 @@ import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "n
 import { join } from "node:path";
 import type { Db } from "../data/db.ts";
 import { countParked } from "../data/queries/context.ts";
-import {
-  answeredSince,
-  doneSince,
-  failedInstalls,
-  failedSince,
-  lastHold,
-  lastJobRun,
-  lastSeqOf,
-  openLeaks,
-  sickCheckouts,
-} from "../data/queries/situation.ts";
+import { answeredSince, doneSince, failedInstalls, failedSince, lastJobRun, openLeaks, sickCheckouts } from "../data/queries/situation.ts";
 import * as asksTable from "../data/tables/asks.ts";
 import * as deltas from "../data/tables/deltas.ts";
 import * as rules from "../data/tables/rules.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workersTable from "../data/tables/workers.ts";
-import { agentsFailing } from "../harness/holds.ts";
+import { agentsFailing, type Hold, heldConnections } from "../harness/holds.ts";
 import { routeForWork } from "../harness/pick.ts";
 import { installed } from "../harness/registry.ts";
 import { accountOf, parseRoute, routeText } from "../harness/routes.ts";
@@ -111,6 +101,25 @@ export function conductorState(home: Home, cfg: Pick<Config, "tickMs">): Conduct
 }
 
 // ------------------------------------------------------------------------------------------------- pieces
+/** The connections the person's routes name, and Claude's subscription (the default). */
+const knownAccounts = (cfg: Config): string[] => [
+  "claude/subscription",
+  ...Object.values(cfg.routes ?? {})
+    .flat()
+    .map((r) => accountOf(parseRoute(r))),
+];
+
+/** A held connection, in words for the lead: what stopped it, until when, and that it's the agent, not the tickets. */
+function holdLine(h: { account: string } & Hold): string {
+  const what =
+    h.kind === "limit"
+      ? `${h.account} hit a usage limit (${h.why}): nothing starts on it until ${local(h.until)}${h.resets && h.resets > h.until ? `, when one worker tries it again (the limit says it resets at ${local(h.resets)})` : ""}`
+      : h.kind === "login"
+        ? `${h.account} isn't logged in (${h.why}): nothing starts on it until ${local(h.until)}, then one worker tries again; the person logs in`
+        : `the last few agents on ${h.account} died within seconds having spent nothing (${h.why}): nothing starts on it until ${local(h.until)}`;
+  return `${what}. That's the agent, not the tickets: don't requeue or rewrite them for it. Roles with another configuration fall through to it (the Models line says what each starts on now; \`radar models route <role>\` shows one); \`radar resume ${h.account}\` if the person says it's back`;
+}
+
 const short = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const tk = (t: Pick<Ticket, "id" | "title" | "priority">) => `${t.id} P${t.priority} "${short(t.title)}"`;
 
@@ -147,13 +156,7 @@ export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
       `${stale.length} claim(s) whose worker stopped (${stale.map((t) => t.id).join(", ")}); the conductor reaps them, saving their work as WIP commits`,
     );
   for (const f of SETUP_PROBLEMS.list()) out.push(...f({ db, home, cfg }));
-  const h = lastHold(db);
-  const resumedAt = lastSeqOf(db, "workers_resumed") ?? 0;
-  const heldAt = lastSeqOf(db, "workers_held") ?? 0;
-  if (h && h.until > nowMs() && heldAt > resumedAt)
-    out.push(
-      `${h.account ? `nothing starts on ${h.account} until ${local(h.until)}` : `no workers are starting until ${local(h.until)}`}: the last few agents died within seconds having spent nothing (${h.why}). That's the agent (a usage limit, an outage, a login), not the tickets: don't requeue or rewrite them for it.${h.account ? " Roles with another configuration fall through to it (Models, below, says what each starts on now)." : ""} They start again on their own; \`radar resume${h.account ? ` ${h.account}` : ""}\` if the person says the limit is back`,
-    );
+  for (const h of heldConnections(db, nowMs(), knownAccounts(cfg))) out.push(holdLine(h));
   for (const d of oftenDeparted(db, nowMs() - 30 * 86_400_000))
     out.push(
       `rule ${d.rule} ("${d.statement.slice(0, 70)}") was broken on purpose ${d.n} times in 30 days: it may need rewording or an exception (radar events, then ask the person)`,
@@ -374,17 +377,9 @@ export function situation(
 
   // Models: what's held, so the lead knows which work is falling through (src/harness/routes.ts).
   const routed = Object.keys(cfg.routes ?? {}).length;
-  const heldAccounts = [
-    ...new Set([
-      "claude/subscription",
-      ...Object.values(cfg.routes ?? {})
-        .flat()
-        .map((r) => accountOf(parseRoute(r))),
-    ]),
-  ].flatMap((a) => {
-    const h = agentsFailing(db, nowMs(), a);
-    return h ? [`${a} held until ${local(h.until, "time")} (${h.kind})`] : [];
-  });
+  const heldAccounts = heldConnections(db, nowMs(), knownAccounts(cfg)).map(
+    (h) => `${h.account} held until ${local(h.until, "time")} (${h.kind})`,
+  );
   lines.push(
     `- Models: ${routed ? `configurations set for ${routed} role(s)` : `none chosen: every role runs on harness ${cfg.harness}`}${heldAccounts.length ? `; ${heldAccounts.join("; ")}: roles on it fall through to their next configuration` : ""}. \`radar models brief\` lists what you may use, with cost, speed and record.`,
   );

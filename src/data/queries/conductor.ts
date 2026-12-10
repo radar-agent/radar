@@ -48,6 +48,23 @@ export function lastLimitLiftedSeq(db: Db, account: string): number | null {
   ).seq;
 }
 
+/** The newest workers_held on this connection: its seq and payload, or undefined. */
+export function lastHeldOn(db: Db, account: string): { seq: number; payload: Payload } | undefined {
+  const r = stmt(db, `SELECT seq, payload FROM events WHERE kind = 'workers_held' AND ${ACCOUNT_SQL} = ? ORDER BY seq DESC LIMIT 1`).get(
+    account,
+  ) as { seq: number; payload: string } | undefined;
+  return r ? { seq: r.seq, payload: parsed(r.payload) } : undefined;
+}
+
+/** The connections with an agent exit since `since` (ms). */
+export function exitAccountsSince(db: Db, since: number): string[] {
+  return (
+    stmt(db, `SELECT DISTINCT ${ACCOUNT_SQL} AS account FROM events WHERE kind = 'agent_exit' AND at >= ?`).all(since) as {
+      account: string;
+    }[]
+  ).map((r) => r.account);
+}
+
 /** The newest `limit` agent exits after event `seq` (on this connection, when given), newest first, payloads parsed. */
 export function agentExitsSince(db: Db, seq: number, limit: number, account?: string): { at: number; payload: Payload }[] {
   return (

@@ -6,7 +6,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "block",
-  help: "radar block <id> --by <id>    <id> waits until --by is done   (unblock: same flags)",
+  help: "radar block <id> --by <id>    <id> waits until --by is done   (radar unblock: same flags)",
   context: { proc: "cli" },
   run: (c, a) => {
     const id = need(a.pos[0], "ticket id");
