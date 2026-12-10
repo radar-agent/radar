@@ -19,18 +19,6 @@ export type JobRun = Static<typeof JobRun>;
 export const lastJobRun = (db: Db, job: string): JobRun | undefined =>
   stmt(db, "SELECT at, status, note FROM job_runs WHERE job = ? ORDER BY at DESC LIMIT 1").get(job) as JobRun | undefined;
 
-/** The latest workers_held event's payload, parsed. */
-export function lastHold(db: Db): { until: number; why: string; account?: string } | null {
-  const held = stmt(db, "SELECT payload FROM events WHERE kind = 'workers_held' ORDER BY seq DESC LIMIT 1").get() as
-    | { payload: string }
-    | undefined;
-  return held ? (JSON.parse(held.payload) as { until: number; why: string; account?: string }) : null;
-}
-
-/** The seq of the latest event of `kind`, or null when there's none. */
-export const lastSeqOf = (db: Db, kind: string): number | null =>
-  (stmt(db, "SELECT MAX(seq) AS n FROM events WHERE kind = ?").get(kind) as { n: number | null }).n;
-
 export const Leak = Type.Object({ name: Type.String(), at: Type.Integer(), ticket: Type.Union([Type.String(), Type.Null()]) });
 export type Leak = Static<typeof Leak>;
 

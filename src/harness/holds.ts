@@ -1,7 +1,15 @@
 // Holds (AGENTS.md, "Hold"): a usage limit (until it resets), a lost login, or a run of quick deaths. Read from the
 // agent exits in the event log, so every reader sees the same hold.
 import type { Db } from "../data/db.ts";
-import { agentExitsSince, claimedAndGoing, lastAgentExit, lastLimitLiftedSeq, lastResumedSeq } from "../data/queries/conductor.ts";
+import {
+  agentExitsSince,
+  claimedAndGoing,
+  exitAccountsSince,
+  lastAgentExit,
+  lastHeldOn,
+  lastLimitLiftedSeq,
+  lastResumedSeq,
+} from "../data/queries/conductor.ts";
 import { nowMs } from "../lib/time.ts";
 import { isAgentDown, isLoggedOut, isUsageLimit, resetTime } from "./down.ts";
 
@@ -86,4 +94,23 @@ export function agentsFailing(
   if (!newest.quick) return null;
   if (last.length < CRASH_RUN || !last.every((x) => x.quick) || now - newest.at >= HOLD_MS) return null;
   return { since: newest.at, until: newest.at + HOLD_MS, why: last.find((x) => x.why)?.why ?? "no reason given", kind: "crash" };
+}
+
+export type Hold = NonNullable<ReturnType<typeof agentsFailing>>;
+
+/** Whether a hold on `account` of `kind` carries on one already in force (recorded, not yet over, not ended by a
+ *  resume or a lifted limit): another worker meeting the same limit extends the hold, and isn't news. */
+export function holdContinues(db: Db, account: string, kind: Hold["kind"], now: number): boolean {
+  const prev = lastHeldOn(db, account);
+  if (!prev || prev.payload.kind !== kind || Number(prev.payload.until) <= now) return false;
+  return prev.seq > Math.max(lastResumedSeq(db) ?? 0, lastLimitLiftedSeq(db, account) ?? 0);
+}
+
+/** Every connection held now, among `accounts` and those any agent stopped on lately, each with its hold. */
+export function heldConnections(db: Db, now: number, accounts: string[] = []): ({ account: string } & Hold)[] {
+  const all = new Set([...accounts, ...exitAccountsSince(db, now - LIMIT_HOLD_MAX_MS)]);
+  return [...all].flatMap((account) => {
+    const h = agentsFailing(db, now, account);
+    return h ? [{ account, ...h }] : [];
+  });
 }

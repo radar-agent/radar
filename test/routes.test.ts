@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { applyCatalog, budgetHold, budgetsOf, effortFor, layerOff, windowEnd, windowStart } from "../src/harness/catalog.ts";
+import { type RouteState, roleRouteLine } from "../src/harness/models-view.ts";
 import { OfferError, parsePiModels, readModelsJson, removeServer, saveServer, setProviderKey, tokens } from "../src/harness/offers.ts";
 import { parsePiEvents } from "../src/harness/pi.ts";
 import { accountOf, harnessModel, parseRoute, pickRoute, routesFor, routeText, validateRoutes } from "../src/harness/routes.ts";
@@ -283,4 +284,28 @@ test("a ticket's own configuration is its worker's: its reviewer runs on the rev
   } finally {
     process.env.PATH = path;
   }
+});
+
+test("radar models route <role> reads a role's list: why each configuration can't start now, and the one it starts on", () => {
+  const at = (route: string, state: RouteState["state"], why: string | null) => ({ route, state, why }) as RouteState;
+  const coder = {
+    name: "coder",
+    description: "",
+    tier: "frontier" as const,
+    own: true,
+    from: "its own",
+    routes: [
+      at("claude/subscription/opus@medium", "held", "a usage limit, until 13:14"),
+      at("codex/subscription/gpt-6.2-sol@high", "held", "a usage limit, until 13:39"),
+      at("pi/openrouter/deepseek/deepseek-v4.1-flash@high", "ok", null),
+    ],
+  };
+  assert.equal(
+    roleRouteLine(coder),
+    "coder (its own list): claude/subscription/opus@medium (held: a usage limit, until 13:14) → codex/subscription/gpt-6.2-sol@high (held: a usage limit, until 13:39) → pi/openrouter/deepseek/deepseek-v4.1-flash@high; starts on pi/openrouter/deepseek/deepseek-v4.1-flash@high",
+  );
+  assert.match(
+    roleRouteLine({ ...coder, from: "default", routes: coder.routes.slice(0, 1) }),
+    /^coder \(the \* list\): .*; starts on nothing now \(it waits\)$/,
+  );
 });

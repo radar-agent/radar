@@ -12,6 +12,8 @@ radar patch <kind> <id> --<field> <value>...
 radar delete <kind> <id>
 ```
 
+A patch changes all the fields it names or none of them. To add to a text field instead of replacing it, name it with `--append-`: `radar patch ticket rd-a1b2c3 --append-brief "Also: keep the old export working."` puts the text after what the brief already says, a blank line apart.
+
 `radar schema` prints the same list in your terminal. **Who** says whether you can set a field (`read, set`), set it only when the record is created, or only read it; some records refuse some operations, and agents are refused more.
 
 <include>../../../site/.generated/records.md</include>

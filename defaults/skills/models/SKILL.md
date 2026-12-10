@@ -13,7 +13,7 @@ The person decides what may be used: harnesses, connections, models and effort l
 - Read `radar models brief` first: every configuration you may use, its price, its record here (runs, cost and time per run, how often its code passed review first time), the person's notes, and the models only a worker machine has (a ticket on one runs there).
 - Match the work: a frontier model at high effort for a hard or risky change; something cheap and fast for research, small fixes and reviews of small diffs. Say which you chose and why when you file.
 - Per ticket: `radar new … --model claude/subscription/opus@high`, or `radar patch ticket <id> --model …`.
-- Per role: `radar models route <role> <configuration>...`, best first. Work falls through to the next one when a connection hits a usage limit or a cap, so keep each list two or three deep across different connections.
+- Per role: `radar models route <role>` shows a role's list and what it starts on now; `radar models route <role> <configuration>...` sets it, best first. Work falls through to the next one when a connection hits a usage limit or a cap, so keep each list two or three deep across different connections.
 
 ## Privacy
 
@@ -27,4 +27,4 @@ The conductor and the review gate guard their code work: a frontier planner writ
 
 ## Limits and caps
 
-When a cap is reached or a connection is held, you hear about it. Suggest moving low-stakes roles to cheaper configurations; switches and caps are the person's. `radar resume <connection>` ends a hold once they say the limit is reset.
+When a cap is reached or a connection is held, you hear about it once, and the briefing's Needs fixing names every held connection and why. `radar models brief` ends with the roles not on their first configuration and where their work goes now, so there's nothing to check role by role. Suggest moving low-stakes roles to cheaper configurations; switches and caps are the person's. `radar resume <connection>` ends a hold once they say the limit is reset.

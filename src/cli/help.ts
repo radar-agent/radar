@@ -46,7 +46,7 @@ export const SECTIONS: Section[] = [
   {
     id: "records",
     title: "records: every kind of record supports the same operations (radar schema shows fields and rules)",
-    entries: ["get", "create", "patch", "delete", "schema"],
+    entries: ["get", "create", "patch", "patch#2", "delete", "schema"],
   },
   { id: "repos", title: "repos and the checkout pool", entries: ["repo add", "repo list", "repo step", "repo services", "repo env"] },
   { id: "settings", title: "settings (each explained; the web UI's Settings page shows the same)", entries: ["settings"] },
@@ -57,7 +57,7 @@ export const SECTIONS: Section[] = [
   },
   { id: "pool", entries: ["pool", "pool repair", "pool shrink", "pool docker", "trash empty", "land", "resume", "doctor"] },
   { id: "processes", title: "processes", entries: ["ui", "inbox", "meet", "lead", "conductor", "logs"] },
-  { id: "memory", title: "memory", entries: ["search", "trace", "digest", "flag accept", "sleep", "get#2"] },
+  { id: "memory", title: "memory", entries: ["search", "trace", "digest", "flag accept", "rule depart", "sleep", "get#2"] },
   { id: "identity", title: "identity: who Radar is, and what it still doesn't know about you", entries: ["identity"] },
   {
     id: "asks",
@@ -117,6 +117,7 @@ export const SECTIONS: Section[] = [
       "models note",
       "models route",
       "models route#2",
+      "models route#3",
       "models test",
       "models key",
       "models server",

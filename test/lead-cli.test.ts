@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createAsk } from "../src/inbox/asks.ts";
+import { createRule } from "../src/memory/rules.ts";
 import { findRepo } from "../src/pool/repos.ts";
 import { prDiff } from "../src/prs/diff.ts";
 import { getPr, type PrRow, prStatus } from "../src/prs/prs.ts";
@@ -114,4 +115,41 @@ test("an id's prefix finds its resource from the registry's own id shapes", () =
   assert.equal(resourceForId("src-a1b2c3")?.name, "source");
   assert.equal(resourceForId("rd-a1b2c3")?.name, "ticket");
   assert.equal(resourceForId("vx-a1b2c3"), null, "a voice example isn't a resource of its own");
+});
+
+test("radar patch --append-<field> adds to a ticket's brief instead of replacing it, and refuses a field that isn't text", () => {
+  const t = createTicket(w.db, "human:me", { title: "Export rules", brief: "Write the export rules." });
+  const ok = radar("patch", "ticket", t.id, "--append-brief", "Also: the CSV export keeps its header row.");
+  assert.equal(ok.code, 0, ok.err);
+  assert.equal(ok.err, "", "nothing ignored");
+  assert.equal(getTicket(w.db, t.id)?.brief, "Write the export rules.\n\nAlso: the CSV export keeps its header row.");
+  const bad = radar("patch", "ticket", t.id, "--append-priority", "1", "--append-brief", "lost?");
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.err, /isn't text[\s\S]*nothing was changed/);
+  assert.doesNotMatch(getTicket(w.db, t.id)?.brief ?? "", /lost\?/, "all of it or none");
+});
+
+test("radar help <command> shows that command's entries; radar rule depart is in it and takes --ticket", () => {
+  const help = radar("help", "rule");
+  assert.equal(help.code, 0, help.err);
+  assert.match(help.out, /radar rule depart <rule id> --why/);
+  assert.doesNotMatch(help.out, /radar init/, "one command's help, not all of it");
+  const rule = createRule(w.db, "human:me", {
+    statement: "Prove new behaviour with an end-to-end test",
+    domain: "code",
+    source: "explicit_ruling",
+  });
+  const t = createTicket(w.db, "human:me", { title: "Paging fix" });
+  const r = radar("rule", "depart", rule.id, "--why", "this repo has no end-to-end suite yet", "--ticket", t.id);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.err, "", "--ticket is read, not ignored");
+  const ev = w.db.prepare("SELECT ticket FROM events WHERE kind = 'rule_departed' ORDER BY seq DESC LIMIT 1").get() as { ticket: string };
+  assert.equal(ev.ticket, t.id);
+});
+
+test("radar models route <role> reads that role's list, and what it starts on now", () => {
+  const r = radar("models", "route", "coder");
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^coder \([^)]+\): .*; starts on /);
+  assert.match(radar("models", "route", "nobody").err, /no role nobody/);
 });

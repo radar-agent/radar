@@ -290,6 +290,8 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         at: r.at,
         text: `${p.pr} isn't converging (${p.why}): no more rounds; ${p.ticket} steps back and proposes what to do instead`,
       });
+    } else if (r.kind === "workers_held" && p.continues === true) {
+      // Another worker meeting a hold already announced: the hold's extended, which isn't news.
     } else if (r.kind === "workers_held" && p.kind === "limit") {
       items.push({
         seq: r.seq,

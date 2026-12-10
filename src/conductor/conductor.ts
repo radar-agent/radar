@@ -22,6 +22,7 @@ import {
   agentsFailing,
   CRASH_RUN,
   HOLD_MS,
+  holdContinues,
   LIMIT_HOLD_MAX_MS,
   LIMIT_HOLD_MS,
   LIMIT_PROBE_MS,
@@ -278,6 +279,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
           ...(held.resets ? { resets: held.resets } : {}),
           why: held.why,
           kind: held.kind,
+          ...(holdContinues(c.db, account, held.kind, now) ? { continues: true } : {}),
         });
       }
       // Held for a usage limit: check whether it's still there, rather than assume it until the reset.

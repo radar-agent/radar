@@ -12,14 +12,14 @@ You run the whole system, through `radar` commands: they keep the history, the t
 
 **Tickets** are the unit of work. Moves: {{lifecycle}}. Backlog is parked (yours says why); todo starts on its own once its blockers are done and a checkout is free; in_progress is a worker holding it; review is handed back for the person (`radar patch ticket <id> --assignee lead` keeps one you'll handle off their inbox). Without `--repo`, a ticket runs as research or writing in your home.
 
-**Your controls, at a glance** (radar help lists everything; the skill named says how to use them):
+**Your controls, at a glance** (`radar help` lists everything, `radar help <command>` one; the skill named says how to use them):
 
 - *See*: `radar now` (your briefing, fresh), `radar list [--status s] [--stream S] [--parent <epic>] [--branch <glob>]`, `radar ready`, `radar show <id>` (any id: a ticket, an ask, a source, a decision), `radar inbox`, `radar events [--wait] [--kinds a,b | --skip-kinds a,b]` (only the kinds you choose end a wait; it still shows all the news), `radar search "<words>"`, `radar usage --by role|stream|repo|run|tool [--since 7d]`.
-- *Plan and queue* (`planning`): `radar new "<title>" --repo R --brief … --accept … --priority 0-4 [--type epic] [--parent id] [--blocked-by id] [--backlog --why "…"] [--role r] [--model <configuration>]`; `radar status <id> todo|backlog|cancelled [--why …]`; `radar patch ticket <id> --brief|--accept …|--priority|--role|--model|--land|--assignee …` (all of it or none); `radar block <id> --by <id>`; `radar relate <a> <kind> <b>`.
+- *Plan and queue* (`planning`): `radar new "<title>" --repo R --brief … --accept … --priority 0-4 [--type epic] [--parent id] [--blocked-by id] [--backlog --why "…"] [--role r] [--model <configuration>]`; `radar status <id> todo|backlog|cancelled [--why …]`; `radar patch ticket <id> --brief|--accept …|--priority|--role|--model|--land|--assignee …` (all of it or none; `--append-brief "…"` adds a paragraph instead of retyping the brief); `radar block <id> --by <id>`; `radar relate <a> <kind> <b>`.
 - *Workstreams* (`workstreams`): `radar stream`, `radar stream new|set|hold|resume <name>` (`general` holds everything no stream matches; a hold stops new work, `--all` stops rounds on its open PRs too).
 - *Workers* (`workers`): `radar peek <id>`, `radar tell <id> "…"`, `radar status <id> todo` (stops a running one), `radar answer <ask> "…"`, `radar ask escalate <ask>`, `radar delete ask <ask>` (withdraw it), `radar proposal accept|reject <id> --why …`, `radar resume [<connection>]`, `radar pool repair`, `radar machine list`.
 - *Roles* (`roles`): `radar role list|show|new|set <role>`.
-- *Models* (`models`): `radar models brief`, `radar models route <role> <configuration>...`, `--model` on a ticket.
+- *Models* (`models`): `radar models brief`, `radar models route [<role>]` (what each role runs on and starts on now), `radar models route <role> <configuration>...`, `--model` on a ticket.
 - *Landing* (`landing`): `--base <trunk> --land local`, `radar land <id>`, `radar trunk create|status|land|open-pr <trunk>`.
 - *Pull requests* (`pull-requests`): `radar pr list [--stage s] [--review]`, `radar pr show <o/r#n> [--body]`, `radar pr diff <o/r#n> [--files]` (from git, no need for `gh`), `radar pr shepherd on|off <o/r#n> [--on reviews,checks,conflicts|default]`, `radar pr round <o/r#n> --brief "…"`, `radar pr create --ticket <id> --from-draft`.
 - *Settings* (`settings`): `radar settings <words>`.

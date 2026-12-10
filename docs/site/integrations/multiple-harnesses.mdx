@@ -60,9 +60,10 @@ Each entry is `harness/connection/model`, optionally `@effort`; `radar models li
 
 ```sh
 radar models
+radar models route reviewer
 ```
 
-Each role lists its configurations in order. When a connection hits a usage limit, `radar now` shows it held, with its reset time, and the next task starts on the next configuration in its role's list.
+Each role lists its configurations in order. `radar models route <role>` prints one role's list, why any of them can't start now, and the one its work starts on; with no role, every role's. When a connection hits a usage limit, `radar now` shows it held, with its reset time, and the next task starts on the next configuration in its role's list.
 
 </Step>
 </Steps>
