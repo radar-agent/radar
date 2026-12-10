@@ -423,19 +423,26 @@ const TEXT_FLAG =
   /(^|\s)(--body|--brief|--title|--why|--message|--text|--note|--description|--summary|--handoff|--question|--answer|-m)(=|\s+)$/;
 const blank = (s: string) => s.replace(/[^\n]/g, " ");
 
+/** Programs that read a heredoc as code in a language other than the shell's. */
+const INTERPRETER = /^(python[\d.]*|node|deno|bun|ruby|perl|php|lua)$/;
+
 /** `cmd` with the prose it carries blanked out, so the rules judge only what runs. Blanked: the body of a heredoc fed to `cat` or `tee` (writing a file, or
- *  `$(cat <<'EOF' …)` as a flag's value), and the quoted value of a prose flag (--body, --brief, -m …). Never blanked:
- *  a heredoc fed to anything else (`bash <<EOF` is code), or text the shell would expand (`$(…)` or backticks in
+ *  `$(cat <<'EOF' …)` as a flag's value), and the quoted value of a prose flag (--body, --brief, -m …). A heredoc fed to
+ *  another language (`python3 - <<EOF`) keeps its words but loses its `<` and `>`. Never blanked: a heredoc fed to a
+ *  shell or anything else (`bash <<EOF` is code), or text the shell would expand (`$(…)` or backticks in
  *  double quotes or under an unquoted delimiter), so text can't hide a command. */
 export function withoutText(cmd: string): string {
   const heredocs = cmd.replace(
     /<<-?[ \t]*(['"]?)([A-Za-z_][\w-]*)\1([^\n]*)\n([\s\S]*?)\n([ \t]*)\2[ \t]*(?=\n|$)/g,
     (whole: string, q: string, tag: string, rest: string, body: string, indent: string, at: number) => {
       const line = cmd.slice(cmd.lastIndexOf("\n", at - 1) + 1, at);
-      const fedTo = (line.split(/\|\||&&|[|;]|\$\(/).at(-1) ?? "").trim().split(/\s+/)[0];
-      if (fedTo !== "cat" && fedTo !== "tee") return whole;
+      const fedTo = (line.split(/\|\||&&|[|;]|\$\(/).at(-1) ?? "").trim().split(/\s+/)[0] ?? "";
+      const text = fedTo === "cat" || fedTo === "tee";
+      if (!text && !INTERPRETER.test(fedTo)) return whole;
       if (!q && /\$\(|`/.test(body)) return whole;
-      return `<<${q}${tag}${q}${rest}\n${blank(body)}\n${indent}${tag}`;
+      // Another language's code isn't shell: its `<` and `>` (`if i>0:`) aren't redirections. Its words stay.
+      const kept = text ? blank(body) : body.replace(/[<>]/g, " ");
+      return `<<${q}${tag}${q}${rest}\n${kept}\n${indent}${tag}`;
     },
   );
   return heredocs.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, (quoted: string, at: number) => {

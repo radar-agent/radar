@@ -301,6 +301,31 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
+    id: "decided-stepback-closes",
+    says: "A step-back the lead decided (accepted or rejected) closes: it never goes back on the queue, where its read-only role could only propose again.",
+    incident: "2026-12-08: a PR's step-back accepted with a revised brief went back to todo on the stepback role, and bounced four rounds",
+    check(db, since) {
+      const requeued = events(db, ["status"], since).filter((e) => e.p.to === "todo" && e.ticket);
+      return events(db, ["proposal_decided"], since).flatMap((d) => {
+        if (!d.ticket || getTicket(db, d.ticket)?.role !== "stepback") return [];
+        const back = requeued.find((e) => e.ticket === d.ticket && e.seq > d.seq);
+        return back ? [v(this.id, back, `${d.ticket} is a step-back the lead decided, and it went back on the queue`)] : [];
+      });
+    },
+  },
+  {
+    id: "pass-needs-a-reviewer",
+    says: "The review gate passes a change only when at least one reviewer reviewed it.",
+    incident: "2026-12-08: the only code-reviewer left returned unusable JSON, and the gate passed the change with no reviewer; it landed",
+    check(db, since) {
+      return events(db, ["gate"], since).flatMap((e) =>
+        e.p.status === "pass" && Array.isArray(e.p.reviewers) && e.p.reviewers.length === 0
+          ? [v(this.id, e, `${e.ticket} passed review at ${String(e.p.head ?? "").slice(0, 10)} with no reviewer`)]
+          : [],
+      );
+    },
+  },
+  {
     id: "stream-reserve-respected",
     says: "A checkout a workstream reserves is leased only by that stream's tickets, or lent while the stream lends.",
     incident: "2026-12-01: the plan's guard for workstreams (docs/plans/insights.md), after lanes let long tickets hold the my-app pool",

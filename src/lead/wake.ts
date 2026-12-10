@@ -30,6 +30,7 @@ import { getAsk } from "../inbox/asks.ts";
 import { type Config, DEFAULT_CONFIG } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
+import { isLead } from "../tasks/tickets.ts";
 import { currentLeadHarness, DeliverState, deliverToLead, type LeadIO } from "./deliver.ts";
 
 /** One line of news; `kind` is the event kind it comes from (LEAD_NEWS_KINDS). `quiet`: it reaches the lead with its
@@ -176,7 +177,8 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         at: r.at,
         text: `${r.ticket} ${quote(title(r.ticket))}: every ask on it is answered, so it's back on the queue with the answers in its handoff. Nothing to do unless it shouldn't run (radar status ${r.ticket} backlog)`,
       });
-    } else if (r.kind === "answered" && r.actor.startsWith("human:")) {
+    } else if (r.kind === "answered" && r.actor.startsWith("human:") && !isLead(r.actor)) {
+      // The lead's own answers (`human:<you> via lead` from its attended session) aren't news to it.
       // A ticket that waited on the answer requeues itself once every ask is in (answers_in); any other ticket's next
       // step is the lead's call.
       const t = ticketRow(r.ticket);
@@ -369,6 +371,12 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
           ? `opening ${r.ticket}'s PR waits for a checkout (${first(String(p.why ?? ""), 200)}); Radar opens it by itself once one frees: nothing to do`
           : `opening ${r.ticket}'s PR failed: ${first(String(p.why ?? ""), 200)}`,
       });
+    } else if (r.kind === "pr_close_failed") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `closing ${p.pr} as ${p.ask} answered failed: ${first(String(p.why ?? ""), 200)}. Close it yourself (radar pr close ${p.pr} --why "…") or tell the person why it can't be`,
+      });
     } else if (r.kind === "meeting_read") {
       items.push({
         seq: r.seq,
@@ -426,7 +434,7 @@ export function leadNews(db: Db, when: "message" | "turn-end", askLeadMs = DEFAU
   const lead =
     when === "message"
       ? "Since you last looked (from the event log, not the person; act on what needs you after answering them)"
-      : "Came in while you worked (from the event log, not the person; handle what needs you, then stop)";
+      : "Came in while you worked (from the event log, not the person; handle what needs you, then reply with exactly — and nothing else: the person reads the board, not a summary)";
   return `[news] ${lead}:\n${items.map((i) => `- ${local(i.at, "time")} ${i.text}`).join("\n")}`;
 }
 

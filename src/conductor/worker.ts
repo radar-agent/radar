@@ -42,6 +42,7 @@ import { type Harness, NO_USAGE } from "../harness/harness.ts";
 import { QUICK_CRASH_MS, quickAgain } from "../harness/holds.ts";
 import { harnessByName } from "../harness/index.ts";
 import { hookEnv, StreamFold } from "../harness/kit.ts";
+import { isSmall } from "../harness/pick.ts";
 import { adapter } from "../harness/registry.ts";
 import { parseRoute } from "../harness/routes.ts";
 import { wrap } from "../harness/transcript.ts";
@@ -54,7 +55,7 @@ import { markUnhealthy, unhealthy } from "../machines/health.ts";
 import { listMachines } from "../machines/machines.ts";
 import { recentSteps } from "../policy/stuck.ts";
 import { LandError, type Landed, landTicket } from "../pool/land.ts";
-import { ensureDeps, releaseSlot, type Slot, slotEnv, slotOfTicket, withCheckout } from "../pool/pool.ts";
+import { ensureDeps, PoolFull, releaseSlot, type Slot, slotEnv, slotOfTicket, withCheckout } from "../pool/pool.ts";
 import { findRepo, landedBy, landing, type Repo } from "../pool/repos.ts";
 import { prepareCheckout, resolveEnv, SetupFailed, STEP_TIMEOUT, stepEnv } from "../pool/steps.ts";
 import { pushFastForward } from "../pool/trunk.ts";
@@ -65,7 +66,7 @@ import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets
 import { LiveTracker } from "../usage/live-context.ts";
 import { paneTitle } from "./conductor.ts";
 import { silence } from "./silence.ts";
-import { CHECK_TRIES, checkChange, escalate, isSmall, routeOfRun, specOf } from "./small.ts";
+import { CHECK_TRIES, checkChange, escalate, routeOfRun, specOf } from "./small.ts";
 import type { Beat, RunEnd, WorkerApi } from "./worker-api.ts";
 
 export type { WorkerCtx };
@@ -328,7 +329,7 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
     `${r.status}${"blocking" in r ? `: ${r.blocking.length} blocking` : ""}${"advisory" in r ? `, ${r.advisory.length} advisory` : ""}`,
   );
   process.stdout.write(
-    `${r.status === "pass" ? "\x1b[32m✓ passed\x1b[0m" : r.status === "blocked" ? `\x1b[33m! ${r.blocking.length} blocking: back for round ${r.round}\x1b[0m` : r.status === "stepback" ? "\x1b[31m■ not converging: stepping back\x1b[0m" : r.status === "secret" ? "\x1b[31m✗ a secret in the change: nothing was sent\x1b[0m" : `· ${r.why}`}\n`,
+    `${r.status === "pass" ? "\x1b[32m✓ passed\x1b[0m" : r.status === "blocked" ? `\x1b[33m! ${r.blocking.length} blocking: back for round ${r.round}\x1b[0m` : r.status === "stepback" ? "\x1b[31m■ not converging: stepping back\x1b[0m" : r.status === "secret" ? "\x1b[31m✗ a secret in the change: nothing was sent\x1b[0m" : r.status === "unreviewed" ? `\x1b[31m✗ not reviewed: ${r.why}\x1b[0m` : `· ${r.why}`}\n`,
   );
   const actor = `agent:worker-${id}`;
   if (r.status === "pass") {
@@ -352,6 +353,10 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
       if (after && lead) landPassed(c, id, repo, lead);
     }
   } else if (r.status === "skipped") finish(c, actor, id, epoch, "review", { handoff });
+  else if (r.status === "unreviewed")
+    finish(c, actor, id, epoch, "review", {
+      handoff: `${handoff}\n\n## Not reviewed: ${r.why}\nNothing was pushed or landed. Once a code-reviewer can run, \`radar status ${id} todo\` hands it back through review again; or check the change yourself.`,
+    });
   else if (r.status === "blocked") {
     // One blocked review is a small model's last: the round goes to a frontier model (src/conductor/small.ts).
     const moved = small && ran ? escalate(c.db, id, ran, `its change was blocked in review (round ${r.round})`) : "";
@@ -492,9 +497,12 @@ function openAfterGate(
     process.stdout.write(`\x1b[32m→ ${r.url}\x1b[0m\n`);
     return { url: r.url, below: r.below };
   } catch (e) {
-    const why = (e as Error).message.slice(0, 4000);
+    // Only the pool was full (a PR below it needed a checkout): the conductor opens it from the draft once one frees
+    // (retryPrOpenings), as it does for `radar pr create --from-draft`.
+    const retry = e instanceof PoolFull ? { draft: c.cfg.prOpen === "draft" } : undefined;
+    const why = `${(e as Error).message.slice(0, 4000)}${retry ? ". Radar opens it by itself once a checkout frees" : ""}`;
     log.warn("pr.open_failed", why);
-    event(c.db, `agent:worker-${t.id}`, "pr_create_failed", t.id, { why });
+    event(c.db, `agent:worker-${t.id}`, "pr_create_failed", t.id, { why, ...(retry ? { retry } : {}) });
     return { below: [], why };
   }
 }

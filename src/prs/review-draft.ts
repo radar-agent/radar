@@ -50,6 +50,7 @@ export function postDraft(c: { db: Db; gh: Forge }, actor: Actor, key: string): 
   // A stored draft's media links are absolute (stageReview), so where this runs doesn't matter.
   const r = reviewWithMedia(c.gh, row, JSON.parse(d.note as string) as ReviewDraft, "/");
   const url = c.gh.review(row.node_id as string, r);
+  prs.patch(c.db, key, { fingerprint: null });
   prItems.dispose(c.db, key, d.item, "fixed", url, nowMs());
   prItems.dispose(c.db, key, `reviewed:${d.item.slice("draft:".length)}`, "fixed", url, nowMs());
   event(c.db, actor, "pr_reviewed", row.ticket, { pr: key, url });

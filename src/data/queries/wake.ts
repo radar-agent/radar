@@ -35,6 +35,7 @@ export const LEAD_NEWS_KINDS = [
   "time_due",
   "ingest_failed",
   "pr_create_failed",
+  "pr_close_failed",
   "rule_departed",
   "pr_stepback",
   "review_stepback",

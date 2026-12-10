@@ -27,6 +27,7 @@ Connecting a host, for people: `docs/site/automation/pull-requests.mdx` and `rad
 | Nested groups | `nested: true`: a repo can be `group/sub/app` | a remote whose path isn't `owner/name` is no repo on it |
 | A real request budget | `rateLimited: true`: its poll's `rate` is a budget to pace by (GitHub's hourly points) | its `rate` is ignored, and the poll keeps its usual pace |
 | How much a PR changes | `changedFiles` on the full read's `PrSnap`: files changed against the base (0: nothing beyond it) | Radar can't tell a PR whose changes are already on its base, and keeps rounds going on it |
+| A PR's description | `body` on the full read's `PrSnap` | `radar pr show --body` says it hasn't been read |
 | Setup problems | `problem(host, entry)`: why a host can't be used as it stands (its CLI isn't logged in there), for `radar doctor`. A missing token is core's to say | `radar doctor` reports the host as ready |
 | Words for the Git hosts page | `setup` (how to connect one: where its token comes from) and `hookNote` (what the host must allow before its webhooks reach Radar) | the page shows no hint |
 

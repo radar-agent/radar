@@ -168,8 +168,12 @@ describe("the policy engine", () => {
       `tee brief.md <<EOF\nthe old flow ran git push --force\nEOF`,
     ];
     for (const cmd of text) assert.equal(decide(bash(cmd), lead, w.home).allow, true, cmd);
+    // In Radar's home, where `> 0` would be a write the lead may not make: Python's `>` isn't a redirection.
+    const py = `curl -s https://example.test/x.json | python3 - <<'EOF'\nimport json, sys\nfor i, r in enumerate(json.load(sys.stdin)):\n    if i>0: print(r)\nEOF`;
+    assert.equal(decide(bash(py, w.home.root), lead, w.home).allow, true, py);
     const runs = [
       `bash <<'EOF'\ngit push origin HEAD\nEOF`, // a heredoc fed to a shell is code
+      `python3 <<EOF\nprint("$(git push origin HEAD)")\nEOF`, // an unquoted delimiter expands, whatever reads it
       `cat <<EOF\n$(git push origin HEAD)\nEOF`, // an unquoted delimiter expands
       `radar create note --body "$(git push origin HEAD)"`, // so does a double-quoted value
       `git commit -m "fix" && git push`, // the text is blanked, the command after it isn't

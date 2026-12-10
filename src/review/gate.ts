@@ -55,7 +55,9 @@ export type GateResult =
   | { status: "blocked"; head: string; round: number; blocking: Finding[]; advisory: Finding[]; reviewers: string[] }
   | { status: "stepback"; head: string; why: string; ticket: string; blocking: Finding[] }
   | { status: "secret"; head: string; hits: string[] }
-  | { status: "skipped"; head: string; why: string };
+  | { status: "skipped"; head: string; why: string }
+  /** No reviewer could run: nothing passed, and the head isn't recorded as reviewed, so a later hand-back reviews it. */
+  | { status: "unreviewed"; head: string; why: string };
 
 /** How long one review and one verification may take. The gate is synchronous, so a worker extends its lease past
  *  each step before it starts (runGate in src/conductor/worker.ts). */
@@ -202,6 +204,7 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
   const intent = `${t.title}\n\n${t.brief.slice(0, INTENT_CHARS)}`;
   const decided = decidedFindings(c.db, t.id);
   const raw = reviewers.review({ cwd, diff, intent, decided });
+  if (!raw.length) return record(c, t, head, { status: "unreviewed", head, why: alone([]) });
   // Merge: the same file and nearby line from both reviewers is one finding, from both.
   const merged: (Raw & { source: string })[] = [];
   for (const r of raw)
@@ -254,6 +257,10 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
 }
 
 function record(c: GateCtx, t: Ticket, head: string, r: GateResult, found: Finding[] = []): GateResult {
+  if (r.status === "unreviewed") {
+    event(c.db, "radar", "gate", t.id, { status: r.status, head, why: r.why, reviewers: [] });
+    return r;
+  }
   reviewRuns.insert(c.db, {
     ticket: t.id,
     head,

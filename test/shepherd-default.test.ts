@@ -3,6 +3,7 @@
 // and a flag a command doesn't take is refused rather than ignored.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
+import { ReadFlags } from "../src/cli/args.ts";
 import { badFlags } from "../src/cli/command.ts";
 import eventsCommand from "../src/cli/commands/events.ts";
 import { event } from "../src/data/db.ts";
@@ -39,4 +40,18 @@ test("a flag a command doesn't take is refused with what it does take, and where
   assert.equal(badFlags(eventsCommand, a({ wait: "", kinds: "x" })), null);
   assert.equal(badFlags(eventsCommand, a({ help: "" })), null);
   assert.match(badFlags(eventsCommand, a({ since: "7d" })) ?? "", /radar events doesn't take --since: it takes --wait.*radar get event/);
+});
+
+test("a flag a command never reads is reported as ignored; one it reads, or reads through all of them, isn't", () => {
+  const f = new ReadFlags([
+    ["status", ["todo"]],
+    ["stream", ["ui"]],
+  ]);
+  f.get("status");
+  assert.deepEqual(f.ignored(), ["stream"]);
+  f.has("stream");
+  assert.deepEqual(f.ignored(), []);
+  const all = new ReadFlags([["title", ["x"]]]);
+  assert.equal([...all.entries()].length, 1);
+  assert.deepEqual(all.ignored(), [], "inputFrom-style commands take every flag as a field");
 });

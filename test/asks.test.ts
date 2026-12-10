@@ -35,6 +35,21 @@ test("answering an ask records the answer on its ticket and leaves the ticket wh
   }
 });
 
+test("the lead's own answer, from its attended session, isn't news to it as the person's", () => {
+  const t = createTicket(w.db, "human:me", { title: "waiting" });
+  const ask = createAsk(w.db, `agent:worker-${t.id}`, {
+    ticket: t.id,
+    question: "Which one?",
+    options: [{ choice: "a" }, { choice: "b" }],
+  });
+  const before = leadEvents(w.db, 0).last;
+  answerAsk(w.db, "human:me via lead", ask.id, { choice: 1 });
+  const news = leadEvents(w.db, before)
+    .items.map((i) => i.text)
+    .join("\n");
+  assert.doesNotMatch(news, /the person answered/);
+});
+
 test("radar events --wait --kinds: only news of a chosen kind ends the wait; what it shows is all the news", async () => {
   const t = createTicket(w.db, "human:me", { title: "some work" });
   await takeNews(w.db, 0, { wait: false, peek: false, until: null }); // the lead's cursor starts here

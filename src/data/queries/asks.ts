@@ -35,6 +35,24 @@ export const openAskWithRefPrefix = (db: Db, prefix: string): string | null =>
     ).get(prefix) as { id: string } | undefined
   )?.id ?? null;
 
+/** Asks answered with option `choice` whose context has a ref starting `prefix`: the ask and that ref. */
+export const answeredWithRefPrefix = (db: Db, prefix: string, choice: number): { id: string; ref: string }[] =>
+  stmt(
+    db,
+    `SELECT asks.id AS id, j.value AS ref FROM asks, json_each(asks.context) j
+      WHERE asks.status = 'answered' AND asks.choice = ?2 AND substr(j.value, 1, length(?1)) = ?1 ORDER BY asks.answered_at`,
+  ).all(prefix, choice) as { id: string; ref: string }[];
+
+/** Asks whose answer's close of a PR failed (`pr_close_failed`): not tried again. */
+export const closeFailedAsks = (db: Db): Set<string> =>
+  new Set(
+    (
+      stmt(db, "SELECT DISTINCT json_extract(payload, '$.ask') AS ask FROM events WHERE kind = 'pr_close_failed'").all() as {
+        ask: string | null;
+      }[]
+    ).flatMap((r) => (r.ask ? [r.ask] : [])),
+  );
+
 /** Tickets with an open ask the person is to answer. */
 export const ticketsAskingPerson = (db: Db): string[] =>
   (

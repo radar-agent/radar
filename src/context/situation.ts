@@ -26,9 +26,11 @@ import * as sources from "../data/tables/sources.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workersTable from "../data/tables/workers.ts";
 import { agentsFailing } from "../harness/holds.ts";
-import { accountOf, parseRoute } from "../harness/routes.ts";
+import { routeForWork } from "../harness/pick.ts";
+import { installed } from "../harness/registry.ts";
+import { accountOf, parseRoute, routeText } from "../harness/routes.ts";
 import { listAsks } from "../inbox/asks.ts";
-import type { Config } from "../lib/config.ts";
+import type { Config, HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { budgetProblem } from "../lib/hygiene.ts";
 import { local, nowMs } from "../lib/time.ts";
@@ -157,7 +159,7 @@ export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
   const heldAt = lastSeqOf(db, "workers_held") ?? 0;
   if (h && h.until > nowMs() && heldAt > resumedAt)
     out.push(
-      `no workers are starting until ${local(h.until)}: the last few agents died within seconds having spent nothing (${h.why}). That's the agent (a usage limit, an outage, a login), not the tickets: don't requeue or rewrite them for it. They start again on their own; \`radar resume\` if the person says the limit is back`,
+      `${h.account ? `nothing starts on ${h.account} until ${local(h.until)}` : `no workers are starting until ${local(h.until)}`}: the last few agents died within seconds having spent nothing (${h.why}). That's the agent (a usage limit, an outage, a login), not the tickets: don't requeue or rewrite them for it.${h.account ? " Roles with another configuration fall through to it (Models, below, says what each starts on now)." : ""} They start again on their own; \`radar resume${h.account ? ` ${h.account}` : ""}\` if the person says the limit is back`,
     );
   for (const d of oftenDeparted(db, nowMs() - 30 * 86_400_000))
     out.push(
@@ -175,7 +177,10 @@ export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
 }
 
 /** The "right now" briefing. `since`: when the person last talked with Radar, for a "since then" line. */
-export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: number | null } = {}): string {
+export function situation(
+  c: { db: Db; home: Home; cfg: Config; available?: (h: HarnessName) => boolean },
+  o: { since?: number | null } = {},
+): string {
   const { db, home, cfg } = c;
   const count = (status: tickets.TicketRow["status"]) => tickets.count(db, { status });
   const lines: string[] = [`## Right now (as of ${local(nowMs())}; refresh with \`radar now\`)`];
@@ -394,6 +399,23 @@ export function situation(c: { db: Db; home: Home; cfg: Config }, o: { since?: n
   lines.push(
     `- Models: ${routed ? `configurations set for ${routed} role(s)` : `none chosen: every role runs on harness ${cfg.harness}`}${heldAccounts.length ? `; ${heldAccounts.join("; ")}: roles on it fall through to their next configuration` : ""}. \`radar models brief\` lists what you may use, with cost, speed and record.`,
   );
+  // While a connection is held: what each worker role starts on now, so nothing needs checking role by role.
+  if (heldAccounts.length) {
+    const now = nowMs();
+    const runsOn = listRoleInfo(c.home)
+      .filter((r) => r.kind === "worker")
+      .map((r) => {
+        const p = routeForWork(
+          cfg,
+          c.home,
+          { role: r.name },
+          { installed: c.available ?? installed, held: (a) => (agentsFailing(db, now, a) ? "held" : null) },
+        );
+        if (!p.route) return `${r.name}: nothing can run (it waits)`;
+        return `${r.name} → ${routeText(p.route)}${p.index > 0 ? " (a fallback)" : ""}`;
+      });
+    if (runsOn.length) lines.push(`  Starting now, by role: ${runsOn.join("; ")}.`);
+  }
 
   // Roles the lead may give tickets: what each is and what it's for, so a ticket gets the right one (src/roles/).
   const workers = listRoleInfo(c.home).filter((r) => r.kind === "worker");

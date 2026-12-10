@@ -6,6 +6,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Added
 
+- `radar pr diff [--files]`: a pull request's change from its base, read from git in Radar's clone. `radar pr show --body` adds its description, read with each full read (GitHub and Forgejo/Gitea).
+- `radar list --stream <name|general>`, `--parent <epic>` and `--branch <glob>`.
 - Screenshots and recordings in pull requests. An agent links a file it captured as ordinary markdown (`![After](/tmp/shots/after.png)`), and Radar uploads it to the repo's `radar-media` branch and rewrites the link before the text goes out: in a PR opened from a worker's draft or `radar pr create`, and in `radar pr edit`, `comment`, `reply` and `review`. Files are checked by their contents (PNG, JPEG, GIF, WebP, MP4, MOV, WebM, up to 25 MiB), and one bad file sends nothing. A review drafted for you keeps copies of its pictures and uploads them only when you post it. Workers whose change people see now put before and after screenshots in their draft (a **Screens** section), reviewers show what's wrong, and shepherds show a fix. GitHub and Forgejo/Gitea both host them (`Forge.attach`).
 
 - Checks you leave red: a repo's `ignore_checks` (Settings, **Checks you leave red**, or `radar repo set <repo> --ignore_checks "nightly-audit,Deploy / *"`) names CI checks that fail on purpose. Radar starts no round, step-back or question on them, and a pull request red only on them counts as green. Ask Radar ("ignore that failing workflow") and it sets it for you; it adds one only when you ask.
@@ -17,11 +19,27 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- When a merged pull request's base build goes red, the ticket Radar gets says what else it knows: the same check failing on open pull requests, or on an earlier merge's build. A later base build that's green is added to it.
+- While a connection is held, Radar's briefing names it ("nothing starts on claude/subscription until …") instead of saying no workers start, and lists what each worker role starts on now, or that it waits.
+- The news Radar gets as its turn ends says to reply with exactly `—`, where it's read, instead of leaving that to its standing instructions. Its instructions also say: a bug in Radar itself goes to you as a question, never as a ticket no worker could do; withdraw a question that no longer needs you (`radar delete ask`); and while workers are held, file the work as a ticket instead of doing it in chat.
+- `radar status <id> done|cancelled --why "…"` keeps the reason as the ticket's close reason.
+- `radar ask --ticket <id>` from outside that ticket's run says the ticket carries on, instead of that it waits on the answer.
+- `radar patch` applies all of a patch or none of it, and a refused one says nothing was changed. `radar patch ticket` takes `--accept "…"` (once per criterion, replacing the list), as `radar new` does.
+- `radar show <id>` takes any id: an ask's, a source's, a rule's, a decision's and so on show as `radar get` shows them, instead of "no ticket".
+- A `radar` command given a flag it doesn't read says so on stderr after it runs (`radar list ignored --colour …`), so a filter it doesn't take can't pass for one that worked.
 - Radar ends a turn spent only on news with a one-dash reply (`—`) instead of no message, which some harnesses (pi) can't do.
 - Findings that survive two rounds on a pull request go to Radar first, in one question per pull request, and come to you when Radar passes them on or hasn't answered within `askLeadMs`. None is asked while a step-back on the pull request is open, and switching its shepherding off withdraws the question.
 
 ### Fixed
 
+- An agent's Python (or Node, Ruby…) fed to its interpreter by a heredoc is no longer read as shell: `if i>0:` was refused as a write to a file named `0`. A refused write now names the path.
+- A pull request's stage catches up after Radar replies on it, resolves a thread, comments or reviews: the next read is a full one. Resolving a thread doesn't change what the cheap read compares, so an approved pull request could stay in "feedback" and be left out of `radar pr list --stage ready`.
+- `radar pr show` counts checks you leave red apart from failing ones, so its count agrees with what the pull request waits on.
+- Answering **Close it** on a superseded pull request now closes it. Nothing used to act on that answer.
+- Radar's own answer to a question, given from its session, no longer comes back to it as news that you answered.
+- A pull request that couldn't open after review because the PR below it in a stack needed a checkout and none was free now opens by itself once one frees, as one opened from the inbox does.
+- The review gate no longer passes a change no reviewer reviewed. When no code-reviewer can run, the change goes to review saying so, with nothing pushed or landed, and it's reviewed when it's handed back again.
+- Accepting a pull request's step-back with a new brief (`radar proposal accept <id> --brief "…"`) queues the pull request's next round on that brief. It used to put the read-only step-back back in the queue, where it could only propose again. Accepted without one, its recommendation goes to the next round. Rejecting one now closes it too, and the rounds resume.
 - A task whose branch was named after its Radar id (`radar/rd-…`, from before branches were named by title) can open its pull request again: if the branch was never pushed, Radar renames it to a title-based name first, and tasks stacked on it follow. A `branch_renamed` event records it.
 - A worker's question about its own task no longer frees its checkout while the agent still runs there: the checkout goes back to the pool when the agent exits.
 - A branch name made from a title such as "Ask for a reason…" no longer has the shape of one of Radar's ids (`ask-reason`), which made Radar refuse to push it.

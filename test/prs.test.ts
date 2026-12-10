@@ -254,7 +254,14 @@ test("a requested review becomes a reviewer ticket; its review is drafted, and p
     comments: [{ path: "a.ts", line: 3, body: "off by one" }],
   });
   syncPrs(c);
-  assert.equal(gh.calls.details, 1, "the same head commit isn't reviewed twice");
+  assert.equal(gh.calls.details, 2, "posting it makes the next read a full one, to show what it did");
+  assert.equal(
+    (w.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE role = 'pr-reviewer'").get() as { n: number }).n,
+    1,
+    "the same head commit isn't reviewed twice",
+  );
+  assert.equal(listAsks(w.db, { status: "open" }).filter((a) => a.context.includes("review-draft:acme/app#9")).length, 0);
+  assert.equal(gh.calls.review, 1);
 });
 
 test("workItems: bots are marked, outdated and resolved threads are ignored, a failure past the first 50 checks still counts", () => {

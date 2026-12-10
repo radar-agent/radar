@@ -195,7 +195,8 @@ function settleBaseBuild(db: Db, actor: Actor, row: PrRow, b: BaseBuild): void {
   const open = own && ["backlog", "todo", "review"].includes(own.status) && !goneBeforeStartNoted(db, own.id, row.key) ? own : null;
   let ticket: string | null = open?.id ?? null;
   if (b.result === "red") {
-    const why = `the build of ${commit} on ${base} (${row.key}'s merge) failed: ${b.failing.join(", ")}. Yours to decide: file a fix onto ${base}, or revert ${row.key} (rounds never run on a merged PR)`;
+    const seen = sameFailures(db, row, b.failing);
+    const why = `the build of ${commit} on ${base} (${row.key}'s merge) failed: ${b.failing.join(", ")}.${seen ? ` ${seen}` : ""} Yours to decide: file a fix onto ${base}, or revert ${row.key} (rounds never run on a merged PR)`;
     if (open) {
       tickets.patch(db, open.id, { assignee: "lead" });
       if (open.status !== "backlog") setStatus(db, actor, open.id, "backlog", { reason: why, toLead: true });
@@ -219,7 +220,56 @@ function settleBaseBuild(db: Db, actor: Actor, row: PrRow, b: BaseBuild): void {
       ? `${row.key} was merged and the build of ${commit} on ${base} is green`
       : `${row.key} was merged; the build of ${commit} on ${base} didn't pass or fail within ${BASE_BUILD_WAIT_MS / 3_600_000}h, so Radar stopped waiting on it`;
   if (open && open.status !== "todo") setStatus(db, actor, open.id, "done", { reason: why, merged: true });
+  if (b.result === "green") noteGreenAfterRed(db, actor, row, commit);
   event(db, actor, "pr_base_build", ticket, { pr: row.key, result: b.result, sha: b.sha, base, url: row.url });
+}
+
+/** What else says the checks failing on a base build aren't the merge's own: the same checks failing on open PRs in the
+ *  repo (as last read), or on an earlier merge's base build. Empty when nothing does. */
+function sameFailures(db: Db, row: PrRow, failing: string[]): string {
+  if (!failing.length || !row.repo) return "";
+  const names = new Set(failing);
+  const others = prs.list(db, { repo: row.repo }).filter((r) => r.key !== row.key);
+  const open = others.filter((r) => {
+    if (r.state !== "OPEN") return false;
+    const snap = (JSON.parse(r.status) as { snap?: PrSnap }).snap;
+    return (snap?.checks ?? []).some((c) => fails(c) && names.has(c.name));
+  });
+  const earlier = others.filter((r) => {
+    const bb = baseBuildOf(r);
+    return r.base_ref === row.base_ref && bb?.result === "red" && bb.failing.some((f) => names.has(f));
+  });
+  const said = [
+    open.length
+      ? `the same check fails on ${open.length} open PR(s): ${open
+          .slice(0, 4)
+          .map((r) => r.key)
+          .join(", ")}`
+      : "",
+    earlier.length
+      ? `it failed on an earlier merge's build too (${earlier
+          .slice(0, 3)
+          .map((r) => r.key)
+          .join(", ")})`
+      : "",
+  ].filter(Boolean);
+  return said.length
+    ? `Not only this merge: ${said.join("; ")}, so it may be flaky or already broken on ${row.base_ref ?? "the base"}.`
+    : "";
+}
+
+/** A later base build that's green: noted on the lead's open "base build red" tickets for the same base, since it may
+ *  mean the failure was flaky or is fixed. */
+function noteGreenAfterRed(db: Db, actor: Actor, row: PrRow, commit: string): void {
+  if (!row.repo) return;
+  for (const t of tickets.list(db, { repo: row.repo, status: "backlog" })) {
+    const why = t.backlog_why ?? "";
+    if (!why.startsWith("the build of ") || !why.includes(` on ${row.base_ref ?? ""} (`) || !why.includes(" failed: ")) continue;
+    const note = `Later: the build of ${commit} on ${row.base_ref} (${row.key}'s merge) is green.`;
+    if (t.handoff.includes(note)) continue;
+    tickets.patch(db, t.id, { handoff: [t.handoff, note].filter(Boolean).join("\n\n"), updated_at: nowMs() });
+    event(db, actor, "updated", t.id, { changes: { handoff: ["…", note] } });
+  }
 }
 
 /** A PR's own ticket handed back while the PR isn't shepherded closes: nothing follows it (no rounds, no waiting on

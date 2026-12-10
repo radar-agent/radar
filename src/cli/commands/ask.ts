@@ -1,6 +1,7 @@
 // `radar ask "<question>"`: a question an agent can't decide (a worker's goes to the lead first; src/inbox/asks.ts).
 import { askFromWorker } from "../../conductor/worker.ts";
 import { parseOption } from "../../inbox/asks.ts";
+import { getTicket } from "../../tasks/tickets.ts";
 import { flag, need } from "../args.ts";
 import { defineCommand } from "../command.ts";
 import { out } from "../output.ts";
@@ -26,6 +27,10 @@ export default defineCommand({
       },
       { ticket: process.env.RADAR_TICKET ?? null, epoch: process.env.RADAR_EPOCH ? Number(process.env.RADAR_EPOCH) : null },
     );
-    return out(`${ask.id}: asked${ticket ? ` (ticket ${ticket} waits on the answer)` : ""}`);
+    // Only a ticket's own run asking pauses it (askFromWorker); anyone else's question is only linked to it.
+    const waits = !!ticket && process.env.RADAR_TICKET === ticket && getTicket(c.db, ticket)?.outcome === "asked";
+    return out(
+      `${ask.id}: asked${ticket ? (waits ? ` (ticket ${ticket} waits on the answer)` : ` (linked to ${ticket}, which carries on as it is: it isn't paused for the answer)`) : ""}`,
+    );
   },
 });

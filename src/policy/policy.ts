@@ -528,7 +528,7 @@ function writeProblem(raw: string, cwd: string, home: Home): string | null {
     return "Radar's own code and defaults aren't changed by its agents";
   if (within(p, canon(home.root))) {
     const ok = [home.documents, home.context].some((d) => within(p, canon(d))) || (own !== null && within(p, own));
-    return ok ? null : "in Radar's home, agents write only documents/, context/ and their own checkout";
+    return ok ? null : `in Radar's home, agents write only documents/, context/ and their own checkout (this writes ${raw})`;
   }
   const mine = PERSONAL.find((f) => within(p, canon(join(homedir(), f))));
   if (mine) return `~/${mine} is your own setup (your shell's, ssh's, git's, launchd's or an agent tool's): agents don't change it`;

@@ -137,6 +137,7 @@ export class FakeGitHub implements Forge {
   }
   closePr(id: string) {
     this.closed.push(id);
+    for (const p of this.prs.values()) if (p.id === id) p.state = "CLOSED";
   }
   readyPr() {}
   editPr() {}

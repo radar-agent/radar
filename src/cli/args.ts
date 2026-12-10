@@ -45,6 +45,51 @@ export function parse(argv: string[]): Args {
   return { pos, flags };
 }
 
+/** Flags that remember which of them were read: a command that never reads a flag it was given ignored it
+ *  (`ignoredFlags`), which the dispatcher says, so a filter it doesn't take can't make its output look like an answer. */
+export class ReadFlags extends Map<string, string[]> {
+  readonly read = new Set<string>();
+  private all = false;
+  override get(k: string) {
+    this.read.add(k);
+    return super.get(k);
+  }
+  override has(k: string) {
+    this.read.add(k);
+    return super.has(k);
+  }
+  override entries() {
+    this.all = true;
+    return super.entries();
+  }
+  override keys() {
+    this.all = true;
+    return super.keys();
+  }
+  override values() {
+    this.all = true;
+    return super.values();
+  }
+  override forEach(fn: (v: string[], k: string, m: Map<string, string[]>) => void, self?: unknown) {
+    this.all = true;
+    super.forEach(fn, self);
+  }
+  override [Symbol.iterator]() {
+    this.all = true;
+    return super[Symbol.iterator]();
+  }
+  /** Forgets what was read so far (the dispatcher's own checks read them all). */
+  reset(): void {
+    this.read.clear();
+    this.all = false;
+  }
+  /** The flags given that nothing read. Every one counts as read once something went through them all. */
+  ignored(): string[] {
+    if (this.all) return [];
+    return [...super.keys()].filter((k) => !this.read.has(k));
+  }
+}
+
 export const flag = (a: Args, k: string) => a.flags.get(k)?.at(-1);
 export const flags = (a: Args, k: string) =>
   (a.flags.get(k) ?? [])

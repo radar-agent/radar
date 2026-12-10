@@ -84,6 +84,7 @@ export const SECTIONS: Section[] = [
       "pr list",
       "pr shepherd",
       "pr show",
+      "pr diff",
       "pr adopt",
       "pr takeover",
       "pr round",
