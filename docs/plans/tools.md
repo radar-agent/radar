@@ -1,6 +1,6 @@
 # Plan: replies with a shape, and Radar's commands as tools
 
-Status: steps 1 and 2 built (2026-12-09), on `feat/agent-tools`, stacked on `feat/modules`. Steps 3 and 4 are next.
+Status: steps 1 to 3 built (2026-12-09): replies with a shape, the `tools` module, and pi's MCP bridge. Step 4 is next.
 
 ## The problem
 
@@ -29,12 +29,12 @@ Tools make an agent faster; they never become the only way to do its job. Every 
 - `Supports.reply` on each adapter: Claude Code passes `--json-schema` and reads `structured_output`; pi gets `RADAR_REPLY_SCHEMA` (a file removed when the run ends), Radar's extension registers `submit_reply` from it, and the adapter reads that call's arguments from the stream. Codex and Grok Build say `false` until tested.
 - A harness without it is asked in the prompt (`replyAsk`, the schema itself), and the answer is read from the text: every complete JSON value in it, strings and escapes respected, fenced `json` blocks first.
 - Either way `readReply` takes the first value that fits the schema (`Value.Check`). None fits: the run fails with the schema's first complaints, and its caller treats it as a failed run (the gate gives the reviewer's place to the next model).
-- `parseJsonReply` is gone. Callers: `src/review/replies.ts` (findings, verdict), `src/ingest/ingest.ts`, `src/ingest/inbound.ts`, `src/voices/voices.ts`, `src/stance/evals.ts`.
+- No text is cut out by hand any more: every one-shot role passes a reply shape. The shapes: `src/review/replies.ts` (a reviewer's findings and the verifier's verdicts, used by `src/review/gate.ts`), `src/ingest/ingest.ts`, `src/ingest/inbound.ts`, `src/voices/voices.ts`, `src/stance/evals.ts`.
 
 ## 2. Radar's commands as tools (built; the `tools` module)
 
 - **One definition.** A command declares `tool` (`src/cli/command.ts`): a `doc` the model reads, `params` as a TypeBox object (each property a flag; those in `pos` its words, in order). Seven commands have one: `done`, `note`, `search`, `new`, `ask`, `finding`, `pr show`. A module's commands (`MODULE_COMMANDS`) become tools the same way.
-- **One server.** `src/tools/` adds an MCP server, `radar` (`radar tools serve`, stdio), through `MCP_SOURCES` to every role that has `bash`, with the run's home, role, ticket and epoch in its environment (`McpLocal.env`; Codex doesn't pass its own environment to servers). Tools reach agents as `mcp__radar__<command>` (`pr show` is `pr_show`). Claude Code and Codex get it as they get any MCP server; a local worker's run now gets its role's MCP servers too (`src/conductor/worker.ts`), the attended lead already did. pi gets it through Radar's MCP bridge (step 3). A worker on another machine doesn't (its commands go through the hub), nor does Grok Build.
+- **One server.** `src/tools/` adds an MCP server, `radar` (`radar tools serve`, stdio), through `MCP_SOURCES` to every role that has `bash`, with the run's home, role, ticket and epoch in its environment (`McpLocal.env`; Codex doesn't pass its own environment to servers). Tools reach agents as `mcp__radar__<command>` (`pr show` is `pr_show`). Claude Code and Codex get it as they get any MCP server; a local worker's run now gets its role's MCP servers too (`src/conductor/worker.ts`), the attended lead already did. pi gets it through Radar's MCP bridge (step 3, built). A worker on another machine doesn't (its commands go through the hub), nor does Grok Build.
 - **Judged as the command it runs.** `CALL_AS` (`src/policy/policy.ts`) lets a module say a call stands for another: the tools module maps `mcp__radar__<tool>` to the shell command `radar <command> --flag=value -- words`, so the policy, the modules' guards, the stuck check and the ledger all see the command. Command words stay unquoted for the policy's rules; values are quoted. The server checks the policy and guards again itself before running, so a harness whose hook doesn't see MCP calls gets no way around them, then runs `radar …` with the run's environment and hands back its output.
 - **Taking it out.** Without the module: no server, no `CALL_AS` entry, no paragraph in the lead's manual, and `tool` on a command is unused data. Agents type the commands, as before. `pnpm check:removable` checks it.
 

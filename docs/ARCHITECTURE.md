@@ -1,31 +1,118 @@
 # Architecture
 
-Radar has four parts. Each owns one job and talks to the others through the database (`~/.radar/radar.db`, SQLite in WAL mode).
+Radar is a small **core** plus **modules**. The core runs work: it keeps the records and the event log, starts workers on tickets in reusable checkouts, and checks every tool call an agent makes. Everything else Radar knows or does is a module, which plugs into the core through named **extension points** and can be taken out. Remove a module's folder and its one line in the list of modules, and Radar still builds, starts and works, without that one thing.
+
+This page is the map: what the core is, what each module adds and where, and how information moves between them. Then it goes through the core's parts in detail.
 
 ```
-            tickets + relations + events                        Herdr workspace "radar"
- you ─────► (src/tasks)  ── ready queue ──► conductor ──────────► tab "conductor"  (the loop, its log)
- lead ────►                                 (src/conductor)        tab "logs"       (radar logs --follow)
-                                             │ place on a machine    tab "rd-4f2a9k"  (radar work → agent on its
-                                             │ pick a configuration                    configuration)
-                                             │ claim + lease          tab "rd-81bc0d"  …
-                                             ▼
-                                     checkout pool (src/pool)           PR follower (src/prs): reads the forge,
-                                     ~/.radar/pool.noindex/<repo>/      queues rounds on Radar's own PRs
-                                     slot-<n>
+  the person (CLI, web UI, Radar's tab)        Radar (the lead)
+      │                                              │
+      ├─────────────── radar commands ───────────────┘
+      │
+┌─────┼───────────────────────── core ───────────────────────────────┐
+│     ▼                                                              │
+│   records ───► conductor ───► worker ───► review gate ───► PR      │
+│   (tickets)    (each tick)    an agent         or landing          │
+│      ▲             │          on a harness,                        │
+│      │             │          in a pooled checkout                 │
+│      │             │             │ every tool call                 │
+│      │             │             ▼                                 │
+│      │             │          hook + policy                        │
+│      │             ▼             ▼                                 │
+│   data layer: radar.db (tables + the append-only event log)        │
+│                                                                    │
+│   extension points: CONDUCTOR_JOBS · NEWS · BRIEFING · MCP_SOURCES │
+│   ROUTE_ADVISORS · BASH_RULES · MODULE_SCHEMA · INVARIANT_RULES …  │
+└───────────────────┬─────────────────────────┬──────────────────────┘
+                    │ register() adds         │ reads and writes
+                    │ to the points           │ rows and events
+┌───────────────────┴───────── modules ───────┴──────────────────────┐
+│   invariants    services    ingest    evals    tools               │
+└────────────────────────────────────────────────────────────────────┘
 ```
 
-Around that core:
-- **Models** decide what each agent runs on, in four layers: harness, connection, model and effort ([MODELS.md](MODELS.md)).
-- **Machines** decide where it runs: today this one.
-- **The review gate** checks a worker's code before anyone sees it.
-- **The lead** plans the work with the person and steers it.
+## Core and modules
+
+**The core** is what Radar can't run without: the home and `config.json` (`src/lib/`), the data layer and event log (`src/data/`), tickets, relations and runs (`src/tasks/`), the checkout pool (`src/pool/`), the conductor's loop and the worker's run (`src/conductor/`), the harness adapters and how a configuration is chosen (`src/harness/`), the hook and the policy engine (`src/hook/`, `src/policy/`), what an agent starts with (`src/context/`), the lead's sessions and news (`src/lead/`), and the CLI and web UI that host the modules' commands and pages (`src/cli/`, `src/ui/`). The core declares the extension points.
+
+**The modules** today, each in its own folder with a `module.ts`:
+
+| Module | What it gives | Extension points it fills | Its own | Without it |
+|---|---|---|---|---|
+| `invariants` (`src/invariants/`) | Radar checking its own processes against the rules its incidents taught, hourly; the lead hears each break, Home lists it until the person acknowledges it | `CONDUCTOR_JOBS`, `NEWS`, `GLANCE`, `MODULE_COMMANDS`, `UI_ROUTES`, `HOME_BROKEN`, `BASH_RULES` | `radar eval invariants`, `radar eval ack`; the invariants list (`invariants.ts`), acknowledgements (`acks.ts`) | Nothing checks Radar's processes live; every other module's invariants go unchecked too |
+| `services` (`src/services/`) | Connected services (Slack, Linear, Google, Intercom) and the person's MCP servers: their commands, sign-ins (`radar mcp login`, `radar mcp-proxy`), the outbox, what the lead is told about them | `MODULE_COMMANDS`, `HELP_SECTIONS`, `UI_ROUTES`, `INBOX_SOURCES`, `OPERATING`, `BRIEFING`, `SETUP_PROBLEMS`, `MCP_SOURCES`, `NEWS`, `CONDUCTOR_JOBS`, `TOOL_GUARDS`, `BASH_RULES` | `radar connect`, `radar services`, `radar mcp …`, `radar outbox`, `radar <service> <verb>`; one folder per service, listed in `index.ts` | No services and no MCP servers of the person's; the lead is told nothing about them |
+| `ingest` (`src/ingest/`) | Meetings and messages in: what they promise, decide and teach, read in a tab of its own | `PIPELINES`, `JOB_TABS`, `CONDUCTOR_JOBS`, `BRIEFING`, `MODULE_COMMANDS`, `HELP_SECTIONS`, `UI_ROUTES` | `radar ingest …` | A meeting or message a service hands over is dropped (no pipeline takes it) |
+| `evals` (`src/evals/`) | Radar's recursive self-improvement (RSI) loop: how each configuration does on real work (`radar eval scorecard`), and Radar improving how roles run within the person's limits (`radar improve`, A/B tests on real tickets) | `MODULE_SCHEMA`, `INVARIANT_RULES`, `ROUTE_ADVISORS`, `CONDUCTOR_JOBS`, `MODULE_COMMANDS`, `NEWS`, `GLANCE`, `BASH_RULES` | Its tables and migrations (`data/`), four invariants (`rules.ts`) | Every role runs on its routes as written; the module's tables stay, unread |
+| `tools` (`src/tools/`) | Radar's most-used commands as typed MCP tools for agents (`mcp__radar__done`, `…__note`, …), checked before they run | `MODULE_COMMANDS`, `CALL_AS`, `MCP_SOURCES`, `OPERATING` | `radar tools serve` | Agents type the same commands in their shell |
+
+Modules don't import each other, and the core never imports a module. `radar doctor` names a module that couldn't load and why.
+
+### The extension points
+
+An extension point is a typed list, declared with `point<T>(name)` (`src/lib/modules.ts`) beside the core code that reads it. A module adds to it in its `register()`; the core reads `list()` (or `owned()`, to know which module gave each item). With no module adding to it, a point is empty and the core does without.
+
+| Point | Declared in (read by) | What a module adds |
+|---|---|---|
+| `CONDUCTOR_JOBS` | `src/conductor/jobs.ts` | Work on each pass of the conductor's loop |
+| `JOB_TABS` | `src/herdr/session.ts` | A tab its conductor job opens in Radar's workspace |
+| `NEWS` | `src/lead/wake.ts` | A kind of news for the lead, and how it reads |
+| `BRIEFING`, `SETUP_PROBLEMS` | `src/context/briefing.ts` | A section of the lead's briefing; problems to fix in its setup |
+| `GLANCE`, `OPERATING` | `src/context/briefing.ts` | Its line in the lead's "Your controls, at a glance"; a paragraph of the lead's operating guide |
+| `MODULE_COMMANDS` | `src/cli/command.ts` (`commands()`) | Its commands; a command with a `tool` declaration also becomes an agent tool |
+| `HELP_SECTIONS` | `src/cli/help.ts` | A section of `radar help` (`after` places it) |
+| `UI_ROUTES` | `src/ui/routes.ts` | Its web API routes |
+| `HOME_BROKEN` | `src/ui/home.ts` | What Home lists as broken |
+| `INBOX_SOURCES` | `src/inbox/inbox.ts` | A kind of item in the person's inbox |
+| `BASH_RULES` | `src/policy/policy.ts` | A refusal for its own commands, with why |
+| `CALL_AS` | `src/policy/policy.ts` | A tool call that stands for another, judged and recorded as that one (`mcp__radar__note` is `radar note`) |
+| `TOOL_GUARDS` | `src/hook/guards.ts` | A check on its own tool calls in the hook |
+| `MCP_SOURCES` | `src/harness/mcp.ts` | MCP servers for a role, in the harness-neutral shape every adapter translates |
+| `ROUTE_ADVISORS` | `src/harness/routes.ts` | Which configuration a conductor run tries first, within the person's switches and holds |
+| `PIPELINES` | `src/pipelines/pipelines.ts` | What a meeting or message from outside is handed to |
+| `MODULE_SCHEMA` | `src/data/schema.ts` | Its own migrations, run once each after the core's (`module_migrations` keeps how far each module got) |
+| `INVARIANT_RULES` | `src/audit/invariant.ts` | Invariants about its own processes, checked with Radar's own |
+
+Three registries are older than extension points and work the same way: harness adapters (`src/harness/registry.ts`, `ADAPTERS`), git hosts (`src/forge/registry.ts`), and inside the services module, its services (`src/services/index.ts`). The core asks an adapter what it supports and never branches on its name.
+
+## How information moves
+
+Information meets in one place: the database, `radar.db` (SQLite in WAL mode). Every part writes rows through the data layer and records what it did in the event log (`event()`); every part learns what happened by reading those rows and events. No module calls another, and the core calls a module only through an extension point, so a missing piece leaves rows nobody writes or reads, never a broken call.
+
+1. **In.** The person (the CLI, the web UI, or Radar's tab), Radar (the lead, through `radar` commands) and modules (a service's poll, an ingested meeting) create and change records. The CLI and the web API go through the same operations (`perform()`, `src/resources/registry.ts`), so a rule holds whichever is used. Each change is a row and an event.
+2. **Work starts.** Each tick the conductor reads the ready queue, runs each module's `CONDUCTOR_JOBS`, places a ticket on a machine, and picks its configuration (`routesFor` and `pickRoute`, asking `ROUTE_ADVISORS` first, always within the person's switches and holds). It claims the ticket, leases a checkout, and starts the agent through its harness adapter, with the MCP servers `MCP_SOURCES` gives its role.
+3. **Every action is checked.** Each tool call the agent makes goes through `radar hook pre-tool`: the policy engine judges it (the core's rules, the modules' `BASH_RULES`, `CALL_AS` and `TOOL_GUARDS`) and records it. What the agent does to Radar, it does with `radar` commands or the `mcp__radar__*` tools that run them, which write rows and events like anyone's.
+4. **Hand-back.** The worker's run hands the ticket back: the review gate, then a pull request or local landing (`src/tasks/finish.ts`, `src/review/`, `src/prs/`), each step an event. Usage goes to the ledger (`src/usage/`).
+5. **Back to Radar and the person.** The lead's news is the events since it last looked, worded by `NEWS` (`leadNews`), delivered by its harness's hooks. Its briefing is the core's sections plus each module's `BRIEFING`. The person's inbox is the core's items plus `INBOX_SOURCES`; Home adds `HOME_BROKEN`.
+6. **Watching and learning.** Modules read what the run left. The invariants module checks the event log hourly against every invariant (its own and `INVARIANT_RULES`). The evals module reads runs, usage and hand-backs to score each configuration, and its route advisor turns a win into the configuration a role tries first. Neither is called by the worker: they read what it recorded.
+7. **Out to the world.** Pushes and pull requests go through the git host's adapter (`src/forge/`); a message to a person through a service waits in the outbox for the person's OK. Radar's ids never leave (`src/forge/outbound.ts`).
+
+## Writing a module
+
+Build a new feature as a module unless the core can't run without it.
+
+1. **A folder**, `src/<id>/`, in its layer (add it to `LAYERS` in `test/architecture.test.ts` and to the layers table below).
+2. **Its entry**, `src/<id>/module.ts`, exporting a `Module`: `id`, `doc` (a line `radar doctor` shows), `needs` (modules it can't work without) and `register()`, which only adds to extension points. `src/invariants/module.ts` is the small example, `src/services/module.ts` the full one.
+3. **Its commands** in `cli.ts` (or its own `cli/` folder), its web routes in `web.ts`; these count as the top layer whatever their folder. **Its tables** in its own `data/` folder (the data layer's rules apply: SQL only there), with migrations through `MODULE_SCHEMA`. Its config, briefing, news, policy rules, invariants and docs live in the folder too.
+4. **One line** in `src/cli/modules.ts`: `(await import("../<id>/module.ts")).default,`. That file is the only one that names a module.
+5. **Check** with `pnpm check:removable` (part of `pnpm check`): it takes each module out of a scratch copy, folder and line, and checks the rest typechecks and that `radar help` and `radar list` run.
+
+The rules, each checked by `test/architecture.test.ts` or `pnpm check:removable`:
+
+- **The core reaches a module only through an extension point or registry.** When a module needs the core to call it somewhere new, add a point beside the code that reads it; never an import of the module.
+- **Modules don't import each other**, `import type` included. One that builds on another lists it in `needs`, and works with what the other recorded in the database.
+- **No branching on a module's name** outside its own folder.
+- **Only `src/cli/modules.ts` imports a `module.ts`, and it lists every one.**
+- **A registry is a list of contracts, not a switch statement**, so it can later be filled from a package outside `src/` (the pnpm workspace is ready for plugin packages).
+
+`loadModules` runs each module's `needs` first. A module whose need is missing, whose needs run in a cycle, or whose `register` throws is skipped with nothing of it left registered, and so is anything that needs it. A removed module's tables stay in the database, unread.
+
+Not all of the core follows this yet: the review gate, the PR follower, workstreams, machines, usage, memory and learning still sit in the core and are called inline. `docs/plans/modules.md` lists each place and the order they become modules; a change that touches one moves it toward the rule, never further away.
 
 ## Everything lives in one place
 
 `~/.radar/` (or `$RADAR_HOME`) holds:
 
-- `radar.db`: tickets, relations, events, repos, slots and workers.
+- `radar.db`: every record (tickets, relations, events, repos, slots, workers, and each module's own tables).
 - `config.json`: settings, including which models may be used (`catalog`) and which each role runs on (`routes`).
 - `context/<id>.md`: long-form context per ticket.
 - `logs/<proc>.jsonl`: one structured log per process kind; `logs/workers/<ticket>-<epoch>.log`: what each worker's run printed (`radar peek`).
@@ -38,53 +125,32 @@ Radar creates nothing outside this directory except git branches and worktree en
 
 ## Layers
 
-`src/` is five layers, lowest first. Each folder is in exactly one, and a module imports only its own layer or a lower one, never a higher one:
+`src/` is five layers, lowest first. Each folder is in exactly one, and code imports only its own layer or a lower one, never a higher one. Layers and modules are two different cuts: a module's folder sits in its layer like any other, while its `module.ts`, `cli.ts` and `web.ts` (and its `cli/` and `web/` folders) count as the top layer, and its `data/` folder as the data layer.
 
 | Layer | Folders | What it is |
 |---|---|---|
-| lib | `lib` | What everything stands on: the home, `config.json` and the shapes of its sections (`config-sections.ts`: a configuration's grammar, the catalog, a forge host), effort levels, logging, time, running a process. No records. |
+| lib | `lib` | What everything stands on: the home, `config.json` and the shapes of its sections (`config-sections.ts`: a configuration's grammar, the catalog, a forge host), effort levels, logging, time, running a process, and the module contract (`modules.ts`). No records. |
 | data | `data` | The database: the connection, migrations, one adapter per table and the queries (below). Dumb CRUD: it imports nothing but `lib`. |
-| domain | `tasks`, `pool`, `memory`, `identity`, `roles`, `secrets`, `machines`, `usage`, `settings`, `inbox`, `resources`, `prs`, `forge`, `services`, `herdr`, `harness`, `policy`, `context`, `ingest`, `learn`, `voices`, `styles`, `render`, `stance`, `review`, `invariants`, `onboarding` | The records and their rules (tickets and runs, the pool, memory, PRs, asks, the four layers of models, the policy engine), pull requests (the follower, rounds, step-backs), the outside world (the git hosts, one adapter each; connected services; Herdr's tabs), and what is built from the records: an agent's context, a one-shot agent run (`runRole`), the lead's briefing, the review gate, the invariants. No loop and no worker. |
+| domain | `tasks`, `pool`, `memory`, `identity`, `roles`, `secrets`, `machines`, `usage`, `settings`, `inbox`, `resources`, `prs`, `forge`, `services`, `herdr`, `harness`, `policy`, `context`, `pipelines`, `ingest`, `learn`, `voices`, `styles`, `render`, `stance`, `review`, `audit`, `invariants`, `evals`, `tools`, `onboarding` | The records and their rules (tickets and runs, the pool, memory, PRs, asks, the four layers of models, the policy engine), pull requests (the follower, rounds, step-backs), the outside world (the git hosts, one adapter each; Herdr's tabs), what is built from the records (an agent's context, a one-shot agent run, the lead's briefing, the review gate), and the modules' folders. No loop and no worker. |
 | orchestration | `conductor`, `lead`, `node`, `hook` | The processes that run unattended and drive agents: the conductor and the worker's run, the lead's sessions and news, worker machines, and the hook every agent's tool call goes through (`src/hook/hook.ts`, `radar hook`). |
-| interfaces | `cli`, `ui` | How people reach Radar: the command line and the web UI's API. Nothing imports them, but `radar ui` starting the UI's server. |
+| interfaces | `cli`, `ui` | How people reach Radar: the command line and the web UI's API, plus every module's `module.ts`, `cli.ts` and `web.ts`. Nothing imports them, but `radar ui` starting the UI's server. |
 
 The rules, all in `test/architecture.test.ts` (`LAYERS` and `RULES`), each with why:
 
 - **No import up a layer.** The graph is what Node loads: `import`/`export … from`, a bare `import "…"`, and `await import("…")`. `import type` is erased before the code runs, so a lower layer may name a higher one's type, as when it implements an interface the higher one declares (Herdr's `Launcher` for the conductor). A dynamic import counts like a static one: it may defer a load, never hide a reach upward.
-- **No import cycles**, at any layer: a module in a cycle can't be loaded, read or tested without the others. The test prints each cycle as a path.
-- **SQL only in `src/data/`**, and `src/data/` imports nothing in `src/` but `src/lib/`, types included.
-- **Nothing outside `src/cli/` imports `src/cli/`**, and nothing outside `src/ui/` imports `src/ui/`, but `radar ui` starting its server.
+- **No import cycles**, at any layer: code in a cycle can't be loaded, read or tested without the rest of it. The test prints each cycle as a path.
+- **SQL only in `src/data/`** and in a module's own `data/` folder. `src/data/` imports nothing in `src/` but `src/lib/`, types included; a module's `data/` may also import `src/data/` and its own `data/`.
+- **Nothing outside `src/cli/` imports `src/cli/`**, and nothing outside `src/ui/` imports `src/ui/`, but `radar ui` starting its server and a module's `module.ts`, `cli.ts` and `web.ts`.
 - **Every folder is in `LAYERS`**: a new folder says where it sits there, and here.
 
-When a module needs something from above, the fix is in the code, not the layers: move the shared piece down to a module both can import (holds are `src/harness/holds.ts`, read by the conductor, `runRole`, the briefing and the invariants; a ticket's hand-back is `src/tasks/finish.ts`, used by the worker and the records API), split the module along its seam (posting a drafted review, `src/prs/review-draft.ts`, sits below both the PR follower that drafts it and the asks whose answer posts it), or have the caller pass the higher piece in (the conductor's `Launcher`, `waker` and `prWatcher`).
-
-## Modules: any piece can be taken out
-
-Radar is a small core and modules plugged into it. Take out any one module, its folder and the line that registers it, and Radar still builds, starts and works, without that one thing. Nothing else fails, nothing else needs editing, and what's missing is simply not offered.
-
-- **Core** is what Radar can't work without: config and the home, the data layer and event log, tickets and runs, the checkout pool, the conductor's loop, the hook and the policy engine, and the registries below. Everything else is a module: a harness, a git host, a service, the PR follower, the review gate, workstreams, machines, usage and insights, the invariants, evals, memory and learning, ingest, the web UI's pages.
-- **Core reaches a module only through a registry the module fills.** A registry is a typed contract and a list, in the layer below its users: harness adapters (`src/harness/registry.ts`), git hosts (`src/forge/registry.ts`) and services (`src/services/index.ts`) are the examples to follow. Core asks the registry ("which tick steps are there", "what goes in the lead's briefing", "which commands exist") and never imports the module to call it.
-- **A module brings everything it needs, in its own folder:** its tables and migrations, its config section and settings, its commands, its web routes and pages, its briefing section and news for the lead, its policy rules, its invariants, its docs. If a module needs core to do something new, grow the contract, not a special case in core.
-- **Modules don't import each other.** One that builds on another asks for it through the other's registry entry, and works (or says what's missing) when it isn't there.
-- **No branching on a module's name** outside its own folder: ask its registry entry what it supports.
-- **A registry can be filled from outside `src/`,** so a module can later be a package (the pnpm workspace is ready for plugin packages); write registries as lists of contracts, not as switch statements.
-
-How it's built:
-
-- **`src/lib/modules.ts`**: a `Module` (`id`, `doc`, `needs`, `register`), and `point<T>(name)`, an extension point: a typed list that a module's `register` adds to and core reads (`list()`, or `owned()` to know whose each item is). A point is declared in the layer of the code that reads it.
-- **`src/cli/modules.ts`** lists the modules, one line each (`(await import("../<id>/module.ts")).default,`), and loads them when a process starts (`src/cli/main.ts`; `test/setup.ts` for the tests). `loadModules` runs each one's `needs` first; a module whose need is missing, whose needs run in a cycle, or whose `register` throws is skipped with nothing of it left registered, and so is anything that needs it. `radar doctor` names each skipped module and why.
-- **A module's entry is `src/<id>/module.ts`**, beside its `cli.ts` (its commands) and `web.ts` (its routes and what it adds to pages). These three sit in the top layer whatever their folder (`FILE_LAYERS` in `test/architecture.test.ts`), and they are the only files outside `src/cli/` and `src/ui/` that may import those folders. The test checks that only the list imports a `module.ts` and that it lists every one, and that nothing outside a listed module's folder imports anything in it, `import type` included.
-- **Extension points built so far**, each declared beside the code that reads it: `CONDUCTOR_JOBS` (`src/conductor/jobs.ts`, work on each pass of the conductor's loop), `NEWS` (`src/lead/wake.ts`, kinds of news for the lead), `MODULE_COMMANDS` (`src/cli/command.ts`; `commands()` is every command), `UI_ROUTES` (`src/ui/routes.ts`), `HOME_BROKEN` (`src/ui/home.ts`), `BASH_RULES` (`src/policy/policy.ts`), `BRIEFING`, `SETUP_PROBLEMS`, `GLANCE` and `OPERATING` (`src/context/briefing.ts`), `TOOL_GUARDS` (`src/hook/guards.ts`), `MCP_SOURCES` (`src/harness/mcp.ts`), `INBOX_SOURCES` (`src/inbox/inbox.ts`), `HELP_SECTIONS` (`src/cli/help.ts`; a section's `after` places it), `PIPELINES` (`src/pipelines/pipelines.ts`: what a service's poll or an upload hands a meeting or message to; without one it's dropped) `JOB_TABS` (`src/herdr/session.ts`: tabs a module's conductor job opens), `ROUTE_ADVISORS` (`src/harness/routes.ts`: which configuration a worker's run tries first, within the person's switches and holds), `CALL_AS` (`src/policy/policy.ts`: a tool call that stands for another, judged and recorded as that one: the tools module's `mcp__radar__<command>` is the `radar` command it runs), `MODULE_SCHEMA` (`src/data/schema.ts`: a module's own migrations, each run once after core's; `module_migrations` keeps how far each module got, and a removed module's tables stay, unread) and `INVARIANT_RULES` (`src/audit/invariant.ts`: a module's invariants about its own processes, checked with Radar's own). `src/invariants/module.ts` is the small example to follow, `src/services/module.ts` the full one. A module's commands may sit in its own `cli/` folder, which counts as the top layer like its `cli.ts`; its tables' adapters and queries sit in its own `data/` folder, which counts as the data layer and keeps its rules (SQL only there, importing only `src/lib/`, `src/data/` and its own `data/`).
-- **`pnpm check:removable [<id> …]`** (part of `pnpm check`) takes each listed module out of a scratch copy, its folder and its line, and checks the rest typechecks and that `radar help` and `radar list` run.
-
-Not all of the code follows this yet. `docs/plans/modules.md` lists where it doesn't and the order the refactors go in; a change that touches one of those places moves it toward the rule, never further away.
+When code needs something from above, the fix is in the code, not the layers: move the shared piece down to a place both can import (holds are `src/harness/holds.ts`, read by the conductor, `runRole`, the briefing and the invariants; a ticket's hand-back is `src/tasks/finish.ts`, used by the worker and the records API), split it along its seam (posting a drafted review, `src/prs/review-draft.ts`, sits below both the PR follower that drafts it and the asks whose answer posts it), have the caller pass the higher piece in (the conductor's `Launcher`, `waker` and `prWatcher`), or, when a module is what's needed, add an extension point.
 
 ## Data layer (src/data/)
 
-All SQL lives in `src/data/`, and nothing else in `src/` writes any: services (`src/tasks`, `src/pool`, `src/conductor`, `src/prs`, `src/ui`, …) call the data layer's functions. `test/architecture.test.ts` fails on a statement, or a fragment of one, anywhere else in `src/`.
+All SQL lives in `src/data/`, and in a module's own `data/` folder for that module's tables; nothing else in `src/` writes any: the rest of the code (`src/tasks`, `src/pool`, `src/conductor`, `src/prs`, `src/ui`, every module) calls the data layer's functions. `test/architecture.test.ts` fails on a statement, or a fragment of one, anywhere else in `src/`.
 
 - **`db.ts`**: the connection (`openDb`: WAL, a busy timeout, foreign keys, then migrations), `tx` (one `BEGIN IMMEDIATE` transaction, or a savepoint inside one), `event()` (the only writer of the event log, redacting every payload), and `stmt(db, sql)`, which prepares a statement once per database handle and reuses it, so the conductor's tick and the policy hook prepare nothing twice.
-- **`schema.ts`**: the migrations in order, and the drift repair below.
+- **`schema.ts`**: the core's migrations in order, the drift repair below, and `MODULE_SCHEMA`: each module's own migrations, run after the core's, with how far each module got kept in `module_migrations`. A module keeps its own tables, keyed by the core's ids, rather than adding columns to the core's, so taking it out leaves the core's tables as they were.
 - **`tables/<table>.ts`**: one adapter per table (the table's name, `_` as `-`). Each has a **contract**: a TypeBox row schema naming every column (`TicketRow`), its static type, and the `Insert` and `Patch` types derived from it. `defineTable` (`table.ts`) gives every table the same plain CRUD: `get` by key, `find` and `list` with equality filters (an array is `IN`, null is `IS NULL`) and an order, `count`, `exists`, `insert`, `patch` by key, and `patchWhere`/`removeWhere` for a conditional write (`{ id, status: "in_progress" }`). A statement the CRUD can't express (a claim, an upsert, a counter) is a named function at the end of its table's module, its SQL as written.
 - **`queries/<service>.ts`**: SQL that joins tables or is shaped for one consumer (the home page, the fleet and work views, insights, the invariants, the lead's briefing), each function with a TypeBox schema for what it returns.
 - **`sql.ts`**: the few fragments several queries share (a ticket that's still open; the connection an agent exit counts against).
@@ -281,11 +347,7 @@ Each event carries `to` and `text`: where the stream's **autonomy** sends it (le
 
 **Autonomy** (src/tasks/autonomy.ts). Each stream has a level (`autonomy`, null: config `autonomy`), a ceiling (`autonomy_max`, null: config `autonomyMax`) and a pin; General's are the config's `autonomy`, `autonomyMax` and `autonomyPinned`. What applies is the level, never above the ceiling. 0 `off`: only the person queues; the lead's filing there becomes a proposal and its move to todo is refused (the resource layer). 1 `ask`: what the lead queues waits for the person's yes. 2 `queue`: the lead queues its planned work. 3 `plan`, the default: a stream that starves files its own plan pass (`src/tasks/planpass.ts`): a read-only `stream-planner` ticket whose hand-back is a batch of 1 to 6 items (backlog tickets to queue, proposals to accept, new tickets with blockers), checked at hand-back (`planProblem` refuses a bad batch while the planner still runs) and applied in one transaction (`applyPlan`, event `plan_applied`, quiet news for the lead). A pass that queued nothing isn't repeated until the stream's starved key changes; a stream with nothing to plan from (no backlog, proposals, goal or milestone) goes to the lead as at level 2. 4 (`drive`) is refused as not built. `setAutonomy` keeps who sets what, in code as well as in the policy (`PERSON_ONLY_CMD`): the ceiling and pins are the person's; the lead sets the level with a reason and may lower a pinned one, never raise it; a level the person sets pins it. The lead counts as the lead here however its command is recorded (`agent:lead`, or `human:<you> via lead` from its attended session: `isLead`). Every change is an `autonomy_set` event, one per field. **Holds** are a stream's state (`held_why`, `held_since`, `held_until`, `held_all`, `held_by`; `stream_held`, `stream_resumed`), set by the lead or the person. General's hold is config's `generalHold` (`{why, since, until, all, by}`; `radar stream hold general`), which a running conductor follows like any setting; `holdOf` reads either. A held stream starts no new work (`startBlock`): follow-through on a PR still open (its own round or review, or a step-back labelled with it: `prFollowThrough`, src/prs/closeout.ts) still starts unless the hold is `--all` (`held_all`), and a PR whose rounds a hold stops names it first in its waiting text (`prHold`, src/prs/hold.ts). A held stream isn't starved, and takes no work an agent queues: the resource layer refuses the lead's create-into-todo or move-to-todo there (`queueHeld`), naming the hold and how it ends; the person's queuing waits for the hold. Invariant `held-stream-starts-nothing` covers General too, and allows PR follow-through under a hold that isn't `--all`. The web UI shows every hold as a banner (Home, the stream's page, the Pull requests page) and a badge (the Workstreams list, each PR), with a Resume button (`POST /api/streams/resume`, the person's only).
 
-Alongside, the same loop runs:
-- the PR follower;
-- connected services;
-- the hourly invariant check (AGENTS.md). A break is an `invariant_broken` event: in the lead's news, and on Home for a week. The person acknowledges one (`radar eval ack`, or Acknowledge on Home: `invariant_acknowledged`, `{ invariant, through }`, `src/invariants/acks.ts`), and Home leaves out its breaks up to `through`, so a later break shows again. Only the person may: the policy refuses `radar eval ack` to every agent, and the code refuses any actor but the person's (the lead's `human:<you> via lead` included). The event log and `radar eval invariants` keep every break;
-- the lead's news.
+Alongside, the same loop runs the PR follower, the lead's news, and every module's `CONDUCTOR_JOBS`: connected services' polls (services), meetings and messages in (ingest), settling and watching experiments (evals), and the hourly invariant check (invariants; AGENTS.md). A break is an `invariant_broken` event: in the lead's news, and on Home for a week. The person acknowledges one (`radar eval ack`, or Acknowledge on Home: `invariant_acknowledged`, `{ invariant, through }`, `src/invariants/acks.ts`), and Home leaves out its breaks up to `through`, so a later break shows again. Only the person may: the policy refuses `radar eval ack` to every agent, and the code refuses any actor but the person's (the lead's `human:<you> via lead` included). The event log and `radar eval invariants` keep every break.
 
 **How the lead hears news** (`src/lead/wake.ts`). Nothing relies on the lead remembering to listen. Radar's code asks one thing, "the lead's news at this point" (`leadNews`, which moves the lead's cursor past what it hands over), at each point the lead could miss it, and the harness the lead runs on delivers it in its own way through its adapter (`hook.prompt`, `hook.stop`):
 
@@ -486,6 +548,7 @@ Every row is tagged when written by one function, `usageTags` (ticket, epic, str
 
 | Decision | Why |
 |---|---|
+| A small core plus modules, joined by extension points | Each feature can be taken out, tested and reasoned about alone, and later shipped as a package; a feature that isn't there costs nothing and breaks nothing. `pnpm check:removable` proves it for every module on every change |
 | Harnesses are adapters in one registry, declaring what they support | Radar decides by capability (can it stop a tool call? steer? report cost?), never by a harness's name, so a new harness is one module (`src/harness/registry.ts`) |
 | Radar's hook is the boundary for code-changing roles on every harness; a harness's own sandbox is a second wall where it fits | Codex's workspace sandbox keeps `.git` read-only, so a worker couldn't commit, and the one that tried wrote onto `main` through the clone. Code-changing roles run unsandboxed on all three harnesses, with the policy refusing commands that point git elsewhere; read-only roles keep Codex's read-only sandbox. The hook fails closed (`hookCommand`: if Radar can't run, it exits 2, which blocks). It reads commands as the shell will (`src/policy/shell.ts`: variables set in the command, quotes and escapes, `cd`, redirections, wildcards, symlinks, case on macOS), and holds shell commands to the same places the Write tool may write. It's still a guardrail that reads text, not a sandbox: a script an agent writes and then runs isn't read. |
 | TypeScript 7 on Node 26 LTS, one runtime dependency (TypeBox) | Node runs TypeScript directly and ships SQLite (`node:sqlite`) and Temporal, so a clone runs with no build and no native addons. Time is Temporal throughout (`src/lib/time.ts`); the database stores epoch milliseconds. `pnpm build` emits `dist/` for publishing, because Node won't run TypeScript inside `node_modules`. pnpm workspace, ready for plugin packages. |

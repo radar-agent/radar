@@ -1,4 +1,4 @@
-// Modules and extension points (docs/ARCHITECTURE.md, "Modules"). Core reads an extension point; a module adds to it
+// Modules and extension points (docs/ARCHITECTURE.md, "Core and modules"). Core reads an extension point; a module adds to it
 // when it's loaded. Nothing else names a module: removing one is its folder and its line in the list of modules
 // (src/cli/modules.ts), and every extension point simply has less in it.
 

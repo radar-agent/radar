@@ -1,6 +1,6 @@
 # Plan: Radar improving itself (evals)
 
-Status (2026-12-09): proposed. Nothing here is built except what "What Radar has today" lists. Revised so that Radar runs experiments and applies what wins on its own, within limits the person sets, and tells them what it changed and what it gained.
+Status (2026-12-09): steps 1 to 3 of "Order and size" are built, as the evals module (`src/evals/`): the scorecard, the person's controls and A/B experiments on real work. The rest is proposed. Revised so that Radar runs experiments and applies what wins on its own, within limits the person sets, and tells them what it changed and what it gained.
 
 ## The problem
 
@@ -42,7 +42,7 @@ More than it looks. The evidence an eval needs is mostly recorded already.
 - **Tickets with acceptance criteria** (`acceptance: {text, done}[]`): a completeness measure for free.
 - **Code checks** (`checkChange` in `src/conductor/small.ts`): on the ticket's branch, inside the planned files, near the planned size.
 - **The fresh-eyes reviewer** (`review()` in `src/stance/evals.ts`): sees only the brief and the artifact. That's already the model-grader pattern.
-- **Two evals**: `radar eval sycophancy` (code-judged, shipped cases in `evals/sycophancy.json`) and `radar eval invariants` (the event log's rules).
+- **Two evals**: `radar eval sycophancy` (code-judged, shipped cases in `evals/sycophancy.json`) and `radar eval invariants` (the event log's rules, from the invariants module, `src/invariants/`).
 - **The simulator** (`test/sim.ts`) and incident replays, which drive production code with a fake agent and clock.
 - **Routing**: `routesFor` + `pickRoute`, with the person's switches (`layerOff`), holds per connection, and spending caps. Every agent start goes through them.
 - **The pool**: bounded checkouts, the only place work may happen on disk.
@@ -216,7 +216,7 @@ Small first, each step useful on its own.
 
 Steps 1 to 3 are the first release of this: with them, Radar already finds cheaper or faster routes on real work and tells the person.
 
-**As a module** (`docs/plans/modules.md`): evals lives in `src/evals/` and reaches core only through extension points. It needs one new point, a route advisor read by `pickRoute` (which may pick a challenger among the switched-on routes for a ticket, and is told the outcome), plus ones the modules plan already lists: run outcomes (events), news, Home items, commands, routes and pages, and conductor jobs. Without the module, every role runs on its routes as written and nothing else changes.
+**As a module** (`docs/plans/modules.md`): evals lives in `src/evals/` and reaches core only through extension points: `ROUTE_ADVISORS` (`src/harness/routes.ts`, asked by `routeForWork` in `src/harness/pick.ts` where a ticket's run starts: it may pick a challenger among the switched-on routes for a ticket, or put an applied change first), `MODULE_SCHEMA` for its own tables (`src/evals/data/`), `INVARIANT_RULES` for its invariants (`src/evals/rules.ts`), `CONDUCTOR_JOBS` for the hourly settle and watch, `NEWS`, `GLANCE`, `MODULE_COMMANDS` and `BASH_RULES`. It reads run outcomes from the event log. Home items, routes and pages come with step 5 of the modules plan. Without the module, every role runs on its routes as written and nothing else changes.
 
 ## Considered, not chosen
 

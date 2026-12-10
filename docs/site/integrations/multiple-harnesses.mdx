@@ -93,7 +93,7 @@ Radar itself follows its own list: when its connection is held mid-conversation 
 | Reports what a run cost | in dollars | in dollars | in tokens (OpenRouter runs priced from the catalog; plan runs count as free) | in tokens (plan runs count as free) |
 | Local models | no | yes | no | no |
 | Checks a usage limit every five minutes | yes | no | no | no |
-| MCP servers you connect | yes | no | yes, except those signing in with a token from the vault through a header (Linear among them) | no |
+| MCP servers you connect | yes | yes, except an OAuth server Radar isn't signed in to | yes | no |
 
 The web UI's **Models** page lists each harness's caveats beside its switch. Codex's hooks are a guardrail rather than a complete boundary: read-only roles also run in Codex's read-only sandbox.
 

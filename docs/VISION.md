@@ -31,7 +31,10 @@ What's built is in the [README](../README.md) and [Architecture](ARCHITECTURE.md
 ┌─────────────────────────────── the hub (this machine) ───────────────────────────────┐
 │  KERNEL (TypeScript + SQLite, no model calls)                                         │
 │   work graph · conductor · checkout pool · policy engine · context compiler           │
-│   review gate · PR follower · usage ledger · invariants · vault · web UI              │
+│   review gate · PR follower · usage ledger · vault · web UI                           │
+│                                                                                       │
+│  MODULES (each can be taken out; they reach the kernel only through extension points) │
+│   invariants · services · ingest · evals · tools                                      │
 │                                                                                       │
 │  RADAR, the lead (you talk with it: in charge, plans, asks you, never does the work)  │
 │                                                                                       │
@@ -123,7 +126,7 @@ A role is a file in `defaults/roles/`, overridable in `RADAR_HOME`:
 
 Starting context for routine work stays around 5 to 10k tokens, ordered by stability (tools, role, style, rules, task) so the prefix caches.
 
-Every run of a role leaves evidence: the review gate's findings by class, rounds and step-backs, proposals accepted or declined, your edits to what it wrote, and what each configuration cost. Today that evidence becomes rules and scorecards. Where it's going: roles honed from it, with Radar proposing changes to a role (its prompt, its tools, its configurations) from what its runs show, measured against replayed work, and accepted only by you.
+Every run of a role leaves evidence: the review gate's findings by class, rounds and step-backs, proposals accepted or declined, your edits to what it wrote, and what each configuration cost. Today that evidence becomes rules and scorecards, and A/B tests on real work move a role to a better configuration inside the level, pins and budget you set (`radar improve`, the evals module). Where it's going: roles honed from it, with Radar changing a role (its prompt, its tools, its configurations) from what its runs show, measured against replayed work, within the same limits.
 
 ## Where we hold the line
 

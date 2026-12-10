@@ -1,5 +1,5 @@
 // `pnpm check:removable [<module> …]`: takes each module out of a scratch copy of Radar, as a person would (its folder
-// and its line in src/cli/modules.ts), and checks the rest still builds and starts (docs/ARCHITECTURE.md, "Modules").
+// and its line in src/cli/modules.ts), and checks the rest still builds and starts (docs/ARCHITECTURE.md, "Core and modules").
 // No module named: every one listed. The copy is src/ and the config files, with node_modules linked, in a temporary
 // directory that's removed afterwards; the smoke run uses a scratch RADAR_HOME.
 import { spawnSync } from "node:child_process";

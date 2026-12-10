@@ -15,9 +15,9 @@ Radar hears what people ask for and what customers run into, and carries it thro
 Most of the loop is pieces Radar has; what's missing is the two channels, the case that ties a report to its fix, and writes with approvals.
 
 - **Sources** (`src/services/service.ts`): a service's polls run in the conductor's loop in batches, inside the person's hours, keeping their place in `job_runs`. Google Drive's meeting notes use this.
-- **Extraction** (`src/ingest/ingest.ts`): a text in, one JSON-only run of the ingester role, commitments, decisions and beliefs out, each citing the line it came from. Meetings use this; a Slack thread or an Intercom conversation is the same shape.
+- **Extraction** (`src/ingest/ingest.ts`, the ingest module): a text in, one run of the ingester role with a reply of a set shape (`src/harness/reply.ts`), commitments, decisions and beliefs out, each citing the line it came from. Meetings use this; a Slack thread or an Intercom conversation is the same shape.
 - **Commitments** (`src/memory/commitments.ts`) with owners and due dates, and the clock that wakes the lead before one comes due.
-- **Linear**, through Linear's MCP server, for the lead (`src/services/linear.ts`). **Any MCP server** for the roles it names (`src/services/custom.ts`), so Datadog's server can go to the researcher today, read-only enforced by the hook.
+- **Linear**, through Linear's MCP server, for the lead (`src/services/linear/`). **Any MCP server** for the roles it names (`src/services/custom.ts`), so Datadog's server can go to the researcher today, read-only enforced by the hook.
 - **The lead's news, the inbox, proposals** (`canQueue`), research tickets, the review gate, PRs and the outbound check that keeps Radar's ids out of what's pushed.
 - **Drafts in the person's voice** (`radar write --kind intercom`), with the support channel's guide.
 - **Data use per configuration** (`src/harness/data-use.ts`): whether a provider may train on what a configuration sends it.
@@ -26,7 +26,7 @@ Most of the loop is pieces Radar has; what's missing is the two channels, the ca
 
 ### 1. Slack: Radar's own app, its own voice
 
-Slack's hosted MCP server (`mcp.slack.com`) signs in as the person, with their user token, so everything sent through it appears as them. Decision 4 of services.md stands: Radar speaks as itself, with a bot token from an app each workspace creates from Radar's manifest (`radar connect slack`, as services.md section 5 describes). The module calls Slack's Web API with `fetch`; no SDK.
+Slack's hosted MCP server (`mcp.slack.com`) signs in as the person, with their user token, so everything sent through it appears as them. Decision 4 of services.md stands: Radar speaks as itself, with a bot token from an app each workspace creates from Radar's manifest (`radar connect slack`, as services.md section 5 describes). The service calls Slack's Web API with `fetch`; no SDK.
 
 - **In, by polling** (every minute inside the person's hours, faster when a thread Radar is in is live): DMs to Radar, messages that mention it, and replies in threads it posted in. An app a workspace makes for itself is exempt from the 2025 limits Slack put on `conversations.history` for apps distributed outside its marketplace. Socket Mode (instant, no polling) comes later, in its own Herdr tab, which keeps the no-daemons rule.
 - **Who's talking decides what it is.**
@@ -47,7 +47,7 @@ Slack's hosted MCP server (`mcp.slack.com`) signs in as the person, with their u
 
 ### 3. Triage: one pass over what came in
 
-New Slack requests and Intercom conversations go through one JSON-only run (a `triager` role, like the ingester; on a cheap configuration), in batches, never inside the conductor's loop. For each item it returns one of:
+New Slack requests and Intercom conversations go through one run with a reply of a set shape (a `triager` role, like the ingester; on a cheap configuration), in batches, never inside the conductor's loop. For each item it returns one of:
 
 - **an action item**: a commitment, owned by Radar or a named person, with its due date when one was said, quoting the line;
 - **a request for Radar**: a proposal ticket in backlog, for the lead to queue or decline;
@@ -86,7 +86,7 @@ Linear's API key is the person's, so an issue Radar files appears as theirs. Unt
 - **Every write is an action** with a grant per role: `auto`, `ask` or `never`. Defaults follow services.md decision 3: a DM to the person is auto; anything other people see is ask; anything that would appear as the person is always ask, and the person can't set it lower.
 - **Ask** makes an inbox item with the exact payload ("Post this in #support's thread?"), sent as is on yes, edited and sent, or dropped. The same item shape as drafts today.
 - **Every call is an event** (`service_call`), with who asked, what was sent and the outcome.
-- **Subscriptions wait.** The defaults above live in each module, visible on its Services page; an editor for "when X, do Y" is a later step.
+- **Subscriptions wait.** The defaults above live in each service, visible on its Services page; an editor for "when X, do Y" is a later step.
 
 ### 7. Datadog
 

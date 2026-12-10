@@ -1,4 +1,4 @@
-// The modules Radar is built from (docs/ARCHITECTURE.md, "Modules"), loaded once when a process starts (src/cli/main.ts,
+// The modules Radar is built from (docs/ARCHITECTURE.md, "Core and modules"), loaded once when a process starts (src/cli/main.ts,
 // and test/setup.ts for the tests). This is the only file that names a module: one line each, so taking one out is
 // its folder and its line. `pnpm check:removable` does exactly that for each, and checks Radar still builds and starts.
 // Each line is `(await import("../<id>/module.ts")).default,`, the module's folder named once.

@@ -4,6 +4,8 @@ A harness is an agent runtime Radar drives: Claude Code (`claude.ts`), pi (`pi.t
 
 How configurations, connections and roles pick a harness is in `docs/MODELS.md`. This page is about writing an adapter.
 
+`ADAPTERS` is one of core's registries, the pattern modules follow (`docs/ARCHITECTURE.md`, "Core and modules"): an adapter fills in a contract, and core reaches it only through `adapter(name)`. Modules reach a harness the same way, never by name. What a module gives an agent, such as MCP servers through `MCP_SOURCES` (`mcp.ts`), arrives in the `RunSpec` in one harness-neutral shape, and the adapter turns it into its harness's own config.
+
 ## What every harness must do
 
 These are the contract in `AGENTS.md`. `test/harness-contract.test.ts` checks them for every adapter in `ADAPTERS`, a new one included.
@@ -30,7 +32,7 @@ Each of these is a flag in `supports` or an optional field. Radar decides by the
 | Rate limits | `supports.rateLimits` | Radar learns about a limit only when a run hits it |
 | Resume | `supports.resume`, and a `sessionLog` whose `file` takes Radar's session id | `radar lead` starts a fresh conversation each time |
 | Background commands | `supports.background`: the agent keeps a command such as `radar events --wait` running in the background | nothing yet: no code reads this flag today, so it only describes the harness |
-| MCP servers | `supports.mcp`: it takes `RunSpec.mcp` | roles run without your services' MCP servers, and its switch says so (`harnessNotes`) |
+| MCP servers | `supports.mcp`: it takes `RunSpec.mcp`, the servers modules give the role through `MCP_SOURCES` (connected services', and the tools module's `radar` server), in the shape of `McpServerSpec`. Turn each into the harness's config with the helpers in `mcp.ts` (`claudeServer`, `localLaunch`, `proxyLaunch`, `mapServers`), so a credential reaches a server only through `radar mcp-auth`, `radar mcp-proxy` or `radar mcp-run`, never a file, an argument or the agent's environment | roles run without MCP servers, and its switch says so (`harnessNotes`) |
 | Replies with a shape | `supports.reply`: a one-shot run held to `RunSpec.reply` (a JSON Schema), its value handed back as `RunResult.reply` (`StreamEvent.reply` from a stream) | the shape is asked for in the prompt and read from the answer's text (`src/harness/reply.ts`); either way core checks it |
 | Lead switching | `sessionLog`: where an attended session is written (`file`) and how to read a line (`message`) | the lead isn't switched mid-conversation when its connection goes down (workers still hold) |
 | The Radar panel | `sessionLog.parts`: what a line carries for showing the conversation (text, tool calls, their results); the kit's `chatParts` reads Claude Code's and pi's logs | the web UI's Radar panel shows only the messages it sent, and says why |

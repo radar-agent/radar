@@ -119,7 +119,8 @@ Agents also start without your shell's environment. They get paths, locale and t
 The lead can use any service that has an MCP server: Linear is built in (`radar secret set LINEAR_API_KEY`), and you connect anything else yourself, without waiting for a Radar update:
 
 ```sh
-radar mcp add notion                     # Notion's hosted server; sign in once with /mcp in the lead's tab (OAuth)
+radar mcp add notion                     # Notion's hosted server (OAuth)
+radar mcp login notion                   # sign Radar in once, for every harness it runs on
 radar mcp add notion --secret NOTION_MCP_TOKEN    # or, on Business/Enterprise, an MCP token from the vault
 radar mcp add wiki --url https://wiki.example.com/mcp --secret WIKI_TOKEN [--header X-Api-Key]
 radar mcp add files --command "npx -y some-mcp-server" --secret FILES_KEY   # a local server; FILES_KEY is its env var
@@ -127,7 +128,7 @@ radar mcp                                # each one, who it's for, and whether i
 radar services set notion --access read  # only its reading tools (the policy refuses the rest); off to drop it
 ```
 
-A secret is read from the vault each time the agent connects, never written into a config or the agent's environment. Each server goes to the lead unless you name other roles (`--roles lead,coder`). Everything an agent changes through it is recorded (`radar events`). A server that signs in with a vault secret isn't given to Codex (it can't fetch the secret without exposing it); OAuth and local servers are. Grok Build gets none of them yet.
+A secret is read from the vault each time the agent connects, never written into a config or the agent's environment. Each server goes to the lead unless you name other roles (`--roles lead,coder`). Everything an agent changes through it is recorded (`radar events`). Claude Code, Codex and pi get every server (Codex and pi reach a hosted one through `radar mcp-proxy`, which adds the secret to each request; pi needs `radar mcp login` for an OAuth server). Grok Build gets none of them yet.
 
 ## 4. Your own repo
 

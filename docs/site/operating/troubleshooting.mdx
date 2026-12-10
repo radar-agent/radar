@@ -201,7 +201,7 @@ Agents get a server's tools when they start: restart Radar (`radar stop`, then `
 
 ### An MCP server asks you to sign in again after Radar switched harness
 
-A known issue. A server that signs in with OAuth keeps its sign-in in the harness (Claude Code's, or Codex's), not in Radar, so after Radar moves to another harness and back, run `/mcp` in Radar's tab and sign in again. A server with a token from the vault (`radar mcp add <name> --secret NAME`) doesn't need this, if the service offers tokens. Radar holding OAuth sign-ins itself is on the roadmap.
+A server that signs in with OAuth keeps its sign-in in each harness (Claude Code's, or Codex's) until Radar holds it. Sign Radar in once, with `radar mcp login <name>`, and every harness reaches the server with that sign-in ([Sign in once, for every harness](/docs/integrations/mcp-servers#sign-in-once-for-every-harness)). Without it, run `/mcp` in Radar's tab and sign in again after each switch. A server with a token from the vault (`radar mcp add <name> --secret NAME`) doesn't need either.
 
 ## Pull requests and git hosts
 

@@ -137,6 +137,10 @@ A stream can also be **held**: it starts no new work until it's resumed. Rounds 
 
 <Screenshot src="home-held.webp" alt="Home with a held workstream's banner: why it's held, by whom, since and until when, and a Resume button" caption="A held workstream: why, by whom, until when." />
 
+### Getting better at your work (RSI)
+
+Radar runs a recursive self-improvement (RSI) loop on how it works. When a role has more than one configuration, Radar tests the next one on some real tasks of one kind, and switches to it when it does as well for less: as often handed back, and a fifth cheaper, leaner or faster. It tells you with the numbers, watches the change, and undoes it if it falls short. You choose how far it may go (apply, propose to you, or off, for every role or one), pin any role to stay exactly as you wrote it, and cap the share of each connection's use that tests may take. Today it tunes which configuration runs each kind of work; tuning a role's instructions, tools and skills is next. [Radar improving itself](/docs/automation/improving)
+
 ## What it knows
 
 Radar keeps **memory** in its database, so its agents start from what's true in your world:
@@ -177,6 +181,22 @@ The web UI (`radar ui`, on 127.0.0.1 only) shows the same system as pages: Home 
 Everything Radar keeps is on your machine: the database (`~/.radar/radar.db`, Node's built-in SQLite) holds tickets, memory, rules and settings, and checkouts live in `~/.radar/pool.noindex`. Data leaves only for places you set up: the AI model each agent runs on, your git host, and the services you connect. Radar sends nothing to its makers: no telemetry. [Where your data goes](/docs/insights/your-data) says what each one receives.
 
 With worker machines, the hub listens for them on port 7421 ([`hubPort`](/docs/reference/config#hubport)). Each commit a worker machine makes reaches the hub within seconds, and a worker machine that loses the hub stops its runs rather than let a ticket run twice.
+
+## A core, and modules you can take out
+
+Radar is built as a small core plus **modules**. The core is what every task needs: tasks and their runs, the checkout pool, the conductor, the guardrail, the database and its event log. A module is one feature kept in a folder of its own. It plugs into the core at named places: a command, a line in Radar's briefing, a job the conductor runs, a page route. Take a module out and Radar still starts and runs your tasks, without that one feature.
+
+Five features are modules today:
+
+| Module | What it gives you | Without it |
+|---|---|---|
+| `invariants` | Radar checks its own behaviour every hour, tells Radar of anything broken, and lists it on Home | Nothing checks Radar's own processes; `radar eval invariants` and `radar eval ack` are gone |
+| `services` | Slack, Google, Linear, Intercom and MCP servers: `radar connect`, `radar mcp`, MCP sign-ins Radar holds, and the messages that wait in your inbox for your OK | Radar reaches nothing outside your code and your git host |
+| `ingest` | Meeting notes and incoming messages read for what they promise, decide and teach, and messages triaged into proposals | `radar ingest` and the drop folder are gone, and meetings and messages aren't read |
+| `evals` | Radar's RSI loop: the scorecard (`radar eval scorecard`), and `radar improve`: tests of one configuration against another on real work, applying what wins within your limits ([Radar improving itself](/docs/automation/improving)) | Each role runs exactly on the configurations you listed, and there's no scorecard |
+| `tools` | Radar's most-used commands as typed tools for agents (`mcp__radar__done` and so on) | Agents type the same commands in their shell, as they always can |
+
+Modules don't call each other. Each reads and writes the same database and adds to the core's named places, so one can go without breaking another. If a module can't load, Radar starts without it and `radar doctor` names it and says why. [Architecture](/docs/internals/architecture#core-and-modules) has the details for contributors: the contract a module fills, every place it can plug in, and the check (`pnpm check:removable`) that takes each module out in turn and makes sure Radar still builds and runs.
 
 ## Next
 

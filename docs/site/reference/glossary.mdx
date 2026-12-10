@@ -44,6 +44,7 @@ Radar uses each of these words in one sense only, everywhere it appears: its com
 | **Machine** | A computer that runs agents | Where a worker runs: this one (`local`) or a worker machine. Each has a switch, a worker cap and labels. |
 | **Hub** | The main computer | The machine with Radar's database, when other machines run workers for it. |
 | **Node** | A helper computer | A worker machine: another computer running `radar node run`, taking work from the hub. |
+| **Module** | A feature that can be taken out | A feature in a folder of its own that adds to the core only through named extension points, so Radar still builds and runs without it: today `invariants`, `services`, `ingest`, `evals` and `tools`. See [How Radar works](/docs/concepts/how-radar-works#a-core-and-modules-you-can-take-out). |
 | **Salvage** | Work saved from a computer that dropped out | Work a worker machine hadn't committed when it lost the hub, pushed to the hub later at `refs/radar/salvage/<ticket>/<epoch>`. |
 
 ## Models

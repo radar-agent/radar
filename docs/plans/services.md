@@ -1,6 +1,6 @@
 # Plan: services and secrets
 
-Status: built: the vault, clean agent environments, the redactor and exposure detector, the clock and commitments, meetings from files (`radar ingest`, the drop folder, the web UI drop), the service framework and `radar connect`, Google (Drive meeting notes and the calendar), Linear through its hosted MCP server, any MCP server you connect (`radar mcp add`), services as modules (a folder each, `src/services/README.md`), Google Docs writes, Slack with the first writes (grants and the outbox), and Intercom. Next: cases (docs/plans/inbound.md), Radar holding MCP sign-ins (a known issue today, see "MCP sign-ins belong to Radar"), subscriptions, a GitHub module and Gmail.
+Status: built: the vault, clean agent environments, the redactor and exposure detector, the clock and commitments, meetings from files (`radar ingest`, the drop folder, the web UI drop), the service framework and `radar connect`, Google (Drive meeting notes and the calendar), Linear through its hosted MCP server, any MCP server you connect (`radar mcp add`), a folder per service (`src/services/README.md`), Google Docs writes, Slack with the first writes (grants and the outbox), Intercom, and Radar holding MCP sign-ins for every harness (`radar mcp login`, `radar mcp-proxy`, pi's MCP; see "MCP sign-ins belong to Radar"). The services framework is itself a module (`src/services/module.ts`, `docs/plans/modules.md`). Next: cases (docs/plans/inbound.md), MCP presets as data and a Sign in button in the web UI, subscriptions, a GitHub module and Gmail.
 
 ## The problem
 
@@ -15,7 +15,7 @@ An assistant that runs your week needs your services: Slack, Linear, GitHub, Dat
 
 1. **Connecting a service is one guided step**, in the terminal or the web UI, with no code and no hand-edited files.
 2. **Agents never hold a credential.** They get *capabilities* (search Linear, DM the person on Slack), and Radar makes the call. Tokens stay out of transcripts, shell history, logs and the agent's environment.
-3. **Services are modules.** Each one describes itself (what it needs, what it can do, what it emits), so adding one is a new module, not changes across the app, and the web UI renders its setup and settings from that description.
+3. **A service is one folder.** Each one describes itself (what it needs, what it can do, what it emits), so adding one is a new folder, not changes across the app, and the web UI renders its setup and settings from that description.
 4. **You can see and steer every service** in one place: connected or not, healthy or not, last used, what it's allowed to do, and what should happen when it reports something.
 
 ## What other harnesses do (researched 2026-11-27)
@@ -45,7 +45,7 @@ Agents don't get keys. They get tools, and Radar is what holds the keys and make
  you ── radar connect / web UI ──▶  vault (keychain, or 0600 file, or op://, or a command)
                                          │  read at call time, never exported
  worker (claude / pi)                    ▼
-   └─ tool call ──▶ radar gateway ──▶ service module ──▶ Slack / Linear / Datadog …
+   └─ tool call ──▶ radar gateway ──▶ service ─────────▶ Slack / Linear / Datadog …
                      │ policy: may this role, on this ticket, do this?
                      │ approval: auto, or ask the person first
                      │ redact output, record the call (last used, counts, errors)
@@ -85,9 +85,9 @@ The redactor replaces each match with `«SLACK_BOT_TOKEN»`.
 
 Claude Code doesn't let a hook rewrite a Bash result. So for agents' own commands, a post-tool hook *detects* a secret value in the output, records a `secret_exposed` event, and puts "rotate SLACK_BOT_TOKEN" in your inbox. That is a backstop, and it says so.
 
-### 4. Service modules
+### 4. A folder per service
 
-A service is one module with a declarative manifest and a little code:
+A service is one folder with a declarative manifest and a little code:
 
 ```ts
 export default defineService({
@@ -111,13 +111,13 @@ export default defineService({
 });
 ```
 
-- **Where modules come from:**
+- **Where services come from:**
   - built-ins in `src/services/<id>/`;
   - local ones in `~/.radar/services/<id>/`;
   - npm packages named `radar-service-*`, added with `radar services add <pkg>`.
 
-  A module runs code, so it's enabled only by the person, never by a repo or an agent.
-- **One module registry feeds everything:** the CLI (`radar services`, `radar connect`), the web UI, the gateway's tool list, the conductor's polling, and the lead's briefing.
+  A service runs code, so it's enabled only by the person, never by a repo or an agent.
+- **One service registry feeds everything** (`src/services/index.ts`, inside the services module): the CLI (`radar services`, `radar connect`), the web UI, the gateway's tool list, the conductor's polling, and the lead's briefing.
 - **GitHub becomes a service too**, by moving today's PR follower behind the same interface. `prPowers` turns into that service's grants.
 
 ### 5. Connecting: `radar connect` and the web UI's Services page
@@ -128,7 +128,7 @@ export default defineService({
   - ones available but not connected.
 - **`radar connect linear`** walks you through it:
   1. It explains what Radar will do with Linear and the scopes it needs.
-  2. It picks the best auth the module offers.
+  2. It picks the best auth the service offers.
      - **OAuth:** it opens the browser. The redirect lands on Radar's local UI server (it already runs on 127.0.0.1), and the token goes to the vault.
      - **API key:** it opens the page where you make one and takes the key from a hidden prompt.
   3. It runs `check`, then shows "Connected as <your account> (read)".
@@ -141,7 +141,7 @@ export default defineService({
   - **Connection:** auth, scopes, account, last check, re-test, disconnect.
   - **Permissions:** which roles may use which actions; for each write action, auto, ask first or never.
   - **Events:** what the service emits, and what to do about each.
-  - **Settings:** the module's own settings.
+  - **Settings:** the service's own settings.
   - **Activity:** recent calls with who, what, how long and the outcome, plus counts and rate-limit budget.
 - **Health flows into the rest of Radar:** a failing check or an expiring token appears in "Needs fixing", in `radar doctor`, in the inbox, and in the lead's briefing, the way registry 401s do now.
 
@@ -158,8 +158,8 @@ export default defineService({
   4. The call.
   5. Redaction.
   6. An event (`service_call`) that feeds "last used", the Activity tab and usage counts.
-- **For services with a hosted MCP server**, the module can proxy it: Radar holds the OAuth token and forwards the tools it allows. The agent sees Radar's gateway, never Linear's endpoint or token. This is the "agent gets a capability, not a credential" pattern from the proxies above, without TLS interception or a CA to trust, because Radar is the client, not a man in the middle.
-- **Rate limits are handled once**, in the module (batched polls, budgets, backoff), the way the GitHub follower already does it, instead of eight agents each spending the budget.
+- **For services with a hosted MCP server**, the service can proxy it: Radar holds the OAuth token and forwards the tools it allows. The agent sees Radar's gateway, never Linear's endpoint or token. This is the "agent gets a capability, not a credential" pattern from the proxies above, without TLS interception or a CA to trust, because Radar is the client, not a man in the middle.
+- **Rate limits are handled once**, in the service (batched polls, budgets, backoff), the way the GitHub follower already does it, instead of eight agents each spending the budget.
 
 ### 7. Events and subscriptions: "when X, do Y"
 
@@ -176,7 +176,7 @@ do:   ticket.file  { repo: my-app, title: "{{issue.title}}", brief: "{{issue.url
 ```
 
 - Radar's own events can drive other services' actions, so "DM me on Slack when a worker asks me something or a PR is ready" is a subscription, not code.
-- Defaults come with each module (Slack: DM the person on asks and escalations; Linear: file tickets for issues assigned to you, in backlog), so connecting a service already does something useful, and every default is visible and editable.
+- Defaults come with each service (Slack: DM the person on asks and escalations; Linear: file tickets for issues assigned to you, in backlog), so connecting a service already does something useful, and every default is visible and editable.
 
 ### 8. Data model
 
@@ -186,11 +186,11 @@ do:   ticket.file  { repo: my-app, title: "{{issue.title}}", brief: "{{issue.url
 - Calls and polls are events, so usage and activity are queries, not new tables. Source cursors use the existing `cursors` table.
 - All of it is exposed through the resource registry, so the CLI and the web UI share one set of rules.
 
-### 9. MCP sign-ins belong to Radar (next; a known issue today)
+### 9. MCP sign-ins belong to Radar (built, but for presets as data and the web UI's Sign in button)
 
-**The issue.** A hosted MCP server that signs in with OAuth (`radar mcp add <name> --oauth`, and the built-in `notion`) is signed in by the harness: `/mcp` in Claude Code, `codex mcp login` in Codex, each keeping the token in its own store. Radar holds nothing. That broke the moment the lead started moving between harnesses on its own: a usage limit moves it from Claude Code to Grok Build, and back when the limit resets, and each move can ask the person to sign in to every OAuth server again. On pi and Grok Build the servers aren't there at all (their adapters declare `mcp: false`; pi has had its own MCP since 1.x, but reads servers only from its own config files, so the adapter passes `--no-mcp`; Grok's MCP dispatch is one generic `use_tool` call the hook can't see into, so it's blocked). Servers that sign in with a token from the vault are fine: Radar already hands Claude Code the header through `radar mcp-auth <name>` (its `headersHelper`), so the token never sits in a file, an argument or the conversation.
+**The issue it solves.** A hosted MCP server that signs in with OAuth (`radar mcp add <name> --oauth`, and the built-in `notion`) is signed in by the harness: `/mcp` in Claude Code, `codex mcp login` in Codex, each keeping the token in its own store. Radar holds nothing. That broke the moment the lead started moving between harnesses on its own: a usage limit moves it from Claude Code to Grok Build, and back when the limit resets, and each move can ask the person to sign in to every OAuth server again. On pi and Grok Build the servers aren't there at all (their adapters declare `mcp: false`; pi has had its own MCP since 1.x, but reads servers only from its own config files, so the adapter passes `--no-mcp`; Grok's MCP dispatch is one generic `use_tool` call the hook can't see into, so it's blocked). Servers that sign in with a token from the vault are fine: Radar already hands Claude Code the header through `radar mcp-auth <name>` (its `headersHelper`), so the token never sits in a file, an argument or the conversation.
 
-**Where the code is today.** A service hands out its MCP server in Claude Code's config format: `Service.mcp.server(db)` returns `{type, url, headersHelper}` or a stdio command, and `mcpServers` (`service.ts`) collects them per role into `RunSpec.mcp`. Each harness translates that shape itself. Codex (`common` in `src/harness/codex.ts`) drops every server with a `headersHelper`, so Linear and any vault-token server never reach Codex; pi starts with `--no-mcp`; Grok Build declares `mcp: false`. Notion is a preset hard-coded in `custom.ts` (`PRESETS`, and `m.name === "notion"` for its display name).
+**Where the code was before this step** (what's built now is under "Order within this step"). A service hands out its MCP server in Claude Code's config format: `Service.mcp.server(db)` returns `{type, url, headersHelper}` or a stdio command, and `mcpServers` (`service.ts`) collects them per role into `RunSpec.mcp`. Each harness translates that shape itself. Codex (`common` in `src/harness/codex.ts`) drops every server with a `headersHelper`, so Linear and any vault-token server never reach Codex; pi starts with `--no-mcp`; Grok Build declares `mcp: false`. Notion is a preset hard-coded in `custom.ts` (`PRESETS`, and `m.name === "notion"` for its display name).
 
 **The design.** The same broker model as every other credential (decision 1 below): Radar runs the OAuth flow once, holds and refreshes the tokens, and every harness gets the server through Radar. Radar owns the MCP layer: which servers exist, who signs in to them, which roles get them, and what each call may do. A harness is only a way to reach it, so setting a server up once makes it work on every harness Radar runs, and a switch of harness (a usage limit, a cheaper model) changes nothing about it. Nothing is ever signed in or configured inside a harness's own MCP settings. Three pieces, each behind a contract, so a new server, a new service or a new harness is one module and no special case:
 
@@ -201,7 +201,7 @@ do:   ticket.file  { repo: my-app, title: "{{issue.title}}", brief: "{{issue.url
    - **Refresh**: an access token near its expiry is refreshed under a machine-wide lock (an async `withLock` in `src/lib/lock.ts`), re-reading the stored token once the lock is held, so concurrent agents spend the refresh token once. A refused refresh sets the service to `needs_auth`, which already reaches "Needs fixing", `radar doctor` and the lead's briefing; the message says `radar mcp login <name>`.
    - `auth: "oauth"` keeps its config value. Radar holding a sign-in (`MCP_<NAME>_REFRESH` in the vault) decides who signs in; without one, the harness signs in itself as today (migration, below).
 3. **Every harness reaches a credentialed hosted server through one local proxy: `radar mcp-proxy <name>`.** It's a stdio MCP server that speaks MCP's streamable HTTP to the hosted one (JSON or SSE replies, `Mcp-Session-Id` kept), adds the header on each request from the vault, refreshes on expiry, and retries once on a 401. The agent sees a stdio server under the service's name, so tool names (`mcp__notion__…`) and the hook's `reads` and access checks don't change. Agents can't run it (the policy rule that refuses `mcp-auth` and `mcp-run` covers it). Using the proxy rather than a header helper or an environment variable is deliberate: those fetch a token once, at connect time, and an OAuth access token expires within a session the lead keeps open for hours.
-   - Each harness adapter turns `McpServerSpec` into its own config (`adapter.mcpConfig`), from shared helpers in the kit: Claude Code keeps `headersHelper: radar mcp-auth <name>` for a static vault token, and uses the proxy for OAuth; Codex uses the proxy for both, which gives it Linear and every vault-token server it misses today; local servers start through `radar mcp-run` everywhere.
+   - Each harness adapter turns `McpServerSpec` into its own config with shared helpers in `src/harness/mcp.ts` (`claudeServer`, `localLaunch`, `proxyLaunch`, `mapServers`; a separate `adapter.mcpConfig` wasn't needed): Claude Code keeps `headersHelper: radar mcp-auth <name>` for a static vault token and for an OAuth server Radar is signed in to (given to it as a header server); Codex uses the proxy for both, which gives it Linear and every vault-token server it misses today; local servers start through `radar mcp-run` everywhere.
    - pi: its own MCP reads only `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`, with no per-run flag, so the adapter keeps `--no-mcp` and never touches those files. Instead Radar's pi extension (`defaults/harness/pi/radar-guard.ts`, already loaded on every pi run) starts `radar mcp-proxy` for each server the role gets, asks it for its tools, and registers each as a pi tool named `mcp__<server>__<tool>`, so the hook sees, records and polices every call by name, as on Claude Code. The extension learns which servers to start from the run's environment (`RADAR_MCP`, the names only), never a credential.
    - Grok Build: its MCP calls go through one generic tool the hook can't see into, so it gets no servers until its adapter can register tools by name the way pi's extension does.
    - `supports.mcp` stays the switch: an adapter turns it on once it delivers servers this way.
@@ -211,13 +211,13 @@ do:   ticket.file  { repo: my-app, title: "{{issue.title}}", brief: "{{issue.url
 
 **Each piece can be taken out.** Any one of these can be removed and Radar still works, without that one thing:
 
-- **Without `mcp-oauth.ts`** (no sign-in module registered), an `oauth` server is signed in by the harness, as today. Nothing else imports it: the CLI's `mcp login`/`logout` and the Sign in button are registered by the module, and `mcp-proxy` asks a credential registry (a server name to an async `header()`) that the module fills.
+- **Without `mcp-oauth.ts`** (no sign-in part registered), an `oauth` server is signed in by the harness, as today. Nothing else imports it: the CLI's `mcp login`/`logout` and the Sign in button are registered by the module, and `mcp-proxy` asks a credential registry (a server name to an async `header()`) that the module fills.
 - **Without `mcp-proxy`**, each adapter's `mcpConfig` falls back to what it can do alone: Claude Code's `headersHelper` for a vault token, the harness's own sign-in for OAuth. A server the harness can't reach any other way is left out and named in `harnessNotes`, as Codex's are today.
 - **Without a harness's `mcpConfig`**, that harness runs without MCP servers (`supports.mcp: false`), as Grok Build does.
 - **Without the presets folder**, `radar mcp add` needs a `--url`, and nothing else changes.
 - **Without the whole MCP part of services** (no `mcp` on any service), roles run with no MCP servers, and services' actions and sources keep working.
 
-`test/architecture.test.ts` checks the part it can: nothing outside the module imports `mcp-oauth.ts` or the proxy (they're reached through their registries), as it already does for each service's folder.
+`test/architecture.test.ts` checks the part it can: nothing outside the services module imports `mcp-oauth.ts` or the proxy (they're reached through their registries), as it already does for each service's folder.
 
 **Order within this step.** (a, built) `McpServerSpec` (`src/harness/mcp.ts`), which services return and each adapter translates with shared helpers (`claudeServer`, `localLaunch`); (b2, built) pi: `defaults/harness/pi/radar-mcp.ts` starts each server over stdio while the extension loads and registers its tools as `mcp__<server>__<tool>`; the adapter names `mcp__<server>__*` in `--tools` (pi applies `--tools` after loading, so tools registered later stay off) and keeps `--no-mcp`. (c, built) `src/services/mcp-oauth.ts`: discovery from the 401's resource metadata, dynamic registration (or `--client-id`), PKCE through a loopback listener, `resource` set, tokens one vault secret each, refresh near expiry and on a 401 under a machine-wide lock; `radar mcp login|logout`; an OAuth server Radar is signed in to is given as a header server. (b, built) `radar mcp-proxy` (`src/services/mcp-proxy.ts`): JSON and SSE replies, the session id and protocol version, one retry on 401 with the header asked again; Codex reaches vault-header servers through it; agents are refused it. Originally: `McpServerSpec` and the adapters' `mcpConfig`, with Linear and the custom servers moved onto it and no change in what any harness gets except Codex gaining vault-token servers through the proxy; (b) `radar mcp-proxy` with vault headers; (b2) pi's extension registering the proxy's tools, which turns on `supports.mcp` for pi; (c) `mcp-oauth.ts`, `radar mcp login`/`logout` and refresh; (d) presets as data; (e) the Sign in button in the web UI. Each lands with its tests: the proxy and sign-in against a fake server (discovery, registration, token, refresh, 401, SSE replies), refresh under concurrency, the hook still refusing the commands, and the contract tests for services and harnesses.
 

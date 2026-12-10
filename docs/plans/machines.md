@@ -39,7 +39,7 @@ The use case that prompted this plan: a Proxmox host running several VMs on a ho
 2. **Each layer of a configuration can be switched on or off**, and work falls through when one is held. *(Built.)*
 3. **Work goes where it fits**: a machine with the repo, the labels a ticket needs, a runnable configuration, and room. *(Built for one machine.)*
 4. **Worker machines hold no forge token and no copy of Radar's vault.** The hub holds the credentials (models: section 3).
-5. **Adding a harness, a forge or a machine is one module**, not changes across the app.
+5. **Adding a harness, a forge or a machine is one adapter in a registry** (the pattern `docs/plans/modules.md` generalises), not changes across the app.
 6. **One machine stays exactly as today** until a second is added.
 
 ## Principles for what's next

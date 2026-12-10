@@ -1,12 +1,12 @@
 # Plan: every piece can be taken out
 
-Status: the rule is written (`docs/ARCHITECTURE.md`, "Modules"; `AGENTS.md`), and steps 1 to 3 are built: the contract (`src/lib/modules.ts`), the list (`src/cli/modules.ts`), the architecture rules, `pnpm check:removable`, the extension points for what the lead is told and allowed and for commands, routes, the inbox and the conductor's loop, and three modules on the list: invariants, services and ingest. Elsewhere the code doesn't follow the rule yet, in the places below. This plan is the audit of where it doesn't (2026-12-09), the contract that fixes it, and the order of the refactors.
+Status: the rule is written (`docs/ARCHITECTURE.md`, "Core and modules"; `AGENTS.md`), and steps 1 to 3 are built: the contract (`src/lib/modules.ts`), the list (`src/cli/modules.ts`), the architecture rules, `pnpm check:removable`, the extension points for what the lead is told and allowed and for commands, routes, the inbox and the conductor's loop, and five modules on the list: invariants, services, ingest, evals and tools. Step 4 has its first seam (`ROUTE_ADVISORS`) and step 7 its first piece (`MODULE_SCHEMA`). Elsewhere the code doesn't follow the rule yet, in the places below. This plan is the audit of where it doesn't (2026-12-09), the contract that fixes it, and the order of the refactors.
 
 The rule, in one line: take out any one module, its folder and the line that registers it, and Radar still builds, starts and works, without that one thing.
 
-## Where the code is today
+## Where the code was (the audit, 2026-12-09)
 
-Three registries already work this way, and are the pattern: harness adapters (`src/harness/registry.ts`), git hosts (`src/forge/registry.ts`) and services (`src/services/index.ts`, with commands joined by `COMMANDS.push(...serviceCommands(BUILT_IN))` and the lead's briefing by `servicesBrief`). Everything else is wired by hand: a feature is imported and called inline by the code that uses it, and adding or removing one means editing core.
+The findings below are as the audit found them; "Order of the refactors" says which are fixed. Three registries already worked this way, and are the pattern: harness adapters (`src/harness/registry.ts`), git hosts (`src/forge/registry.ts`) and services (`src/services/index.ts`; the services module now adds their commands through `MODULE_COMMANDS` and its briefing through `BRIEFING`). Everything else is wired by hand: a feature is imported and called inline by the code that uses it, and adding or removing one means editing core.
 
 Counting value imports between folders: `harness` is imported by 21 other folders, `tasks` and `pool` by 15, `prs` and `roles` by 10, `services`, `forge` and `machines` by 8. Some of that is real dependency on core; the findings below are the part that isn't.
 
@@ -94,7 +94,7 @@ Small, each one shippable, each leaving the code closer to the rule. Every step 
    - `BRIEFING` and `SETUP_PROBLEMS` (`src/context/briefing.ts`): sections of the lead's briefing and lines for its "Needs fixing".
    - `GLANCE` and `OPERATING` (same file): a line of "Your controls, at a glance" and paragraphs of the operating manual, where `{{glance}}` and `{{modules}}` stand in `defaults/prompts/operating.md`.
    - `TOOL_GUARDS` (`src/hook/guards.ts`): checks on every tool call after the policy allows it, and observers of the calls that go ahead (the read-only MCP check, recording `service_call`).
-   - `MCP_SOURCES` (`src/harness/mcp.ts`): MCP servers by role, read when the attended lead starts.
+   - `MCP_SOURCES` (`src/harness/mcp.ts`): MCP servers by role, read when the attended lead or a local worker starts.
    - `INBOX_SOURCES` (`src/inbox/inbox.ts`): kinds of inbox item with their heading, items and context; `Kind` is open to them, and Home ranks them after asks.
    - `HELP_SECTIONS` (`src/cli/help.ts`): a module's section of `radar help`.
    - `UI_ROUTES` routes take a path pattern and PATCH.
@@ -102,6 +102,8 @@ Small, each one shippable, each leaving the code closer to the rule. Every step 
    Services' commands moved to `src/services/cli/` (a module's `cli/` folder sits in the top layer like its `cli.ts`), its routes to `web.ts`, the outbox's inbox items to `inbox.ts`, and its news, polling, permission rules and manual paragraph into `module.ts`. Ingest now owns the `Inbound` message type it takes, so it no longer imports services. `test/services-module.test.ts` checks it loaded and taken out.
 
    Ingest followed as the third module (`src/ingest/module.ts`): the meeting and inbound pipelines through `PIPELINES` (a core contract in `src/pipelines/`, so services and ingest don't import each other), its tab as a conductor job, `radar ingest`, the file drop route, its briefing line and help section. `test/ingest-module.test.ts`.
+
+   Evals came fourth (`src/evals/module.ts`, `docs/plans/evals.md`): `radar eval scorecard` and `radar improve`, its experiments through `ROUTE_ADVISORS` (step 4), its own tables through `MODULE_SCHEMA` (step 7), its own invariants through `INVARIANT_RULES` (`src/audit/invariant.ts`), and an hourly conductor job. Tools came fifth (`src/tools/module.ts`, `docs/plans/tools.md`): `radar tools serve` given to agents through `MCP_SOURCES`, and `CALL_AS` (`src/policy/policy.ts`), so a tool call is judged as the command it runs. A module that opens a tab of its own names it in `JOB_TABS` (`src/herdr/session.ts`), as ingest does.
 
    PRs, memory, streams and machines move the same way, each whole, once step 4 has given the worker's run and the conductor their seams: a feature can only register through points once it's a listed module, and today those are wired into the run.
 4. **The conductor:** route advisors are built (`ROUTE_ADVISORS`, read by `routeForTicket`; `test/route-advisors.test.ts`), the seam the evals module's experiments and applied winners use. Still to do: `tick` phases (`start.ts` and the inline calls, including the PR follower's `retryPrOpenings`, the lead's `remindLead` and the pool's `sweepLeftovers`, which move with their features), then `handback` stages (review, the plan check, publish), then `run` lifecycle (usage, small models, stuck detection), then `placer` (machines, with the node no longer importing the conductor's worker), then `host` (Herdr).
