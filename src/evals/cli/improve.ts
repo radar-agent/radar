@@ -1,10 +1,13 @@
 // `radar improve`: what Radar changed about itself, what waits for the person, and the person's limits on it (the
-// level, pins, the exploration budget). Setting a limit, and accepting or turning down a proposed change, is the
+// level, pins, the exploration budget); `radar improve try` puts a version of a role on trial, and `history` is what's
+// been tried on a role and what came of it. Setting a limit, and accepting or turning down a proposed change, is the
 // person's: refused to agents by the module's permission rule and in code (src/evals/controls.ts, improve.ts).
-import { bool, flag, UsageError } from "../../cli/args.ts";
+import { bool, flag, need, UsageError } from "../../cli/args.ts";
 import { defineCommand } from "../../cli/command.ts";
+import { patchOf } from "../../cli/commands/role/shared.ts";
 import { out } from "../../cli/output.ts";
 import { local } from "../../lib/time.ts";
+import { loadRole } from "../../roles/roles.ts";
 import {
   ALL,
   budget,
@@ -18,7 +21,8 @@ import {
   setBudget,
   setLevel,
 } from "../controls.ts";
-import { type ArmStats, getExperiment, runningExperiments } from "../experiments.ts";
+import { type ArmStats, getExperiment, runningExperiments, stopExperiment, tried, tryRole } from "../experiments.ts";
+import { historyText } from "../history.ts";
 import { ANY_TYPE, acceptImprovement, type Improvement, listImprovements, rejectImprovement, revertImprovement } from "../improve.ts";
 
 const MEANS: Record<Level, string> = {
@@ -33,8 +37,13 @@ const armText = (a: ArmStats) =>
   `${a.runs} runs, handed back ${a.back}/${a.back + a.failed}, ${k(a.tokens)} tokens and ${a.minutes.toFixed(0)} min a run`;
 
 const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
+/** What a change does, in a line: a configuration first, or a change to the role itself. */
+const does = (i: Improvement) =>
+  i.kind === "role"
+    ? `${(JSON.parse(i.change ?? "{}") as { summary?: string }).summary ?? "a change to the role"}`
+    : `${i.after} first, was ${i.before}`;
 const line = (i: Improvement) =>
-  `  ${i.id}  ${i.role}${i.task_type === ANY_TYPE ? "" : ` (${i.task_type})`}: ${i.after} first, was ${i.before}  ${local(i.at)}\n     ${i.report}`;
+  `  ${i.id}  ${i.role}${i.task_type === ANY_TYPE ? "" : ` (${i.task_type})`}: ${does(i)}  ${local(i.at)}\n     ${i.report}`;
 
 export const improve = defineCommand({
   name: "improve",
@@ -65,7 +74,7 @@ export const improve = defineCommand({
         ...(testing.length
           ? [
               "",
-              `Testing now (a share of the work, inside the budget):\n${testing.map((x) => `  ${x.experiment.id}  ${x.experiment.role} (${x.experiment.task_type}): ${x.experiment.challenger} against ${x.experiment.incumbent}, since ${local(x.experiment.started_at)}\n     so far ${armText(x.challenger)}; against ${armText(x.incumbent)}`).join("\n")}`,
+              `Testing now (a share of the work, inside the budget):\n${testing.map((x) => `  ${x.experiment.id}  ${x.experiment.role}${x.experiment.task_type === ANY_TYPE ? "" : ` (${x.experiment.task_type})`}: ${tried(x.experiment)}, since ${local(x.experiment.started_at)}\n     so far ${armText(x.challenger)}; against ${armText(x.incumbent)}`).join("\n")}`,
             ]
           : []),
         ...(proposed.length ? ["", `Waiting for you (radar improve accept|reject <id>):\n${proposed.map(line).join("\n")}`] : []),
@@ -161,8 +170,8 @@ export const improveAccept = defineCommand({
   run: (c, a) => {
     const id = a.pos[0];
     if (!id) throw new UsageError("radar improve accept <id>");
-    const i = acceptImprovement(c.db, c.actor, id);
-    return out(`Applied ${i.id}: ${i.role} tries ${i.after} first.`);
+    const i = acceptImprovement(c.db, c.actor, id, c.home);
+    return out(`Applied ${i.id}: ${i.role}, ${does(i)}.`);
   },
 });
 
@@ -175,7 +184,7 @@ export const improveReject = defineCommand({
     const id = a.pos[0];
     if (!id) throw new UsageError('radar improve reject <id> [--why "…"]');
     const i = rejectImprovement(c.db, c.actor, id, flag(a, "why") ?? "");
-    return out(`Turned down ${i.id}: ${i.role} stays on ${i.before}.`);
+    return out(`Turned down ${i.id}: ${i.role} stays as it is.`);
   },
 });
 
@@ -188,8 +197,10 @@ export const improveRevert = defineCommand({
   run: (c, a) => {
     const id = a.pos[0];
     if (!id) throw new UsageError('radar improve revert <id> --why "…"');
-    const i = revertImprovement(c.db, c.actor, id, flag(a, "why") ?? "");
-    return out(`Undid ${i.id}: ${i.role} tries ${i.before} first again.`);
+    const i = revertImprovement(c.db, c.actor, id, flag(a, "why") ?? "", c.home);
+    return out(
+      i.kind === "role" ? `Undid ${i.id}: ${i.role} has back what it changed.` : `Undid ${i.id}: ${i.role} tries ${i.before} first again.`,
+    );
   },
 });
 
@@ -209,23 +220,90 @@ export const improveWhy = defineCommand({
     const lines: string[] = [];
     if (imp)
       lines.push(
-        `${imp.id}: ${imp.role}${imp.task_type === ANY_TYPE ? "" : ` (${imp.task_type} work)`} tries ${imp.after} first, was ${imp.before}. ${imp.status} ${local(imp.at)}${imp.ended_at ? `, ended ${local(imp.ended_at)} by ${imp.ended_by}${imp.why ? `: ${imp.why}` : ""}` : ""}.`,
+        `${imp.id}: ${imp.role}${imp.task_type === ANY_TYPE ? "" : ` (${imp.task_type} work)`}: ${does(imp)}. ${imp.status} ${local(imp.at)}${imp.ended_at ? `, ended ${local(imp.ended_at)} by ${imp.ended_by}${imp.why ? `: ${imp.why}` : ""}` : ""}.`,
         `  ${imp.report}`,
       );
     if (exp) {
       lines.push(
-        `${exp.id}: ${exp.challenger} against ${exp.incumbent} on ${exp.role}'s ${exp.task_type} work, from ${local(exp.started_at)}; ${exp.status}${exp.why ? `: ${exp.why}` : ""}.`,
+        `${exp.id}: ${tried(exp)} on ${exp.role}'s ${exp.task_type === ANY_TYPE ? "" : `${exp.task_type} `}work, from ${local(exp.started_at)}; ${exp.status}${exp.why ? `: ${exp.why}` : ""}.`,
       );
       if (exp.result) {
         const r = JSON.parse(exp.result) as { incumbent: ArmStats; challenger: ArmStats };
         lines.push(`  ${exp.challenger}: ${armText(r.challenger)}`, `  ${exp.incumbent}: ${armText(r.incumbent)}`);
       }
+      if (exp.hypothesis) lines.push(`  Tried because: ${exp.hypothesis}${exp.proposed_by ? ` (${exp.proposed_by})` : ""}`);
     }
     return out(lines.join("\n"));
   },
 });
 
+export const improveTry = defineCommand({
+  name: "improve try",
+  group: "agents",
+  flags: [
+    "description",
+    "prompt",
+    "append-prompt",
+    "tier",
+    "skills",
+    "domains",
+    "budget",
+    "tools",
+    "read-only",
+    "commits",
+    "mcp",
+    "services",
+    "why",
+  ],
+  help: `radar improve try <role> [--append-prompt "…"|--prompt|--description|--skills|--tools|--budget …] --why "…"
+                                                  try one change to a role on some of its real work, against the role as
+                                                  written; what wins is applied (or proposed) like any improvement`,
+  context: { proc: "cli", console: "info" },
+  run: (c, a) => {
+    const role = need(a.pos[0], "a role");
+    const patch = patchOf(a);
+    if (a.flags.has("append-prompt")) {
+      const more = (flag(a, "append-prompt") ?? "").trim();
+      if (!more) throw new UsageError('--append-prompt "…" is the text to add to the role\'s prompt');
+      patch.prompt = `${(patch.prompt ?? loadRole(c.home, role).body).trim()}\n\n${more}`;
+    }
+    if (patch.kind !== undefined) throw new UsageError("a role's kind isn't tried: radar role set changes it");
+    if (!Object.keys(patch).length)
+      throw new UsageError(
+        'radar improve try <role> --append-prompt "…"|--prompt|--description|--skills|--tools|--budget|… --why "what it should improve"',
+      );
+    const e = tryRole(c.db, c.home, c.actor, { role, patch, hypothesis: flag(a, "why") ?? "" });
+    return out(
+      `Trying ${tried(e)} (${e.id}) on some of ${role}'s work, inside the exploration budget. It's decided when both have enough runs; radar improve history ${role} shows how it's going.`,
+    );
+  },
+});
+
+export const improveStop = defineCommand({
+  name: "improve stop",
+  group: "agents",
+  flags: ["why"],
+  help: 'radar improve stop <exp-…> --why "…"             stop an experiment; what it measured is kept, nothing changes',
+  context: { proc: "cli", console: "info" },
+  run: (c, a) => {
+    const e = stopExperiment(c.db, c.actor, need(a.pos[0], "an experiment"), flag(a, "why") ?? "");
+    return out(`Stopped ${e.id}: ${tried(e)}.`);
+  },
+});
+
+export const improveHistory = defineCommand({
+  name: "improve history",
+  group: "agents",
+  flags: ["limit"],
+  help: "radar improve history <role> [--limit 20]       what's been tried on a role, why, what got better and worse, and how it ended",
+  context: { proc: "cli", console: "info" },
+  run: (c, a) => out(historyText(c.db, need(a.pos[0], "a role"), Number(flag(a, "limit") ?? 20)).join("\n")),
+});
+
 export const IMPROVE_COMMANDS = [
+  improveTry,
+  improveStop,
+  improveHistory,
   improve,
   improveLevel,
   improvePin,

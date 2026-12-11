@@ -1,18 +1,26 @@
-// Layered files: a project's `.radar/` (only once you've trusted it), then your home, then the app's defaults. The
+// Layered files: a project's `.radar/` (only once you've trusted it), then your home, then the defaults modules ship
+// (DEFAULT_DIRS), then the app's defaults. The
 // first that has the file wins, so overriding a default is putting a file of the same name in your home. Listing
 // merges the layers by name (a name in a higher layer hides the same name below it).
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { APP_DEFAULTS, type Home } from "./home.ts";
+import { point } from "./modules.ts";
 
-export type Layer = { name: "project" | "home" | "app"; dir: string };
+export type Layer = { name: "project" | "home" | "module" | "app"; dir: string };
+
+/** Folders of defaults a module ships, laid out like the app's (`roles/`, `skills/`…): its own roles and skills,
+ *  under the person's and over the app's. */
+export const DEFAULT_DIRS = point<string>("default-dirs");
 
 /** The layers for one kind of file (e.g. "roles", "skills", "styles"), highest first. */
 export function layers(home: Home, kind: string, projectDir?: string | null): Layer[] {
   const homeDir = (home as unknown as Record<string, string>)[kind] ?? join(home.root, kind);
   const out: Layer[] = [];
   if (projectDir && existsSync(join(projectDir, ".radar", "trusted"))) out.push({ name: "project", dir: join(projectDir, ".radar", kind) });
-  out.push({ name: "home", dir: homeDir }, { name: "app", dir: join(APP_DEFAULTS, kind) });
+  out.push({ name: "home", dir: homeDir });
+  for (const d of DEFAULT_DIRS.list()) out.push({ name: "module", dir: join(d, kind) });
+  out.push({ name: "app", dir: join(APP_DEFAULTS, kind) });
   return out;
 }
 

@@ -1,9 +1,15 @@
 // `radar role show <name>`: one role: what it's for, what it may do (tools, MCP servers, services), its skills, models and prompt.
+import type { Db } from "../../../data/db.ts";
+import type { Home } from "../../../lib/home.ts";
+import { point } from "../../../lib/modules.ts";
 import { roleInfo } from "../../../roles/edit.ts";
 import { need } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
 import { ROLE_CONTEXT } from "./shared.ts";
+
+/** Lines modules add to a role's page (src/lib/modules.ts): the evals module's record of what's been tried on it. */
+export const ROLE_NOTES = point<(c: { db: Db; home: Home }, role: string) => string | null>("role-notes");
 
 export default defineCommand({
   name: "role show",
@@ -21,6 +27,10 @@ export default defineCommand({
         `  Skills: ${r.skills.join(", ") || "none"} · rule domains: ${r.domains.join(", ") || "none"}`,
         `  Models: ${routes?.length ? routes.join(" → ") : "the harness default"}${c.cfg.routes?.[r.name] ? "" : " (the * list)"}   radar models route ${r.name} …`,
         `  File: ${r.path}`,
+        ...ROLE_NOTES.list()
+          .map((f) => f(c, r.name))
+          .filter((x): x is string => Boolean(x))
+          .map((x) => `  ${x}`),
         "",
         r.body,
       ].join("\n"),

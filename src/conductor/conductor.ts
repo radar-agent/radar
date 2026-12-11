@@ -472,6 +472,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
           note: picked.advice.note,
           route: routeText(picked.route),
           ...(picked.advice.tag ? { tag: picked.advice.tag } : {}),
+          ...(picked.advice.variant ? { variant: picked.advice.variant } : {}),
         });
       room--;
       if (!onNode) hubFree--;
@@ -549,7 +550,7 @@ async function startOne(
   actor: Actor,
   policy: { maxAttempts: number; retryBaseMs: number },
   now: number,
-  picked?: { route: Route; account: string },
+  picked?: { route: Route; account: string; advice?: RouteAdvised | null },
   groups?: Groups,
 ): Promise<boolean> {
   const log = c.log.with({ task: t.id, ...(t.repo ? { repo: t.repo } : {}) });
@@ -611,6 +612,7 @@ async function startOne(
         route: picked ? routeText(picked.route) : null,
         account: picked?.account ?? null,
         machine: LOCAL,
+        variant: picked?.advice?.variant ?? null,
       });
       tickets.patch(c.db, t.id, { last_machine: LOCAL });
     });
@@ -643,7 +645,7 @@ function startOnNode(
   actor: Actor,
   policy: { maxAttempts: number; retryBaseMs: number },
   now: number,
-  picked: { route: Route; account: string },
+  picked: { route: Route; account: string; advice?: RouteAdvised | null },
   machine: string,
 ): boolean {
   const log = c.log.with({ task: t.id, ...(t.repo ? { repo: t.repo } : {}) });
@@ -660,6 +662,7 @@ function startOnNode(
       route: routeText(picked.route),
       account: picked.account,
       machine,
+      variant: picked.advice?.variant ?? null,
     });
     tickets.patch(c.db, t.id, { last_machine: machine });
     assign(c, t, epoch, machine, runSpendLimit(c, picked.account, now));

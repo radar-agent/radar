@@ -2,6 +2,8 @@
 // home) whose frontmatter describes it (see Role) and whose body is the role's prompt. Creating and editing them:
 // src/roles/edit.ts.
 
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { TOOLS, type Tool } from "../harness/harness.ts";
 import type { Tier } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -41,6 +43,8 @@ export type Role = {
   /** Token budget for the compiled starting context. */
   budget: number;
   body: string;
+  /** The version of the role this is (a variant an experiment runs), or null for the role as written. */
+  variant: string | null;
 };
 
 export class RoleError extends Error {
@@ -58,10 +62,23 @@ export const describe = (data: Record<string, unknown>): string =>
     .filter(Boolean)
     .join(" ");
 
-export function loadRole(home: Home, name: string): Role {
-  const text = readLayered(home, "roles", `${name}.md`);
-  if (text === null) throw new RoleError(`no role ${name} (defaults/roles/${name}.md or ${home.roles}/${name}.md)`);
+/** Where a version of a role is kept: a whole role file, named by its id, beside your roles. */
+export const variantPath = (home: Home, id: string) => join(home.roles, "variants", `${id}.md`);
+
+/** A role as written, or a version of it (`variant`: a whole role file under variants/ naming this role), which a run
+ *  is started as when an advisor chose one (an experiment's challenger). A version keeps the role's name. */
+export function loadRole(home: Home, name: string, variant?: string | null): Role {
+  const text = variant
+    ? existsSync(variantPath(home, variant))
+      ? readFileSync(variantPath(home, variant), "utf8")
+      : null
+    : readLayered(home, "roles", `${name}.md`);
+  if (text === null)
+    throw new RoleError(
+      variant ? `no version ${variant} of role ${name}` : `no role ${name} (defaults/roles/${name}.md or ${home.roles}/${name}.md)`,
+    );
   const { data, body } = frontmatter(text);
+  if (variant && String(data.role ?? "") !== name) throw new RoleError(`version ${variant} is of role ${String(data.role)}, not ${name}`);
   const tools = list(data.tools) as Tool[];
   for (const t of tools) if (!TOOLS.includes(t)) throw new RoleError(`role ${name}: unknown tool ${t} (${TOOLS.join(", ")})`);
   const tier = String(data.tier ?? "frontier");
@@ -84,6 +101,7 @@ export function loadRole(home: Home, name: string): Role {
     persona: String(data.persona ?? "false") === "true",
     budget: Number(data.budget ?? 8000),
     body: body.trim(),
+    variant: variant ?? null,
   };
 }
 

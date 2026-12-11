@@ -8,6 +8,7 @@
 // The run loop (runAgent in worker.ts) depends only on this. Every mutating call is fenced by the run's epoch: a run
 // whose claim has moved on changes nothing. Over HTTP each call also carries an idempotency key, so a retry is safe.
 
+import { readFileSync } from "node:fs";
 import { compile } from "../context/compile.ts";
 import { event } from "../data/db.ts";
 import { handedBack as handedBackRun, releasedBy as lastReleasedBy } from "../data/queries/conductor.ts";
@@ -26,6 +27,7 @@ import { markHealthy } from "../machines/health.ts";
 import { packSkills, type ShippedSkill } from "../node/skills.ts";
 import { slotOfTicket } from "../pool/pool.ts";
 import { findRepo, landing } from "../pool/repos.ts";
+import { variantPath } from "../roles/roles.ts";
 import { allValues } from "../secrets/vault.ts";
 import { conventionsFor, draftPath } from "../tasks/pr-draft.ts";
 import { riskOf } from "../tasks/risk.ts";
@@ -40,6 +42,8 @@ import { banner, finishRun, howTo, recordExit, runAgent, type WorkerCtx } from "
 export type StartInfo = {
   ticket: Ticket;
   role: string;
+  /** The version of the role it runs as, when an experiment chose one; null for the role as written. */
+  variant?: string | null;
   /** The top of the worker's tab. */
   banner: string;
   system: string;
@@ -210,8 +214,12 @@ export function startInfo(
   // The plan a frontier model wrote for this ticket, when it runs on a small model (src/conductor/small.ts).
   const plan = specOf(c.db, id);
   const level = riskOf(c.db, ticket);
+  // The version of its role an advisor chose for this run (an experiment's challenger), from its workers row. A worker
+  // machine gets the version's text as the role's file (roleFile), so its hooks load it by the role's name.
+  const variant = workers.get(c.db, { ticket: id, epoch })?.variant ?? null;
   const ctx = compile(c, {
     role: roleName,
+    variant,
     ticket,
     howTo: howTo(ticket, o.cwd, o.inSlot, c.cfg.attribution, o.draftPath, level, lands, { remote: o.remote }),
     extra: {
@@ -257,6 +265,7 @@ export function startInfo(
   const s: StartInfo = {
     ticket,
     role: roleName,
+    variant: o.remote ? null : variant,
     banner: banner(c.db, ticket, roleName, o.cwd),
     system: [ctx.system, ...notes].join("\n\n"),
     prompt: ctx.prompt,
@@ -269,7 +278,11 @@ export function startInfo(
     level,
     env,
     secrets: o.remote ? Object.fromEntries(Object.entries(env).filter(([, v]) => v.length >= 8)) : Object.fromEntries(allValues(c)),
-    roleFile: o.remote ? readLayered(c.home, "roles", `${roleName}.md`) : null,
+    roleFile: o.remote
+      ? variant
+        ? readFileSync(variantPath(c.home, variant), "utf8")
+        : readLayered(c.home, "roles", `${roleName}.md`)
+      : null,
     ...(o.remote ? { skills: packSkills(c.home, ctx.role) } : {}),
     ...(small && c.cfg.smallRunMinutes > 0 ? { timeLimitMs: c.cfg.smallRunMinutes * 60_000 } : {}),
   };
