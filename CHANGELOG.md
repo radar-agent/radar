@@ -4,6 +4,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
 ### Added
 
 - `radar models route <role>` with no configurations shows that role's list, why any of them can't start now (held, over a cap, switched off), and the one its work starts on now; with no role, every role's. `radar models brief` ends with the roles not on their first configuration and where their work goes now.
@@ -33,7 +35,6 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 - A worker could never run `radar trunk land-branch`: the rule refusing `radar trunk land` to agents matched it too. A worker building a task may now land on the trunk its task owns, whichever role builds.
 - A pi run's usage counts the model call that compacts its conversation (it was left out of the run's totals, so spending caps read low).
 - A change you make to a role from the web UI applies as yours: the role editor took it for an agent's, and held what widens the role for your own yes.
-
 - A usage limit is news to Radar once per connection: another worker meeting a hold already in force extends it (the event says `continues`) without announcing it again.
 - A role given an MCP server can call its tools: the policy refused every role but Radar's own, whatever the server's `--roles` said.
 - The briefing's Needs fixing names every held connection with its own reason (a usage limit, a lost login, or agents dying at start) and until when, instead of only the newest hold, which it described as agents dying within seconds even for a limit met after half an hour of work.
