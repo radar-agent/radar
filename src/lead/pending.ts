@@ -12,6 +12,7 @@ import { event } from "../data/db.ts";
 import { remindedSince } from "../data/queries/lead.ts";
 import { listAsks } from "../inbox/asks.ts";
 import { nowMs } from "../lib/time.ts";
+import { STAGE } from "../tasks/stages.ts";
 import { listTickets } from "../tasks/tickets.ts";
 
 /** How long a decision waits before the lead is reminded of it. */
@@ -34,7 +35,7 @@ export function leadPending(db: Db): Pending[] {
         kind: "proposal",
         id: t.id,
         since: t.updated_at,
-        text: `${t.id}${t.role === "stepback" ? " (step-back)" : ""} ${t.outcome === "already-done" ? "says it's already done" : "proposes a change"}: ${t.title}`,
+        text: `${t.id}${t.stage === STAGE.stepback ? " (step-back)" : ""} ${t.outcome === "already-done" ? "says it's already done" : "proposes a change"}: ${t.title}`,
       }),
     );
   const yours = review

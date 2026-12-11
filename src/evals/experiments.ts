@@ -28,6 +28,7 @@ import * as experiments from "./data/experiments.ts";
 import { reviewIssues, type ScoredRun, scoredRuns, ticketEventCounts } from "./data/runs.ts";
 import { ANY_TYPE, adviseApplied, listImprovements, recordImprovement, revertImprovement } from "./improve.ts";
 import { failed, HANDED_BACK, median, roleOf, taskType } from "./scorecard.ts";
+import { ranChallenger, readStage, stageRuns, stageWithinBudget, where } from "./stages.ts";
 import { AS_WRITTEN, mayWiden, readChange, summarize, writeVersion } from "./versions.ts";
 
 export type Experiment = experiments.ExperimentRow;
@@ -108,6 +109,22 @@ const workOf = (db: Db, role: string, type: string, since: number) =>
 /** Both arms' numbers since the experiment started. A role experiment's incumbent is every run as the role is written;
  *  its challenger, the runs started as its version. */
 export function standings(db: Db, e: Experiment): { incumbent: ArmStats; challenger: ArmStats } {
+  const sc = e.kind === "stage" ? readStage(e.change) : null;
+  if (sc) {
+    const runs = stageRuns(db, sc, e.started_at);
+    return {
+      incumbent: arm(
+        runs.filter((r) => roleOf(r) === e.incumbent),
+        e.incumbent,
+        db,
+      ),
+      challenger: arm(
+        runs.filter((r) => roleOf(r) === e.challenger),
+        e.challenger,
+        db,
+      ),
+    };
+  }
   const runs = workOf(db, e.role, e.task_type, e.started_at);
   if (e.kind === "role")
     return {
@@ -212,6 +229,8 @@ export function verdict(i: ArmStats, c: ArmStats): Verdict {
 
 /** What an experiment tried, in a line: the challenger configuration, or the change its version of the role makes. */
 export function tried(e: Experiment): string {
+  if (e.kind === "stage")
+    return `${e.challenger} against ${e.incumbent} on ${where(readStage(e.change) ?? { stage: e.task_type, workflow: null })}`;
   if (e.kind !== "role") return `${e.challenger} against ${e.incumbent}`;
   return `a version of ${e.role} (${readChange(e.change)?.summary ?? "?"}) against the role as written`;
 }
@@ -220,6 +239,8 @@ export function tried(e: Experiment): string {
 export function report(e: Experiment, i: ArmStats, c: ArmStats): string {
   const m = compare(i, c);
   const n = judged(c) + judged(i);
+  if (e.kind === "stage")
+    return `A test on ${where(readStage(e.change) ?? { stage: e.task_type, workflow: null })} (${n} judged runs) of ${e.challenger} instead of ${e.incumbent}${e.hypothesis ? `, tried because ${e.hypothesis}` : ""}: ${e.challenger} handed back ${c.back}/${judged(c)} vs ${i.back}/${judged(i)}; ${tradeoffs(m)}.`;
   if (e.kind === "role")
     return `A test on ${e.role}'s work (${n} judged runs) of ${readChange(e.change)?.summary ?? "a change"}${e.hypothesis ? `, tried because ${e.hypothesis}` : ""}: it handed back ${c.back}/${judged(c)} vs ${i.back}/${judged(i)} as written; ${tradeoffs(m)}.`;
   return `An A/B test on ${e.role}'s ${e.task_type} work (${n} judged runs): ${c.route} handed back ${c.back}/${judged(c)} vs ${i.back}/${judged(i)} on ${i.route}; ${tradeoffs(m)}.`;
@@ -363,6 +384,20 @@ function challengerTakes(db: Db, e: Experiment, ticket: string, route: string, r
   return withinBudget(db, route);
 }
 
+/** Whether a stage experiment's challenger takes this ticket: never one it already ran, a coin flip, then Thompson
+ *  sampling on both arms once the challenger has 3 judged runs, then the exploration budget. */
+export function stageTakes(db: Db, e: Experiment, ticket: string, rng: () => number = () => chance.draw()): boolean {
+  if (ranChallenger(db, e, ticket)) return false;
+  if (rng() >= 0.5) return false;
+  const s = standings(db, e);
+  if (
+    judged(s.challenger) >= 3 &&
+    beta(s.challenger.back + 1, s.challenger.failed + 1, rng) < beta(s.incumbent.back + 1, s.incumbent.failed + 1, rng)
+  )
+    return false;
+  return stageWithinBudget(db, nowMs() - BUDGET_WINDOW);
+}
+
 /** A role experiment's advice: the run starts as the version, on the configurations it would have had. */
 function adviseTrial(db: Db, q: RouteQuestion, e: Experiment, applied: RouteAdvice | null, rng: () => number): RouteAdvice | null {
   const routes = applied?.routes ?? q.routes;
@@ -379,7 +414,8 @@ function adviseTrial(db: Db, q: RouteQuestion, e: Experiment, applied: RouteAdvi
 /** The role that reads a role's runs and proposes the next change to try (defaults/roles/tuner.md in this module). */
 export const TUNER = "tuner";
 /** Who may start a trial: the person, the lead, or the tuner. */
-const mayTry = (actor: string) => isPerson(actor) || actor === "agent:lead" || / via lead$/.test(actor) || actor === `agent:${TUNER}`;
+export const mayTry = (actor: string) =>
+  isPerson(actor) || actor === "agent:lead" || / via lead$/.test(actor) || actor === `agent:${TUNER}`;
 
 /** The version of a role on trial, if one is. */
 export const roleTrial = (db: Db, role: string): Experiment | undefined => experiments.find(db, { role, status: "running", kind: "role" });
@@ -480,6 +516,7 @@ export function settleExperiments(db: Db, now = nowMs(), actor = "conductor", ho
               report: report(e, s.incumbent, s.challenger),
               experiment: e.id,
               ...(e.kind === "role" ? { role_change: readChange(e.change) ?? undefined } : {}),
+              ...(e.kind === "stage" ? { stage_change: readStage(e.change) ?? undefined } : {}),
             },
             home,
           );
@@ -506,13 +543,18 @@ function watchApplied(db: Db, actor: string, home?: Home): string[] {
     const e = experiments.get(db, i.experiment as string);
     if (!e?.result) continue;
     const tested = (JSON.parse(e.result) as { challenger: ArmStats }).challenger;
-    const work = workOf(db, i.role, i.task_type, i.at);
-    const runs = i.kind === "role" ? work.filter((r) => !r.variant) : onRoute(work, i.after);
+    const sc = i.kind === "stage" ? readStage(i.change) : null;
+    const runs = sc
+      ? stageRuns(db, sc, i.at).filter((r) => roleOf(r) === i.after)
+      : i.kind === "role"
+        ? workOf(db, i.role, i.task_type, i.at).filter((r) => !r.variant)
+        : onRoute(workOf(db, i.role, i.task_type, i.at), i.after);
     const judgedRuns = runs.filter((r) => HANDED_BACK.has(r.outcome ?? "") || failed(r)).slice(0, 3 * MIN_JUDGED);
     const since = arm(judgedRuns, i.after);
     if (judged(since) < MIN_JUDGED) continue;
     if (rate(since) < rate(tested) - 2 * seDiff(since, tested)) {
-      const what = i.kind === "role" ? `${i.role} with ${readChange(i.change)?.summary ?? "the change"}` : i.after;
+      const what =
+        i.kind === "role" ? `${i.role} with ${readChange(i.change)?.summary ?? "the change"}` : sc ? `${i.after} on ${where(sc)}` : i.after;
       try {
         revertImprovement(
           db,

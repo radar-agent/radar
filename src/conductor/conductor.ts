@@ -64,6 +64,7 @@ import { prFollowThrough, prGoneBeforeStart } from "../prs/closeout.ts";
 import { startBlock } from "../tasks/autonomy.ts";
 import { driveTick } from "../tasks/drive.ts";
 import { endWorker, handOnUnansweredStops } from "../tasks/finish.ts";
+import { chooseRole, type RoleChoice } from "../tasks/stage-roles.ts";
 import { listStreams, StreamRoom } from "../tasks/streams.ts";
 import { claim, readyTickets, release, staleClaims, type Ticket } from "../tasks/tickets.ts";
 import { foldLead } from "../usage/lead.ts";
@@ -408,7 +409,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     let candidates = hubRoom ? machines : nodes;
     let chosen: {
       machine: (typeof machines)[number];
-      picked: { route: Route; account: string; advice: RouteAdvised | null };
+      picked: Picked;
     } | null = null;
     for (;;) {
       const place = placeTicket(candidates, t, onMachine, c.cfg.maxWorkers, (m) => (t.repo ? unhealthy(c.db, m.name, t.repo, now) : null));
@@ -465,7 +466,17 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
       : await startOne(c, t, actor, policy, now, picked, groups);
     if (ok) {
       report.started.push(t.id);
-      // Which advisor chose this run's configuration, so what it measures can find its runs.
+      // Which advisor chose the role it runs as (an experiment on its stage), and which chose its configuration, so
+      // what each measures can find the run.
+      if (picked.role?.advice)
+        event(c.db, actor, "role_advised", t.id, {
+          by: picked.role.advice.by,
+          note: picked.role.advice.note,
+          role: picked.role.role,
+          stage: picked.role.stage,
+          ...(picked.role.workflow ? { workflow: picked.role.workflow } : {}),
+          ...(picked.role.advice.tag ? { tag: picked.role.advice.tag } : {}),
+        });
       if (picked.advice)
         event(c.db, actor, "route_advised", t.id, {
           by: picked.advice.by,
@@ -496,26 +507,36 @@ export function harnessInstalled(c: Pick<ConductorCtx, "cfg" | "available">, h: 
   return installed.get(h) as boolean;
 }
 
-/** The route a ticket's worker runs on: its own model if it names one, else its role's routes, the first whose harness
- *  is installed and whose account isn't held. With no routes set, the legacy `harness` setting, unchecked.
- *  `fits`: on a worker machine, whether it has the configuration set up; `ownServer`: whether its connection is a server
- *  that machine runs (one this machine's discovery can't see, so it can't tell a server from a hosted catalog). */
+/** What a run starts on: its configuration and connection, the advisor that chose the configuration, and the role,
+ *  stage and workflow it runs as (src/tasks/stage-roles.ts). */
+export type Picked = { route: Route; account: string; advice?: RouteAdvised | null; role?: RoleChoice };
+
+/** The role and route a ticket's worker runs on. The role: chosen for the stage it runs (its own role, its workflow's,
+ *  the stage's), which an advisor may replace for an experiment. The route: its own model if it names one, else its
+ *  role's routes, the first whose harness is installed and whose account isn't held. With no routes set, the legacy
+ *  `harness` setting, unchecked. `fits`: on a worker machine, whether it has the configuration set up; `ownServer`:
+ *  whether its connection is a server that machine runs (one this machine's discovery can't see, so it can't tell a
+ *  server from a hosted catalog). */
 export function routeForTicket(
   c: Pick<ConductorCtx, "db" | "cfg" | "home" | "available">,
   t: Ticket,
   blocked: (account: string) => string | null,
   fits?: (r: Route) => string | null,
   ownServer?: (r: Route) => boolean,
-): { route: Route; account: string; advice: RouteAdvised | null } | { route: null; why: string } {
-  const role = t.role ?? (t.repo ? "coder" : "researcher");
+): Required<Picked> | { route: null; why: string } {
+  const choice = chooseRole(c, { ticket: t, advise: true });
+  const role = choice.role;
   const p = routeForWork(
     c.cfg,
     c.home,
-    { role, model: t.model, labels: t.labels },
+    { role, stage: choice.stage, model: t.model, labels: t.labels },
     { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer, advise: { db: c.db, cfg: c.cfg, role, ticket: t } },
   );
-  return p.route ? { route: p.route, account: p.account, advice: p.advice } : p;
+  return p.route ? { route: p.route, account: p.account, advice: p.advice, role: choice } : p;
 }
+
+/** The role, stage and workflow a run's workers row keeps. */
+const ranAs = (r: RoleChoice | undefined) => ({ role: r?.role ?? null, stage: r?.stage ?? null, workflow: r?.workflow ?? null });
 
 const adapterOf = (account: string) => {
   try {
@@ -550,7 +571,7 @@ async function startOne(
   actor: Actor,
   policy: { maxAttempts: number; retryBaseMs: number },
   now: number,
-  picked?: { route: Route; account: string; advice?: RouteAdvised | null },
+  picked?: Picked,
   groups?: Groups,
 ): Promise<boolean> {
   const log = c.log.with({ task: t.id, ...(t.repo ? { repo: t.repo } : {}) });
@@ -613,6 +634,7 @@ async function startOne(
         account: picked?.account ?? null,
         machine: LOCAL,
         variant: picked?.advice?.variant ?? null,
+        ...ranAs(picked?.role),
       });
       tickets.patch(c.db, t.id, { last_machine: LOCAL });
     });
@@ -645,7 +667,7 @@ function startOnNode(
   actor: Actor,
   policy: { maxAttempts: number; retryBaseMs: number },
   now: number,
-  picked: { route: Route; account: string; advice?: RouteAdvised | null },
+  picked: Picked,
   machine: string,
 ): boolean {
   const log = c.log.with({ task: t.id, ...(t.repo ? { repo: t.repo } : {}) });
@@ -663,6 +685,7 @@ function startOnNode(
       account: picked.account,
       machine,
       variant: picked.advice?.variant ?? null,
+      ...ranAs(picked.role),
     });
     tickets.patch(c.db, t.id, { last_machine: machine });
     assign(c, t, epoch, machine, runSpendLimit(c, picked.account, now));

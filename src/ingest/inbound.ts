@@ -21,8 +21,10 @@ import { nowMs, parseWhen } from "../lib/time.ts";
 import { createCommitment } from "../memory/commitments.ts";
 import { addSource, getSource, type Source, sourceText } from "../memory/sources.ts";
 import type { Inbound } from "../pipelines/pipelines.ts";
+import { chooseRole } from "../tasks/stage-roles.ts";
 import { createTicket } from "../tasks/tickets.ts";
 import type { IngestCtx } from "./ingest.ts";
+import { INGEST_STAGE } from "./stages.ts";
 
 const KINDS = ["message", "conversation"];
 /** The most messages one triage run reads. */
@@ -88,7 +90,7 @@ const isPrivate = (s: Source | null) => (s?.meta as Record<string, unknown> | un
 export function readyToTriage(c: { db: Db; cfg: Config; home: Home }): { ids: string[]; waiting: number; why: string | null } {
   const all = untriaged(c.db);
   const priv = all.filter((id) => isPrivate(getSource(c.db, id)));
-  const why = priv.length ? privateBlocked(c, "triager") : null;
+  const why = priv.length ? privateBlocked(c, chooseRole(c, { stage: INGEST_STAGE.triage }).role) : null;
   return why ? { ids: all.filter((id) => !priv.includes(id)), waiting: priv.length, why } : { ids: all, waiting: 0, why: null };
 }
 
@@ -135,7 +137,8 @@ export function triage(c: IngestCtx, ids: string[] = untriaged(c.db)): TriageRep
     throw new Error(`couldn't triage ${batch.length} message(s): ${why}`);
   };
   const r = runRole(c, {
-    role: "triager",
+    role: chooseRole(c, { stage: INGEST_STAGE.triage }).role,
+    stage: INGEST_STAGE.triage,
     task: "Triage these messages.",
     input,
     extra: { "who Radar works for": personSection(c.db) || "(not known yet)" },

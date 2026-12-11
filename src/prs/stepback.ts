@@ -1,5 +1,5 @@
 // Step back when a PR isn't converging (docs/ARCHITECTURE.md, "The development loop"): instead of another round, the
-// follower files a read-only step-back ticket (role "stepback") that hands back one page (what was tried, why it isn't
+// follower files a read-only step-back ticket (stage stepback) that hands back one page (what was tried, why it isn't
 // converging, alternatives, a recommendation) as a proposal the lead decides. Until then, no more rounds go to the PR.
 //
 // Triggers, counted since the last step-back on the PR:
@@ -13,6 +13,7 @@ import { followerRoundsSince, openStepBack, stepBackSince } from "../data/querie
 import * as prItems from "../data/tables/pr-items.ts";
 import type { PrSnap } from "../forge/forge.ts";
 import type { Repo } from "../pool/repos.ts";
+import { STAGE } from "../tasks/stages.ts";
 import { createTicket, getTicket } from "../tasks/tickets.ts";
 import type { Item, PrRow } from "./prs.ts";
 
@@ -47,7 +48,7 @@ export function stepBack(db: Db, actor: Actor, row: PrRow, snap: PrSnap, items: 
   const t = createTicket(db, actor, {
     title: `Step back: ${row.key} isn't converging`.slice(0, 120),
     repo: repo.name,
-    role: "stepback",
+    stage: STAGE.stepback,
     base: snap.headRef,
     priority: 1,
     labels: ["stepback", `pr:${row.key}`],

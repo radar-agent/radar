@@ -34,6 +34,8 @@ import type { Repo } from "../pool/repos.ts";
 import { stackBase } from "../prs/prs.ts";
 import { loadRole } from "../roles/roles.ts";
 import { riskOf } from "../tasks/risk.ts";
+import { chooseRole } from "../tasks/stage-roles.ts";
+import { STAGE } from "../tasks/stages.ts";
 import { createTicket, type Ticket } from "../tasks/tickets.ts";
 import { learnFromFindings } from "./learn.ts";
 import { type Raw, REVIEW, VERDICT } from "./replies.ts";
@@ -312,7 +314,7 @@ function stepBackFor(db: Db, t: Ticket, repo: Repo, why: string, blocking: Findi
   const s = createTicket(db, "radar", {
     title: `Step back: ${t.id} isn't converging in review`.slice(0, 120),
     repo: repo.name,
-    role: "stepback",
+    stage: STAGE.stepback,
     base: t.branch ?? t.base ?? repo.base,
     priority: 1,
     labels: ["stepback", `ticket:${t.id}`],
@@ -394,8 +396,11 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
       const before = earlier
         ? `\n\nAn earlier round's finding at the same place, and what was decided about it:\n${JSON.stringify({ id: earlier.id, file: earlier.file, line: earlier.line, kind: earlier.kind, summary: earlier.summary, outcome: earlier.outcome, why: earlier.why }, null, 2)}`
         : "";
+      const chosen = chooseRole(ac, { ticket: t, stage: STAGE.gateVerify });
       const r = runRole(ac, {
-        role: "verifier",
+        role: chosen.role,
+        stage: STAGE.gateVerify,
+        workflow: chosen.workflow,
         task: "Verify this finding.",
         cwd,
         timeoutMs: VERIFY_TIMEOUT_MS,
@@ -414,15 +419,18 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
 /** A configuration's model, ignoring connection and effort. */
 const modelOf = (r: Route) => `${r.harness}/${r.model ?? "default"}`;
 
-/** Reviews on the first two models in the code-reviewer's routes that can run. A route that's blocked, or whose
- *  review fails, gives its place to the next; a model reviews once. A model whose run stopped on the agent being down
- *  (a limit or cap hit mid-run) may still review on another connection. */
+/** Reviews on the first two models in the reviewer's routes that can run (the gate-review stage's role: code-reviewer
+ *  unless a workflow names another). A route that's blocked, or whose review fails, gives its place to the next; a
+ *  model reviews once. A model whose run stopped on the agent being down (a limit or cap hit mid-run) may still review
+ *  on another connection. */
 export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | null = null): { source: string; findings: Raw[] }[] {
-  const role = "code-reviewer";
+  const { role, workflow } = chooseRole(c, { ticket: t, stage: STAGE.gateReview, repo: t?.repo ?? null });
   const out: { source: string; findings: Raw[] }[] = [];
   const ask = (route?: Route): { got: { source: string; findings: Raw[] } | null; down: boolean } => {
     const r = runRole(c, {
       role,
+      stage: STAGE.gateReview,
+      workflow,
       task: "Review this change.",
       input,
       cwd,

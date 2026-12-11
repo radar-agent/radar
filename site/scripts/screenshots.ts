@@ -158,6 +158,13 @@ const SHOTS: Shot[] = [
     waitFor: ".react-flow__node",
     steps: [{ wait: 1500 }],
   },
+  {
+    name: "flow",
+    shows: "The Flow page: each stage, the role it runs for the checkout stream, and where its work goes",
+    route: "/flow?stream=checkout",
+    waitFor: ".react-flow__node",
+    steps: [{ wait: 1500 }],
+  },
   { name: "board", shows: "The board: tickets in columns by where each stands", route: "/board" },
   {
     name: "inbox-message",

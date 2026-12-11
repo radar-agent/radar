@@ -14,6 +14,7 @@ import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import { createEntry } from "../memory/journal.ts";
 import { unlandedCommits } from "../pool/land.ts";
+import { STAGE } from "./stages.ts";
 import { getTicket, patchTicket, setStatus, stepBackPr, stepBackTarget, type Ticket, TicketError } from "./tickets.ts";
 
 const PENDING = ["already-done", "propose"];
@@ -37,10 +38,10 @@ const append = (handoff: string, note: string) => [handoff.trim(), note].filter(
 export function acceptProposal(db: Db, actor: Actor, id: string, why: string, brief?: string): Ticket {
   if (!why.trim()) throw new TicketError("say why (--why): it's what the journal keeps");
   const t = pending(db, id);
-  const target = t.role === "stepback" ? stepBackTarget(t) : null;
+  const target = t.stage === STAGE.stepback ? stepBackTarget(t) : null;
   const pr = target ? null : stepBackPr(t);
   const rebrief = brief?.trim() ?? "";
-  const stranded = rebrief || t.role === "stepback" ? [] : unlandedCommits(db, t);
+  const stranded = rebrief || t.stage === STAGE.stepback ? [] : unlandedCommits(db, t);
   createEntry(db, actor, {
     type: "decision",
     title: `Accepted ${id}'s ${t.outcome}: ${t.title}`.slice(0, 200),
@@ -88,7 +89,7 @@ export function acceptProposal(db: Db, actor: Actor, id: string, why: string, br
 export function rejectProposal(db: Db, actor: Actor, id: string, why: string): Ticket {
   if (!why.trim()) throw new TicketError("say why (--why): the next attempt reads it");
   const t = pending(db, id);
-  const target = t.role === "stepback" ? stepBackTarget(t) : null;
+  const target = t.stage === STAGE.stepback ? stepBackTarget(t) : null;
   const pr = target ? null : stepBackPr(t);
   createEntry(db, actor, {
     type: "decision",

@@ -28,3 +28,13 @@ export const lastTuning = (db: Db, role: string) =>
     db,
     `SELECT ticket, at FROM events WHERE kind = 'tuning_filed' AND json_extract(payload, '$.role') = ? ORDER BY seq DESC LIMIT 1`,
   ).get(role) as { ticket: string; at: number } | undefined;
+
+/** The runs Radar started as a stage experiment's challenger role: each `role_advised` event the evals advisor tagged
+ *  (for one experiment, or any with null), since `since`, with the role the run got. */
+export const roleAdvisedStarts = (db: Db, experiment: string | null, since: number) =>
+  stmt(
+    db,
+    `SELECT ticket, at, json_extract(payload, '$.tag.experiment') AS experiment, json_extract(payload, '$.role') AS role
+       FROM events WHERE kind = 'role_advised' AND json_extract(payload, '$.tag.arm') = 'challenger' AND at >= ?
+        AND (? IS NULL OR json_extract(payload, '$.tag.experiment') = ?) ORDER BY seq`,
+  ).all(since, experiment, experiment) as { ticket: string; at: number; experiment: string; role: string }[];

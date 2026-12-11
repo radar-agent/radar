@@ -186,7 +186,7 @@ export type PlanRow = { id: string; handoff: string | null };
 export function latestPlan(db: Db, label: string): PlanRow | undefined {
   return stmt(
     db,
-    "SELECT id, handoff FROM tickets WHERE status = 'done' AND role = 'planner' AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?) ORDER BY updated_at DESC LIMIT 1",
+    "SELECT id, handoff FROM tickets WHERE status = 'done' AND stage = 'plan' AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?) ORDER BY updated_at DESC LIMIT 1",
   ).get(label) as PlanRow | undefined;
 }
 
@@ -194,7 +194,7 @@ export function latestPlan(db: Db, label: string): PlanRow | undefined {
 export function refusedPlan(db: Db, label: string): PlanRow | undefined {
   return stmt(
     db,
-    "SELECT id, handoff FROM tickets WHERE role = 'planner' AND outcome = 'propose' AND status IN ('done','review','backlog') AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?) ORDER BY updated_at DESC LIMIT 1",
+    "SELECT id, handoff FROM tickets WHERE stage = 'plan' AND outcome = 'propose' AND status IN ('done','review','backlog') AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?) ORDER BY updated_at DESC LIMIT 1",
   ).get(label) as PlanRow | undefined;
 }
 
@@ -203,7 +203,7 @@ export function openPlan(db: Db, label: string): boolean {
   return (
     stmt(
       db,
-      "SELECT 1 FROM tickets WHERE role = 'planner' AND status NOT IN ('done','cancelled') AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?)",
+      "SELECT 1 FROM tickets WHERE stage = 'plan' AND status NOT IN ('done','cancelled') AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?)",
     ).get(label) !== undefined
   );
 }

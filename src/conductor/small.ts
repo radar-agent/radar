@@ -17,6 +17,8 @@ import type { Home } from "../lib/home.ts";
 import { run } from "../lib/run.ts";
 import { excluded } from "../review/gate.ts";
 import { loadRole } from "../roles/roles.ts";
+import { chooseRole } from "../tasks/stage-roles.ts";
+import { STAGE } from "../tasks/stages.ts";
 import { createTicket, getTicket, patchTicket, relate, type Ticket } from "../tasks/tickets.ts";
 
 /** Failed code checks a small model gets before the ticket moves to a frontier model. */
@@ -62,7 +64,7 @@ export function planRefused(db: Db, id: string): string | null {
 export function needsPlan(c: { db: Db; home: Home }, t: Ticket): boolean {
   if (!t.repo || t.labels.includes(ESCALATED) || t.labels.includes("planned")) return false;
   try {
-    if (loadRole(c.home, t.role ?? "coder").readOnly) return false;
+    if (loadRole(c.home, chooseRole(c, { ticket: t, stage: STAGE.build }).role).readOnly) return false;
   } catch {
     return false;
   }
@@ -75,7 +77,7 @@ export function filePlan(db: Db, t: Ticket): string {
   const p = createTicket(db, "radar", {
     title: `Plan: ${t.title}`.slice(0, 120),
     repo: t.repo as string,
-    role: "planner",
+    stage: STAGE.plan,
     base: t.branch ?? t.base ?? undefined,
     priority: t.priority,
     labels: ["plan", `ticket:${t.id}`],

@@ -20,6 +20,10 @@ export const WorkerRow = Type.Object({
   machine: Nullable(Type.String()),
   /** The version of its role the run ran as (src/roles/roles.ts variants), when an advisor chose one. */
   variant: Nullable(Type.String()),
+  /** The role, stage and workflow (name@version) the run ran as (src/tasks/stage-roles.ts). */
+  role: Nullable(Type.String()),
+  stage: Nullable(Type.String()),
+  workflow: Nullable(Type.String()),
 });
 export type WorkerRow = Static<typeof WorkerRow>;
 export type WorkerInsert = InsertOf<WorkerRow, "ticket" | "epoch" | "cwd" | "started_at">;

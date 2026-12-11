@@ -33,12 +33,14 @@ import * as prs from "../data/tables/prs.ts";
 import * as repos from "../data/tables/repos.ts";
 import * as slots from "../data/tables/slots.ts";
 import * as tickets from "../data/tables/tickets.ts";
+import * as workers from "../data/tables/workers.ts";
 import type { Home } from "../lib/home.ts";
 import { budgetProblem, DEFAULT_BUDGET, excludeFromIndexing } from "../lib/hygiene.ts";
 import { pidAlive, withLock } from "../lib/lock.ts";
 import type { Logger } from "../lib/log.ts";
 import { run } from "../lib/run.ts";
 import { nowMs } from "../lib/time.ts";
+import { chooseRole } from "../tasks/stage-roles.ts";
 import { checkoutShares, checkStreams, listStreams, streamOf } from "../tasks/streams.ts";
 import { mustGet } from "../tasks/tickets.ts";
 import { type PoolCtx, PoolError } from "./ctx.ts";
@@ -552,7 +554,9 @@ export function releaseSlot(c: PoolCtx, ticketId: string): { slot: Slot | null; 
   let wip: string | null = null;
   try {
     if (!existsSync(slot.path)) throw new PoolError(`${slot.path} is gone`);
-    const role = tickets.get(c.db, ticketId)?.role;
+    // The role the run ran as (its workers row), else the one its stage would run.
+    const t = tickets.get(c.db, ticketId);
+    const role = t ? (workers.get(c.db, { ticket: t.id, epoch: t.claim_epoch })?.role ?? chooseRole(c, { ticket: t }).role) : null;
     const keeps = !role || loadRoleSafe(c.home, role)?.commits !== false;
     const dirty = dirtyPaths(slot.path);
     if (!keeps) {

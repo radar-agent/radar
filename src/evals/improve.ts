@@ -18,6 +18,7 @@ import type { RolePatch } from "../roles/edit.ts";
 import { ImproveError, isPinned, levelFor, levelName } from "./controls.ts";
 import * as improvements from "./data/improvements.ts";
 import { taskType } from "./scorecard.ts";
+import { readStage, type StageChange } from "./stages.ts";
 import { applyChange, mayWiden, type RoleChangeRecord, readChange } from "./versions.ts";
 
 export type Improvement = improvements.ImprovementRow;
@@ -33,6 +34,8 @@ export type Change = {
   experiment?: string | null;
   /** A change to the role itself (kind role), with its line for people; `home` is then needed to apply it. */
   role_change?: RoleChangeRecord;
+  /** A change to which role runs a stage (kind stage): `before` and `after` are roles, and `role` is `before`. */
+  stage_change?: StageChange;
 };
 
 /** Records a change Radar found, as its level for the role allows: applied (and any older one for the same role and
@@ -40,9 +43,11 @@ export type Change = {
 export function recordImprovement(db: Db, actor: string, c: Change, home?: Home): Improvement {
   if (!c.report.trim()) throw new ImproveError("a change needs its report: what was found, in numbers");
   const rc = c.role_change;
+  const sc = c.stage_change;
   if (rc && !home) throw new ImproveError("a change to a role needs Radar's home");
-  const after = rc ? c.after : routeText(parseRoute(c.after));
-  const before = rc ? c.before : routeText(parseRoute(c.before));
+  const after = rc || sc ? c.after : routeText(parseRoute(c.after));
+  const before = rc || sc ? c.before : routeText(parseRoute(c.before));
+  const kind = rc ? "role" : sc ? "stage" : "route";
   if (after === before) throw new ImproveError(`${after} is already ${c.role}'s configuration`);
   if (isPinned(db, c.role))
     throw new ImproveError(`${c.role} is pinned: Radar doesn't change its configuration (radar improve unpin ${c.role})`);
@@ -53,7 +58,7 @@ export function recordImprovement(db: Db, actor: string, c: Change, home?: Home)
     const at = nowMs();
     const widens = rc && home ? mayWiden(home, actor, c.role, rc.patch) : null;
     const status = level === 2 && !widens ? "applied" : "proposed";
-    if (status === "applied" && !rc) replaceOlder(db, c.role, c.taskType, at, actor);
+    if (status === "applied" && kind !== "role") replaceOlder(db, kind, c.role, c.taskType, at, actor, sc);
     const undo = status === "applied" && rc && home ? applyChange(db, home, actor, c.role, rc.patch) : null;
     improvements.insert(db, {
       id,
@@ -65,8 +70,8 @@ export function recordImprovement(db: Db, actor: string, c: Change, home?: Home)
       status,
       report: c.report.trim(),
       at,
-      kind: rc ? "role" : "route",
-      change: rc ? JSON.stringify(rc) : null,
+      kind,
+      change: rc ? JSON.stringify(rc) : sc ? JSON.stringify(sc) : null,
       undo: undo ? JSON.stringify(undo) : null,
     });
     event(db, actor, status === "applied" ? "improvement_applied" : "improvement_proposed", null, {
@@ -79,15 +84,19 @@ export function recordImprovement(db: Db, actor: string, c: Change, home?: Home)
       experiment: c.experiment ?? null,
       level: levelName(level),
       ...(rc ? { kind: "role", change: rc.summary } : {}),
+      ...(sc ? { kind: "stage", stage: sc.stage, ...(sc.workflow ? { workflow: sc.workflow } : {}) } : {}),
       ...(widens ? { waits: widens } : {}),
     });
     return improvements.get(db, id) as Improvement;
   });
 }
 
-function replaceOlder(db: Db, role: string, type: string, at: number, by: string): void {
-  for (const old of improvements.list(db, { role, task_type: type, status: "applied", kind: "route" }))
-    improvements.patch(db, old.id, { status: "replaced", ended_at: at, ended_by: by });
+/** Ends the applied change a new one replaces: the same role and type of work (kind route), or the same stage, scope
+ *  and role replaced (kind stage). */
+function replaceOlder(db: Db, kind: "route" | "stage", role: string, type: string, at: number, by: string, sc?: StageChange | null): void {
+  for (const old of improvements.list(db, { role, task_type: type, status: "applied", kind }))
+    if (kind === "route" || readStage(old.change)?.workflow === (sc?.workflow ?? null))
+      improvements.patch(db, old.id, { status: "replaced", ended_at: at, ended_by: by });
 }
 
 const mustBe = (db: Db, id: string, status: Improvement["status"]): Improvement => {
@@ -104,9 +113,9 @@ export function acceptImprovement(db: Db, actor: string, id: string, home?: Home
     const i = mustBe(db, id, "proposed");
     if (isPinned(db, i.role)) throw new ImproveError(`${i.role} is pinned: unpin it first (radar improve unpin ${i.role})`);
     const at = nowMs();
-    const rc = readChange(i.change);
+    const rc = i.kind === "role" ? readChange(i.change) : null;
     if (rc && !home) throw new ImproveError("a change to a role needs Radar's home");
-    if (!rc) replaceOlder(db, i.role, i.task_type, at, actor);
+    if (i.kind !== "role") replaceOlder(db, i.kind, i.role, i.task_type, at, actor, readStage(i.change));
     const undo = rc && home ? applyChange(db, home, actor, i.role, rc.patch) : null;
     improvements.patch(db, id, { status: "applied", at, ...(undo ? { undo: JSON.stringify(undo) } : {}) });
     event(db, actor, "improvement_applied", null, {
@@ -155,7 +164,7 @@ export function revertImprovement(db: Db, actor: string, id: string, why: string
       before: i.before,
       after: i.after,
       why: why.trim(),
-      ...(i.kind === "role" ? { kind: "role" } : {}),
+      ...(i.kind !== "route" ? { kind: i.kind } : {}),
     });
     return improvements.get(db, id) as Improvement;
   });

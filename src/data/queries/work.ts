@@ -15,6 +15,7 @@ export const GraphTicket = Type.Object({
   base: Nullable(Type.String()),
   stream: Nullable(Type.String()),
   role: Nullable(Type.String()),
+  stage: Nullable(Type.String()),
   labels: Type.String(),
   attempts: Type.Integer(),
   last_error: Nullable(Type.String()),
@@ -26,7 +27,7 @@ export type GraphTicket = Static<typeof GraphTicket>;
 export function graphTickets(db: Db): GraphTicket[] {
   return stmt(
     db,
-    "SELECT id, title, type, status, priority, repo, base, stream, role, labels, attempts, last_error, assignee, updated_at FROM tickets",
+    "SELECT id, title, type, status, priority, repo, base, stream, role, stage, labels, attempts, last_error, assignee, updated_at FROM tickets",
   ).all() as GraphTicket[];
 }
 
@@ -48,12 +49,14 @@ export function openAsksByTicket(db: Db): { ticket: string; n: number }[] {
 }
 
 /** The live run of each in-progress ticket. */
-export function liveRuns(db: Db): { ticket: string; started_at: number; route: string | null; machine: string | null }[] {
+export function liveRuns(
+  db: Db,
+): { ticket: string; started_at: number; route: string | null; machine: string | null; role: string | null }[] {
   return stmt(
     db,
-    `SELECT w.ticket, w.started_at, w.route, w.machine FROM workers w JOIN tickets t ON t.id = w.ticket
+    `SELECT w.ticket, w.started_at, w.route, w.machine, w.role FROM workers w JOIN tickets t ON t.id = w.ticket
       WHERE w.ended_at IS NULL AND t.status = 'in_progress' AND w.epoch = t.claim_epoch`,
-  ).all() as { ticket: string; started_at: number; route: string | null; machine: string | null }[];
+  ).all() as { ticket: string; started_at: number; route: string | null; machine: string | null; role: string | null }[];
 }
 
 /** PRs that belong to a ticket, oldest update first (so the latest wins in a map). */

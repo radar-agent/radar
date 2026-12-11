@@ -27,6 +27,8 @@ export const UsageScope = Type.Object({
   repo: Type.Optional(Type.String()),
   kind: Type.Optional(Type.String()),
   harness: Type.Optional(Type.String()),
+  stage: Type.Optional(Type.String()),
+  workflow: Type.Optional(Type.String()),
 });
 export type UsageScope = Static<typeof UsageScope>;
 
@@ -91,7 +93,7 @@ function where(s: UsageScope): { sql: string; args: (string | number)[] } {
       : isUnattributed(s.stream)
         ? parts.push("stream IS NULL AND ticket IS NULL")
         : add("stream = ?", s.stream);
-  for (const k of ["epic", "role", "repo", "kind", "harness"] as const)
+  for (const k of ["epic", "role", "repo", "kind", "harness", "stage", "workflow"] as const)
     if (s[k]) isUnattributed(s[k] as string) ? parts.push(`${k} IS NULL`) : add(`${k} = ?`, s[k] as string);
   return { sql: parts.length ? `WHERE ${parts.join(" AND ")}` : "", args };
 }

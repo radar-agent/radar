@@ -40,6 +40,8 @@ const { driveTick } = await import("../../src/tasks/drive.ts");
 const { appendOutput, deliver, tell } = await import("../../src/conductor/tell.ts");
 const { askFromWorker, recordExit } = await import("../../src/conductor/worker.ts");
 const { finish } = await import("../../src/tasks/finish.ts");
+// The modules first, as Radar loads them: their tables are created with the database.
+await import("../../src/cli/modules.ts");
 const { event, openDb } = await import("../../src/data/db.ts");
 const { syncPrs } = await import("../../src/prs/prs.ts");
 const { recordUsage } = await import("../../src/harness/index.ts");
@@ -63,6 +65,8 @@ const { addRepo, lease } = await import("../../src/pool/pool.ts");
 const { setAutonomy } = await import("../../src/tasks/autonomy.ts");
 const { writeDraft } = await import("../../src/tasks/pr-draft.ts");
 const { createStream } = await import("../../src/tasks/streams.ts");
+const { chooseRole } = await import("../../src/tasks/stage-roles.ts");
+const { setWorkflow } = await import("../../src/workflows/workflows.ts");
 const { claim, createTicket, getTicket, heartbeat, relate, setStatus } = await import("../../src/tasks/tickets.ts");
 const { createVoice } = await import("../../src/voices/voices.ts");
 const { ingest, record } = await import("../../src/ingest/ingest.ts");
@@ -281,6 +285,20 @@ createStream(db, PERSON, cfg.maxWorkers, "search", {
   goal: "Typo-tolerant product search with facets, under 150 ms at p95",
   milestone: "Facets live on the catalogue pages",
 });
+// Checkout's PR rounds: a failing lint check goes to the coder (the fix is mechanical), anything else to the shepherd.
+setWorkflow(
+  db,
+  home,
+  LEAD,
+  "checkout",
+  {
+    title: "Checkout v2",
+    about: "Lint failures on checkout PRs are mechanical: the coder fixes them without a shepherd's full pass.",
+    streams: ["checkout"],
+    stages: { "pr-round": [{ role: "coder", when: { checks: "^lint" } }, { role: "shepherd" }] },
+  },
+  "most checkout PR rounds were lint fixes, and the shepherd spent a full pass on each",
+);
 
 const join_ = addMachine({ db, home, cfg }, PERSON, "mac-mini");
 redeemJoin(db, decodeJoin(join_.code).s);
@@ -582,8 +600,9 @@ function runTicket(id: string, o: RunOpts): number {
     cwd = lease(conductorPc, id, { deps: false, groups }).path;
   }
   const route = parseRoute(o.route);
+  const chosen = chooseRole({ db, home: null }, { ticket });
   db.prepare(
-    "INSERT INTO workers (ticket, epoch, tab_id, pane_id, cwd, started_at, route, account, machine) VALUES (?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO workers (ticket, epoch, tab_id, pane_id, cwd, started_at, route, account, machine, role, stage, workflow) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
   ).run(
     id,
     epoch,
@@ -594,9 +613,12 @@ function runTicket(id: string, o: RunOpts): number {
     o.route,
     accountOf(route),
     machine,
+    chosen.role,
+    chosen.stage,
+    chosen.workflow,
   );
   db.prepare("UPDATE tickets SET last_machine = ? WHERE id = ?").run(machine, id);
-  const role = ticket.role ?? (ticket.repo ? "coder" : "researcher");
+  const role = chosen.role;
   const tags = usageTags(db, id, epoch);
   recordContext(db, id, epoch, SECTIONS(role), tags, o.start + 1500);
   if (o.end === "running") return epoch;

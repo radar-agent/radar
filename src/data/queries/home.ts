@@ -37,7 +37,7 @@ export type RunningWorker = Static<typeof RunningWorker>;
 export function runningWorkers(db: Db, local: string): RunningWorker[] {
   const rows = stmt(
     db,
-    `SELECT COALESCE(w.machine, ?) AS machine, w.ticket, w.route, w.started_at, t.title, t.role, t.repo, t.type, t.labels, t.base, t.stream
+    `SELECT COALESCE(w.machine, ?) AS machine, w.ticket, w.route, w.started_at, t.title, COALESCE(w.role, t.role) AS role, t.repo, t.type, t.labels, t.base, t.stream
        FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE w.ended_at IS NULL AND t.status = 'in_progress' ORDER BY w.started_at`,
   ).all(local) as (Omit<RunningWorker, "labels"> & { labels: string })[];
   return rows.map((r) => ({ ...r, labels: JSON.parse(r.labels) as string[] }));

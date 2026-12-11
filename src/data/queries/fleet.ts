@@ -32,6 +32,7 @@ export const FleetRun = Type.Object({
   outcome: Nullable(Type.String()),
   route: Nullable(Type.String()),
   machine: Nullable(Type.String()),
+  role: Nullable(Type.String()),
 });
 export type FleetRun = Static<typeof FleetRun>;
 
@@ -39,7 +40,7 @@ export type FleetRun = Static<typeof FleetRun>;
 export function runsInWindow(db: Db, since: number, now: number): FleetRun[] {
   return stmt(
     db,
-    `SELECT w.ticket, w.epoch, w.started_at, w.ended_at, w.outcome, w.route, w.machine FROM workers w
+    `SELECT w.ticket, w.epoch, w.started_at, w.ended_at, w.outcome, w.route, w.machine, w.role FROM workers w
       WHERE w.started_at <= ? AND (w.ended_at IS NULL OR w.ended_at >= ?) ORDER BY w.started_at`,
   ).all(now, since) as FleetRun[];
 }
@@ -50,6 +51,7 @@ export const FleetTicket = Type.Object({
   title: Type.String(),
   status: Type.String(),
   role: Nullable(Type.String()),
+  stage: Nullable(Type.String()),
   repo: Nullable(Type.String()),
   stream: Nullable(Type.String()),
   labels: Type.String(),
@@ -61,7 +63,7 @@ export const FleetTicket = Type.Object({
 });
 export type FleetTicket = Static<typeof FleetTicket>;
 
-const TICKET_COLS = "id, title, status, role, repo, stream, labels, last_error, assignee, brief, outcome, type";
+const TICKET_COLS = "id, title, status, role, stage, repo, stream, labels, last_error, assignee, brief, outcome, type";
 
 /** The tickets with these ids (call with at most a few hundred). */
 export function ticketsByIds(db: Db, ids: readonly string[]): FleetTicket[] {

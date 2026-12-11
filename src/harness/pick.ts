@@ -1,9 +1,11 @@
 // Which configuration a piece of work starts on now: the one choice the conductor makes for a ticket's worker and the
 // lead's briefing shows per role, so the two can't disagree. Rules beyond the role's list: a layer the person switched
-// off never runs; a planner, and a ticket moved off small models (`ESCALATED`), never run on a small model.
+// off never runs; a frontier stage's work (a plan), and a ticket moved off small models (`ESCALATED`), never run on a
+// small model.
 import type { Config, HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { loadRole } from "../roles/roles.ts";
+import { stageDef } from "../tasks/stages.ts";
 import { layerOff } from "./catalog.ts";
 import { modelInfo } from "./registry.ts";
 import { advise, parseRoute, pickRoute, type Route, type RouteQuestion, routesFor, routeText } from "./routes.ts";
@@ -22,8 +24,9 @@ export function isSmall(cfg: Pick<Config, "catalog">, route: Route | string): bo
   return modelInfo(r).custom;
 }
 
-/** The work: a role, and what a ticket adds (its own configuration, its labels). */
-export type Work = { role: string; model?: string | null; labels?: string[] };
+/** The work: a role, the stage it runs (src/tasks/stages.ts), and what a ticket adds (its own configuration, its
+ *  labels). */
+export type Work = { role: string; stage?: string; model?: string | null; labels?: string[] };
 
 /** The configuration `w` starts on now, or why none can. `installed`: whether a harness is on this machine; `held`:
  *  why a connection can't start work now, or null; `fits` and `ownServer`: what a worker machine adds. */
@@ -53,8 +56,9 @@ export function routeForWork(
     held: o.held,
     blocked: (x) => {
       const info = modelInfo(x);
-      if ((w.role === "planner" || w.labels?.includes(ESCALATED)) && isSmall(cfg, x))
-        return w.role === "planner" ? "plans are written by a frontier model" : "moved off small models";
+      const frontier = Boolean(w.stage && stageDef(w.stage)?.frontier);
+      if ((frontier || w.labels?.includes(ESCALATED)) && isSmall(cfg, x))
+        return frontier ? `${w.stage} runs on a frontier model` : "moved off small models";
       return layerOff(cfg, x, { custom: info.custom || Boolean(o.ownServer?.(x)), supported: info.efforts }) ?? o.fits?.(x) ?? null;
     },
   });

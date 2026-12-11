@@ -24,7 +24,9 @@ import { createCommitment } from "../memory/commitments.ts";
 import { createEntry } from "../memory/journal.ts";
 import { addBelief, createNote, getNote } from "../memory/notes.ts";
 import { addSource, getSource, type Source, sourceText } from "../memory/sources.ts";
+import { chooseRole } from "../tasks/stage-roles.ts";
 import { contentHash, IngestError, readFile, readText } from "./read.ts";
+import { INGEST_STAGE } from "./stages.ts";
 
 export type IngestCtx = { db: Db; home: Home; cfg: Config; log: Logger; actor: Actor; harness?: Harness };
 
@@ -117,7 +119,8 @@ export function extract(c: IngestCtx, id: string): ExtractReport {
     throw new IngestError(`couldn't read ${id}: ${why}`);
   };
   const r = runRole(c, {
-    role: "ingester",
+    role: chooseRole(c, { stage: INGEST_STAGE.meeting }).role,
+    stage: INGEST_STAGE.meeting,
     task: "Read this meeting.",
     input: `${hint}\n\n${numbered}`,
     extra: { "who Radar works for": personSection(c.db) || "(not known yet)" },

@@ -152,6 +152,8 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "audit",
       "invariants",
       "evals",
+      // which role runs each stage, per stream and repo (a module: fills the stage-roles point)
+      "workflows",
       // Radar's commands as typed tools for agents (a module: its files are module.ts and cli.ts, in the top layer)
       "tools",
       "onboarding",

@@ -26,6 +26,7 @@ import { findRepo, landing } from "../pool/repos.ts";
 import { leftovers } from "../prs/closeout.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
 import { REPEAT_MS, STARVED_MS, streamStates } from "../tasks/drive.ts";
+import { STAGE } from "../tasks/stages.ts";
 import { GENERAL, getStream, listStreams, streamOf } from "../tasks/streams.ts";
 import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets, stepBackTarget, waitsOnStepBack } from "../tasks/tickets.ts";
 
@@ -307,7 +308,7 @@ export const INVARIANTS: Invariant[] = [
     check(db, since) {
       const requeued = events(db, ["status"], since).filter((e) => e.p.to === "todo" && e.ticket);
       return events(db, ["proposal_decided"], since).flatMap((d) => {
-        if (!d.ticket || getTicket(db, d.ticket)?.role !== "stepback") return [];
+        if (!d.ticket || getTicket(db, d.ticket)?.stage !== STAGE.stepback) return [];
         const back = requeued.find((e) => e.ticket === d.ticket && e.seq > d.seq);
         return back ? [v(this.id, back, `${d.ticket} is a step-back the lead decided, and it went back on the queue`)] : [];
       });
@@ -508,7 +509,8 @@ export const INVARIANTS: Invariant[] = [
         const last = holds.filter((h) => h.seq < e.seq && h.p.name === stream).at(-1);
         const label = stream === GENERAL ? "General" : `stream ${stream}`;
         if (last?.kind !== "stream_held") return [];
-        const pr = prs.find(db, { ticket: t.id })?.key ?? (t.role === "stepback" ? t.labels.find((l) => l.startsWith("pr:")) : undefined);
+        const pr =
+          prs.find(db, { ticket: t.id })?.key ?? (t.stage === STAGE.stepback ? t.labels.find((l) => l.startsWith("pr:")) : undefined);
         if (pr && last.p.all !== true) return [];
         return [
           v(
@@ -747,7 +749,7 @@ export const INVARIANTS: Invariant[] = [
         return [
           ...left.tickets
             .filter((t) => t.status !== "in_progress")
-            .map((t) => v(this.id, at, `${key} was ${was} but ${t.id} (${t.role ?? "coder"}) is still ${t.status}`)),
+            .map((t) => v(this.id, at, `${key} was ${was} but ${t.id} (${t.stage ?? "its own work"}) is still ${t.status}`)),
           ...left.asks.map((a) => v(this.id, at, `${key} was ${was} but the ask ${a} about it is still open`)),
         ];
       });

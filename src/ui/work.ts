@@ -25,6 +25,7 @@ import { type Config, DEFAULT_CONFIG } from "../lib/config.ts";
 import { nowMs } from "../lib/time.ts";
 import { autonomyOf, type Hold, holdOf, LEVELS } from "../tasks/autonomy.ts";
 import { streamStates } from "../tasks/drive.ts";
+import { roleShown } from "../tasks/stage-roles.ts";
 import { GENERAL, getStream, listStreams, type Stream, streamCounts, streamOf, streamWarnings } from "../tasks/streams.ts";
 import { isLead, readyTickets } from "../tasks/tickets.ts";
 import { type RequestGroup, usageReport } from "../usage/report.ts";
@@ -156,7 +157,10 @@ export function workGraph(db: Db, scope: Scope, o: { doneDays?: number; now?: nu
       ready: t.type !== "epic" && ready.has(t.id),
       priority: t.priority,
       repo: t.repo,
-      role: t.role ?? (t.type === "epic" ? "epic" : t.repo ? "coder" : "researcher"),
+      role:
+        t.type === "epic"
+          ? "epic"
+          : (workers.get(t.id)?.role ?? roleShown(db, { ...t, labels: JSON.parse(t.labels) as string[] } as never, streams)),
       stream: scope.kind === "stream" ? (scope.name === GENERAL ? null : scope.name) : streamOfId(t),
       epic: epicOf(t.id),
       attempts: t.attempts,

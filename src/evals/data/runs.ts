@@ -10,7 +10,11 @@ export type ScoredRun = {
   route: string;
   /** The version of its role it ran as (an experiment's challenger), or null for the role as written. */
   variant: string | null;
+  /** The role it ran as (its workers row), else its ticket's. */
   role: string | null;
+  /** The stage it ran (src/tasks/stages.ts) and the workflow, name@version, that chose its role, when one did. */
+  stage: string | null;
+  workflow: string | null;
   repo: string | null;
   title: string;
   labels: string[];
@@ -29,7 +33,8 @@ export type ScoredRun = {
 export function scoredRuns(db: Db, since: number): ScoredRun[] {
   const rows = stmt(
     db,
-    `SELECT w.ticket, w.epoch, w.route, w.variant, t.role, t.repo, t.title, t.labels, t.status, w.started_at, w.ended_at, w.outcome,
+    `SELECT w.ticket, w.epoch, w.route, w.variant, COALESCE(w.role, t.role) AS role,
+            COALESCE(w.stage, t.stage, CASE WHEN t.repo IS NULL THEN 'research' ELSE 'build' END) AS stage, w.workflow, t.repo, t.title, t.labels, t.status, w.started_at, w.ended_at, w.outcome,
             (SELECT json_extract(e.payload, '$.error') FROM events e
               WHERE e.kind = 'released' AND e.ticket = w.ticket AND json_extract(e.payload, '$.epoch') = w.epoch
               LIMIT 1) AS error,

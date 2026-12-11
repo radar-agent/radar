@@ -3,6 +3,7 @@
 // runs nothing. It's confounded: configurations got different tickets, so its numbers point at what's worth testing,
 // they don't prove a configuration better.
 import type { Db } from "../data/db.ts";
+import { defaultRole } from "../tasks/stages.ts";
 import { type ScoredRun, scoredRuns, ticketEventCounts } from "./data/runs.ts";
 
 /** A run handed its ticket back (to the person, or as done). */
@@ -62,8 +63,9 @@ function rate(rs: ScoredRun[]): number | null {
   const judged = back + rs.filter(failed).length;
   return judged ? back / judged : null;
 }
-/** A run's role: its ticket's, else the default for work in a repo or outside one. */
-export const roleOf = (r: Pick<ScoredRun, "role" | "repo">) => r.role ?? (r.repo ? "coder" : "researcher");
+/** A run's role: the one it ran as, else its stage's default. */
+export const roleOf = (r: Pick<ScoredRun, "role" | "repo" | "stage">) =>
+  r.role ?? defaultRole(r.stage ?? (r.repo ? "build" : "research"), r.repo);
 
 /** The scorecard since `since` (epoch ms), optionally for one role: a row per role × type × configuration, most runs
  *  first within each role. */

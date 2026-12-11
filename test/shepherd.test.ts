@@ -52,7 +52,7 @@ test("a PR switched off is read and shown but costs nothing; switched on, its ne
   syncPrs(c);
   assert.equal(get(round).status, "backlog", "no round while it's off");
   assert.match(JSON.parse(getPr(w.db, "acme/app#1")?.status ?? "{}").waiting, /not followed: 1 thing\(s\) to fix/);
-  assert.equal((w.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE role = 'stepback'").get() as { n: number }).n, 0);
+  assert.equal((w.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE stage = 'stepback'").get() as { n: number }).n, 0);
 
   setShepherd(w.db, "human:me", true, { keys: ["acme/app#1"] });
   syncPrs(c);
@@ -175,7 +175,7 @@ test("before work tied to a PR starts: a closed PR's step-back doesn't start; a 
   const back = createTicket(w.db, "conductor", {
     title: "Step back",
     repo: "clone",
-    role: "stepback",
+    stage: "stepback",
     labels: ["stepback", "pr:acme/app#4"],
   });
   gh.set(snap(4, { state: "CLOSED" }));
@@ -199,7 +199,7 @@ test("merged-pr-leaves-nothing-open catches a merged PR whose ticket was left op
   w.db.prepare("UPDATE prs SET state = 'MERGED' WHERE key = 'acme/app#5'").run();
   assert.deepEqual(
     checkInvariants(w.db, 0, ["merged-pr-leaves-nothing-open"]).map((b) => b.what),
-    [`acme/app#5 was merged but ${round} (shepherd) is still todo`],
+    [`acme/app#5 was merged but ${round} (pr-round) is still todo`],
   );
   gh.set({ ...failing(5), state: "MERGED" });
   syncPrs(c);

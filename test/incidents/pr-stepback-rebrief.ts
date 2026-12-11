@@ -32,7 +32,7 @@ export default {
     const brief = "Exclude src/generated/ from lint in .eslintignore; change nothing else.";
     sim.accept(a.back, "the step-back is right", brief);
     assert.equal(sim.get(a.back).status, "done", "the read-only step-back closes");
-    assert.equal(sim.get(a.back).role, "stepback");
+    assert.equal(sim.get(a.back).stage, "stepback");
     assert.equal(sim.get(a.own).status, "todo", "the PR's own ticket runs the next round");
     assert.ok(sim.get(a.own).brief.startsWith(brief), "on the lead's revised brief");
     assert.match(

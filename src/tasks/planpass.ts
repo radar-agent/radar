@@ -1,16 +1,17 @@
 // Plan passes (docs/plans/driving.md, autonomy 3): when a stream at level 3 or above starves, the conductor files a
-// short read-only ticket on the stream-planner role instead of waking the lead. It reads the stream's goal, milestone,
-// recent work and backlog, and hands back a batch as JSON in its handoff. Code checks the batch at hand-back (a bad
-// one is refused, so the planner fixes it while it still runs) and applies it: backlog tickets and proposals into todo,
-// new tickets filed into the stream, blockers where order matters. Nothing here depends on the lead's session.
+// short read-only ticket at the stream-plan stage (the stream-planner role, unless a workflow names another) instead
+// of waking the lead. It reads the stream's goal, milestone, recent work and backlog, and hands back a batch as JSON
+// in its handoff. Code checks the batch at hand-back (a bad one is refused, so the planner fixes it while it still
+// runs) and applies it: backlog tickets and proposals into todo, new tickets filed into the stream, blockers where
+// order matters. Nothing here depends on the lead's session.
 import { type Db, event, tx } from "../data/db.ts";
 import { closedSince, lastEventWith } from "../data/queries/conductor.ts";
 import * as repos from "../data/tables/repos.ts";
 import { nowMs } from "../lib/time.ts";
+import { STAGE } from "./stages.ts";
 import { GENERAL, listStreams, type Stream, streamOf } from "./streams.ts";
 import { createTicket, getTicket, listTickets, relate, setStatus, type Ticket } from "./tickets.ts";
 
-export const PLAN_ROLE = "stream-planner";
 export const PLAN_LABEL = "plan-pass";
 /** The most a batch may hold: enough to keep a stream's workers busy, few enough to stay a plan. */
 export const MAX_BATCH = 6;
@@ -18,7 +19,7 @@ export const MAX_BATCH = 6;
 const ACTOR = "radar";
 
 const streamLabel = (name: string) => `stream:${name}`;
-const isPlanPass = (t: Pick<Ticket, "role" | "labels">) => t.role === PLAN_ROLE && t.labels.includes(PLAN_LABEL);
+const isPlanPass = (t: Pick<Ticket, "stage" | "labels">) => t.stage === STAGE.streamPlan && t.labels.includes(PLAN_LABEL);
 /** The stream a plan pass plans (`general`: General). */
 export const planStream = (t: Pick<Ticket, "labels">): string | null =>
   t.labels.find((l) => l.startsWith("stream:"))?.slice("stream:".length) ?? null;
@@ -54,7 +55,7 @@ function ticketsOf(db: Db, stream: string | null, statuses: Ticket["status"][], 
   return listTickets(db, { status: statuses }).filter((t) => streamOf(db, t, streams).stream === stream);
 }
 
-/** Files the plan pass for a starved stream (`stream` null: General): read-only, on the stream-planner role, in the
+/** Files the plan pass for a starved stream (`stream` null: General): read-only, at the stream-plan stage, in the
  *  stream so it runs on the stream's own workers. `key` is the stream's state, recorded with what it queues. */
 export function filePlanPass(db: Db, s: Stream | null, key: string, now = nowMs()): Ticket {
   const name = s?.name ?? GENERAL;
@@ -103,7 +104,7 @@ export function filePlanPass(db: Db, s: Stream | null, key: string, now = nowMs(
   return tx(db, () => {
     const t = createTicket(db, ACTOR, {
       title: `Plan next: ${s ? `stream ${name}` : "General"}`,
-      role: PLAN_ROLE,
+      stage: STAGE.streamPlan,
       status: "todo",
       priority: 1,
       stream: s?.name ?? null,

@@ -21,6 +21,7 @@ import type { Home } from "../lib/home.ts";
 import { APP_ROOT } from "../lib/home.ts";
 import { point } from "../lib/modules.ts";
 import type { Role } from "../roles/roles.ts";
+import { defaultRole, STAGE } from "../tasks/stages.ts";
 import {
   canon,
   gitArgs,
@@ -472,6 +473,8 @@ export type PolicyOpts = {
   attribution?: boolean;
   /** The MCP servers this role is given (src/harness/mcp.ts mcpFor): the only ones whose tools it may call. */
   mcp?: string[];
+  /** The stage a worker's run is (src/tasks/stages.ts: its workers row), when the call is a worker's. */
+  stage?: string | null;
 };
 
 /** Your own setup in your home: what your shell, ssh, git, launchd and the agent tools run or trust. No agent changes
@@ -655,12 +658,19 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
     if (/\bradar\s+land\b/.test(cmd) && role.name !== "lead")
       return deny("landing a ticket on its trunk is the lead's or the person's: hand back for review, and say it's ready to land");
     if (
-      /\bradar\s+trunks?\s+(create|land|pull-fast-forward|open-pr|rebase-onto-base|push-rebased|adopt|assign)\b/.test(cmd) &&
+      /\bradar\s+trunks?\s+(create|land|pull-fast-forward|open-pr|rebase-onto-base|push-rebased|adopt|assign)(?![\w-])/.test(cmd) &&
       role.name !== "lead"
     )
       return deny("moving a trunk is the lead's or the person's: hand back, and say what should land or be pushed");
-    if (/\bradar\s+trunks?\s+(land-branch|push-fast-forward)\b/.test(cmd) && !["lead", "coder"].includes(role.name))
-      return deny("only the lead, or a coder whose ticket owns the trunk, moves a trunk");
+    // A worker building its ticket lands on the trunk its ticket owns, whichever role runs the build stage; a run whose
+    // stage isn't recorded is known by the build stage's own role.
+    if (
+      /\bradar\s+trunks?\s+(land-branch|push-fast-forward)\b/.test(cmd) &&
+      role.name !== "lead" &&
+      o.stage !== STAGE.build &&
+      !(o.stage == null && role.name === defaultRole(STAGE.build, null))
+    )
+      return deny("only the lead, or a worker building the ticket that owns the trunk, moves a trunk");
     if (/\bradar\s+proposal\b/.test(cmd) && role.name !== "lead")
       return deny("deciding a worker's proposal is the lead's (after checking it against the code)");
     if (/\bradar\s+models?\s+(key|server|enable|disable|reset|pick|add|budget|note|privacy\s+(on|off)|checked|unchecked)\b/.test(cmd))

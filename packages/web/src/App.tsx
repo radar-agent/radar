@@ -10,6 +10,7 @@ import { useLive } from "./lib/live";
 import { type Route, useRoute } from "./lib/router";
 import { Activity } from "./pages/Activity";
 import { BoardPage } from "./pages/Board";
+import { FlowPage } from "./pages/Flow";
 import { GitHosts } from "./pages/GitHosts";
 import { GraphPage } from "./pages/Graph";
 import { Home } from "./pages/Home";
@@ -40,6 +41,8 @@ function page(r: Route): { node: ReactNode; nav: string; wide?: boolean } {
       return { node: <BoardPage stream={r.params.get("stream") ?? ""} />, nav: "board", wide: true };
     case "graph":
       return { node: <GraphPage scope={r.params.get("scope") ?? ""} />, nav: "graph", wide: true };
+    case "flow":
+      return { node: <FlowPage stream={r.params.get("stream") ?? ""} />, nav: "flow", wide: true };
     case "streams":
       return a ? { node: <StreamPage name={a} />, nav: `stream:${a}`, wide: true } : { node: <Streams />, nav: "streams", wide: true };
     case "ticket":

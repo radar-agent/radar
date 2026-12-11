@@ -15,22 +15,32 @@ export const TagTicket = Type.Object({
   repo: Nullable(Type.String()),
   stream: Nullable(Type.String()),
   role: Nullable(Type.String()),
+  stage: Nullable(Type.String()),
 });
 export type TagTicket = Static<typeof TagTicket>;
 
 export function tagTicket(db: Db, id: string): TagTicket | undefined {
-  const t = stmt(db, "SELECT id, title, labels, base, repo, stream, role FROM tickets WHERE id = ?").get(id) as
+  const t = stmt(db, "SELECT id, title, labels, base, repo, stream, role, stage FROM tickets WHERE id = ?").get(id) as
     | (Omit<TagTicket, "labels"> & { labels: string })
     | undefined;
   return t ? { ...t, labels: JSON.parse(t.labels || "[]") as string[] } : undefined;
 }
 
-export const RunPlace = Type.Object({ route: Nullable(Type.String()), machine: Nullable(Type.String()) });
+export const RunPlace = Type.Object({
+  route: Nullable(Type.String()),
+  machine: Nullable(Type.String()),
+  role: Nullable(Type.String()),
+  stage: Nullable(Type.String()),
+  workflow: Nullable(Type.String()),
+});
 export type RunPlace = Static<typeof RunPlace>;
 
-/** The configuration and machine a run of `ticket` under `epoch` started on (its workers row). */
+/** The configuration and machine a run of `ticket` under `epoch` started on, and the role, stage and workflow it ran as
+ *  (its workers row). */
 export function runPlace(db: Db, ticket: string, epoch: number): RunPlace | undefined {
-  return stmt(db, "SELECT route, machine FROM workers WHERE ticket = ? AND epoch = ?").get(ticket, epoch) as RunPlace | undefined;
+  return stmt(db, "SELECT route, machine, role, stage, workflow FROM workers WHERE ticket = ? AND epoch = ?").get(ticket, epoch) as
+    | RunPlace
+    | undefined;
 }
 
 /** The epic a ticket is under (its first parent), or undefined. */

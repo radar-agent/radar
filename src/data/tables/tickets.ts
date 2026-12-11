@@ -41,6 +41,8 @@ export const TicketRow = Type.Object({
   created_at: Type.Integer(),
   updated_at: Type.Integer(),
   role: Nullable(Type.String()),
+  /** What it was filed as (src/tasks/stages.ts): null for its own work, build in a repo or research outside one. */
+  stage: Nullable(Type.String()),
   outcome: Nullable(Type.String()),
   risk: Nullable(Type.String()),
   effort: Nullable(Type.String()),

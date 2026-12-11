@@ -294,5 +294,6 @@ test("which agent may run which trunk command", async () => {
   assert.equal(can("coder", "radar trunk land rd-1"), false);
   assert.equal(can("coder", "radar trunk status ui-trunk"), true);
   assert.equal(can("reviewer", "radar trunk land-branch x --onto ui-trunk"), false);
+  assert.equal(can("coder", "radar trunk land-branch x --onto ui-trunk"), true, "not mistaken for radar trunk land");
   assert.equal(can("coder", "git push origin ui-trunk"), false, "raw pushes stay refused");
 });

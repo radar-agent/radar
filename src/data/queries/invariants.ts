@@ -41,7 +41,7 @@ export const stepbackDecidedSeqs = (db: Db, pr: string): number[] =>
   (
     stmt(
       db,
-      `SELECT e.seq FROM events e JOIN tickets t ON t.id = e.ticket WHERE t.role = 'stepback' AND t.labels LIKE ?
+      `SELECT e.seq FROM events e JOIN tickets t ON t.id = e.ticket WHERE t.stage = 'stepback' AND t.labels LIKE ?
        AND (e.kind = 'proposal_decided' OR (e.kind IN ('status', 'released') AND json_extract(e.payload, '$.to') = 'cancelled'))`,
     ).all(`%"pr:${pr}"%`) as { seq: number }[]
   ).map((r) => r.seq);
@@ -75,7 +75,7 @@ export const followerRoundsBetween = (db: Db, pr: string, after: number, before:
 export const duplicateOpenStepbacks = (db: Db) =>
   stmt(
     db,
-    "SELECT labels, COUNT(*) AS n, GROUP_CONCAT(id) AS ids, MAX(created_at) AS at FROM tickets WHERE role = 'stepback' AND status IN ('backlog','todo','in_progress','review') GROUP BY labels HAVING n > 1",
+    "SELECT labels, COUNT(*) AS n, GROUP_CONCAT(id) AS ids, MAX(created_at) AS at FROM tickets WHERE stage = 'stepback' AND status IN ('backlog','todo','in_progress','review') GROUP BY labels HAVING n > 1",
   ).all() as { labels: string; n: number; ids: string; at: number }[];
 
 /** The first seq after `after` where a hold on `account` ended: radar resume, or a limit lifted for it. */

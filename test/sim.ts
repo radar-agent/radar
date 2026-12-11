@@ -316,7 +316,7 @@ export class Sim {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = ?").get(kind) as { n: number }).n;
   }
   stepBacks(): Ticket[] {
-    return (this.db.prepare("SELECT id FROM tickets WHERE role = 'stepback' ORDER BY created_at").all() as { id: string }[]).map((r) =>
+    return (this.db.prepare("SELECT id FROM tickets WHERE stage = 'stepback' ORDER BY created_at").all() as { id: string }[]).map((r) =>
       this.get(r.id),
     );
   }

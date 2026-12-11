@@ -63,7 +63,7 @@ export default {
 
     // 1. It doesn't start on the box unplanned: a frontier model plans it first, read-only.
     assert.deepEqual(await sim.tick(), []);
-    const plan = blockersOf(sim.db, t.id).find((b) => b.role === "planner");
+    const plan = blockersOf(sim.db, t.id).find((b) => b.stage === "plan");
     assert.ok(plan, "a plan blocks it");
     assert.deepEqual(await sim.tick(), [plan.id]);
     assert.equal(ranOn(sim, plan.id), "claude/subscription/opus");

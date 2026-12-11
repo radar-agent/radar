@@ -31,7 +31,7 @@ export const openStepBack = (db: Db, pr: string): string | null =>
   (
     stmt(
       db,
-      "SELECT id FROM tickets WHERE role = 'stepback' AND status IN ('backlog','todo','in_progress','review') AND labels LIKE ? ORDER BY created_at DESC LIMIT 1",
+      "SELECT id FROM tickets WHERE stage = 'stepback' AND status IN ('backlog','todo','in_progress','review') AND labels LIKE ? ORDER BY created_at DESC LIMIT 1",
     ).get(`%"pr:${pr}"%`) as { id: string } | undefined
   )?.id ?? null;
 
@@ -42,7 +42,7 @@ export const stepBackSince = (db: Db, pr: string): number =>
       db,
       `SELECT MAX(COALESCE((SELECT MAX(at) FROM events WHERE kind = 'pr_stepback' AND json_extract(payload, '$.pr') = ?), 0),
                 COALESCE((SELECT MAX(e.at) FROM events e JOIN tickets t ON t.id = e.ticket
-                          WHERE t.role = 'stepback' AND t.labels LIKE ?
+                          WHERE t.stage = 'stepback' AND t.labels LIKE ?
                             AND (e.kind = 'proposal_decided' OR (e.kind IN ('status', 'released') AND json_extract(e.payload, '$.to') = 'cancelled'))), 0)) AS at`,
     ).get(pr, `%"pr:${pr}"%`) as { at: number }
   ).at;
@@ -84,7 +84,7 @@ export const ticketSummary = (db: Db, id: string): TicketSummary | undefined =>
 
 /** Queued (todo) tickets of a PR: its own ticket, or a step-back labelled with it. */
 export const queuedForPr = (db: Db, ticket: string, pr: string): { id: string }[] =>
-  stmt(db, "SELECT id FROM tickets WHERE status = 'todo' AND (id = ? OR (role = 'stepback' AND labels LIKE ?))").all(
+  stmt(db, "SELECT id FROM tickets WHERE status = 'todo' AND (id = ? OR (stage = 'stepback' AND labels LIKE ?))").all(
     ticket,
     `%"pr:${pr}"%`,
   ) as {
@@ -93,7 +93,7 @@ export const queuedForPr = (db: Db, ticket: string, pr: string): { id: string }[
 
 /** Step-backs on a PR parked in the backlog. */
 export const parkedStepBacks = (db: Db, pr: string): { id: string }[] =>
-  stmt(db, "SELECT id FROM tickets WHERE status = 'backlog' AND role = 'stepback' AND labels LIKE ?").all(`%"pr:${pr}"%`) as {
+  stmt(db, "SELECT id FROM tickets WHERE status = 'backlog' AND stage = 'stepback' AND labels LIKE ?").all(`%"pr:${pr}"%`) as {
     id: string;
   }[];
 
@@ -105,7 +105,7 @@ export const copyDatabase = (db: Db, path: string): void => {
 export const TiedTicket = Type.Object({
   id: Type.String(),
   status: Type.String(),
-  role: Nullable(Type.String()),
+  stage: Nullable(Type.String()),
   branch: Nullable(Type.String()),
 });
 export type TiedTicket = Static<typeof TiedTicket>;
@@ -120,9 +120,9 @@ export const openTiedTickets = (
 ): TiedTicket[] =>
   stmt(
     db,
-    `SELECT id, status, role, branch FROM tickets t
+    `SELECT id, status, stage, branch FROM tickets t
      WHERE status IN ('backlog','todo','in_progress','review')
-       AND (id = ?1 OR (role = 'stepback' AND labels LIKE ?2) OR (repo = ?3 AND branch IS NOT NULL AND branch IN (?4, ?5)))
+       AND (id = ?1 OR (stage = 'stepback' AND labels LIKE ?2) OR (repo = ?3 AND branch IS NOT NULL AND branch IN (?4, ?5)))
        AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ticket = t.id AND json_extract(e.payload, '$.pr') = ?6
                          AND (e.kind = 'pr_gone_before_start' OR (e.kind = 'pr_base_build' AND json_extract(e.payload, '$.result') = 'red')))
        AND (id = ?1 OR NOT EXISTS (SELECT 1 FROM relations r WHERE r.kind IN ('discovered_from', 'related')

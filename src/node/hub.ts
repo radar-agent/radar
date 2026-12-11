@@ -292,7 +292,12 @@ async function runCall(
         w,
         ticket,
         epoch,
-        { route: route ? parseRoute(route) : null, role: r?.role ?? "coder", tokens: r?.tokens ?? 0, effort: (r?.effort ?? null) as never },
+        {
+          route: route ? parseRoute(route) : null,
+          role: r?.role ?? workers.get(c.db, { ticket, epoch })?.role ?? "coder",
+          tokens: r?.tokens ?? 0,
+          effort: (r?.effort ?? null) as never,
+        },
         b.end as RunEnd,
       );
     }

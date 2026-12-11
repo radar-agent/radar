@@ -153,7 +153,7 @@ test("never a third round, and a finding back where a round fixed it: both step 
   // The same place, the same kind, after a round that "fixed" it: not another round.
   const again = gate(ctx(), ticket(), repo, w.clone, fake([{ ...bug, line: 5, summary: "still follows a 307" }]).r);
   assert.equal(again.status, "stepback");
-  const back = w.db.prepare("SELECT role, brief FROM tickets WHERE role = 'stepback'").get() as { role: string; brief: string };
+  const back = w.db.prepare("SELECT role, brief FROM tickets WHERE stage = 'stepback'").get() as { role: string; brief: string };
   assert.match(back.brief, /came back where a round fixed it[\s\S]*The ledger/);
 
   const other = createTicket(w.db, "t", { title: "Another", repo: repo.name });

@@ -25,7 +25,7 @@ afterEach(() => {
 
 /** A finished plan for `id`, as the planner hands it back. */
 function planned(s: Sim, id: string, handoff: string, outcome?: string) {
-  const p = createTicket(s.db, "radar", { title: `Plan: ${id}`, repo: "clone", role: "planner", labels: ["plan", `ticket:${id}`] });
+  const p = createTicket(s.db, "radar", { title: `Plan: ${id}`, repo: "clone", stage: "plan", labels: ["plan", `ticket:${id}`] });
   s.db.prepare("UPDATE tickets SET status = 'done', handoff = ?, outcome = ? WHERE id = ?").run(handoff, outcome ?? null, p.id);
   return p.id;
 }
@@ -51,7 +51,7 @@ test("code bound for a small model is planned first by a frontier model, and run
   assert.equal(needsPlan(sim.c, sim.get(t.id)), true);
   const started = await sim.tick();
   assert.deepEqual(started, [], "the code ticket doesn't start on the small model unplanned");
-  const plan = blockersOf(sim.db, t.id).find((b) => b.role === "planner");
+  const plan = blockersOf(sim.db, t.id).find((b) => b.stage === "plan");
   assert.ok(plan, "a plan ticket blocks it");
   assert.deepEqual(plan.labels, ["plan", `ticket:${t.id}`]);
   // The planner never runs on a small model, whatever its routes say.

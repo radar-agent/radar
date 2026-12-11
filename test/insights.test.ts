@@ -30,6 +30,8 @@ const tags = (o: Partial<Tags> = {}): Tags => ({
   pr: null,
   kind: "run",
   harness: "claude",
+  stage: null,
+  workflow: null,
   ...o,
 });
 
