@@ -21,3 +21,10 @@ export const challengerStarts = (db: Db, since: number) =>
     `SELECT ticket, at, json_extract(payload, '$.tag.experiment') AS experiment, json_extract(payload, '$.route') AS route
        FROM events WHERE kind = 'route_advised' AND json_extract(payload, '$.tag.arm') = 'challenger' AND at >= ? ORDER BY seq`,
   ).all(since) as { ticket: string; at: number; experiment: string; route: string }[];
+
+/** The newest tuning Radar filed for a role (`tuning_filed`): its ticket and when. */
+export const lastTuning = (db: Db, role: string) =>
+  stmt(
+    db,
+    `SELECT ticket, at FROM events WHERE kind = 'tuning_filed' AND json_extract(payload, '$.role') = ? ORDER BY seq DESC LIMIT 1`,
+  ).get(role) as { ticket: string; at: number } | undefined;

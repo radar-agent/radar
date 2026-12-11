@@ -1,5 +1,5 @@
 // `radar role`: the kinds of agent Radar runs (src/roles/). On its own it lists them; its verbs are in role/. The lead
-// runs these when you ask; tools and read-only stay yours (src/roles/edit.ts).
+// runs these when you ask; what widens a role waits for your yes (src/roles/edit.ts, grant.ts).
 import { UsageError } from "../args.ts";
 import { defineCommand, runIn } from "../command.ts";
 import list from "./role/list.ts";

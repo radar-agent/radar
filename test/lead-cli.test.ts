@@ -153,3 +153,67 @@ test("radar models route <role> reads that role's list, and what it starts on no
   assert.match(r.out, /^coder \([^)]+\): .*; starts on /);
   assert.match(radar("models", "route", "nobody").err, /no role nobody/);
 });
+
+test("the lead configures a whole role in one command; what widens it waits for the person's yes, which applies it", () => {
+  const lead = (...args: string[]) => {
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli/main.ts"), ...args], {
+      env: { ...process.env, RADAR_HOME: w.home.root, RADAR_ROLE: "lead" },
+      encoding: "utf8",
+    });
+    return { out: r.stdout, err: r.stderr, code: r.status };
+  };
+  const skill = lead(
+    "skill",
+    "new",
+    "triage-bugs",
+    "--description",
+    "Sorting a bug report: when one comes in.",
+    "--body",
+    "Reproduce it first.",
+  );
+  assert.equal(skill.code, 0, skill.err);
+  const made = lead(
+    "role",
+    "new",
+    "triage",
+    "--description",
+    "Sorts incoming bug reports.",
+    "--prompt",
+    "Sort the report.",
+    "--skills",
+    "triage-bugs",
+    "--tier",
+    "small",
+    "--models",
+    "claude/subscription/sonnet@low",
+    "--tools",
+    "read,grep,find,bash,write",
+    "--read-only",
+    "false",
+    "--mcp",
+    "tracker",
+    "--why",
+    "It labels issues in the tracker.",
+  );
+  assert.equal(made.code, 0, made.err);
+  assert.match(made.out, /Created triage: read, grep, find, bash, web \(read-only\)/);
+  assert.match(made.out, /Models: claude\/subscription\/sonnet@low/);
+  const ask =
+    /Asked the person \((ask-[a-z0-9]+)\): Let the triage role use write; change files \(read-only off\); use tracker's tools \(MCP\)\?/.exec(
+      made.out,
+    );
+  assert.ok(ask, made.out);
+  const id = ask[1] as string;
+  // Its grant is the person's: the lead can't answer it, even in their session.
+  const self = lead("answer", id, "1");
+  assert.notEqual(self.code, 0);
+  assert.match(self.err, /theirs to answer/);
+  const show = () => radar("role", "show", "triage").out;
+  assert.match(show(), /\(read-only\)/);
+  assert.match(show(), /Skills: triage-bugs/);
+  const yes = radar("answer", id, "1");
+  assert.equal(yes.code, 0, yes.err);
+  assert.doesNotMatch(show(), /\(read-only\)/);
+  assert.match(show(), /Tools: read, grep, find, bash, write/);
+  assert.match(show(), /MCP servers: tracker/);
+});

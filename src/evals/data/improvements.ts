@@ -28,6 +28,9 @@ export const ImprovementRow = Type.Object({
   ended_at: Nullable(Type.Integer()),
   ended_by: Nullable(Type.String()),
   why: Nullable(Type.String()),
+  kind: Type.Union([Type.Literal("route"), Type.Literal("role")]),
+  change: Nullable(Type.String()),
+  undo: Nullable(Type.String()),
 });
 export type ImprovementRow = Static<typeof ImprovementRow>;
 export type ImprovementInsert = InsertOf<ImprovementRow, "id" | "role" | "task_type" | "before" | "after" | "status" | "report" | "at">;

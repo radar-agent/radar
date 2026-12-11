@@ -9,7 +9,8 @@
 //     settings through its own CLI, except by a role that `configures: [settings]` (the lead, acting for the person)
 //   - secrets: no reading or writing .env files, Radar's vault, or the files and commands other tools keep
 //     credentials in (gh, git, npm, the keychain, 1Password, cloud CLIs); no dumping the environment
-//   - roles: a role uses only its tools; a read-only role runs only commands that change nothing
+//   - roles: a role uses only its tools and the MCP servers it's given; a read-only role runs only commands that change
+//     nothing. What a role may do widens only when the person grants it (src/roles/edit.ts, grant.ts)
 
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
@@ -451,13 +452,12 @@ export function ghProblem(cmd: string): string | null {
 
 /** Commands that change Radar's settings: the config, a repo's, a service's, a workstream. */
 const SETTINGS_CMD =
-  /\bradar\s+patch\s+(config|repos?|streams?)\b|\bradar\s+(create|delete)\s+streams?\b|\bradar\s+repo\s+set\b|\bradar\s+services?\s+set\b|\bradar\s+streams?\s+(new|create|set|rm|remove|hold|resume)\b|\bradar\s+roles?\s+(new|create|set|rm|remove|reset|restore)\b/;
-/** Settings that stay the person's even for the lead (`personOnly` in the settings catalog): what a role may do,
- *  anything that runs a command on a machine, points Radar at other code, or hands agents credentials or the
+  /\bradar\s+patch\s+(config|repos?|streams?)\b|\bradar\s+(create|delete)\s+streams?\b|\bradar\s+repo\s+set\b|\bradar\s+services?\s+set\b|\bradar\s+streams?\s+(new|create|set|rm|remove|hold|resume)\b|\bradar\s+roles?\s+(new|create|set|rm|remove|reset|restore)\b|\bradar\s+skills?\s+(new|set)\b/;
+/** Settings that stay the person's even for the lead (`personOnly` in the settings catalog): anything that runs a command on a machine, points Radar at other code, or hands agents credentials or the
  *  environment, plus autonomy's ceiling and pins (the lead sets a stream's level only at or below the ceiling).
  *  setAutonomy refuses the same to any agent in code. */
 const PERSON_ONLY_CMD =
-  /\bradar\s+services?\s+set\b[^\n]*--grant\b|\bradar\s+roles?\s+(new|create|set)\b[^\n]*--(tools|read-only)\b|\bradar\s+repo\s+(step|services|env)\b|\bradar\s+machines?\s+set\b|\bradar\s+patch\s+machines?\b[^\n]*--repos\b|\bradar\s+(patch\s+repos?|repo\s+set)\b[^\n]*--(steps|install|path|lockfiles)\b|\bradar\s+patch\s+config\b[^\n]*--(registries|mcpServers|forges|agentEnvPass|agentGithubToken|hubUrl|hubPort|uiPort|hookPort|autonomyMax|autonomyPinned)\b|\bradar\s+(streams?\s+(new|create|set)|(patch|create)\s+streams?)\b[^\n]*--(autonomy[-_]max|pin|unpin|pinned)\b/;
+  /\bradar\s+services?\s+set\b[^\n]*--grant\b|\bradar\s+repo\s+(step|services|env)\b|\bradar\s+machines?\s+set\b|\bradar\s+patch\s+machines?\b[^\n]*--repos\b|\bradar\s+(patch\s+repos?|repo\s+set)\b[^\n]*--(steps|install|path|lockfiles)\b|\bradar\s+patch\s+config\b[^\n]*--(registries|mcpServers|forges|agentEnvPass|agentGithubToken|hubUrl|hubPort|uiPort|hookPort|autonomyMax|autonomyPinned)\b|\bradar\s+(streams?\s+(new|create|set)|(patch|create)\s+streams?)\b[^\n]*--(autonomy[-_]max|pin|unpin|pinned)\b/;
 
 /** Git commands that change history, the index's commits or which branch is checked out. */
 const GIT_CHANGES = git(
@@ -468,7 +468,11 @@ const GIT_CHANGES = git(
 export const AI_ATTRIBUTION =
   /co-authored-by:[^\n"']*(claude|anthropic|openai|codex|copilot|gpt|gemini|cursor|\bpi\b|noreply@(anthropic|openai))|generated (with|by) \[?(claude|codex|pi|cursor|copilot|chatgpt)/i;
 
-export type PolicyOpts = { attribution?: boolean };
+export type PolicyOpts = {
+  attribution?: boolean;
+  /** The MCP servers this role is given (src/harness/mcp.ts mcpFor): the only ones whose tools it may call. */
+  mcp?: string[];
+};
 
 /** Your own setup in your home: what your shell, ssh, git, launchd and the agent tools run or trust. No agent changes
  *  these: they run later on their own, outside every guardrail. */
@@ -588,8 +592,8 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
     }
   }
 
-  // A service's MCP tools are granted per role (src/services: mcp.roles); only the lead's here.
-  if (/^mcp__/.test(call.name) && role.name !== "lead")
+  // An MCP server's tools are the lead's, and any role's that it's given (by the server, or the role's own `mcp`).
+  if (/^mcp__/.test(call.name) && role.name !== "lead" && !o.mcp?.includes(call.name.split("__")[1] ?? ""))
     return deny(`the ${role.name} role doesn't use ${call.name.split("__")[1]}'s tools: the lead does, so ask it`);
 
   if (call.tool === "bash") {
@@ -638,7 +642,7 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
     // Radar's settings (src/settings/catalog.ts): the lead changes them for the person; no other agent does.
     if (PERSON_ONLY_CMD.test(cmd))
       return deny(
-        "that setting runs commands on the machine, hands agents credentials or its network, says what a role may do (its tools), or bounds how far agents act on their own (autonomy's ceiling and pins, what Radar sends without asking), so only the person changes it (the Settings, Repos, Roles or Workstreams page): tell them what to set",
+        "that setting runs commands on the machine, hands agents credentials or its network, or bounds how far agents act on their own (autonomy's ceiling and pins, what Radar sends without asking), so only the person changes it (the Settings, Repos, Roles or Workstreams page): tell them what to set",
       );
     if (SETTINGS_CMD.test(cmd) && !role.configures.includes("settings"))
       return deny("Radar's settings, repos and workstreams are changed by the person or the lead: hand back, and say what should change");

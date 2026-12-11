@@ -7,12 +7,13 @@
 // the person's approval (src/services/outbox.ts); with never it's refused.
 import { event } from "../data/db.ts";
 import { hold } from "./outbox.ts";
-import { type Action, type ActionArgs, grantOf, isConnected, type Service, type ServiceCtx, ServiceError } from "./service.ts";
+import { type Action, type ActionArgs, grantOf, isConnected, roleGrants, type Service, type ServiceCtx, ServiceError } from "./service.ts";
 
-/** Why `role` may not run the action, or null when it may. A null role is the person. */
-export function actionRefused(s: Service, act: Action, role: string | null | undefined): string | null {
+/** Why `role` may not run the action, or null when it may. A null role is the person. `granted`: the services the
+ * role's own file names (src/roles: `services`), whose reads it may run like a reader's. */
+export function actionRefused(s: Service, act: Action, role: string | null | undefined, granted: string[] = []): string | null {
   if (!role || role === "lead") return null;
-  if (act.access === "read" && s.readers?.includes(role)) return null;
+  if (act.access === "read" && (s.readers?.includes(role) || granted.includes(s.id))) return null;
   return `\`radar ${s.id} ${act.verb}\` is your lead's (today, Radar): put what you need from ${s.name} in your handoff or ask it`;
 }
 
@@ -23,7 +24,7 @@ export async function runAction(c: ServiceCtx, s: Service, verb: string, a: Acti
     throw new ServiceError(
       `${s.name} has no action ${verb}${s.actions?.length ? ` (it has: ${s.actions.map((x) => x.verb).join(", ")})` : ""}`,
     );
-  const refused = actionRefused(s, act, c.role);
+  const refused = actionRefused(s, act, c.role, roleGrants(c.home, c.role).services);
   if (refused) throw new ServiceError(refused);
   if (!isConnected(c.db, s)) throw new ServiceError(`${s.name} isn't connected: ${s.connect}`);
   const ticket = process.env.RADAR_TICKET ?? null;

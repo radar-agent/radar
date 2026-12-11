@@ -806,7 +806,7 @@ export async function runAgent(
       id,
       {
         ...repoEnv,
-        ...hookEnv(s.role, id),
+        ...hookEnv(s.role, id, s.variant),
         RADAR_EPOCH: String(epoch),
         ...(h ? s.env : {}),
         ...(process.env.RADAR_NODE_URL

@@ -3,6 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { situation } from "../src/context/situation.ts";
+import { listSkills, writeSkill } from "../src/context/skills.ts";
+import { patchConfig } from "../src/lib/config.ts";
 import { decide } from "../src/policy/policy.ts";
 import { createRole, listRoleInfo, removeRole, restoreRole, roleHistory, roleInfo, setRole } from "../src/roles/edit.ts";
 import { loadRole } from "../src/roles/roles.ts";
@@ -70,20 +72,77 @@ describe("roles", () => {
     assert.equal(roleInfo(w.home, "researcher").tier, before.tier);
   });
 
-  test("what a role may do is the person's: an agent can't change tools or read-only, even by undoing", () => {
-    assert.throws(() => setRole(w.db, w.home, LEAD, "researcher", { tools: ["read", "write", "bash"] }), /only by the person/);
-    assert.throws(() => setRole(w.db, w.home, LEAD, "researcher", { read_only: false }), /only by the person/);
-    assert.throws(() => createRole(w.db, w.home, LEAD, "rw", { description: "x", read_only: false }), /only by the person/);
+  test("what a role may do is the person's: an agent's widening waits for their yes, narrowing applies, undo can't widen", () => {
+    // The lead sets the rest at once; what widens the role comes back pending, unwritten.
+    const r = setRole(w.db, w.home, LEAD, "researcher", {
+      tier: "small",
+      tools: ["read", "write", "bash"],
+      read_only: false,
+      mcp: ["notes"],
+    });
+    assert.equal(r.tier, "small");
+    assert.deepEqual(r.pending, { tools: ["read", "write", "bash"], read_only: false, mcp: ["notes"] });
+    assert.equal(roleInfo(w.home, "researcher").readOnly, true);
+    assert.ok(!roleInfo(w.home, "researcher").tools.includes("write"));
+    // The lead in the person's own session is still the lead.
+    assert.deepEqual(setRole(w.db, w.home, "human:sam via lead", "researcher", { read_only: false }).pending, { read_only: false });
+    const created = createRole(w.db, w.home, LEAD, "rw", { description: "x", read_only: false, commits: true });
+    assert.equal(created.readOnly, true);
+    assert.deepEqual(created.pending, { read_only: false, commits: true });
+    // Narrowing needs no one's yes.
+    const narrowed = setRole(w.db, w.home, LEAD, "researcher", { tools: ["read", "grep"] });
+    assert.equal(narrowed.pending, null);
+    assert.deepEqual(roleInfo(w.home, "researcher").tools, ["read", "grep"]);
     // The person widens it; the lead can't take that back (nor put back a wider one) on its own.
     setRole(w.db, w.home, PERSON, "researcher", { read_only: false });
     const [change] = roleHistory(w.db, "researcher");
-    assert.throws(() => restoreRole(w.db, w.home, LEAD, change?.seq ?? 0), /tools or read-only/);
-    // Changes that leave tools alone the lead may undo.
-    setRole(w.db, w.home, LEAD, "researcher", { tier: "small" });
-    const [tierChange] = roleHistory(w.db, "researcher");
-    assert.match(restoreRole(w.db, w.home, LEAD, tierChange?.seq ?? 0), /back to what it was/);
-    assert.equal(roleInfo(w.home, "researcher").tier, "frontier");
+    assert.throws(() => restoreRole(w.db, w.home, LEAD, change?.seq ?? 0), /what researcher may do/);
+    // Changes that leave what it may do alone the lead may undo.
+    setRole(w.db, w.home, LEAD, "researcher", { budget: 7000 });
+    const [budgetChange] = roleHistory(w.db, "researcher");
+    assert.match(restoreRole(w.db, w.home, LEAD, budgetChange?.seq ?? 0), /back to what it was/);
+    assert.equal(roleInfo(w.home, "researcher").budget, 6000);
     assert.equal(roleInfo(w.home, "researcher").readOnly, false, "the person's change stays");
+  });
+
+  test("with General's ceiling at drive, the lead grants what widens a role itself, and it's recorded as granted that way", () => {
+    patchConfig(w.home, { autonomyMax: 4 });
+    const r = setRole(w.db, w.home, LEAD, "researcher", { tools: ["read", "write", "bash"], read_only: false, mcp: ["notes"] });
+    assert.equal(r.pending, null);
+    assert.equal(r.granted, true);
+    assert.equal(roleInfo(w.home, "researcher").readOnly, false);
+    assert.deepEqual(roleInfo(w.home, "researcher").mcp, ["notes"]);
+    const e = w.db.prepare("SELECT payload FROM events WHERE kind = 'role_changed' ORDER BY seq DESC LIMIT 1").get() as { payload: string };
+    assert.equal(JSON.parse(e.payload).granted, "autonomy");
+    // A level the lead can raise itself isn't enough: below the drive ceiling, it asks again.
+    patchConfig(w.home, { autonomy: 3, autonomyMax: 3 });
+    assert.deepEqual(setRole(w.db, w.home, LEAD, "researcher", { commits: true, mcp: ["notes", "tracker"] }).pending, {
+      mcp: ["notes", "tracker"],
+    });
+  });
+
+  test("a role's skills must exist; the lead writes new ones, other agents don't", () => {
+    assert.throws(() => setRole(w.db, w.home, LEAD, "researcher", { skills: ["no-such-skill"] }), /no skill no-such-skill/);
+    assert.throws(
+      () => writeSkill(w.db, w.home, "agent:coder", "triage-bugs", { description: "x", body: "y" }, { create: true }),
+      /lead .* or the person/,
+    );
+    const s = writeSkill(
+      w.db,
+      w.home,
+      LEAD,
+      "triage-bugs",
+      { description: "Sorting a bug report.", body: "Read it twice." },
+      { create: true },
+    );
+    assert.equal(s.description, "Sorting a bug report.");
+    assert.throws(() => writeSkill(w.db, w.home, LEAD, "triage-bugs", { body: "x" }, { create: true }), /already a skill/);
+    writeSkill(w.db, w.home, LEAD, "triage-bugs", { append: "Then label it." }, { create: false });
+    assert.equal(listSkills(w.home).find((x) => x.name === "triage-bugs")?.body, "Read it twice.\n\nThen label it.");
+    assert.deepEqual(setRole(w.db, w.home, LEAD, "researcher", { skills: ["research", "triage-bugs"] }).skills, [
+      "research",
+      "triage-bugs",
+    ]);
   });
 
   test("a change that wouldn't load is never written, and bad values are refused", () => {
@@ -127,7 +186,7 @@ describe("roles", () => {
     assert.doesNotMatch(s, /- ingester: /, "Radar's own roles aren't offered");
   });
 
-  test("the lead may change roles; workers may not, and no agent may set tools from the shell", () => {
+  test("the lead may change roles and skills; workers may not; a role calls only the MCP servers it's given", () => {
     const bash = (command: string) => ({ tool: "bash" as const, name: "Bash", input: { command }, cwd: "/tmp/slot" });
     const lead = loadRole(w.home, "lead");
     const coder = loadRole(w.home, "coder");
@@ -135,8 +194,15 @@ describe("roles", () => {
     assert.equal(decide(bash(`radar role new triage --description "x"`), lead, w.home).allow, true);
     assert.equal(decide(bash(`radar role list`), coder, w.home).allow, true, "reading is anyone's");
     assert.equal(decide(bash(`radar role set coder --prompt "x"`), coder, w.home).allow, false);
-    assert.equal(decide(bash(`radar role set researcher --tools read,write,bash`), lead, w.home).allow, false);
-    assert.equal(decide(bash(`radar role set researcher --read-only false`), lead, w.home).allow, false);
+    // Asking to widen a role is the lead's to do: the code turns it into the person's ask.
+    assert.equal(decide(bash(`radar role set researcher --tools read,write,bash`), lead, w.home).allow, true);
+    assert.equal(decide(bash(`radar skill new triage-bugs --description "x" --body "y"`), lead, w.home).allow, true);
+    assert.equal(decide(bash(`radar skill set research --body "y"`), coder, w.home).allow, false);
+    const mcp = { tool: "other" as const, name: "mcp__notes__search", input: {}, cwd: "/tmp/slot" };
+    assert.equal(decide(mcp, coder, w.home).allow, false);
+    assert.equal(decide(mcp, coder, w.home, { mcp: ["tracker"] }).allow, false);
+    assert.equal(decide(mcp, coder, w.home, { mcp: ["notes"] }).allow, true);
+    assert.equal(decide(mcp, lead, w.home).allow, true);
   });
 
   test("the role file keeps its keys in order and stays readable", () => {

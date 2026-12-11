@@ -6,6 +6,7 @@ import { MODULE_COMMANDS } from "../cli/command.ts";
 import { HELP_SECTIONS } from "../cli/help.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
 import { BRIEFING, OPERATING, SETUP_PROBLEMS } from "../context/briefing.ts";
+import { CAPABILITIES } from "../context/capabilities.ts";
 import { event } from "../data/db.ts";
 import { MCP_SOURCES } from "../harness/mcp.ts";
 import { TOOL_GUARDS } from "../hook/guards.ts";
@@ -19,7 +20,7 @@ import { COMMANDS, HELP } from "./cli.ts";
 import { outboxItems } from "./inbox.ts";
 import { allServices, serviceByMcp } from "./index.ts";
 import { sourceCtx } from "./pipelines.ts";
-import { mcpServers, optionOf, pollServices, serviceProblems, verbReads } from "./service.ts";
+import { grantOf, isConnected, mcpServers, optionOf, pollServices, roleGrants, serviceProblems, verbReads } from "./service.ts";
 import { ROUTES } from "./web.ts";
 
 /** An MCP tool call's server and tool, or null for any other call. */
@@ -43,7 +44,32 @@ export default {
     OPERATING.add(MANUAL);
     BRIEFING.add((c) => servicesBrief(c.db, allServices(c.cfg)));
     SETUP_PROBLEMS.add((c) => serviceProblems(c.db));
-    MCP_SOURCES.add((c, role) => mcpServers(c.db, allServices(c.cfg), role));
+    CAPABILITIES.add({
+      id: "send",
+      area: "Messages",
+      title: "Send messages others will read (Slack, email…) without the person's OK",
+      means:
+        "What Radar writes to other people goes out at once; with ask it waits in your inbox's Messages; a message that appears as you always waits.",
+      control: "each service's grant per kind of message: yours to set",
+      events: ["service_grant"],
+      state: (c) => {
+        const grants = allServices(c.cfg)
+          .filter((s) => isConnected(c.db, s))
+          .flatMap((s) => (s.actions ?? []).filter((a) => a.send).map((a) => ({ s, verb: a.verb, grant: grantOf(c.db, s, a.verb) })));
+        const now = grants.length ? grants.map((g) => `${g.s.id} ${g.verb}: ${g.grant}`).join(", ") : "no service connected that sends";
+        const auto = grants.filter((g) => g.grant === "auto");
+        return auto.length
+          ? { on: true, now }
+          : {
+              on: false,
+              now,
+              next: grants.length
+                ? "the person sets radar services set <id> --grant <verb>=auto"
+                : "the person connects a service: radar connect <id>",
+            };
+      },
+    });
+    MCP_SOURCES.add((c, role) => mcpServers(c.db, allServices(c.cfg), role, roleGrants(c.home, role).mcp));
     // A service's news: a send's outcome, a message for Radar. Its own words, whoever's actor.
     NEWS.add({ kind: "service_news", text: (p) => `${p.service}: ${String(p.text ?? "")}` });
     CONDUCTOR_JOBS.add({

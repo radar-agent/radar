@@ -8,6 +8,8 @@ export type ScoredRun = {
   ticket: string;
   epoch: number;
   route: string;
+  /** The version of its role it ran as (an experiment's challenger), or null for the role as written. */
+  variant: string | null;
   role: string | null;
   repo: string | null;
   title: string;
@@ -27,7 +29,7 @@ export type ScoredRun = {
 export function scoredRuns(db: Db, since: number): ScoredRun[] {
   const rows = stmt(
     db,
-    `SELECT w.ticket, w.epoch, w.route, t.role, t.repo, t.title, t.labels, t.status, w.started_at, w.ended_at, w.outcome,
+    `SELECT w.ticket, w.epoch, w.route, w.variant, t.role, t.repo, t.title, t.labels, t.status, w.started_at, w.ended_at, w.outcome,
             (SELECT json_extract(e.payload, '$.error') FROM events e
               WHERE e.kind = 'released' AND e.ticket = w.ticket AND json_extract(e.payload, '$.epoch') = w.epoch
               LIMIT 1) AS error,
@@ -40,6 +42,17 @@ export function scoredRuns(db: Db, since: number): ScoredRun[] {
       ORDER BY w.started_at`,
   ).all(since) as (Omit<ScoredRun, "labels"> & { labels: string })[];
   return rows.map((r) => ({ ...r, labels: JSON.parse(r.labels || "[]") as string[] }));
+}
+
+/** For each of these tickets, the issues the gate's reviewers found in its work (`reviewed` events), summed. */
+export function reviewIssues(db: Db, tickets: string[]): Map<string, number> {
+  if (!tickets.length) return new Map();
+  const rows = stmt(
+    db,
+    `SELECT ticket, SUM(COALESCE(json_extract(payload, '$.issues'), 0)) AS n FROM events
+      WHERE kind = 'reviewed' AND ticket IN (SELECT value FROM json_each(?)) GROUP BY ticket`,
+  ).all(JSON.stringify(tickets)) as { ticket: string; n: number }[];
+  return new Map(rows.map((r) => [r.ticket, r.n]));
 }
 
 /** For each of these tickets, how many times each of these event kinds happened to it. */

@@ -152,6 +152,11 @@ test("Linear comes from Linear's own MCP server, for the lead only; its key reac
   );
   assert.doesNotMatch(JSON.stringify(lead), /lin_api_/, "no key in the config");
   assert.deepEqual(mcpServers(w.db, SERVICES, "coder"), {}, "workers don't get it");
+  assert.deepEqual(Object.keys(mcpServers(w.db, SERVICES, "coder", ["linear"])), ["linear"], "unless their role names it");
+  const { roleGrants } = await import("../src/services/service.ts");
+  const { createRole } = await import("../src/roles/edit.ts");
+  createRole(w.db, w.home, "human:me", "triage", { description: "x", mcp: ["linear"], services: ["intercom"] });
+  assert.deepEqual(roleGrants(w.home, "triage"), { mcp: ["linear"], services: ["intercom"] });
   assert.deepEqual(linearService.mcp?.authHeader?.(w), { Authorization: "Bearer lin_api_testkeyvalue0000000000000000000000" });
   setOption(w.db, "human:me", linearService, "access", "read");
   assert.deepEqual(mcpServers(w.db, SERVICES, "lead").linear, { url: "https://mcp.linear.app/mcp/readonly", auth: "header" });

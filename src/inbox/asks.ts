@@ -20,12 +20,13 @@ import * as prs from "../data/tables/prs.ts";
 import type { Forge } from "../forge/forge.ts";
 import { forgeFor } from "../forge/router.ts";
 import { loadConfig } from "../lib/config.ts";
-import { defaultHome } from "../lib/home.ts";
+import { defaultHome, type Home } from "../lib/home.ts";
 import { newId } from "../lib/ids.ts";
 import { nowMs } from "../lib/time.ts";
 import { isRef, MemoryError } from "../memory/notes.ts";
 import { index } from "../memory/search.ts";
 import { postDraft } from "../prs/review-draft.ts";
+import { GRANT_REF, readGrantRef, setRole } from "../roles/edit.ts";
 import { resumeStream } from "../tasks/autonomy.ts";
 import { getStream } from "../tasks/streams.ts";
 import { canQueue, getTicket, isLead, patchTicket, setStatus } from "../tasks/tickets.ts";
@@ -111,7 +112,7 @@ export function answerAsk(
   actor: Actor,
   id: string,
   a: { choice?: number; recommended?: boolean; text?: string },
-  deps: { gh?: Forge } = {},
+  deps: { gh?: Forge; home?: Home } = {},
 ): Ask {
   const ask = getAsk(db, id);
   if (!ask) throw new MemoryError(`no ask ${id}`);
@@ -126,6 +127,9 @@ export function answerAsk(
     throw new MemoryError(
       `${id} asks the person to start a batch you queued (autonomy 1): theirs to answer, in their inbox or with radar answer`,
     );
+  // What a role may do is the person's to grant: the lead answering for them would be granting its own request.
+  if ((isAgent(actor) || / via /.test(actor)) && ask.context.some((r) => r.startsWith(GRANT_REF)))
+    throw new MemoryError(`${id} asks the person to widen what a role may do: theirs to answer, in their inbox or with radar answer`);
   let choice: number | null = null;
   let answer: string;
   if (a.recommended) {
@@ -146,6 +150,12 @@ export function answerAsk(
         actor,
         ref.slice("review-draft:".length),
       );
+  // A grant applies before the ask counts as answered: a role that no longer loads keeps the ask open.
+  for (const ref of ask.context)
+    if (ref.startsWith(GRANT_REF) && choice === 0) {
+      const g = readGrantRef(ref);
+      setRole(db, deps.home ?? defaultHome(), actor, g.role, g.patch);
+    }
   tx(db, () => {
     asks.patch(db, id, { status: "answered", answer, choice, answered_by: actor, answered_at: nowMs() });
     event(db, actor, "answered", ask.ticket, { ask: id, choice, answer });

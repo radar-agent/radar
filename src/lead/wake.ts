@@ -11,6 +11,7 @@
 //   - `radar events [--wait]`: reads the news by hand (and moves the cursor), or blocks until there is some, beating
 //     the heartbeat while it waits. `--kinds` / `--skip-kinds` choose which kinds of news end the wait.
 
+import { allCapabilities, capabilitiesChangedBy } from "../context/capabilities.ts";
 import type { Db } from "../data/db.ts";
 import {
   answersInSince,
@@ -28,6 +29,7 @@ import {
 import * as asks from "../data/tables/asks.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import { getAsk } from "../inbox/asks.ts";
+import { isPerson } from "../lib/actor.ts";
 import { type Config, DEFAULT_CONFIG } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
 import { point } from "../lib/modules.ts";
@@ -46,7 +48,24 @@ export const NEWS = point<NewsKind>("lead-news");
 
 /** Every event kind that can be news to the lead: core's and the loaded modules' (`radar events --kinds` picks among
  *  them). */
-export const leadNewsKinds = (): string[] => [...LEAD_NEWS_KINDS, ...NEWS.list().map((n) => n.kind)];
+export const leadNewsKinds = (): string[] => [
+  ...new Set([...LEAD_NEWS_KINDS, ...NEWS.list().map((n) => n.kind), ...allCapabilities().flatMap((c) => c.events ?? [])]),
+];
+
+/** A change the person made to what the lead may do, in words: what it touched, and which capabilities it moves. */
+function capabilityNews(kind: string, p: Record<string, unknown>): string | null {
+  const caps = capabilitiesChangedBy(kind, p);
+  if (!caps.length) return null;
+  const what =
+    kind === "autonomy_set"
+      ? `${p.stream ? `stream ${String(p.stream)}` : "General"}'s ${({ max: "ceiling", level: "level", pin: "pin" } as Record<string, string>)[String(p.field)] ?? String(p.field)} from ${String(p.from)} to ${String(p.to)}`
+      : kind === "config_updated"
+        ? Object.keys((p.changes as Record<string, unknown>) ?? {}).join(", ")
+        : kind === "service_grant"
+          ? `${String(p.service)} ${String(p.action)} to ${String(p.grant)}`
+          : kind.replace(/_/g, " ");
+  return `the person changed ${what}, which decides: ${caps.map((c) => c.title.charAt(0).toLowerCase() + c.title.slice(1)).join("; ")}. radar autonomy shows what you may do now`;
+}
 
 const cursorOf = (db: Db, name = "lead"): number | null => cursors.get(db, name)?.seq ?? null;
 export const setCursor = (db: Db, seq: number, name = "lead") => cursors.advance(db, name, seq);
@@ -107,6 +126,8 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
     const byPersonOrLead = r.actor.startsWith("human:") || r.actor === "agent:lead";
     const p = JSON.parse(r.payload) as Record<string, unknown>;
     const news = fromModules.get(r.kind);
+    const changed = isPerson(r.actor) ? capabilityNews(r.kind, p) : null;
+    if (changed) items.push({ seq: r.seq, at: r.at, text: changed, kind: r.kind });
     if (news) {
       const text = news.text(p, r);
       if (text) items.push({ seq: r.seq, at: r.at, text, kind: r.kind, ...(news.quiet ? { quiet: true } : {}) });

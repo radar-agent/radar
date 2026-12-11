@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { deliver } from "../conductor/tell.ts";
 import type { Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
+import { mcpFor } from "../harness/mcp.ts";
 import { adapter } from "../harness/registry.ts";
 import { leadAlive, leadAsked } from "../lead/pulse.ts";
 import { beatListener, leadBriefing, leadNews } from "../lead/wake.ts";
@@ -28,7 +29,7 @@ const takeMessage = (c: HookCtx, ticket: string, epoch: number) =>
 
 /** The role whose policy the calling agent gets: RADAR_ROLE, else `lead` (a session the person started themselves). */
 function roleOf(c: HookCtx): Role {
-  return loadRole(c.home, c.env.RADAR_ROLE || "lead");
+  return loadRole(c.home, c.env.RADAR_ROLE || "lead", c.env.RADAR_ROLE_VARIANT || null);
 }
 /** The calling agent's role as recorded in events and logs; its policy still comes from roleOf. */
 const recordedRole = (c: HookCtx): string => c.env.RADAR_ROLE || "unattributed";
@@ -87,9 +88,11 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
     // A call that touches several files is allowed only if each is; the first denial is the answer.
     let call = calls[0] as (typeof calls)[number];
     let d: Decision = { allow: true };
+    // The servers this role is given, read only when a call is an MCP tool's.
+    const mcp = calls.some((x) => x.name.startsWith("mcp__")) ? Object.keys(mcpFor({ db: c.db, cfg, home: c.home }, role.name)) : [];
     for (const x of calls) {
       call = x;
-      d = decide(x, role, c.home, { attribution });
+      d = decide(x, role, c.home, { attribution, mcp });
       if (!d.allow) break;
     }
     // What modules check on top of the policy (src/hook/guards.ts).
