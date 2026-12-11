@@ -31,6 +31,7 @@ import { variantPath } from "../roles/roles.ts";
 import { allValues } from "../secrets/vault.ts";
 import { conventionsFor, draftPath } from "../tasks/pr-draft.ts";
 import { riskOf } from "../tasks/risk.ts";
+import { chooseRole } from "../tasks/stage-roles.ts";
 import { getTicket, heartbeat, mustGet, type Ticket, TicketError } from "../tasks/tickets.ts";
 import { contextRows, recordContext, recordLedger, usageTags } from "../usage/ledger.ts";
 import { type LiveSnapshot, recordLive } from "../usage/live-context.ts";
@@ -199,7 +200,8 @@ export function startInfo(
     const machine = workers.get(c.db, { ticket: id, epoch })?.machine;
     markHealthy(c.db, machine ?? "local", ticket.repo);
   }
-  const roleName = ticket.role ?? (ticket.repo ? "coder" : "researcher");
+  // The role the conductor chose for this run (its workers row); started by hand, the one its stage would run.
+  const roleName = workers.get(c.db, { ticket: id, epoch })?.role ?? chooseRole(c, { ticket }).role;
   const repoRow = ticket.repo ? findRepo(c.db, ticket.repo) : null;
   const lands = repoRow
     ? {

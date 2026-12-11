@@ -20,18 +20,25 @@ import { isPerson } from "../lib/actor.ts";
 import { DEFAULT_DIRS } from "../lib/layers.ts";
 import type { Module } from "../lib/modules.ts";
 import { BASH_RULES } from "../policy/policy.ts";
+import { ROLE_ADVISORS } from "../tasks/stage-roles.ts";
 import { IMPROVE_COMMANDS } from "./cli/improve.ts";
 import { evalScorecard } from "./cli.ts";
 import { ALL, levelFor, PERSON_ONLY } from "./controls.ts";
 import { EVALS_MIGRATIONS } from "./data/schema.ts";
-import { adviseRoutes, evalsJob } from "./experiments.ts";
+import { adviseRoutes, evalsJob, NO_EXPERIMENT, stageTakes } from "./experiments.ts";
 import { historyLine } from "./history.ts";
 import { EVALS_INVARIANTS } from "./rules.ts";
+import { adviseStage } from "./stages.ts";
 import { tuneRoles } from "./tuning.ts";
 
 const what = (p: Record<string, unknown>) => `${p.role}${p.type && p.type !== "*" ? ` (${p.type} work)` : ""}`;
 /** What a change did, in words: a change to the role, or a configuration first. */
-const did = (p: Record<string, unknown>) => (p.kind === "role" ? `changed the role: ${p.change}` : `${p.after} first, was ${p.before}`);
+const did = (p: Record<string, unknown>) =>
+  p.kind === "role"
+    ? `changed the role: ${p.change}`
+    : p.kind === "stage"
+      ? `${p.after} runs ${p.stage}${p.workflow ? ` in the ${p.workflow} workflow` : ""}, was ${p.before}`
+      : `${p.after} first, was ${p.before}`;
 
 export default {
   id: "evals",
@@ -56,6 +63,10 @@ export default {
       },
     });
     ROUTE_ADVISORS.add({ id: "evals", advise: (q) => adviseRoutes(q.db, q) });
+    ROLE_ADVISORS.add({
+      id: "evals",
+      advise: (q) => adviseStage(q.db, q, (e, ticket) => stageTakes(q.db, e, ticket), Boolean(q.ticket?.labels.includes(NO_EXPERIMENT))),
+    });
     CONDUCTOR_JOBS.add({
       name: "evals",
       run: (c) => {
@@ -93,14 +104,16 @@ export default {
         text: (p) =>
           p.kind === "role"
             ? `Radar is trying a version of ${p.role} (${p.id}): ${p.change}, because ${first(String(p.why ?? ""), 200)}. It runs on some of ${p.role}'s work against the role as written, inside the exploration budget; radar improve history ${p.role} shows how it goes`
-            : `Radar started an A/B test (${p.id}): ${p.challenger} against ${p.incumbent} on some of ${p.role}'s ${p.type} work, inside the exploration budget. Nothing to do; it reports what it finds`,
+            : p.kind === "stage"
+              ? `Radar is trying ${p.change} (${p.id}), because ${first(String(p.why ?? ""), 200)}. It runs some of that stage's work, inside the exploration budget; radar improve history ${p.challenger} shows how it goes`
+              : `Radar started an A/B test (${p.id}): ${p.challenger} against ${p.incumbent} on some of ${p.role}'s ${p.type} work, inside the exploration budget. Nothing to do; it reports what it finds`,
       },
       {
         kind: "improvement_reverted",
         text: (p, e) =>
           isPerson(e.actor)
             ? null
-            : `Radar undid ${p.id} on ${what(p)}: ${p.kind === "role" ? "the role has back what it changed" : `back to ${p.before} first`}. Why: ${first(String(p.why ?? ""), 200)}. Tell the person`,
+            : `Radar undid ${p.id} on ${what(p)}: ${p.kind === "role" ? "the role has back what it changed" : p.kind === "stage" ? `${p.before} runs the stage again` : `back to ${p.before} first`}. Why: ${first(String(p.why ?? ""), 200)}. Tell the person`,
       },
     );
     GLANCE.add(

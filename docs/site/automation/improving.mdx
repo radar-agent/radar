@@ -53,6 +53,17 @@ radar improve stop exp-7 --why "the repo's tests are broken this week"
 
 **The record.** `radar improve history <role>` lists every test on a role, newest first: what was tried, why and by whom, how it ended, what got better and what got worse, and whether the change is still in effect. `radar role show <role>` sums it up in one line. The tuner reads the same history before it proposes, so it builds on what won and doesn't repeat what lost.
 
+## Try another role on a stage
+
+```sh
+radar improve try --stage build --role quick-coder --why "most builds here are one-file fixes"
+radar improve try --stage pr-round --role codegen-fixer --workflow app-prs --why "its rounds are one command"
+```
+
+A **stage** is one step of the work, such as building a change or working a pull request's checks ([Workflows](/docs/automation/workflows)). `radar improve try --stage <stage> --role <role>` runs that role on some of the stage's tasks, against the role that runs it now (`--against <role>` names it, when a workflow gives some work another one). `--workflow <name>` keeps the test to the work that workflow chooses for. Both roles are measured the same way as any test, and the tasks that the person or Radar gave a role of their own aren't touched.
+
+When the challenger wins, the stage runs as it from then on, as a change of kind `stage` (`radar improve` lists it, `radar improve revert` undoes it). The test is recorded on both roles' history. It works on stages a worker runs (`build`, `research`, `plan`, `stream-plan`, `pr-round`, `stepback`); a one-shot stage such as the review gate's is changed with a workflow and compared with `radar workflow numbers`.
+
 ## How Radar finds a change
 
 Radar tests on your real work. A role change runs on all of a role's work from the moment it's tried. When a role lists more than one configuration (`radar models route coder …`), Radar may try the next one against the one it tries first, on one kind of work at a time:

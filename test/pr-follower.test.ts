@@ -192,7 +192,7 @@ test("no escalation while a step-back on the PR is open, and switching shepherdi
     createTicket(w.db, "conductor", {
       title: "Step back: acme/app#8 isn't converging",
       repo: "clone",
-      role: "stepback",
+      stage: "stepback",
       labels: ["stepback", "pr:acme/app#8"],
       status: "todo",
     });

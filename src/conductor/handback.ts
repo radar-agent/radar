@@ -20,6 +20,7 @@ import { type FinishTo, finish, handBackClaimed } from "../tasks/finish.ts";
 import { applyPlan, isPlanPass, planKey, planProblem } from "../tasks/planpass.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import { riskOf, riskyPaths, setRisk } from "../tasks/risk.ts";
+import { isGated, STAGE, stageOf } from "../tasks/stages.ts";
 import { mustGet, type Ticket } from "../tasks/tickets.ts";
 import { LEAD_DECIDES, OUTCOMES, type Outcome } from "./worker.ts";
 
@@ -100,7 +101,7 @@ export function handBack(
     return { done: "finished", status: after.status, outcome };
   }
   // A PR round's head test-merged onto the PR's base in the checkout the worker holds, before it goes back to the pool.
-  const superseded = t.role === "shepherd" && t.claim_epoch === epoch ? roundSuperseded(c, t) : null;
+  const superseded = t.stage === STAGE.prRound && t.claim_epoch === epoch ? roundSuperseded(c, t) : null;
   // The outcome is the ticket's before it's released, so what a release decides (a PR not shepherded closes its ticket,
   // a proposal stays) reads it.
   if (outcome && t.claim_epoch === epoch) tickets.patch(c.db, id, { outcome });
@@ -121,10 +122,11 @@ function roundSuperseded(c: Ctx, t: Ticket): { row: prs.PrRow } | null {
   return headAddsNothing(slot.path, repo.fetch_remote, row.base_ref) ? { row } : null;
 }
 
-/** Whether a ticket's hand-back goes through the gate: code (a checkout and new commits), from a role that writes it. */
+/** Whether a ticket's hand-back goes through the gate: code (a checkout and new commits), from a stage that's gated
+ *  (src/tasks/stages.ts): a ticket's own build, its rounds on its own PR included. */
 function gated(c: Ctx, t: Ticket): boolean {
   if (c.cfg.gate !== "on" || !t.repo || !t.branch || !(slotOfTicket(c.db, t.id) || process.env.RADAR_REMOTE_RUN)) return false;
-  return !["shepherd", "pr-reviewer", "stepback"].includes(t.role ?? "coder");
+  return isGated(stageOf(t));
 }
 
 /** Why a worker's code isn't ready for the person yet: uncommitted changes, Radar WIP commits, or commits with no

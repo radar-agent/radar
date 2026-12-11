@@ -33,6 +33,7 @@ import type { Home } from "../lib/home.ts";
 import { nowMs } from "../lib/time.ts";
 import { getMachine, LOCAL } from "../machines/machines.ts";
 import { roundsRun } from "../prs/rounds.ts";
+import { roleShown } from "../tasks/stage-roles.ts";
 import { GENERAL, listStreams, streamOf } from "../tasks/streams.ts";
 import { isLead } from "../tasks/tickets.ts";
 import { liveRows } from "../usage/live-context.ts";
@@ -193,6 +194,9 @@ export function fleet(db: Db, o: { stream?: string; range?: string; now?: number
     }
     return streamCache.get(id) ?? null;
   };
+  // The role a ticket's run ran as, else the one its next run would start as (src/tasks/stage-roles.ts).
+  const roleOfRow = (t: TicketRow, ran?: string | null) =>
+    ran ?? roleShown(db, { ...t, base: null, labels: JSON.parse(t.labels) as string[] } as never, streams);
   const inScope = (id: string | null) =>
     id !== null && tickets.has(id) && tickets.get(id)?.type !== "epic" && (want === undefined || streamOfId(id) === want);
   const openAsks = new Map(openAskCounts(db).map((r) => [`${r.ticket}:${r.for_whom}`, r.n]));
@@ -338,7 +342,7 @@ export function fleet(db: Db, o: { stream?: string; range?: string; now?: number
       ticket: id,
       title: t.title,
       stream: streamOfId(id),
-      role: t.role ?? (t.repo ? "coder" : "researcher"),
+      role: roleOfRow(t, run?.role),
       route: last.route,
       machine: run?.machine ?? null,
       tone: toneOf(t, asksOn(id)),
@@ -405,7 +409,7 @@ export function fleet(db: Db, o: { stream?: string; range?: string; now?: number
         status: t.status,
         phase: phase(t.status),
         stream: streamOfId(id),
-        role: t.role ?? (t.repo ? "coder" : "researcher"),
+        role: roleOfRow(t),
         waitsOn,
         by: h ? (h.lane === "you" ? "you" : "Radar") : null,
         at: h?.at ?? null,

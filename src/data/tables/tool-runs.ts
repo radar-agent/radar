@@ -30,6 +30,8 @@ export const ToolRunRow = Type.Object({
   machine: Nullable(Type.String()),
   pr: Nullable(Type.String()),
   kind: Nullable(Type.String()),
+  stage: Nullable(Type.String()),
+  workflow: Nullable(Type.String()),
   skill: Nullable(Type.String()),
   harness: Type.String(),
 });

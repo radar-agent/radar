@@ -1,5 +1,5 @@
 {
   "title": "Automation",
   "icon": "Workflow",
-  "pages": ["workstreams", "autonomy", "review-gate", "pull-requests", "land-locally", "improving"]
+  "pages": ["workstreams", "autonomy", "review-gate", "pull-requests", "land-locally", "workflows", "improving"]
 }

@@ -63,6 +63,7 @@ radar autonomy
 | Work | Refill a workstream that runs dry with a plan pass | An empty stream gets its next batch planned and queued, even while Radar is busy. | The level, 3 (the default) |
 | Roles | Set up roles and write skills | Radar creates and changes roles (description, prompt, skills, tier, models) and writes skills. Every change can be undone ([Roles](/docs/using-radar/roles)). | Always on |
 | Roles | Grant a role more power yourself (tools, write access, commits, MCP servers, services) | Radar gives a role what its work needs without asking, and tells you what it gave and why. Below this, each grant is a question in your inbox. | General's ceiling at 4: `radar stream set general --autonomy-max 4`. Yours alone |
+| Roles | Choose which role runs each stage of the work, per stream and repo | Radar changes its workflows: which role builds, reviews, runs PR rounds or steps back for a workstream or repo, with rules on a failing check, a label or the title. Every change is a version you can put back ([Workflows](/docs/automation/workflows)). | Always on; `radar workflow lock <name>` keeps one as you set it. Yours alone |
 | Pull requests | Open pull requests for reviewed work | Work that passes the review gate goes up as a PR, ready or draft. | [`prOpen`](/docs/reference/config#propen), [`prPowers`](/docs/reference/config#prpowers) |
 | Pull requests | Push fixes to a PR and reply to and resolve its review threads | The fix loop runs without stopping; a person's thread is only replied to, never resolved. | `prPowers` `push-reply` |
 | Pull requests | Post the reviews you write when the person is asked to review | Radar's reviews go up under your GitHub account. An approving review still always waits for you. | [`postReviews`](/docs/reference/config#postreviews) |
@@ -89,6 +90,7 @@ The level is one of several places you choose to decide. Everything not on this 
 | Local work landing on its trunk | Radar lands it, or it waits in your inbox | `--land-by` ([Keep work local](/docs/automation/land-locally)) |
 | Pushing or rewriting a trunk | Radar fast-forwards it, only you push, or Radar may also rebase it | `--trunk-push` ([Keep work local](/docs/automation/land-locally)) |
 | What a role may do | Radar asks you before it gives a role more tools, write access, committing, an MCP server or a service, or (with General's ceiling at 4) grants them itself | General's ceiling, [below](#who-sets-what) ([Roles](/docs/using-radar/roles#through-radar)) |
+| Which role does each stage | Radar changes workflows, or a workflow stays as you set it | `radar workflow lock <name>` ([Workflows](/docs/automation/workflows#history-and-who-may-change-them)) |
 | Messages others will read | Wait for your OK, go at once, or never | `radar services set <id> --grant` ([Tools and services](/docs/integrations/tools-and-services)) |
 
 ## Who sets what

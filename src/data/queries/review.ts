@@ -79,15 +79,14 @@ export const recentCodeOutcomes = (db: Db, since: number): { outcome: string | n
     "SELECT outcome FROM tickets WHERE repo IS NOT NULL AND updated_at > ? AND status IN ('done','review','todo','backlog','cancelled') ORDER BY updated_at DESC LIMIT 30",
   ).all(since) as { outcome: string | null }[];
 
-// The loop metrics, per role. A ticket's role is its own, or coder with a repo and researcher without.
-const ROLE_OF = "COALESCE(t.role, CASE WHEN t.repo IS NULL THEN 'researcher' ELSE 'coder' END)";
+// The loop metrics, per role. A ticket's role is the one its latest run ran as (src/tasks/stage-roles.ts), else its
+// own, else coder with a repo and researcher without.
+const ROLE_OF =
+  "COALESCE((SELECT w.role FROM workers w WHERE w.ticket = t.id AND w.role IS NOT NULL ORDER BY w.epoch DESC LIMIT 1), t.role, CASE WHEN t.repo IS NULL THEN 'researcher' ELSE 'coder' END)";
 
 /** The roles of tickets updated after `since`. */
 export const rolesSince = (db: Db, since: number): { role: string }[] =>
-  stmt(
-    db,
-    "SELECT DISTINCT COALESCE(t.role, CASE WHEN t.repo IS NULL THEN 'researcher' ELSE 'coder' END) AS role FROM tickets t WHERE t.updated_at > ?",
-  ).all(since) as { role: string }[];
+  stmt(db, `SELECT DISTINCT ${ROLE_OF} AS role FROM tickets t WHERE t.updated_at > ?`).all(since) as { role: string }[];
 
 const n = (db: Db, sql: string, ...a: (string | number)[]) => (stmt(db, sql).get(...a) as { n: number }).n;
 

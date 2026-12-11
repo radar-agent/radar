@@ -1,11 +1,11 @@
 // Pull requests Radar looks after. Code, not an agent, watches them: each conductor tick runs syncPrs at most every
 // prPollMs, which reads GitHub (one light request; batched full reads only for PRs that changed) and turns what it
 // finds into tickets:
-//   - Radar's own PRs and ones handed to it (`radar pr adopt`): one ticket per PR, role "shepherd", (re)queued with
+//   - Radar's own PRs and ones handed to it (`radar pr adopt`): one ticket per PR, stage pr-round, (re)queued with
 //     a brief listing what needs work, of the kinds that start rounds on it (prShepherdOn, or the PR's own list).
 //     Findings that survive two rounds go to the lead in one ask per PR, and on to the person if it's theirs.
 //     Merged: the ticket waits on the base build of the merge commit (src/prs/closeout.ts). Closed: the ticket closes.
-//   - PRs where the person's review is requested: a "pr-reviewer" ticket per new head commit. The review is posted,
+//   - PRs where the person's review is requested: a pr-review ticket per new head commit. The review is posted,
 //     or kept as a draft for the person to post from their inbox (config postReviews).
 // Workers act on GitHub only through `radar pr …`, which checks in code that the PR is their ticket's own.
 
@@ -48,6 +48,7 @@ import { AI_ATTRIBUTION } from "../policy/policy.ts";
 import { slotAt, slotEnv } from "../pool/pool.ts";
 import { ignoresCheck, landing, listRepos, type Repo } from "../pool/repos.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
+import { STAGE } from "../tasks/stages.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { createTicket, getTicket, patchTicket, pushableBranch, setStatus } from "../tasks/tickets.ts";
 import { closeOutAll, closeOutPr, closeUnfollowedHandBack, followBaseBuilds } from "./closeout.ts";
@@ -551,7 +552,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
     t = createTicket(c.db, actor, {
       title: `PR #${snap.number}: ${clip(snap.title, 90)}`,
       repo: repo.name,
-      role: "shepherd",
+      stage: STAGE.prRound,
       base: snap.headRef,
       priority: 1,
       brief: older.length
@@ -717,7 +718,7 @@ function adoptExisting(db: Db, row: PrRow, repo: Repo) {
   if (!hit) return null;
   const t = getTicket(db, hit.id);
   if (!t || (t.branch && t.branch !== row.head_ref)) return null;
-  tickets.patch(db, t.id, { role: "shepherd", branch: row.head_ref, base: row.head_ref });
+  tickets.patch(db, t.id, { stage: STAGE.prRound, role: null, branch: row.head_ref, base: row.head_ref });
   prs.patch(db, row.key, { ticket: t.id });
   return getTicket(db, t.id);
 }
@@ -746,7 +747,7 @@ function reviewRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, repo: Rep
     t = createTicket(c.db, actor, {
       title: `Review PR #${snap.number}: ${clip(snap.title, 80)}`,
       repo: repo.name,
-      role: "pr-reviewer",
+      stage: STAGE.prReview,
       base: snap.headRef,
       priority: 1,
       brief: text,
@@ -1402,7 +1403,7 @@ export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Tick
     t = createTicket(db, actor, {
       title: `PR #${row.number}: ${clip(snap?.title ?? row.title, 90)}`,
       repo: row.repo,
-      role: "shepherd",
+      stage: STAGE.prRound,
       base: head,
       priority: 1,
       brief: text,

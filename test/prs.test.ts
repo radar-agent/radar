@@ -97,7 +97,8 @@ test("a PR that needs work gets one ticket with a brief of exactly what; an unch
   const r1 = syncPrs(c);
   assert.deepEqual(r1.queued, ["acme/app#1"]);
   const t = getTicket(w.db, getPr(w.db, "acme/app#1")?.ticket ?? "");
-  assert.equal(t?.role, "shepherd");
+  assert.equal(t?.stage, "pr-round");
+  assert.equal(t?.role, null, "the stage picks its role when a round runs");
   assert.equal(t?.branch, "radar/rd-1", "the worker's checkout is the PR's own branch");
   assert.match(
     t?.brief ?? "",
@@ -235,7 +236,7 @@ test("a requested review becomes a reviewer ticket; its review is drafted, and p
   const r = syncPrs(c);
   assert.deepEqual(r.reviews, ["acme/app#9"]);
   const row = getPr(w.db, "acme/app#9");
-  assert.equal(getTicket(w.db, row?.ticket ?? "")?.role, "pr-reviewer");
+  assert.equal(getTicket(w.db, row?.ticket ?? "")?.stage, "pr-review");
   w.db.prepare("UPDATE tickets SET status = 'in_progress' WHERE id = ?").run(row?.ticket ?? "");
   const msg = submitReview(c, `agent:worker-${row?.ticket}`, getPr(w.db, "acme/app#9") as never, {
     event: "REQUEST_CHANGES",
@@ -256,7 +257,7 @@ test("a requested review becomes a reviewer ticket; its review is drafted, and p
   syncPrs(c);
   assert.equal(gh.calls.details, 2, "posting it makes the next read a full one, to show what it did");
   assert.equal(
-    (w.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE role = 'pr-reviewer'").get() as { n: number }).n,
+    (w.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE stage = 'pr-review'").get() as { n: number }).n,
     1,
     "the same head commit isn't reviewed twice",
   );
@@ -621,7 +622,7 @@ test("taking over a PR Radar was reviewing moves it to shepherding, on the PR's 
   gh.set(snap(9, { author: "sam", headRef: "sam/thing", mergeable: "CONFLICTING", mergeState: "DIRTY" }));
   syncPrs(c);
   const shepherd = getTicket(w.db, getPr(w.db, "acme/app#9")?.ticket as string);
-  assert.equal(shepherd?.role, "shepherd");
+  assert.equal(shepherd?.stage, "pr-round");
   assert.equal(shepherd?.branch, "sam/thing");
   assert.notEqual(shepherd?.id, reviewTicket);
 });
@@ -744,7 +745,7 @@ test("a PR that isn't converging steps back instead of a third round: a read-onl
   gh.set(failing("sha3", "2026-11-27T12:00:00Z"));
   const r = syncPrs(c);
   assert.deepEqual(r.queued, [], "no third round of the same");
-  const back = w.db.prepare("SELECT id, role, status, brief FROM tickets WHERE role = 'stepback'").get() as {
+  const back = w.db.prepare("SELECT id, role, status, brief FROM tickets WHERE stage = 'stepback'").get() as {
     id: string;
     role: string;
     status: string;
@@ -759,7 +760,7 @@ test("a PR that isn't converging steps back instead of a third round: a read-onl
   gh.set(failing("sha4", "2026-11-27T13:00:00Z"));
   syncPrs(c);
   assert.equal(
-    (w.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE role = 'stepback'").get() as { n: number }).n,
+    (w.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE stage = 'stepback'").get() as { n: number }).n,
     1,
     "one step-back at a time",
   );

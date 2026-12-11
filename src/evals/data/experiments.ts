@@ -17,7 +17,7 @@ export const ExperimentRow = Type.Object({
   ended_at: Nullable(Type.Integer()),
   why: Nullable(Type.String()),
   result: Nullable(Type.String()),
-  kind: Type.Union([Type.Literal("route"), Type.Literal("role")]),
+  kind: Type.Union([Type.Literal("route"), Type.Literal("role"), Type.Literal("stage")]),
   change: Nullable(Type.String()),
   hypothesis: Nullable(Type.String()),
   proposed_by: Nullable(Type.String()),

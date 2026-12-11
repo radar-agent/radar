@@ -35,6 +35,8 @@ import { briefLesson } from "../review/learn.ts";
 import { listRoleInfo } from "../roles/edit.ts";
 import { autonomyLine, autonomyOf, holdOf, holdText } from "../tasks/autonomy.ts";
 import { streamStates } from "../tasks/drive.ts";
+import { roleShown } from "../tasks/stage-roles.ts";
+import { STAGE } from "../tasks/stages.ts";
 import { listStreams, streamCounts, streamOf } from "../tasks/streams.ts";
 import { listTickets, readyTickets, staleClaims, type Ticket } from "../tasks/tickets.ts";
 import { BRIEFING, SETUP_PROBLEMS } from "./briefing.ts";
@@ -204,7 +206,8 @@ export function situation(
             ? `${t.repo} slot-${slot.idx}, branch ${t.branch ?? "?"}`
             : "no checkout";
       const lease = t.lease_expires_at && t.lease_expires_at < nowMs() ? ", lease expired: the worker stopped" : "";
-      lines.push(`  - ${tk(t)}: ${t.role ?? (t.repo ? "coder" : "researcher")}, ${where}, for ${ago(t.updated_at)}${lease}`);
+      const ran = workersTable.get(db, { ticket: t.id, epoch: t.claim_epoch })?.role ?? roleShown(db, t);
+      lines.push(`  - ${tk(t)}: ${ran}, ${where}, for ${ago(t.updated_at)}${lease}`);
     }
   } else lines.push("- Nothing is being worked on.");
   // Machines that couldn't ready a repo's checkouts (src/machines/health.ts): ruled out for it until their retry.
@@ -292,7 +295,7 @@ export function situation(
         .slice(0, 8)
         .map(
           (x) =>
-            `\n  - ${x.id}${x.role === "stepback" ? " (step-back)" : ""}, ${hrs(x)}h, ${x.outcome === "already-done" ? "says it's already done" : "proposes a change"}: "${x.title.slice(0, 70)}"`,
+            `\n  - ${x.id}${x.stage === STAGE.stepback ? " (step-back)" : ""}, ${hrs(x)}h, ${x.outcome === "already-done" ? "says it's already done" : "proposes a change"}: "${x.title.slice(0, 70)}"`,
         )
         .join(
           "",

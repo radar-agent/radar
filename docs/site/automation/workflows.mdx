@@ -1,0 +1,90 @@
+---
+title: Workflows
+description: Choose which agent role does each step of the work for a workstream or a repo, with rules on what's failing, and see what each step costs.
+---
+
+Work in Radar moves through steps: an agent builds the change, two more review it, another fixes the pull request until it's green, and one steps back when the fixes stop converging. A **workflow** lets you, or Radar, choose which kind of agent does each of those steps for one workstream or repo, so a narrow, cheap agent can do the jobs that don't need a general one.
+
+Say Sam's `acme/app` pull requests often fail one check, `Codegen`, and the fix is always the same command. By default a general PR agent picks up every failing check and spends a long run working out what to do. Radar makes a workflow for that repo: when the failing check's name matches `Codegen`, the PR round runs as `codegen-fixer`, a small role that knows the command; any other failure still goes to the usual agent. A week later `radar workflow numbers` shows the codegen fixes costing a fraction of the tokens.
+
+**Assumes** [roles](/docs/using-radar/roles) and [workstreams](/docs/automation/workstreams). **Needs** nothing: with no workflow, every step runs the role it always has.
+
+## Stages and roles
+
+A **stage** is one step of the work. A **role** is the job description an agent works from. Each stage runs a role of its own until a workflow says otherwise:
+
+| Stage | What it does | Its own role |
+|---|---|---|
+| `build` | Makes the change a task asks for, in a repo | `coder` |
+| `research` | Answers a question; no repo | `researcher` |
+| `plan` | Writes a plan for a task a small model will build | `planner` |
+| `stream-plan` | Files a workstream's next tasks | `stream-planner` |
+| `gate-review` | Reviews a change before you see it (the review gate) | `code-reviewer` |
+| `gate-verify` | Checks each problem a reviewer reported against the code | `verifier` |
+| `pr-round` | Works a pull request's failing checks and review comments | `shepherd` |
+| `pr-review` | Drafts a review of someone else's pull request for you | `pr-reviewer` |
+| `stepback` | Reads a pull request whose rounds aren't converging, and proposes another way | `stepback` |
+| `meeting`, `triage` | Read a meeting or an incoming message | `ingester`, `triager` |
+
+`radar workflow which` prints this list as it stands for some work, with where each stage's work goes next. The **Flow** page in the web UI draws it, with each stage's numbers.
+
+<Screenshot src="flow.webp" alt="The Flow page for the checkout workstream: stages as cards from stream planning and build through review, verify, step-backs and PR rounds to Done, each with its role and recent runs; PR rounds is outlined because the checkout workflow chooses its role." />
+
+## Make a workflow
+
+```sh
+radar workflow set app-prs --repos my-app \
+  --stage "pr-round=codegen-fixer when checks=^Codegen" \
+  --stage pr-round=shepherd \
+  --why "Codegen failures only need the API client regenerated"
+```
+
+- `--stage <stage>=<role>` sets a rule. Give the same stage again for another rule after it. The first rule that matches runs, so a rule without a condition goes last.
+- `when` takes conditions, all of which must hold: `checks=<regex>` (a failing check on the task's pull request has a matching name), `labels=<a,b>` (the task has one of these labels) and `title=<regex>`.
+- `--streams` and `--repos` say which work it's for (`general` for General). With neither, it's for all work.
+- `--clear <stage>` drops a stage's rules; `--off` and `--on` switch the workflow without losing it.
+- `--why` is required. The workflow's history keeps it.
+
+Radar refuses a workflow that names a stage or role that doesn't exist, puts a role that can write on a stage that only reads (`stream-plan`, `plan`, `gate-review`, `gate-verify`, `stepback`, `meeting`, `triage`), puts a role that commits on `pr-review`, has a regex that doesn't compile, or puts a rule after one that always applies.
+
+## Which role runs
+
+Radar chooses when a task starts, so a change reaches work already queued. In order:
+
+1. A role the task names itself (`radar new "…" --role <role>`), for its own stage.
+2. The workflows that apply, most specific first: streams and repos named, then streams, then repos, then neither. One with no matching rule for the stage passes it on.
+3. For a round on Radar's own pull request, the role that built it.
+4. The stage's own role.
+
+Then, if a [stage test](/docs/automation/improving#try-another-role-on-a-stage) is running, it may give the task to its challenger role. `radar workflow which --ticket <id>` shows the answer for one task and why.
+
+## History and who may change them
+
+```sh
+radar workflow                          # every workflow, in short
+radar workflow show app-prs             # one in full
+radar workflow history app-prs          # every version: who, when, why
+radar workflow restore app-prs 2 --why "the rounds got worse"
+radar workflow rm app-prs --why "not needed"
+radar workflow lock app-prs             # yours: only you change it now
+```
+
+Every change is a new version (`app-prs@3`), and each task's run records the version that chose its role. `restore` puts an old version back as a new one; a removed workflow keeps its versions and can be restored.
+
+Radar (the agent you talk to) may create and change workflows on its own. Other agents can't. **Locking is yours**: a locked workflow only you change, and Radar refuses `radar workflow lock` and `unlock` to every agent.
+
+## What each stage costs
+
+```sh
+radar workflow numbers --since 7d
+radar workflow numbers --workflow app-prs
+radar usage --by stage
+radar usage --by workflow
+```
+
+`radar workflow numbers` lists each stage, role and workflow that ran: the runs, how many handed their task back, fresh tokens (input, cache writes and output) and minutes a run. For the stage that did a task's first run, it adds what the task cost afterwards: the tokens of its later stages, its PR rounds and its step-backs. A cheap build that leads to five PR rounds shows up there. `radar usage --by stage|workflow` reads the same tags from the usage record.
+
+<Cards>
+  <Card title="Radar improving itself" href="/docs/automation/improving" />
+  <Card title="Roles" href="/docs/using-radar/roles" />
+</Cards>

@@ -27,6 +27,7 @@ import { withdrawAsk } from "../inbox/asks.ts";
 import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
 import { findRepo, ignoresCheck } from "../pool/repos.ts";
+import { STAGE, stageOf } from "../tasks/stages.ts";
 import { createTicket, getTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
 
 type PrRow = prs.PrRow;
@@ -284,10 +285,10 @@ export function closeUnfollowedHandBack(db: Db, actor: Actor, id: string): boole
 
 /** The PR a ticket works on or for: its own PR, the one a step-back is labelled with, an open PR in its repo whose head
  *  branch is the ticket's branch, or the PR whose head branch is its base (work stacked on it). */
-export function tiedPr(db: Db, t: Pick<Ticket, "id" | "repo" | "branch" | "base" | "labels" | "role">): PrRow | null {
+export function tiedPr(db: Db, t: Pick<Ticket, "id" | "repo" | "branch" | "base" | "labels" | "stage">): PrRow | null {
   const own = prs.find(db, { ticket: t.id });
   if (own) return own;
-  const label = t.role === "stepback" ? t.labels.find((l) => l.startsWith("pr:"))?.slice(3) : undefined;
+  const label = t.stage === STAGE.stepback ? t.labels.find((l) => l.startsWith("pr:"))?.slice(3) : undefined;
   if (label) {
     const row = prs.get(db, label);
     if (row) return row;
@@ -301,10 +302,10 @@ export function tiedPr(db: Db, t: Pick<Ticket, "id" | "repo" | "branch" | "base"
 /** Whether `t` is follow-through on a PR still open: the PR's own ticket (a shepherd round, or a review of a PR the
  *  person was asked to review) or a step-back labelled with it. A stream hold stops these only when held with --all
  *  (src/tasks/autonomy.ts startBlock). Work stacked on a PR's branch is new work, not follow-through. */
-export function prFollowThrough(db: Db, t: Pick<Ticket, "id" | "repo" | "branch" | "base" | "labels" | "role"> | null): PrRow | null {
+export function prFollowThrough(db: Db, t: Pick<Ticket, "id" | "repo" | "branch" | "base" | "labels" | "stage"> | null): PrRow | null {
   if (!t) return null;
   const own = prs.find(db, { ticket: t.id });
-  const row = own ?? (t.role === "stepback" ? tiedPr(db, t) : null);
+  const row = own ?? (t.stage === STAGE.stepback ? tiedPr(db, t) : null);
   if (row?.state !== "OPEN") return null;
   if (own || t.labels.includes(`pr:${row.key}`)) return row;
   return null;
@@ -346,7 +347,7 @@ export function prGoneBeforeStart(
   const why = `${row.key} was ${verb(gone)} before ${t.id} started: yours to decide (cancel it, or re-brief it${t.base ? ` onto a base other than ${t.base}` : ""} and queue it)`;
   // The ticket is the lead's before the close-out runs, so the close-out leaves it alone.
   tickets.patch(c.db, t.id, { assignee: "lead" });
-  event(c.db, actor, "pr_gone_before_start", t.id, { pr: row.key, state: gone, role: t.role ?? "coder", url: row.url });
+  event(c.db, actor, "pr_gone_before_start", t.id, { pr: row.key, state: gone, stage: stageOf(t), url: row.url });
   setStatus(c.db, actor, t.id, "backlog", { reason: why });
   closeOutPr(c.db, actor, { ...row, state: gone });
   c.log.info("conductor.pr_gone", why, { task: t.id });

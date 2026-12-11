@@ -29,6 +29,7 @@ import * as toolRuns from "../data/tables/tool-runs.ts";
 import type { Ledger, LedgerRequest, LedgerTool } from "../harness/harness.ts";
 import { accountOf, parseRoute, type Route, routeText } from "../harness/routes.ts";
 import { nowMs } from "../lib/time.ts";
+import { allStages, defaultRole, STAGE, stageDef, stageOf } from "../tasks/stages.ts";
 import { streamOf } from "../tasks/streams.ts";
 import { CAT_COL, CATEGORIES, categorize, type RadarPart, radarPart, splitOutput } from "./categories.ts";
 
@@ -51,6 +52,9 @@ export type Tags = {
   kind: string;
   /** The harness the run was on (its configuration's, else the one that ran it). Every request names one. */
   harness: string | null;
+  /** The stage the run was (src/tasks/stages.ts), and the workflow (name@version) that chose its role, if one did. */
+  stage: string | null;
+  workflow: string | null;
 };
 export const TAG_COLS = [
   "epic",
@@ -65,20 +69,32 @@ export const TAG_COLS = [
   "pr",
   "kind",
   "harness",
+  "stage",
+  "workflow",
 ] as const;
 
-/** Roles the review gate runs. */
-const GATE_ROLES = new Set(["code-reviewer", "verifier"]);
+/** The one-shot stage a role runs when nothing chooses another (the gate's reviewer and verifier, a module's pass), for
+ *  a usage row that names only its role. */
+const oneshotStage = (role: string): string | null => allStages().find((x) => x.runs === "oneshot" && x.role === role)?.id ?? null;
 
-/** The tags of a run of `ticket` under `epoch` (null for one with no ticket). `role` and `route` are the run's own
- *  when it isn't the ticket's worker (the gate's reviewers, a one-shot); otherwise the workers row says. `lead`: this is
+/** The tags of a run of `ticket` under `epoch` (null for one with no ticket). `role`, `stage` and `route` are the run's
+ *  own when it isn't the ticket's worker (the gate's reviewers, a one-shot); otherwise the workers row says. Its kind
+ *  is its stage's (src/tasks/stages.ts `usage`): a one-shot's stage when it names one, else the ticket's. `lead`: this is
  *  Radar's own session (its fold and its starts), the only thing tagged kind `lead`; a one-shot run as the lead's role
  *  (an inbox question) is a one-shot. `harness`: the harness that ran it, when the route doesn't name one. */
 export function usageTags(
   db: Db,
   ticket: string | null,
   epoch: number | null,
-  o: { role?: string | null; route?: Route | string | null; machine?: string | null; harness?: string | null; lead?: boolean } = {},
+  o: {
+    role?: string | null;
+    stage?: string | null;
+    workflow?: string | null;
+    route?: Route | string | null;
+    machine?: string | null;
+    harness?: string | null;
+    lead?: boolean;
+  } = {},
 ): Tags {
   const t = ticket ? tagTicket(db, ticket) : undefined;
   const w = ticket && epoch != null ? runPlace(db, ticket, epoch) : undefined;
@@ -88,18 +104,22 @@ export function usageTags(
   try {
     route = typeof routeIn === "string" ? parseRoute(routeIn) : routeIn;
   } catch {}
-  // A ticket's worker runs its role, else coder (a repo) or researcher: the conductor's rule (conductor.ts).
-  const role = o.role || t?.role || (t ? (t.repo ? "coder" : "researcher") : null);
+  // A ticket's worker runs the role the conductor chose for it (its workers row), else its stage's.
+  const own = t ? stageOf(t) : null;
+  const role = o.role || w?.role || t?.role || (own ? defaultRole(own, t?.repo ?? null) : null);
   const epic = t ? (epicOf(db, t.id) ?? null) : null;
   const pr = t ? (prOfTicket(db, t.id) ?? null) : null;
   const stream = t ? streamOf(db, t).stream : null;
+  // A one-shot's stage: the one it names, else the one its role runs when nothing chooses another (a reviewer's).
+  const named = o.stage ?? (o.role ? oneshotStage(o.role) : null);
+  const oneshot = named ? stageDef(named) : null;
   const kind = o.lead
     ? "lead"
-    : role && GATE_ROLES.has(role)
-      ? "gate"
+    : oneshot && oneshot.runs === "oneshot"
+      ? oneshot.usage
       : !t
         ? "oneshot"
-        : t.role === "stepback"
+        : own === STAGE.stepback
           ? "stepback"
           : pr
             ? "round"
@@ -117,6 +137,8 @@ export function usageTags(
     pr,
     kind,
     harness: route?.harness ?? o.harness ?? null,
+    stage: o.lead ? null : (named ?? w?.stage ?? own),
+    workflow: o.workflow !== undefined ? o.workflow : named ? null : (w?.workflow ?? null),
   };
 }
 
@@ -310,8 +332,9 @@ export function recordRunSummary(db: Db, u: RunTotals, o: { epoch?: number | nul
   if (requests.exists(db, { usage_id: u.id })) return false;
   if (u.session && requests.exists(db, { session: u.session })) return false;
   const epoch = o.epoch !== undefined ? o.epoch : u.ticket ? (claimEpochAt(db, u.ticket, u.at) ?? null) : null;
-  const route = u.config ? `${u.config}${u.effort ? `@${u.effort}` : ""}` : GATE_ROLES.has(u.role) || !u.ticket ? null : undefined;
-  const tags = o.tags ?? usageTags(db, u.ticket, epoch, { role: u.role, route, harness: u.harness });
+  const stage = oneshotStage(u.role);
+  const route = u.config ? `${u.config}${u.effort ? `@${u.effort}` : ""}` : stage || !u.ticket ? null : undefined;
+  const tags = o.tags ?? usageTags(db, u.ticket, epoch, { role: u.role, stage, route, harness: u.harness });
   const cols = TAG_COLS.filter((k) => k !== "model" && k !== "harness");
   requests.insert(db, {
     at: u.at - (u.ms ?? 0),
@@ -348,13 +371,14 @@ export function catchUpSummaries(db: Db, read?: (u: RunTotals) => Ledger | null)
       const l = u.session && read ? read(u) : null;
       if (l?.requests.length) {
         const epoch = u.ticket ? (claimEpochAt(db, u.ticket, u.at) ?? null) : null;
-        const route = u.config ? `${u.config}${u.effort ? `@${u.effort}` : ""}` : GATE_ROLES.has(u.role) || !u.ticket ? null : undefined;
+        const stage = oneshotStage(u.role);
+        const route = u.config ? `${u.config}${u.effort ? `@${u.effort}` : ""}` : stage || !u.ticket ? null : undefined;
         recordLedger(
           db,
           u.ticket,
           epoch,
           { ...l, harness: l.harness ?? u.harness },
-          usageTags(db, u.ticket, epoch, { role: u.role, route, harness: u.harness }),
+          usageTags(db, u.ticket, epoch, { role: u.role, stage, route, harness: u.harness }),
         );
         added++;
       } else if (recordRunSummary(db, u)) added++;

@@ -33,6 +33,8 @@ export const RequestRow = Type.Object({
   machine: Nullable(Type.String()),
   pr: Nullable(Type.String()),
   kind: Nullable(Type.String()),
+  stage: Nullable(Type.String()),
+  workflow: Nullable(Type.String()),
   c_system: Nullable(Type.Integer()),
   c_schemas: Nullable(Type.Integer()),
   c_injected: Nullable(Type.Integer()),

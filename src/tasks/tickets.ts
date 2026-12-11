@@ -32,6 +32,7 @@ import { run } from "../lib/run.ts";
 import { nowMs } from "../lib/time.ts";
 import { roundRan } from "../prs/rounds.ts";
 import { clearLive } from "../usage/live-context.ts";
+import { STAGE } from "./stages.ts";
 
 export const STATUSES = ["backlog", "todo", "in_progress", "review", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -70,7 +71,10 @@ export type Ticket = {
   stream?: string | null;
   /** A route (`claude:opus`, `pi:openrouter/…`) this ticket runs on instead of its role's (src/harness/routes.ts). */
   model?: string | null;
+  /** The role it names, for its own stage; null: whichever runs the stage (src/tasks/stage-roles.ts). */
   role: string | null;
+  /** What it was filed as (src/tasks/stages.ts STAGE): null for its own work, build in a repo or research outside one. */
+  stage?: string | null;
   branch: string | null;
   brief: string;
   handoff: string;
@@ -127,6 +131,8 @@ export type NewTicket = {
   stream?: string | null;
   model?: string | null;
   role?: string | null;
+  /** What it's filed as (src/tasks/stages.ts STAGE); null for its own work. */
+  stage?: string | null;
   brief?: string;
   acceptance?: string[];
   labels?: string[];
@@ -194,6 +200,7 @@ export function createTicket(db: Db, actor: Actor, t: NewTicket): Ticket {
       stream: t.stream ?? null,
       model: t.model ?? null,
       role: t.role ?? null,
+      stage: t.stage ?? null,
       brief: t.brief ?? "",
       acceptance: (t.acceptance ?? []).map((text) => ({ text, done: false })),
       labels: t.labels ?? [],
@@ -304,19 +311,19 @@ function setStatusIn(
     backlogWhy: to === "backlog" ? o.reason?.trim() || null : null,
   });
   event(db, actor, "status", id, { from: t.status, to, reason: o.reason });
-  if (closing && t.role === "stepback") releaseStepBackTarget(db, actor, t, to, o.reason);
+  if (closing && t.stage === STAGE.stepback) releaseStepBackTarget(db, actor, t, to, o.reason);
   return mustGet(db, id);
 }
 
 /** The ticket a review step-back is about (its `ticket:<id>` label, src/review/gate.ts), or null. */
-export function stepBackTarget(t: Pick<Ticket, "role" | "labels">): string | null {
-  if (t.role !== "stepback") return null;
+export function stepBackTarget(t: Pick<Ticket, "stage" | "labels">): string | null {
+  if (t.stage !== STAGE.stepback) return null;
   return t.labels.find((l) => l.startsWith("ticket:"))?.slice(7) || null;
 }
 
 /** The PR a PR step-back is about (the follower files it with a `pr:<key>` label: src/prs/stepback.ts), or null. */
-export function stepBackPr(t: Pick<Ticket, "role" | "labels">): string | null {
-  if (t.role !== "stepback") return null;
+export function stepBackPr(t: Pick<Ticket, "stage" | "labels">): string | null {
+  if (t.stage !== STAGE.stepback) return null;
   return t.labels.find((l) => l.startsWith("pr:"))?.slice(3) || null;
 }
 

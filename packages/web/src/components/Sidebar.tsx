@@ -23,6 +23,7 @@ import {
   SlidersHorizontalIcon,
   SunIcon,
   UsersRoundIcon,
+  WaypointsIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { type InboxItem, type Meta, type StreamSummary, useApi } from "@/lib/api";
@@ -50,6 +51,7 @@ export const NAV: { id: string; href: string; label: string; icon: LucideIcon; h
     icon: UsersRoundIcon,
     hint: "The kinds of agent Radar runs: what each is for, its prompt, skills, tools and models",
   },
+  { id: "flow", href: "#/flow", label: "Flow", icon: WaypointsIcon, hint: "How work moves through the stages, and which role runs each" },
   { id: "models", href: "#/models", label: "Models", icon: CpuIcon, hint: "Which model does each kind of work, and the fallbacks" },
   {
     id: "machines",

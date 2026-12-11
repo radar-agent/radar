@@ -670,3 +670,47 @@ export type RolePatch = Partial<{
   tools: string[];
   read_only: boolean;
 }>;
+
+/** /api/workflows/flow (the workflows module): each stage, the role it runs for the work in view and why, its edges
+ *  and numbers, and the workflows. */
+export type FlowRule = { role: string; when?: { checks?: string; labels?: string[]; title?: string } };
+export type FlowWorkflow = {
+  name: string;
+  version: number;
+  title: string;
+  about: string;
+  streams: string[];
+  repos: string[];
+  stages: Record<string, FlowRule[]>;
+  locked: number;
+  off: number;
+  updated_by: string;
+  updated_at: number;
+};
+export type FlowNumbers = {
+  stage: string;
+  role: string;
+  workflow: string | null;
+  runs: number;
+  back: number;
+  failed: number;
+  fresh: number;
+  cached: number;
+  minutes: number;
+  after: { tickets: number; fresh: number; rounds: number; stepbacks: number } | null;
+};
+export type FlowStage = {
+  id: string;
+  title: string;
+  about: string;
+  runs: "ticket" | "oneshot";
+  readOnly: boolean;
+  gated: boolean;
+  defaultRole: string;
+  role: string;
+  why: string;
+  workflow: string | null;
+  next: { to: string; when: string }[];
+  numbers: FlowNumbers[];
+};
+export type Flow = { days: number; ends: Record<string, string>; stages: FlowStage[]; workflows: FlowWorkflow[] };

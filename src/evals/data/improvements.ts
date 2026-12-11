@@ -28,7 +28,7 @@ export const ImprovementRow = Type.Object({
   ended_at: Nullable(Type.Integer()),
   ended_by: Nullable(Type.String()),
   why: Nullable(Type.String()),
-  kind: Type.Union([Type.Literal("route"), Type.Literal("role")]),
+  kind: Type.Union([Type.Literal("route"), Type.Literal("role"), Type.Literal("stage")]),
   change: Nullable(Type.String()),
   undo: Nullable(Type.String()),
 });

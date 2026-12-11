@@ -21,9 +21,13 @@ export type Tried = {
   change: { id: string; status: string; why: string | null } | null;
 };
 
-/** The experiments on a role, newest first. */
+/** The experiments on a role, newest first: on its configurations or a version of it, and a stage it runs or was tried
+ *  on. */
 export function roleTried(db: Db, role: string, limit = 50): Tried[] {
-  return experiments.list(db, { role }, { order: [["started_at", "desc"]], limit }).map((e) => {
+  const own = experiments.list(db, { role }, { order: [["started_at", "desc"]], limit });
+  const asChallenger = experiments.list(db, { kind: "stage", challenger: role }, { order: [["started_at", "desc"]], limit });
+  const all = [...own, ...asChallenger.filter((e) => e.role !== role)].sort((a, b) => b.started_at - a.started_at).slice(0, limit);
+  return all.map((e) => {
     const arms = e.result ? (JSON.parse(e.result) as { incumbent: ArmStats; challenger: ArmStats }) : standings(db, e);
     const imp = improvements.find(db, { experiment: e.id });
     return {
@@ -48,7 +52,7 @@ export function historyText(db: Db, role: string, limit = 20): string[] {
     const e = t.experiment;
     return [
       `${e.id}  ${local(e.started_at)}  ${e.status}${e.why ? `: ${e.why}` : ""}`,
-      `   tried ${t.what}${e.task_type === "*" ? "" : ` on its ${e.task_type} work`}`,
+      `   tried ${t.what}${e.task_type === "*" || e.kind === "stage" ? "" : ` on its ${e.task_type} work`}`,
       ...(e.hypothesis ? [`   why: ${e.hypothesis}${e.proposed_by ? ` (${e.proposed_by})` : ""}`] : []),
       `   ${e.status === "running" ? "so far" : "result"}: ${t.result}`,
       `   challenger ${armLine(t.challenger)}; against ${armLine(t.incumbent)}`,

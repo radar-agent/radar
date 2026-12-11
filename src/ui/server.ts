@@ -50,6 +50,7 @@ import { RoleError } from "../roles/roles.ts";
 import { GROUPS, SETTINGS } from "../settings/catalog.ts";
 import { listStyles, loadTokens, toCss, toThemeCss } from "../styles/tokens.ts";
 import { resumeStream } from "../tasks/autonomy.ts";
+import { roleShown } from "../tasks/stage-roles.ts";
 import { GENERAL, listStreams, StreamError, streamOf } from "../tasks/streams.ts";
 import { blockersOf, listTickets, readyTickets, type Ticket } from "../tasks/tickets.ts";
 import { InsightScopeError, insights, parseInsightScope, topRuns } from "../usage/insights.ts";
@@ -115,7 +116,7 @@ function board(c: Ctx, stream?: string) {
     repo: t.repo,
     priority: t.priority,
     status: t.status,
-    role: t.role,
+    role: roleShown(c.db, t, streams),
     labels: t.labels,
     attempts: t.attempts,
     blockedBy: t.status === "todo" || t.status === "backlog" ? blockersOf(c.db, t.id).map((b) => b.id) : [],

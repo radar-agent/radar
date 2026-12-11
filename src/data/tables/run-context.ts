@@ -24,6 +24,8 @@ export const RunContextRow = Type.Object({
   machine: Nullable(Type.String()),
   pr: Nullable(Type.String()),
   kind: Nullable(Type.String()),
+  stage: Nullable(Type.String()),
+  workflow: Nullable(Type.String()),
   session: Nullable(Type.String()),
   harness: Nullable(Type.String()),
 });

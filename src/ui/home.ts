@@ -17,6 +17,7 @@ import { allVitals, vitalAlerts } from "../machines/vitals.ts";
 import { listPrs, prStatus, shepherdOffNote } from "../prs/prs.ts";
 import type { Ctx } from "../resources/registry.ts";
 import { holdOf, holdOverdue } from "../tasks/autonomy.ts";
+import { roleShown } from "../tasks/stage-roles.ts";
 import { GENERAL, listStreams, streamOf } from "../tasks/streams.ts";
 import { type StreamDrive, streamDrive, workGraph } from "./work.ts";
 
@@ -176,7 +177,7 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
   const list: HomeWorker[] = rows.map((r) => ({
     ticket: r.ticket,
     title: r.title,
-    role: r.role ?? (r.repo ? "coder" : "researcher"),
+    role: r.role ?? roleShown(db, { ...r, id: r.ticket, stage: null } as never, all),
     machine: r.machine,
     route: r.route,
     started: r.started_at,

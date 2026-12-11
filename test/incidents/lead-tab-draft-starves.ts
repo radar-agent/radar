@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { leadEvents } from "../../src/lead/wake.ts";
-import { PLAN_ROLE } from "../../src/tasks/planpass.ts";
 import { createStream } from "../../src/tasks/streams.ts";
 import { createTicket, relationsOf, setStatus } from "../../src/tasks/tickets.ts";
 import type { Incident, Sim } from "../sim.ts";
@@ -40,7 +39,7 @@ export default {
       }
     };
     const passes = () =>
-      sim.db.prepare("SELECT id, status FROM tickets WHERE role = ? ORDER BY created_at").all(PLAN_ROLE) as {
+      sim.db.prepare("SELECT id, status FROM tickets WHERE stage = 'stream-plan' ORDER BY created_at").all() as {
         id: string;
         status: string;
       }[];

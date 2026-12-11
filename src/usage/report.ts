@@ -33,6 +33,8 @@ export const REQUEST_DIMS = [
   "effort",
   "kind",
   "harness",
+  "stage",
+  "workflow",
   "machine",
   "ticket",
   "run",

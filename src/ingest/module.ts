@@ -12,10 +12,12 @@ import { JOB_TABS } from "../herdr/session.ts";
 import type { Module } from "../lib/modules.ts";
 import { ago, nowMs } from "../lib/time.ts";
 import { PIPELINES } from "../pipelines/pipelines.ts";
+import { STAGES } from "../tasks/stages.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { COMMANDS, HELP } from "./cli.ts";
 import { inbound, readyToTriage } from "./inbound.ts";
 import { dropsReady, ingest, unread } from "./ingest.ts";
+import { INGEST_STAGES } from "./stages.ts";
 import { ROUTES } from "./web.ts";
 
 /** A started ingest tab younger than this is still reading: another isn't opened beside it. */
@@ -25,6 +27,7 @@ export default {
   id: "ingest",
   doc: "meetings and messages in: what they promise, decide and teach, read in a tab of its own",
   register() {
+    STAGES.add(...INGEST_STAGES);
     PIPELINES.add((c) => {
       const ic = (actor: string) => ({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor });
       return {

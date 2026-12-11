@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { deliver } from "../conductor/tell.ts";
 import type { Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
+import * as workers from "../data/tables/workers.ts";
 import { mcpFor } from "../harness/mcp.ts";
 import { adapter } from "../harness/registry.ts";
 import { leadAlive, leadAsked } from "../lead/pulse.ts";
@@ -90,9 +91,14 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
     let d: Decision = { allow: true };
     // The servers this role is given, read only when a call is an MCP tool's.
     const mcp = calls.some((x) => x.name.startsWith("mcp__")) ? Object.keys(mcpFor({ db: c.db, cfg, home: c.home }, role.name)) : [];
+    const run =
+      c.env.RADAR_TICKET && Number(c.env.RADAR_EPOCH) > 0
+        ? workers.get(c.db, { ticket: c.env.RADAR_TICKET, epoch: Number(c.env.RADAR_EPOCH) })
+        : undefined;
+    const stage = run?.stage ?? null;
     for (const x of calls) {
       call = x;
-      d = decide(x, role, c.home, { attribution, mcp });
+      d = decide(x, role, c.home, { attribution, mcp, stage });
       if (!d.allow) break;
     }
     // What modules check on top of the policy (src/hook/guards.ts).

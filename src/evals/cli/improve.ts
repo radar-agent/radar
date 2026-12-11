@@ -21,9 +21,10 @@ import {
   setBudget,
   setLevel,
 } from "../controls.ts";
-import { type ArmStats, getExperiment, runningExperiments, stopExperiment, tried, tryRole } from "../experiments.ts";
+import { type ArmStats, getExperiment, mayTry, runningExperiments, stopExperiment, tried, tryRole } from "../experiments.ts";
 import { historyText } from "../history.ts";
 import { ANY_TYPE, acceptImprovement, type Improvement, listImprovements, rejectImprovement, revertImprovement } from "../improve.ts";
+import { readStage, tryStage, where } from "../stages.ts";
 
 const MEANS: Record<Level, string> = {
   0: "off (Radar changes nothing about how roles run)",
@@ -41,9 +42,11 @@ const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
 const does = (i: Improvement) =>
   i.kind === "role"
     ? `${(JSON.parse(i.change ?? "{}") as { summary?: string }).summary ?? "a change to the role"}`
-    : `${i.after} first, was ${i.before}`;
+    : i.kind === "stage"
+      ? `${i.after} runs ${where(readStage(i.change) ?? { stage: i.task_type, workflow: null })}, was ${i.before}`
+      : `${i.after} first, was ${i.before}`;
 const line = (i: Improvement) =>
-  `  ${i.id}  ${i.role}${i.task_type === ANY_TYPE ? "" : ` (${i.task_type})`}: ${does(i)}  ${local(i.at)}\n     ${i.report}`;
+  `  ${i.id}  ${i.role}${i.task_type === ANY_TYPE || i.kind === "stage" ? "" : ` (${i.task_type})`}: ${does(i)}  ${local(i.at)}\n     ${i.report}`;
 
 export const improve = defineCommand({
   name: "improve",
@@ -199,7 +202,11 @@ export const improveRevert = defineCommand({
     if (!id) throw new UsageError('radar improve revert <id> --why "…"');
     const i = revertImprovement(c.db, c.actor, id, flag(a, "why") ?? "", c.home);
     return out(
-      i.kind === "role" ? `Undid ${i.id}: ${i.role} has back what it changed.` : `Undid ${i.id}: ${i.role} tries ${i.before} first again.`,
+      i.kind === "role"
+        ? `Undid ${i.id}: ${i.role} has back what it changed.`
+        : i.kind === "stage"
+          ? `Undid ${i.id}: ${i.before} runs ${where(readStage(i.change) ?? { stage: i.task_type, workflow: null })} again.`
+          : `Undid ${i.id}: ${i.role} tries ${i.before} first again.`,
     );
   },
 });
@@ -254,12 +261,36 @@ export const improveTry = defineCommand({
     "mcp",
     "services",
     "why",
+    "stage",
+    "role",
+    "against",
+    "workflow",
   ],
-  help: `radar improve try <role> [--append-prompt "…"|--prompt|--description|--skills|--tools|--budget …] --why "…"
+  help: [
+    `radar improve try <role> [--append-prompt "…"|--prompt|--description|--skills|--tools|--budget …] --why "…"
                                                   try one change to a role on some of its real work, against the role as
                                                   written; what wins is applied (or proposed) like any improvement`,
+    `radar improve try --stage <stage> --role <role> [--against <role>] [--workflow <name>] --why "…"
+                                                  try another role on some of a stage's work, against what runs it now
+                                                  (in one workflow's scope, or all work); the winner runs the stage`,
+  ],
   context: { proc: "cli", console: "info" },
   run: (c, a) => {
+    const stage = flag(a, "stage");
+    if (stage !== undefined) {
+      const challenger = need(flag(a, "role") ?? a.pos[0], "the role to try (--role)");
+      const e = tryStage(c.db, c.home, c.actor, {
+        stage,
+        challenger,
+        against: flag(a, "against") ?? null,
+        workflow: flag(a, "workflow") ?? null,
+        hypothesis: flag(a, "why") ?? "",
+        mayTry,
+      });
+      return out(
+        `Trying ${tried(e)} (${e.id}) on some of the work, inside the exploration budget. It's decided when both have enough runs; radar improve history ${e.challenger} shows how it's going.`,
+      );
+    }
     const role = need(a.pos[0], "a role");
     const patch = patchOf(a);
     if (a.flags.has("append-prompt")) {

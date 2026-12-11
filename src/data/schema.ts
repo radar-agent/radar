@@ -870,6 +870,51 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE requests ADD COLUMN via TEXT;
   `,
+  // 51: stages (src/tasks/stages.ts): what a ticket was filed as, so code asks the stage and never the role; and on
+  // each run, the role, stage and workflow it ran as (src/tasks/stage-roles.ts). A ticket's role that is its stage's
+  // default is the same as none, so a workflow's binding reaches work already filed.
+  `
+  ALTER TABLE tickets ADD COLUMN stage TEXT;
+  ALTER TABLE workers ADD COLUMN role TEXT;
+  ALTER TABLE workers ADD COLUMN stage TEXT;
+  ALTER TABLE workers ADD COLUMN workflow TEXT;
+  UPDATE tickets SET stage = CASE
+      WHEN role = 'shepherd' THEN 'pr-round'
+      WHEN role = 'pr-reviewer' THEN 'pr-review'
+      WHEN role = 'stepback' THEN 'stepback'
+      WHEN role = 'planner' AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value LIKE 'ticket:%') THEN 'plan'
+      WHEN role = 'stream-planner' AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = 'plan-pass') THEN 'stream-plan'
+    END
+   WHERE role IN ('shepherd', 'pr-reviewer', 'stepback', 'planner', 'stream-planner');
+  UPDATE workers SET
+    role = (SELECT COALESCE(t.role, CASE WHEN t.repo IS NULL THEN 'researcher' ELSE 'coder' END) FROM tickets t WHERE t.id = workers.ticket),
+    stage = (SELECT COALESCE(t.stage, CASE WHEN t.repo IS NULL THEN 'research' ELSE 'build' END) FROM tickets t WHERE t.id = workers.ticket);
+  UPDATE tickets SET role = NULL WHERE stage IS NOT NULL;
+  CREATE INDEX tickets_stage ON tickets (stage) WHERE stage IS NOT NULL;
+  `,
+  // 52: the usage ledger's rows carry the stage and workflow their run ran as (src/usage/ledger.ts), so spend reads by
+  // stage and by workflow. Rows already written take their run's stage, or a gate reviewer's from its role.
+  `
+  ALTER TABLE requests ADD COLUMN stage TEXT;
+  ALTER TABLE requests ADD COLUMN workflow TEXT;
+  ALTER TABLE tool_runs ADD COLUMN stage TEXT;
+  ALTER TABLE tool_runs ADD COLUMN workflow TEXT;
+  ALTER TABLE run_context ADD COLUMN stage TEXT;
+  ALTER TABLE run_context ADD COLUMN workflow TEXT;
+  UPDATE requests SET stage = CASE
+      WHEN kind = 'gate' AND role = 'verifier' THEN 'gate-verify'
+      WHEN kind = 'gate' THEN 'gate-review'
+      ELSE (SELECT w.stage FROM workers w WHERE w.ticket = requests.ticket AND w.epoch = requests.epoch)
+    END
+   WHERE ticket IS NOT NULL;
+  UPDATE tool_runs SET stage = CASE
+      WHEN kind = 'gate' AND role = 'verifier' THEN 'gate-verify'
+      WHEN kind = 'gate' THEN 'gate-review'
+      ELSE (SELECT w.stage FROM workers w WHERE w.ticket = tool_runs.ticket AND w.epoch = tool_runs.epoch)
+    END
+   WHERE ticket IS NOT NULL;
+  CREATE INDEX requests_stage ON requests (stage, at) WHERE stage IS NOT NULL;
+  `,
 ];
 
 const hashes = new Map<string, number>();

@@ -130,6 +130,10 @@ export function privateBlocked(c: Pick<AgentCtx, "cfg" | "home">, role: string):
  *    on what they're sent run it (keepsPrivate), else the result fails with why. */
 export type RoleOpts = CompileOpts & {
   input: string;
+  /** The stage it runs (src/tasks/stages.ts), for the usage ledger's kind: the gate's reviewer, a module's pass. */
+  stage?: string;
+  /** The workflow (name@version) that chose its role, if one did, for the usage ledger. */
+  workflow?: string | null;
   cwd?: string;
   timeoutMs?: number;
   tier?: Tier;
@@ -250,6 +254,8 @@ export function runRole(c: AgentCtx, o: RoleOpts & { reply?: TSchema }): RoleRes
     try {
       tags = usageTags(c.db, id, epoch, {
         role: ctx.role.name,
+        stage: o.stage ?? null,
+        workflow: o.workflow ?? null,
         route: t.route ? { ...t.route, effort: t.effort ?? null } : null,
         harness: t.h.name,
       });
