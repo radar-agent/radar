@@ -25,7 +25,9 @@ export default defineCommand({
         `  Tools: ${r.tools.join(", ") || "none"}${r.readOnly ? " (read-only)" : ""} · tier ${r.tier} · budget ${r.budget} tokens`,
         `  Commits its work: ${r.commits ? "yes" : "no (what it leaves is discarded)"} · MCP servers: ${r.mcp.join(", ") || "none of its own"} · services: ${r.services.join(", ") || "none of its own"}`,
         `  Skills: ${r.skills.join(", ") || "none"} · rule domains: ${r.domains.join(", ") || "none"}`,
-        `  Models: ${routes?.length ? routes.join(" → ") : "the harness default"}${c.cfg.routes?.[r.name] ? "" : " (the * list)"}   radar models route ${r.name} …`,
+        r.script
+          ? `  A script: runs its ${r.script.length} command${r.script.length === 1 ? "" : "s"} below instead of an agent, so no model`
+          : `  Models: ${routes?.length ? routes.join(" → ") : "the harness default"}${c.cfg.routes?.[r.name] ? "" : " (the * list)"}   radar models route ${r.name} …`,
         `  File: ${r.path}`,
         ...ROLE_NOTES.list()
           .map((f) => f(c, r.name))

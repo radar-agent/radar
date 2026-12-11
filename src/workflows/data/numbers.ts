@@ -90,3 +90,27 @@ export function afterRows(db: Db, since: number): AfterRow[] {
        FROM firsts f GROUP BY 1, 2, 3`,
   ).all(since) as AfterRow[];
 }
+
+/** One call a worker's run made (`tool_calls`: a shell command's text, or a tool's name and target), with its run's
+ *  stage, role, ticket and fresh tokens, for runs started since `since`, in order. */
+export type RunCall = {
+  ticket: string;
+  epoch: number;
+  stage: string;
+  role: string;
+  fresh: number;
+  what: string;
+  kind: string;
+};
+
+export function runCalls(db: Db, since: number): RunCall[] {
+  return stmt(
+    db,
+    `SELECT w.ticket, w.epoch, ${STAGE_OF} AS stage, COALESCE(w.role, t.role, '') AS role,
+            COALESCE((SELECT SUM(r.input + r.cache_write + r.output) FROM requests r WHERE r.ticket = w.ticket AND r.epoch = w.epoch), 0) AS fresh,
+            c.what, c.kind
+       FROM workers w JOIN tickets t ON t.id = w.ticket JOIN tool_calls c ON c.ticket = w.ticket AND c.epoch = w.epoch
+      WHERE w.started_at >= ? AND w.ended_at IS NOT NULL AND COALESCE(w.route, '') != 'script' AND c.kind != 'reset'
+      ORDER BY w.ticket, w.epoch, c.seq`,
+  ).all(since) as RunCall[];
+}

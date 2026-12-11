@@ -5,7 +5,7 @@ description: Choose which agent role does each step of the work for a workstream
 
 Work in Radar moves through steps: an agent builds the change, two more review it, another fixes the pull request until it's green, and one steps back when the fixes stop converging. A **workflow** lets you, or Radar, choose which kind of agent does each of those steps for one workstream or repo, so a narrow, cheap agent can do the jobs that don't need a general one.
 
-Say Sam's `acme/app` pull requests often fail one check, `Codegen`, and the fix is always the same command. By default a general PR agent picks up every failing check and spends a long run working out what to do. Radar makes a workflow for that repo: when the failing check's name matches `Codegen`, the PR round runs as `codegen-fixer`, a small role that knows the command; any other failure still goes to the usual agent. A week later `radar workflow numbers` shows the codegen fixes costing a fraction of the tokens.
+Say Sam's `acme/app` pull requests often fail one check, `Codegen`, and the fix is always the same command. By default a general PR agent picks up every failing check and spends a long run working out what to do. Radar makes a workflow for that repo: when the failing check's name matches `Codegen`, the PR round runs as `codegen-fixer`, a [script role](/docs/using-radar/roles#a-script-instead-of-an-agent) that runs the command with no model; any other failure still goes to the usual agent. A week later `radar workflow numbers` shows the codegen fixes costing no tokens at all.
 
 **Assumes** [roles](/docs/using-radar/roles) and [workstreams](/docs/automation/workstreams). **Needs** nothing: with no workflow, every step runs the role it always has.
 
@@ -44,6 +44,11 @@ radar workflow set app-prs --repos my-app \
 - `--streams` and `--repos` say which work it's for (`general` for General). With neither, it's for all work.
 - `--clear <stage>` drops a stage's rules; `--off` and `--on` switch the workflow without losing it.
 - `--why` is required. The workflow's history keeps it.
+- A rule's role can be a [script](/docs/using-radar/roles#a-script-instead-of-an-agent). When the script fails, or the work comes back after it ran, the next run passes it over for the next rule that matches, since a script never runs twice in a row on one task. Put a rule for an agent after it.
+
+On the **Flow** page, click a stage and **Edit rules** to do the same without the command line. Pick a role for each rule (scripts are marked, and each shows what that role has cost on the stage lately), add conditions, move rules up or down, and save with a reason. The rules go into the workflow that chose the stage's role; with none, Radar makes one for the workstream whose tab you're on, or for all work.
+
+<Screenshot src="flow-rules.webp" alt="Editing the PR rounds stage's rules in the checkout workflow: rule 1 runs coder when a failing check matches ^lint, rule 2 runs shepherd, the stage's own role, at 237k tokens a run; a field for why, and Save." />
 
 Radar refuses a workflow that names a stage or role that doesn't exist, puts a role that can write on a stage that only reads (`stream-plan`, `plan`, `gate-review`, `gate-verify`, `stepback`, `meeting`, `triage`), puts a role that commits on `pr-review`, has a regex that doesn't compile, or puts a rule after one that always applies.
 
@@ -83,6 +88,14 @@ radar usage --by workflow
 ```
 
 `radar workflow numbers` lists each stage, role and workflow that ran: the runs, how many handed their task back, fresh tokens (input, cache writes and output) and minutes a run. For the stage that did a task's first run, it adds what the task cost afterwards: the tokens of its later stages, its PR rounds and its step-backs. A cheap build that leads to five PR rounds shows up there. `radar usage --by stage|workflow` reads the same tags from the usage record.
+
+## Find jobs a script could do
+
+```sh
+radar workflow repeats --stage pr-round --since 30d
+```
+
+`radar workflow repeats` lists the runs of a stage that ran the same shell commands in the same order, on at least two tasks and at least three times (`--min` changes that), and changed no file by hand. Commands that only read (`git status`, `radar pr show`, `ls`) and the final `radar done` are left out, and quoted text shows as `"…"`. For each, it prints the tokens a run spent and the `radar role new … --script` command that would make it a [script role](/docs/using-radar/roles#a-script-instead-of-an-agent). It's a draft: fill in the quoted text, check each command, then put the role first in a workflow rule with an agent's rule after it. Radar has the same command, for finding work to make cheaper.
 
 <Cards>
   <Card title="Radar improving itself" href="/docs/automation/improving" />

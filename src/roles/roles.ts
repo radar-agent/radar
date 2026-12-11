@@ -45,6 +45,10 @@ export type Role = {
   body: string;
   /** The version of the role this is (a variant an experiment runs), or null for the role as written. */
   variant: string | null;
+  /** A script role (`script: true`): the commands its run runs in order instead of starting an agent, one per line of
+   *  its body (a line ending in `\` continues on the next; `#` starts a comment), each checked by the policy as an
+   *  agent's shell command is, so it needs `bash` among its tools. Null for an agent's role. */
+  script: string[] | null;
 };
 
 export class RoleError extends Error {
@@ -85,6 +89,8 @@ export function loadRole(home: Home, name: string, variant?: string | null): Rol
   if (tier !== "frontier" && tier !== "small") throw new RoleError(`role ${name}: tier is frontier or small`);
   const kind = String(data.kind ?? "worker");
   if (!ROLE_KINDS.includes(kind as RoleKind)) throw new RoleError(`role ${name}: kind is ${ROLE_KINDS.join(" or ")}`);
+  const script = String(data.script ?? "false") === "true" ? scriptLines(body) : null;
+  if (script && !script.length) throw new RoleError(`role ${name}: a script role's body has its commands, and it has none`);
   return {
     name,
     description: describe(data),
@@ -102,7 +108,18 @@ export function loadRole(home: Home, name: string, variant?: string | null): Rol
     budget: Number(data.budget ?? 8000),
     body: body.trim(),
     variant: variant ?? null,
+    script,
   };
+}
+
+/** A script role's commands, from its body: the first fenced block if it has one, else the whole body. */
+export function scriptLines(body: string): string[] {
+  const fenced = /```[\w-]*\n([\s\S]*?)```/.exec(body);
+  const text = (fenced ? (fenced[1] as string) : body).replace(/\s*\\\n\s*/g, " ");
+  return text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
 }
 
 export const listRoles = (home: Home) => listLayered(home, "roles", { ext: ".md" }).map((r) => r.name);

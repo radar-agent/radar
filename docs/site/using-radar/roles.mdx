@@ -216,6 +216,38 @@ bug-triage (worker, yours)
 </Step>
 </Steps>
 
+## A script instead of an agent
+
+Some jobs are the same few commands every time: regenerate a file, rerun a formatter, commit, push. An agent can do them, but it reads the task, works out the commands and spends a whole run of tokens on it. A **script role** runs the commands itself, with no model. Its runs cost nothing in tokens.
+
+Write the commands where a prompt would go, one per line:
+
+```sh
+radar role new codegen-fixer --description "Regenerates the API client when the Codegen check fails, and pushes it. Runs no model." \
+  --script 'pnpm generate:client
+git add src/client
+git commit -m "chore: regenerate the API client"
+radar pr push-fast-forward
+radar done "$RADAR_TICKET" --status done --handoff "Regenerated the API client and pushed it."'
+```
+
+<Output>
+
+```text
+Created codegen-fixer: a script of 5 commands, with read, grep, find, bash, web (read-only). The lead can give it tickets (--role codegen-fixer).
+```
+
+</Output>
+
+How a script runs:
+
+- **In the task's working copy, like an agent.** Its commands see the same environment an agent does (`$RADAR_TICKET` and the rest), and run in order. The first that fails, or that Radar refuses, ends the run.
+- **Under the same rules.** Radar checks each command before it runs, as it checks an agent's. A script role starts read-only like any new role, so one that commits needs `--read-only false`, and that waits for your yes when Radar asks for it. `git push` is refused, as it is for agents; push with `radar pr push-fast-forward`.
+- **It hands back like an agent.** End with your own `radar done` to say where the task goes. Without one, Radar adds `radar done "$RADAR_TICKET"`, which sends work in a repo to review and other work to done.
+- **A failure costs nothing.** The task goes back to the queue without losing an attempt, with what the script printed. A script never runs twice in a row on one task, so the next run is the role that would run without it: the next rule in its [workflow](/docs/automation/workflows), or the stage's own role.
+
+In a role's file, a script role has `script: true` in its frontmatter and its commands in the body (in a fenced block, if you want prose around them). A line ending in `\` carries on to the next; a line starting with `#` is a comment. `radar role show` says it's a script, in place of its models.
+
 ## Through Radar
 
 Ask Radar: "make a role for triaging bug reports that can label issues in Linear" or "have researchers use a small model". It creates and changes roles when you ask (description, prompt, skills, tier, models, and new skills when none fits), and suggests a new one when work keeps not fitting the roles there are.

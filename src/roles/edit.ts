@@ -46,6 +46,9 @@ export type RolePatch = {
   commits?: boolean;
   mcp?: string[];
   services?: string[];
+  /** Makes it a script role whose body is these commands, one per line (src/conductor/script.ts); "" makes it an
+   *  agent's role again, whose body `prompt` then gives. */
+  script?: string;
 };
 
 /** A role as written, after a change: the role, and what an agent asked for that only the person grants (null: none). */
@@ -133,6 +136,7 @@ export function listRoleInfo(home: Home): RoleInfo[] {
 const ORDER = [
   "description",
   "kind",
+  "script",
   "tools",
   "tier",
   "persona",
@@ -164,6 +168,8 @@ function check(home: Home, patch: RolePatch): void {
   if (patch.budget !== undefined && (!Number.isInteger(patch.budget) || patch.budget < 1000 || patch.budget > 60000))
     throw new RoleError("budget is a token count, 1000 to 60000");
   if (patch.prompt !== undefined && !patch.prompt.trim()) throw new RoleError("a role needs a prompt");
+  if (patch.script !== undefined && patch.prompt !== undefined && patch.script.trim())
+    throw new RoleError("a script role's body is its commands: give --script or --prompt, not both");
 }
 
 function apply(data: Record<string, string | string[] | number>, patch: RolePatch): void {
@@ -177,7 +183,13 @@ function apply(data: Record<string, string | string[] | number>, patch: RolePatc
   if (patch.budget !== undefined) data.budget = patch.budget;
   if (patch.read_only !== undefined) data.read_only = patch.read_only ? "true" : "false";
   if (patch.commits !== undefined) data.commits = patch.commits ? "true" : "false";
+  if (patch.script?.trim()) data.script = "true";
+  else if (patch.script !== undefined) delete data.script;
 }
+
+/** The body a change leaves: a script's commands in a fenced block, else the new prompt, else the body as it was. */
+const bodyWith = (patch: RolePatch, body: string): string =>
+  patch.script?.trim() ? ["```sh", patch.script.trim(), "```"].join("\n") : (patch.prompt ?? body);
 
 /** Writes your copy of `name` and records the change. The new text must load as a role, or nothing is written. */
 function write(db: Db, home: Home, actor: Actor, name: string, text: string, why: Record<string, unknown>): RoleInfo {
@@ -205,7 +217,7 @@ export function roleTextWith(home: Home, name: string, patch: RolePatch, extra: 
   const { data, body } = frontmatter(text);
   apply(data, patch);
   Object.assign(data, extra);
-  return serialize(data, patch.prompt ?? body);
+  return serialize(data, bodyWith(patch, body));
 }
 
 /** The change that puts back what `patch` would replace on `name` as it stands: the same fields, their values now. */
@@ -224,8 +236,11 @@ export function undoOf(home: Home, name: string, patch: RolePatch): RolePatch {
     commits: r.commits,
     mcp: r.mcp,
     services: r.services,
+    script: r.script ? r.script.join("\n") : "",
   };
-  return Object.fromEntries(Object.keys(patch).map((k) => [k, now[k as keyof RolePatch]])) as RolePatch;
+  // Undoing a change to or from a script puts back the body it replaced as well.
+  const keys = "script" in patch && !r.script ? [...new Set([...Object.keys(patch), "prompt"])] : Object.keys(patch);
+  return Object.fromEntries(keys.map((k) => [k, now[k as keyof RolePatch]])) as RolePatch;
 }
 
 /** What `patch` would widen on `name` as it stands: the part only the person grants (empty: nothing). */
@@ -249,7 +264,7 @@ export function setRole(db: Db, home: Home, actor: Actor, name: string, patch: R
   if (!fields.length) return { ...roleInfo(home, name), pending };
   apply(data, now);
   const why = { fields, ...(granted ? { granted: "autonomy" } : {}) };
-  return { ...write(db, home, actor, name, serialize(data, now.prompt ?? body), why), pending, granted };
+  return { ...write(db, home, actor, name, serialize(data, bodyWith(now, body)), why), pending, granted };
 }
 
 const STARTER = `You are a Radar worker on one ticket. Do what the ticket asks, within its brief, and say what you couldn't do or
@@ -292,7 +307,7 @@ export function createRole(db: Db, home: Home, actor: Actor, name: string, patch
   const { now, pending, granted } = split(home, actor, data, rest);
   apply(data, now);
   const why = { created: true, from: from ?? null, ...(granted ? { granted: "autonomy" } : {}) };
-  return { ...write(db, home, actor, name, serialize(data, now.prompt ?? body), why), pending, granted };
+  return { ...write(db, home, actor, name, serialize(data, bodyWith(now, body)), why), pending, granted };
 }
 
 /** Removes your copy: a built-in role goes back to Radar's; one of yours is gone. One that open tickets name stays. */

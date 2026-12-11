@@ -165,6 +165,20 @@ const SHOTS: Shot[] = [
     waitFor: ".react-flow__node",
     steps: [{ wait: 1500 }],
   },
+  {
+    name: "flow-rules",
+    shows: "Editing a stage's rules on the Flow page: PR rounds in the checkout workflow, a rule per failing check",
+    route: "/flow?stream=checkout",
+    waitFor: ".react-flow__node",
+    steps: [
+      { wait: 1200 },
+      { click: '.react-flow__node:has-text("PR rounds")' },
+      { click: 'button:has-text("Edit rules")' },
+      { wait: 600 },
+      { scroll: 'button:has-text("Save")' },
+    ],
+    crop: { selectors: ['div.rounded-lg.border.bg-card:has(button:has-text("Save"))'], pad: 12 },
+  },
   { name: "board", shows: "The board: tickets in columns by where each stands", route: "/board" },
   {
     name: "inbox-message",

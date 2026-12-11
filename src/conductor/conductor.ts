@@ -31,7 +31,7 @@ import {
 } from "../harness/holds.ts";
 import { isSmall, routeForWork } from "../harness/pick.ts";
 import { adapter, harnessLabel, installed as harnessOnPath } from "../harness/registry.ts";
-import { accountOf, type Route, type RouteAdvised, routeText } from "../harness/routes.ts";
+import { accountOf, isScriptRoute, type Route, type RouteAdvised, routeText, SCRIPT_ROUTE } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
 import { retryPrOpenings } from "../inbox/inbox.ts";
@@ -61,6 +61,7 @@ import {
 import { findRepo } from "../pool/repos.ts";
 import { sweepCompose } from "../pool/steps.ts";
 import { prFollowThrough, prGoneBeforeStart } from "../prs/closeout.ts";
+import { loadRole } from "../roles/roles.ts";
 import { startBlock } from "../tasks/autonomy.ts";
 import { driveTick } from "../tasks/drive.ts";
 import { endWorker, handOnUnansweredStops } from "../tasks/finish.ts";
@@ -439,7 +440,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     }
     // Code on a small model is planned first, by a frontier model (src/conductor/small.ts); a plan that says the work
     // isn't for a small model moves it off them.
-    if (isSmall(c.cfg, chosen.picked.route) && t.repo) {
+    if (!isScriptRoute(chosen.picked.route) && isSmall(c.cfg, chosen.picked.route) && t.repo) {
       const refused = planRefused(c.db, t.id);
       if (refused) {
         escalate(c.db, t.id, routeText(chosen.picked.route), `its planner said it isn't work for a small model (${refused})`);
@@ -526,6 +527,8 @@ export function routeForTicket(
 ): Required<Picked> | { route: null; why: string } {
   const choice = chooseRole(c, { ticket: t, advise: true });
   const role = choice.role;
+  // A script role starts no agent: no model to pick, and no hold, switch or cap that applies to one.
+  if (isScript(c.home, role)) return { route: SCRIPT_ROUTE, account: accountOf(SCRIPT_ROUTE), advice: null, role: choice };
   const p = routeForWork(
     c.cfg,
     c.home,
@@ -533,6 +536,15 @@ export function routeForTicket(
     { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer, advise: { db: c.db, cfg: c.cfg, role, ticket: t } },
   );
   return p.route ? { route: p.route, account: p.account, advice: p.advice, role: choice } : p;
+}
+
+/** Whether `role` is a script role (src/roles/roles.ts); a role that doesn't load isn't. */
+function isScript(home: ConductorCtx["home"], role: string): boolean {
+  try {
+    return loadRole(home, role).script !== null;
+  } catch {
+    return false;
+  }
 }
 
 /** The role, stage and workflow a run's workers row keeps. */

@@ -66,6 +66,7 @@ import { riskOf } from "../tasks/risk.ts";
 import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
 import { LiveTracker } from "../usage/live-context.ts";
 import { paneTitle } from "./conductor.ts";
+import { runScript } from "./script.ts";
 import { silence } from "./silence.ts";
 import { CHECK_TRIES, checkChange, escalate, routeOfRun, specOf } from "./small.ts";
 import type { Beat, RunEnd, WorkerApi } from "./worker-api.ts";
@@ -94,9 +95,10 @@ export function askFromWorker(c: WorkerCtx, actor: Actor, a: NewAsk, run: { tick
 export function recordExit(
   c: Pick<WorkerCtx, "db">,
   id: string,
-  e: { code: number; ms: number; usd: number; why: string; stopped?: boolean; account?: string; route?: string },
+  e: { code: number; ms: number; usd: number; why: string; stopped?: boolean; script?: boolean; account?: string; route?: string },
 ): boolean {
-  const quick = e.code !== 0 && !e.stopped && e.ms < QUICK_CRASH_MS && e.usd === 0;
+  // A script's run is never a quick death: it starts no agent, so its failing says nothing about one.
+  const quick = e.code !== 0 && !e.stopped && !e.script && e.ms < QUICK_CRASH_MS && e.usd === 0;
   event(c.db, `agent:worker-${id}`, "agent_exit", id, {
     code: e.code,
     ms: e.ms,
@@ -248,6 +250,23 @@ export function finishRun(
       handoff: `The last run was stopped (${e.stopped}). Its commits are on the branch; start from them.`,
     });
     if (!after) endWorker(c.db, id, epoch, "done");
+    return;
+  }
+  // A script that failed or was refused: back to the queue for the next role its stage would run (a script never runs
+  // twice in a row, src/tasks/stage-roles.ts), with what it printed. Not the ticket's fault, so no attempt is spent.
+  if (e.script && !e.stopped && e.code !== 0) {
+    const role = workers.get(c.db, { ticket: id, epoch })?.role ?? "script";
+    const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", {
+      error: `the ${role} script failed: ${e.why}`,
+      agentDown: true,
+      handoff: [
+        `The ${role} script ran first and didn't finish the job (${e.why}); this run is the next role in line.`,
+        e.lastWords.trim() ? `What it printed last:\n${e.lastWords.trim().slice(-1500)}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    });
+    if (!after) endWorker(c.db, id, epoch, "failed");
     return;
   }
   const after = e.stopped
@@ -793,6 +812,59 @@ export async function runAgent(
       limitAt = nowMs() + limit;
     }
     process.stdout.write(`${s.banner}\n`);
+    if (s.script) {
+      // A script role: its commands instead of an agent (src/conductor/script.ts), in the environment an agent gets.
+      const script = s.script;
+      const env = agentRunEnv(
+        "custom",
+        slot,
+        id,
+        {
+          ...repoEnv,
+          ...hookEnv(s.role, id, s.variant),
+          RADAR_EPOCH: String(epoch),
+          ...(process.env.RADAR_NODE_URL
+            ? { RADAR_NODE_URL: process.env.RADAR_NODE_URL, RADAR_RUN_TOKEN: process.env.RADAR_RUN_TOKEN ?? "" }
+            : {}),
+        },
+        { pass: c.cfg.agentEnvPass },
+      );
+      log.info("worker.script", `running the ${s.role} script (${script.length} commands) in ${cwd}`);
+      setKnown(new Map(Object.entries(s.secrets)));
+      let said = "";
+      const t0 = nowMs();
+      const r = await runScript(
+        script.map((x) => x.command),
+        {
+          cwd,
+          env,
+          refused: (command) => script.find((x) => x.command === command)?.refused ?? null,
+          print: (line) => {
+            heard = nowMs();
+            const shown = redact(line);
+            process.stdout.write(`${shown}\n`);
+            outbox.push(shown);
+            said = `${said}\n${shown}`.slice(-4000);
+          },
+          spawned: (p) => {
+            child = p;
+            heard = nowMs();
+          },
+          stopped: () => stopped,
+        },
+      );
+      await flush();
+      Object.assign(end, { ms: nowMs() - t0, code: r.code, why: r.why, lastWords: said, stopped, stopKind, script: true });
+      end.steps = stopped ? recentSteps(c.db, id, epoch) : [];
+      const { quick, code } = await api.ended(end);
+      end.code = code;
+      log[end.code === 0 ? "info" : "warn"]("worker.script_exit", `the script ${end.code === 0 ? "ran" : `failed: ${end.why}`}`, {
+        ms: end.ms,
+      });
+      await hooks.beforeFinish?.();
+      await api.finish({ ...end, quick });
+      return end.code;
+    }
     // RADAR_WORKER_COMMAND (a JSON argv; the prompt is appended) bypasses the harness: for tests and unsupported CLIs.
     const override = process.env.RADAR_WORKER_COMMAND ? (JSON.parse(process.env.RADAR_WORKER_COMMAND) as string[]) : null;
     const route = parseRoute(s.route);

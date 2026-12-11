@@ -1,8 +1,9 @@
 // How work flows (#/flow?stream=…): each stage, the role it runs for that stream's work and why, where its work goes
-// next, and what it did lately; the workflows that bind stages to roles, with each stage's rules in order. Changing a
-// workflow is `radar workflow set` (the lead's or yours); locking one is yours, here.
-import { LockIcon, LockOpenIcon, WaypointsIcon } from "lucide-react";
+// next, and what it did lately; the workflows that bind stages to roles, with each stage's rules in order. A stage's
+// rules can be edited here (RuleEditor), as `radar workflow set` does; locking a workflow is yours, here.
+import { LockIcon, LockOpenIcon, PencilIcon, WaypointsIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
+import { RuleEditor } from "@/components/RuleEditor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, PageHeader, Skeleton } from "@/components/ui/misc";
@@ -109,6 +110,7 @@ export function FlowPage({ stream }: { stream: string }) {
   const f = useApi<Flow>(`/api/workflows/flow${qs({ stream })}`);
   const streams = useApi<StreamSummary[]>("/api/streams");
   const [picked, setPicked] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const narrow = useNarrow();
   const tabs = [
     { stream: "", label: "Any work" },
@@ -155,12 +157,21 @@ export function FlowPage({ stream }: { stream: string }) {
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="font-heading text-heading">{stage.title}</span>
                 <span className="font-mono text-xs text-muted-foreground">{stage.id}</span>
+                {editing === stage.id ? null : (
+                  <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setEditing(stage.id)}>
+                    <PencilIcon />
+                    Edit rules
+                  </Button>
+                )}
               </div>
               <p className="mt-1 text-sm text-muted-foreground">{stage.about}</p>
               <p className="mt-2 text-sm">
                 Runs as <span className="font-mono">{stage.role}</span>: {stage.why}
                 {stage.role !== stage.defaultRole ? ` (its own role is ${stage.defaultRole})` : ""}.
               </p>
+              {editing === stage.id ? (
+                <RuleEditor key={`${stage.id}-${stream}`} flow={f.data} stage={stage} stream={stream} onDone={() => setEditing(null)} />
+              ) : null}
               <ul className="mt-2 space-y-0.5 text-sm text-muted-foreground">
                 {stage.next.map((n) => (
                   <li key={`${n.to}-${n.when}`}>
@@ -207,7 +218,8 @@ export function FlowPage({ stream }: { stream: string }) {
             </div>
           ) : (
             <Empty icon={<WaypointsIcon />} title="No workflows yet">
-              Every stage runs its own role. Radar makes one with radar workflow set when a stream's work needs another role at a stage.
+              Every stage runs its own role. Radar makes one with radar workflow set when a stream's work needs another role at a stage; you
+              can make one here by clicking a stage and editing its rules.
             </Empty>
           )}
         </>
