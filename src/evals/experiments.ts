@@ -1,26 +1,34 @@
 // Experiments on real work (docs/plans/evals.md, "Experiments on real work"): for a role and a type of work, a
-// challenger configuration (one the person already lists for the role, and switched on) runs some of the tickets
-// instead of the one tried first, chosen at random, inside the exploration budget. Real work stays safe: a challenger's
+// challenger runs some of the tickets instead of what runs now, chosen at random, inside the exploration budget. The
+// challenger is another configuration (kind route: one the person already lists for the role, and switched on), or a
+// version of the role itself (kind role: one change to its prompt, description, skills, tools or budget, proposed with
+// `radar improve try` and run on all of the role's work; versions.ts). Real work stays safe: a challenger's
 // work goes through the same review and checks, and a ticket it ran is never given to a challenger again.
 //
 // Which tickets a challenger gets: a coin flip, then Thompson sampling on each arm's hand-back rate, so a challenger
 // that's clearly worse stops getting work and one that's close gets more until the difference is settled. An
-// experiment ends when both arms have enough judged runs: won when the challenger isn't worse by more than the error
-// bars and is better on tokens, cost or time by a fifth; lost when it's clearly worse or no better after three times
-// that; stopped after 30 days without enough runs. A win becomes an improvement (applied or proposed, as the role's
+// experiment ends when both arms have enough judged runs. Each arm is measured on hand-backs, PR rounds, review
+// findings, step-backs and escalations (quality) and on tokens, cost and time (spend), and the comparison records
+// what got better and what got worse. Won when no quality measure is worse and one is better, or spend is better and
+// none worse; lost when it hands back clearly less, or is no better after three times the runs; stopped after 30 days
+// without enough runs. A win becomes an improvement (applied or proposed, as the role's
 // level allows), and the watch reverts an applied one whose runs afterwards fall short of the test.
 
 import { type Db, event, tx } from "../data/db.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import { layerOff } from "../harness/catalog.ts";
 import { accountOf, parseRoute, type RouteAdvice, type RouteQuestion, routeText } from "../harness/routes.ts";
+import { isPerson } from "../lib/actor.ts";
+import type { Home } from "../lib/home.ts";
 import { instant, localZone, nowMs } from "../lib/time.ts";
+import { type RolePatch, undoOf } from "../roles/edit.ts";
 import { budget, ImproveError, isPinned, levelFor } from "./controls.ts";
 import { challengerStarts } from "./data/events.ts";
 import * as experiments from "./data/experiments.ts";
-import { type ScoredRun, scoredRuns } from "./data/runs.ts";
-import { adviseApplied, listImprovements, recordImprovement, revertImprovement } from "./improve.ts";
+import { reviewIssues, type ScoredRun, scoredRuns, ticketEventCounts } from "./data/runs.ts";
+import { ANY_TYPE, adviseApplied, listImprovements, recordImprovement, revertImprovement } from "./improve.ts";
 import { failed, HANDED_BACK, median, roleOf, taskType } from "./scorecard.ts";
+import { AS_WRITTEN, mayWiden, readChange, summarize, writeVersion } from "./versions.ts";
 
 export type Experiment = experiments.ExperimentRow;
 
@@ -36,9 +44,23 @@ const BUDGET_WINDOW = 7 * DAY;
 /** A ticket the person labels so always runs on the configuration tried first. */
 export const NO_EXPERIMENT = "no-experiment";
 
-/** One arm's numbers: its runs, how many were handed back and failed, and the median tokens and minutes and mean
- *  list-price cost per run. */
-export type ArmStats = { route: string; runs: number; back: number; failed: number; tokens: number; costUsd: number; minutes: number };
+/** One arm's numbers: its runs, how many were handed back and failed, the median tokens and minutes and mean
+ *  list-price cost per run, and per ticket it ran, the mean PR rounds, review findings, step-backs and escalations.
+ *  `route` names the arm: a configuration, or for a role experiment "as written" or the version's id. */
+export type ArmStats = {
+  route: string;
+  runs: number;
+  back: number;
+  failed: number;
+  tokens: number;
+  costUsd: number;
+  minutes: number;
+  tickets?: number;
+  rounds?: number;
+  findings?: number;
+  stepBacks?: number;
+  escalations?: number;
+};
 
 const norm = (route: string) => {
   try {
@@ -50,27 +72,57 @@ const norm = (route: string) => {
 const judged = (a: ArmStats) => a.back + a.failed;
 const rate = (a: ArmStats) => (judged(a) ? a.back / judged(a) : 0);
 
-function arm(runs: ScoredRun[], route: string): ArmStats {
-  const rs = runs.filter((r) => norm(r.route) === route);
+/** Runs on a configuration, as the role is written. */
+const onRoute = (runs: ScoredRun[], route: string) => runs.filter((r) => !r.variant && norm(r.route) === route);
+
+/** One arm's numbers from its runs; with `db`, its tickets' PR rounds, findings, step-backs and escalations too. */
+function arm(runs: ScoredRun[], label: string, db?: Db): ArmStats {
+  const tickets = [...new Set(runs.map((r) => r.ticket))];
+  const a: ArmStats = {
+    route: label,
+    runs: runs.length,
+    back: runs.filter((r) => HANDED_BACK.has(r.outcome ?? "")).length,
+    failed: runs.filter(failed).length,
+    tokens: median(runs.map((r) => r.tokens)),
+    costUsd: runs.length ? runs.reduce((n, r) => n + r.cost_usd, 0) / runs.length : 0,
+    minutes: median(runs.map((r) => (r.ended_at - r.started_at) / 60_000)),
+    tickets: tickets.length,
+  };
+  if (!db || !tickets.length) return a;
+  const signs = ticketEventCounts(db, tickets, ["pr_round", "review_stepback", "escalated"]);
+  const issues = reviewIssues(db, tickets);
+  const mean = (f: (t: string) => number) => tickets.reduce((n, t) => n + f(t), 0) / tickets.length;
   return {
-    route,
-    runs: rs.length,
-    back: rs.filter((r) => HANDED_BACK.has(r.outcome ?? "")).length,
-    failed: rs.filter(failed).length,
-    tokens: median(rs.map((r) => r.tokens)),
-    costUsd: rs.length ? rs.reduce((n, r) => n + r.cost_usd, 0) / rs.length : 0,
-    minutes: median(rs.map((r) => (r.ended_at - r.started_at) / 60_000)),
+    ...a,
+    rounds: mean((t) => signs.get(t)?.pr_round ?? 0),
+    findings: mean((t) => issues.get(t) ?? 0),
+    stepBacks: mean((t) => signs.get(t)?.review_stepback ?? 0),
+    escalations: mean((t) => signs.get(t)?.escalated ?? 0),
   };
 }
 
-/** The runs of a role's type of work since `since`. */
+/** The runs of a role's type of work (every type: ANY_TYPE) since `since`. */
 const workOf = (db: Db, role: string, type: string, since: number) =>
-  scoredRuns(db, since).filter((r) => roleOf(r) === role && taskType(r) === type);
+  scoredRuns(db, since).filter((r) => roleOf(r) === role && (type === ANY_TYPE || taskType(r) === type));
 
-/** Both arms' numbers since the experiment started. */
+/** Both arms' numbers since the experiment started. A role experiment's incumbent is every run as the role is written;
+ *  its challenger, the runs started as its version. */
 export function standings(db: Db, e: Experiment): { incumbent: ArmStats; challenger: ArmStats } {
   const runs = workOf(db, e.role, e.task_type, e.started_at);
-  return { incumbent: arm(runs, e.incumbent), challenger: arm(runs, e.challenger) };
+  if (e.kind === "role")
+    return {
+      incumbent: arm(
+        runs.filter((r) => !r.variant),
+        AS_WRITTEN,
+        db,
+      ),
+      challenger: arm(
+        runs.filter((r) => r.variant === e.id),
+        e.id,
+        db,
+      ),
+    };
+  return { incumbent: arm(onRoute(runs, e.incumbent), e.incumbent, db), challenger: arm(onRoute(runs, e.challenger), e.challenger, db) };
 }
 
 /** The standard error of the difference between two hand-back rates, smoothed so a perfect arm still has one. */
@@ -79,15 +131,69 @@ function seDiff(a: ArmStats, b: ArmStats): number {
   return Math.sqrt((p(a) * (1 - p(a))) / Math.max(1, judged(a)) + (p(b) * (1 - p(b))) / Math.max(1, judged(b)));
 }
 
-/** What the challenger gained, as ratios to the incumbent's (only those by at least a fifth). */
-function gains(i: ArmStats, c: ArmStats): string[] {
-  const out: string[] = [];
+/** How the challenger compared with the incumbent, measure by measure: what got better and what got worse (spend by a
+ *  fifth; a per-ticket measure by a fifth and at least 0.2; hand-backs by more than the error bars), and whether each
+ *  was on quality or spend. */
+export type Comparison = {
+  better: string[];
+  worse: string[];
+  quality: { better: boolean; worse: boolean };
+  spend: { better: boolean; worse: boolean };
+};
+
+export function compare(i: ArmStats, c: ArmStats): Comparison {
+  const out: Comparison = { better: [], worse: [], quality: { better: false, worse: false }, spend: { better: false, worse: false } };
   const x = (n: number) => `${n >= 10 ? Math.round(n) : n.toFixed(1)}×`;
-  if (i.tokens > 0 && c.tokens <= BETTER * i.tokens) out.push(`${x(i.tokens / Math.max(1, c.tokens))} fewer tokens`);
-  if (i.costUsd > 0 && c.costUsd <= BETTER * i.costUsd) out.push(`${x(i.costUsd / Math.max(0.001, c.costUsd))} cheaper at list price`);
-  if (i.minutes > 0 && c.minutes <= BETTER * i.minutes) out.push(`${x(i.minutes / Math.max(0.1, c.minutes))} faster`);
+  const one = (n: number) => n.toFixed(1);
+  if (judged(i) && judged(c)) {
+    const se = seDiff(i, c);
+    const handed = `${c.back}/${judged(c)} vs ${i.back}/${judged(i)}`;
+    if (rate(c) > rate(i) + se) {
+      out.better.push(`handed back more (${handed})`);
+      out.quality.better = true;
+    } else if (rate(c) < rate(i) - se) {
+      out.worse.push(`handed back less (${handed})`);
+      out.quality.worse = true;
+    }
+  }
+  const perTicket: [string, number | undefined, number | undefined][] = [
+    ["PR rounds a ticket", i.rounds, c.rounds],
+    ["review findings a ticket", i.findings, c.findings],
+    ["step-backs a ticket", i.stepBacks, c.stepBacks],
+    ["escalations a ticket", i.escalations, c.escalations],
+  ];
+  for (const [name, a, b] of perTicket) {
+    if (a === undefined || b === undefined) continue;
+    if (a - b >= 0.2 && b <= BETTER * a) {
+      out.better.push(`fewer ${name} (${one(b)} vs ${one(a)})`);
+      out.quality.better = true;
+    } else if (b - a >= 0.2 && a <= BETTER * b) {
+      out.worse.push(`more ${name} (${one(b)} vs ${one(a)})`);
+      out.quality.worse = true;
+    }
+  }
+  const spend: [number, number, number, string, string][] = [
+    [i.tokens, c.tokens, 1, "fewer tokens", "more tokens"],
+    [i.costUsd, c.costUsd, 0.001, "cheaper at list price", "dearer at list price"],
+    [i.minutes, c.minutes, 0.1, "faster", "slower"],
+  ];
+  for (const [a, b, floor, less, more] of spend) {
+    if (a > 0 && b <= BETTER * a) {
+      out.better.push(`${x(a / Math.max(floor, b))} ${less}`);
+      out.spend.better = true;
+    } else if (b > 0 && a <= BETTER * b) {
+      out.worse.push(`${x(b / Math.max(floor, a))} ${more}`);
+      out.spend.worse = true;
+    }
+  }
   return out;
 }
+
+/** The comparison in a line: "better: …; worse: …". */
+export const tradeoffs = (m: Comparison) =>
+  [m.better.length ? `better: ${m.better.join(", ")}` : "", m.worse.length ? `worse: ${m.worse.join(", ")}` : ""]
+    .filter(Boolean)
+    .join("; ") || "no measure moved by a fifth";
 
 export type Verdict = { status: "running" | "won" | "lost"; why: string };
 
@@ -97,16 +203,26 @@ export function verdict(i: ArmStats, c: ArmStats): Verdict {
   const se = seDiff(i, c);
   const handed = `handed back ${c.back}/${judged(c)} vs ${i.back}/${judged(i)}`;
   if (rate(c) < rate(i) - 2 * se) return { status: "lost", why: `worse: ${handed}` };
-  const g = gains(i, c);
-  if (rate(c) >= rate(i) - se && g.length) return { status: "won", why: `${handed}, ${g.join(", ")}` };
-  if (judged(c) >= 3 * MIN_JUDGED) return { status: "lost", why: `no better: ${handed}, and no fifth saved on tokens, cost or time` };
+  const m = compare(i, c);
+  const wins = !m.quality.worse && (m.quality.better || (m.spend.better && !m.spend.worse));
+  if (rate(c) >= rate(i) - se && wins) return { status: "won", why: `${handed}; ${tradeoffs(m)}` };
+  if (judged(c) >= 3 * MIN_JUDGED) return { status: "lost", why: `no better: ${handed}; ${tradeoffs(m)}` };
   return { status: "running", why: "not decided yet" };
 }
 
-/** The report a win carries to the person: the numbers against what it replaces. */
+/** What an experiment tried, in a line: the challenger configuration, or the change its version of the role makes. */
+export function tried(e: Experiment): string {
+  if (e.kind !== "role") return `${e.challenger} against ${e.incumbent}`;
+  return `a version of ${e.role} (${readChange(e.change)?.summary ?? "?"}) against the role as written`;
+}
+
+/** The report a win carries to the person: what got better and worse, against what it replaces. */
 export function report(e: Experiment, i: ArmStats, c: ArmStats): string {
-  const g = gains(i, c);
-  return `An A/B test on ${e.role}'s ${e.task_type} work (${judged(c) + judged(i)} judged runs): ${c.route} handed back ${c.back}/${judged(c)} vs ${i.back}/${judged(i)} on ${i.route}${g.length ? `, ${g.join(", ")}` : ""}.`;
+  const m = compare(i, c);
+  const n = judged(c) + judged(i);
+  if (e.kind === "role")
+    return `A test on ${e.role}'s work (${n} judged runs) of ${readChange(e.change)?.summary ?? "a change"}${e.hypothesis ? `, tried because ${e.hypothesis}` : ""}: it handed back ${c.back}/${judged(c)} vs ${i.back}/${judged(i)} as written; ${tradeoffs(m)}.`;
+  return `An A/B test on ${e.role}'s ${e.task_type} work (${n} judged runs): ${c.route} handed back ${c.back}/${judged(c)} vs ${i.back}/${judged(i)} on ${i.route}; ${tradeoffs(m)}.`;
 }
 
 // --------------------------------------------------------------------------------------------------- choosing work
@@ -177,7 +293,7 @@ function beta(a: number, b: number, rng: () => number): number {
 /** The running experiment for a role's type of work, starting one when the role lists a switched-on configuration
  *  that hasn't been tried against this one lately and the one tried first has a baseline. */
 function experimentFor(db: Db, q: RouteQuestion, type: string, incumbent: string): Experiment | null {
-  const running = experiments.find(db, { role: q.role, task_type: type, status: "running" });
+  const running = experiments.find(db, { role: q.role, task_type: type, status: "running", kind: "route" });
   if (running?.incumbent === incumbent) return running;
   const now = nowMs();
   if (running) {
@@ -186,12 +302,12 @@ function experimentFor(db: Db, q: RouteQuestion, type: string, incumbent: string
   }
   const recent = new Set(
     experiments
-      .list(db, { role: q.role, task_type: type })
+      .list(db, { role: q.role, task_type: type, kind: "route" })
       .filter((e) => (e.ended_at ?? now) >= now - EXPERIMENT_DAYS * DAY)
       .map((e) => e.challenger),
   );
   // A test needs a baseline: the configuration tried first has MIN_JUDGED judged runs of this work lately.
-  const base = arm(workOf(db, q.role, type, now - EXPERIMENT_DAYS * DAY), incumbent);
+  const base = arm(onRoute(workOf(db, q.role, type, now - EXPERIMENT_DAYS * DAY), incumbent), incumbent);
   if (judged(base) < MIN_JUDGED) return null;
   const candidate = q.routes.find((r) => {
     const t = routeText(r);
@@ -216,19 +332,14 @@ export function adviseRoutes(db: Db, q: RouteQuestion, rng: () => number = () =>
   const applied = adviseApplied(db, q);
   if (q.ticket.labels.includes(NO_EXPERIMENT)) return applied;
   const type = taskType(q.ticket);
+  // A version of the role on trial takes the role's work: no configuration test starts beside it.
+  const trial = roleTrial(db, q.role);
+  if (trial) return adviseTrial(db, q, trial, applied, rng);
   const incumbent = applied ? routeText(applied.routes[0] as (typeof applied.routes)[number]) : q.routes[0] ? routeText(q.routes[0]) : null;
   if (!incumbent) return applied;
   const e = tx(db, () => experimentFor(db, q, type, incumbent));
   if (!e) return applied;
-  if (challengerStarts(db, e.started_at).some((s) => s.ticket === q.ticket.id)) return applied;
-  if (rng() >= 0.5) return applied;
-  const s = standings(db, e);
-  if (
-    judged(s.challenger) >= 3 &&
-    beta(s.challenger.back + 1, s.challenger.failed + 1, rng) < beta(s.incumbent.back + 1, s.incumbent.failed + 1, rng)
-  )
-    return applied;
-  if (!withinBudget(db, e.challenger)) return applied;
+  if (!challengerTakes(db, e, q.ticket.id, e.challenger, rng)) return applied;
   const challenger = parseRoute(e.challenger);
   const base = applied?.routes ?? q.routes;
   return {
@@ -238,13 +349,113 @@ export function adviseRoutes(db: Db, q: RouteQuestion, rng: () => number = () =>
   };
 }
 
+/** Whether a challenger should take this ticket: never one it already ran, a coin flip, then Thompson sampling on both
+ *  arms' hand-back rates once the challenger has 3 judged runs, then the budget on the configuration it would run. */
+function challengerTakes(db: Db, e: Experiment, ticket: string, route: string, rng: () => number): boolean {
+  if (challengerStarts(db, e.started_at).some((s) => s.ticket === ticket)) return false;
+  if (rng() >= 0.5) return false;
+  const s = standings(db, e);
+  if (
+    judged(s.challenger) >= 3 &&
+    beta(s.challenger.back + 1, s.challenger.failed + 1, rng) < beta(s.incumbent.back + 1, s.incumbent.failed + 1, rng)
+  )
+    return false;
+  return withinBudget(db, route);
+}
+
+/** A role experiment's advice: the run starts as the version, on the configurations it would have had. */
+function adviseTrial(db: Db, q: RouteQuestion, e: Experiment, applied: RouteAdvice | null, rng: () => number): RouteAdvice | null {
+  const routes = applied?.routes ?? q.routes;
+  const first = routes[0];
+  if (!first || !challengerTakes(db, e, q.ticket.id, routeText(first), rng)) return applied;
+  return {
+    routes,
+    note: `${e.id}: trying ${tried(e)} on some of ${q.role}'s work`,
+    tag: { experiment: e.id, arm: "challenger" },
+    variant: e.id,
+  };
+}
+
+/** The role that reads a role's runs and proposes the next change to try (defaults/roles/tuner.md in this module). */
+export const TUNER = "tuner";
+/** Who may start a trial: the person, the lead, or the tuner. */
+const mayTry = (actor: string) => isPerson(actor) || actor === "agent:lead" || / via lead$/.test(actor) || actor === `agent:${TUNER}`;
+
+/** The version of a role on trial, if one is. */
+export const roleTrial = (db: Db, role: string): Experiment | undefined => experiments.find(db, { role, status: "running", kind: "role" });
+
+/** Starts trying a version of a role on its work: one change (`patch`) and what it should improve (`hypothesis`). Any
+ *  experiment running on the role stops. Refused while the role is off or pinned, for a change that's no change, and for
+ *  one that widens what the role may do unless `actor` may grant that (versions.ts, mayWiden). */
+export function tryRole(db: Db, home: Home, actor: string, o: { role: string; patch: RolePatch; hypothesis: string }): Experiment {
+  const { role, patch } = o;
+  if (!mayTry(actor)) throw new ImproveError("trying a version of a role is the person's, the lead's or the tuner's");
+  if (role === TUNER) throw new ImproveError("the tuner isn't tuned by trials: change it with radar role set");
+  if (!o.hypothesis.trim()) throw new ImproveError('say what it should improve, and why: --why "…"');
+  if (isPinned(db, role)) throw new ImproveError(`${role} is pinned: Radar doesn't change it (radar improve unpin ${role})`);
+  if (levelFor(db, role) === 0) throw new ImproveError(`improving ${role} is off (radar improve level propose|apply --role ${role})`);
+  const undo = undoOf(home, role, patch);
+  const changed = Object.keys(patch).filter(
+    (k) => JSON.stringify(patch[k as keyof RolePatch]) !== JSON.stringify(undo[k as keyof RolePatch]),
+  );
+  if (!changed.length) throw new ImproveError(`that's ${role} as it's written already`);
+  const refused = mayWiden(home, actor, role, patch);
+  if (refused) throw new ImproveError(`not tried: ${refused}`);
+  const now = nowMs();
+  const summary = summarize(home, role, patch);
+  return tx(db, () => {
+    for (const e of experiments.list(db, { role, status: "running" })) {
+      const why = `replaced by a trial of ${summary}`;
+      experiments.patch(db, e.id, { status: "stopped", ended_at: now, why, result: JSON.stringify(standings(db, e)) });
+      event(db, actor, "experiment_ended", null, { id: e.id, status: "stopped", why, role: e.role, type: e.task_type });
+    }
+    const id = experiments.newId(db);
+    writeVersion(home, role, id, patch);
+    experiments.insert(db, {
+      id,
+      role,
+      task_type: ANY_TYPE,
+      incumbent: AS_WRITTEN,
+      challenger: id,
+      status: "running",
+      started_at: now,
+      kind: "role",
+      change: JSON.stringify({ summary, patch }),
+      hypothesis: o.hypothesis.trim(),
+      proposed_by: actor,
+    });
+    event(db, actor, "experiment_started", null, {
+      id,
+      role,
+      type: ANY_TYPE,
+      kind: "role",
+      incumbent: AS_WRITTEN,
+      challenger: id,
+      change: summary,
+      why: o.hypothesis.trim(),
+    });
+    return experiments.get(db, id) as Experiment;
+  });
+}
+
+/** Stops an experiment: what it measured so far is kept, and nothing changes. */
+export function stopExperiment(db: Db, actor: string, id: string, why: string): Experiment {
+  const e = experiments.get(db, id);
+  if (!e) throw new ImproveError(`no experiment ${id} (radar improve lists them)`);
+  if (e.status !== "running") throw new ImproveError(`${id} is ${e.status}, not running`);
+  if (!why.trim()) throw new ImproveError('say why: radar improve stop <exp-…> --why "…"');
+  experiments.patch(db, id, { status: "stopped", ended_at: nowMs(), why: why.trim(), result: JSON.stringify(standings(db, e)) });
+  event(db, actor, "experiment_ended", null, { id, status: "stopped", why: why.trim(), role: e.role, type: e.task_type });
+  return experiments.get(db, id) as Experiment;
+}
+
 // --------------------------------------------------------------------------------------------- deciding, watching
 
 export type Settled = { won: string[]; lost: string[]; stopped: string[]; reverted: string[] };
 
 /** Decides each running experiment that has enough runs, turns a win into an improvement, and reverts an applied one
  *  whose runs since fell short of its test. */
-export function settleExperiments(db: Db, now = nowMs(), actor = "conductor"): Settled {
+export function settleExperiments(db: Db, now = nowMs(), actor = "conductor", home?: Home): Settled {
   const out: Settled = { won: [], lost: [], stopped: [], reverted: [] };
   for (const e of experiments.list(db, { status: "running" })) {
     const s = standings(db, e);
@@ -254,17 +465,24 @@ export function settleExperiments(db: Db, now = nowMs(), actor = "conductor"): S
       event(db, actor, "experiment_ended", null, { id: e.id, status, why, role: e.role, type: e.task_type });
       out[status === "won" ? "won" : status === "lost" ? "lost" : "stopped"].push(e.id);
     };
+    if (v.status === "won" && e.kind === "role" && !home) continue;
     if (v.status === "won") {
       try {
         tx(db, () => {
-          recordImprovement(db, actor, {
-            role: e.role,
-            taskType: e.task_type,
-            before: e.incumbent,
-            after: e.challenger,
-            report: report(e, s.incumbent, s.challenger),
-            experiment: e.id,
-          });
+          recordImprovement(
+            db,
+            actor,
+            {
+              role: e.role,
+              taskType: e.task_type,
+              before: e.incumbent,
+              after: e.challenger,
+              report: report(e, s.incumbent, s.challenger),
+              experiment: e.id,
+              ...(e.kind === "role" ? { role_change: readChange(e.change) ?? undefined } : {}),
+            },
+            home,
+          );
           end("won", v.why);
         });
       } catch (err) {
@@ -274,31 +492,39 @@ export function settleExperiments(db: Db, now = nowMs(), actor = "conductor"): S
     } else if (v.status === "lost") end("lost", v.why);
     else if (now - e.started_at > EXPERIMENT_DAYS * DAY) end("stopped", `too few runs in ${EXPERIMENT_DAYS} days`);
   }
-  out.reverted = watchApplied(db, actor);
+  out.reverted = watchApplied(db, actor, home);
   return out;
 }
 
 /** The watch: an improvement from an experiment, once its runs since applying are judged MIN_JUDGED times, must hand
  *  back about as well as the challenger did in the test; clearly worse (by twice the error bars, on its first
  *  3 × MIN_JUDGED judged runs) and Radar reverts it, saying why. */
-function watchApplied(db: Db, actor: string): string[] {
+function watchApplied(db: Db, actor: string, home?: Home): string[] {
   const out: string[] = [];
   for (const i of listImprovements(db, 200).filter((x) => x.status === "applied" && x.experiment)) {
+    if (i.kind === "role" && !home) continue;
     const e = experiments.get(db, i.experiment as string);
     if (!e?.result) continue;
     const tested = (JSON.parse(e.result) as { challenger: ArmStats }).challenger;
-    const runs = workOf(db, i.role, i.task_type, i.at).filter((r) => norm(r.route) === i.after);
+    const work = workOf(db, i.role, i.task_type, i.at);
+    const runs = i.kind === "role" ? work.filter((r) => !r.variant) : onRoute(work, i.after);
     const judgedRuns = runs.filter((r) => HANDED_BACK.has(r.outcome ?? "") || failed(r)).slice(0, 3 * MIN_JUDGED);
     const since = arm(judgedRuns, i.after);
     if (judged(since) < MIN_JUDGED) continue;
     if (rate(since) < rate(tested) - 2 * seDiff(since, tested)) {
-      revertImprovement(
-        db,
-        actor,
-        i.id,
-        `since applying, ${i.after} handed back ${since.back}/${judged(since)} on ${i.role}'s ${i.task_type} work, against ${tested.back}/${judged(tested)} in its test`,
-      );
-      out.push(i.id);
+      const what = i.kind === "role" ? `${i.role} with ${readChange(i.change)?.summary ?? "the change"}` : i.after;
+      try {
+        revertImprovement(
+          db,
+          actor,
+          i.id,
+          `since applying, ${what} handed back ${since.back}/${judged(since)} on ${i.role}'s ${i.task_type === ANY_TYPE ? "" : `${i.task_type} `}work, against ${tested.back}/${judged(tested)} in its test`,
+          home,
+        );
+        out.push(i.id);
+      } catch (err) {
+        if (!(err instanceof ImproveError)) throw err;
+      }
     }
   }
   return out;
@@ -306,11 +532,11 @@ function watchApplied(db: Db, actor: string): string[] {
 
 const JOB = "evals";
 /** The conductor's hourly pass: settle experiments and watch applied changes. */
-export function evalsJob(db: Db, now = nowMs()): Settled | null {
+export function evalsJob(db: Db, now = nowMs(), home?: Home): Settled | null {
   const last = cursors.get(db, JOB)?.seq ?? null;
   if (last !== null && now - last < 3_600_000) return null;
   cursors.set(db, JOB, now);
-  return settleExperiments(db, now);
+  return settleExperiments(db, now, "conductor", home);
 }
 
 /** Running experiments, oldest first, each with both arms' numbers so far. */

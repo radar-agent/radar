@@ -15,16 +15,17 @@ import { listSkills } from "../context/skills.ts";
 import { type Actor, type Db, event } from "../data/db.ts";
 import { openTicketsOnRole, roleChange, roleChanges } from "../data/queries/roles.ts";
 import { TOOLS, type Tool } from "../harness/harness.ts";
+import { isPerson } from "../lib/actor.ts";
 import { loadConfig } from "../lib/config.ts";
 import { APP_DEFAULTS, type Home } from "../lib/home.ts";
-import { frontmatter, readLayered, resolveFile } from "../lib/layers.ts";
+import { DEFAULT_DIRS, frontmatter, type Layer, readLayered, resolveFile } from "../lib/layers.ts";
 import { LEVELS } from "../tasks/autonomy.ts";
 import { describe, listRoles, loadRole, ROLE_KINDS, type Role, RoleError, type RoleKind } from "./roles.ts";
 
 /** A role as the CLI and the UI show it: the role, where its file is, and whether it's Radar's or yours. */
 export type RoleInfo = Role & {
   /** Which copy is in use: yours (home, or a trusted project's) or the app's built-in one. */
-  layer: "app" | "home" | "project";
+  layer: Layer["name"];
   /** It ships with Radar (your copy, if any, overrides it; removing yours puts it back). */
   builtIn: boolean;
   path: string;
@@ -65,8 +66,8 @@ export function readGrantRef(ref: string): { role: string; patch: RolePatch } {
 
 /** Fields that say what a role may do: an agent narrows them, and only the person widens them. */
 export const GRANTS: (keyof RolePatch)[] = ["tools", "read_only", "commits", "mcp", "services"];
-/** An agent, however its command is recorded (`human:<you> via lead` is the lead in your session). */
-const isAgent = (actor: Actor) => String(actor).startsWith("agent:") || / via /.test(String(actor));
+/** An agent, however its command is recorded (`human:<you> via lead` is the lead in your session; `via ui` is you). */
+export const isAgent = (actor: Actor) => String(actor).startsWith("agent:") || (/ via /.test(String(actor)) && !isPerson(actor));
 const listOf = (v: unknown): string[] =>
   Array.isArray(v) ? v.map(String) : typeof v === "string" && v ? v.split(",").map((x) => x.trim()) : [];
 
@@ -104,7 +105,9 @@ function split(
   return { now, pending: Object.keys(pending).length ? pending : null, granted: false };
 }
 const NAME = /^[a-z][a-z0-9-]{1,30}$/;
-const builtIn = (name: string) => existsSync(join(APP_DEFAULTS, "roles", `${name}.md`));
+/** It ships with Radar: the app's, or a module's (DEFAULT_DIRS). */
+const builtIn = (name: string) =>
+  existsSync(join(APP_DEFAULTS, "roles", `${name}.md`)) || DEFAULT_DIRS.list().some((d) => existsSync(join(d, "roles", `${name}.md`)));
 const homeFile = (home: Home, name: string) => join(home.roles, `${name}.md`);
 
 export function roleInfo(home: Home, name: string): RoleInfo {
@@ -191,6 +194,45 @@ function write(db: Db, home: Home, actor: Actor, name: string, text: string, why
   }
   event(db, actor, "role_changed", null, { role: name, previous, ...why });
   return roleInfo(home, name);
+}
+
+/** The text `name` would have with `patch` applied, nothing written: what a version of the role is made from. `extra`
+ *  adds frontmatter keys (a version names its role). */
+export function roleTextWith(home: Home, name: string, patch: RolePatch, extra: Record<string, string> = {}): string {
+  check(home, patch);
+  const text = readLayered(home, "roles", `${name}.md`);
+  if (text === null) throw new RoleError(`no role ${name} (radar role list)`);
+  const { data, body } = frontmatter(text);
+  apply(data, patch);
+  Object.assign(data, extra);
+  return serialize(data, patch.prompt ?? body);
+}
+
+/** The change that puts back what `patch` would replace on `name` as it stands: the same fields, their values now. */
+export function undoOf(home: Home, name: string, patch: RolePatch): RolePatch {
+  const r = loadRole(home, name);
+  const now: Required<RolePatch> = {
+    description: r.description,
+    kind: r.kind,
+    prompt: r.body,
+    tier: r.tier,
+    skills: r.skills,
+    domains: r.domains,
+    budget: r.budget,
+    tools: r.tools,
+    read_only: r.readOnly,
+    commits: r.commits,
+    mcp: r.mcp,
+    services: r.services,
+  };
+  return Object.fromEntries(Object.keys(patch).map((k) => [k, now[k as keyof RolePatch]])) as RolePatch;
+}
+
+/** What `patch` would widen on `name` as it stands: the part only the person grants (empty: nothing). */
+export function widens(home: Home, name: string, patch: RolePatch): RolePatch {
+  const text = readLayered(home, "roles", `${name}.md`);
+  if (text === null) throw new RoleError(`no role ${name} (radar role list)`);
+  return widening(frontmatter(text).data, patch);
 }
 
 /** Changes a role. A built-in one gets your copy, which overrides it from then on. What an agent asks for that widens

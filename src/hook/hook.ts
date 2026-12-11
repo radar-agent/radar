@@ -29,7 +29,7 @@ const takeMessage = (c: HookCtx, ticket: string, epoch: number) =>
 
 /** The role whose policy the calling agent gets: RADAR_ROLE, else `lead` (a session the person started themselves). */
 function roleOf(c: HookCtx): Role {
-  return loadRole(c.home, c.env.RADAR_ROLE || "lead");
+  return loadRole(c.home, c.env.RADAR_ROLE || "lead", c.env.RADAR_ROLE_VARIANT || null);
 }
 /** The calling agent's role as recorded in events and logs; its policy still comes from roleOf. */
 const recordedRole = (c: HookCtx): string => c.env.RADAR_ROLE || "unattributed";

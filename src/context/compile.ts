@@ -45,6 +45,8 @@ export type Compiled = { role: Role; system: string; prompt: string; sections: S
 
 export type CompileOpts = {
   role: string;
+  /** A version of the role to start as (src/roles/roles.ts variants): an experiment's challenger. */
+  variant?: string | null;
   ticket?: Ticket | null;
   /** A task without a ticket (a one-shot): its text. */
   task?: string;
@@ -203,7 +205,7 @@ export const lastTalked = (db: Db): number | null => lastJobAt(db, "lead");
 const isConfig = (cfg: Partial<Config> | undefined): cfg is Config => !!cfg && typeof cfg.maxWorkers === "number" && !!cfg.budget;
 
 export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: CompileOpts): Compiled {
-  const role = loadRole(c.home, o.role);
+  const role = loadRole(c.home, o.role, o.variant);
   const t = o.ticket ?? null;
   const scopes = [...(t?.repo ? [`repo:${t.repo}`] : []), ...(o.scopes ?? [])];
 
