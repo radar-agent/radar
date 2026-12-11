@@ -139,7 +139,7 @@ test("Linear comes from Linear's own MCP server, for the lead only; its key reac
   const { mcpServers } = await import("../src/services/service.ts");
   const { setOption } = await import("../src/services/service.ts");
   const { linearService } = await import("../src/services/linear/index.ts");
-  const { ClaudeHarness } = await import("../src/harness/claude.ts");
+  const { ClaudeHarness } = await import("../src/harness/claude/index.ts");
   const { BUILT_IN: SERVICES } = await import("../src/services/index.ts");
   assert.deepEqual(mcpServers(w.db, SERVICES, "lead"), {}, "not connected: nothing");
   setSecret(w, "human:me", "LINEAR_API_KEY", "lin_api_testkeyvalue0000000000000000000000");

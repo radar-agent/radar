@@ -19,10 +19,10 @@
 // characters / 4 by category, until a compaction; a request's estimate is what its thread held when it started.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { nowMs } from "../lib/time.ts";
-import { program } from "../policy/shell.ts";
-import { blockTokens, type Category, type Cats, zeroCats } from "../usage/categories.ts";
-import type { Ledger, LedgerRequest, LedgerTool } from "./harness.ts";
+import { nowMs } from "../../lib/time.ts";
+import { program } from "../../policy/shell.ts";
+import { blockTokens, type Category, type Cats, zeroCats } from "../../usage/categories.ts";
+import type { Ledger, LedgerRequest, LedgerTool } from "../harness.ts";
 
 type Entry = {
   type?: string;
@@ -30,6 +30,8 @@ type Entry = {
   timestamp?: string;
   isMeta?: boolean;
   isCompactSummary?: boolean;
+  /** The provider's request id, on an assistant line. */
+  requestId?: string;
   message?: { id?: string; model?: string; usage?: Record<string, unknown>; content?: unknown };
   attachment?: Record<string, unknown>;
 };
@@ -195,6 +197,7 @@ export function foldLines(lines: string[], parentTool: string | null, file = "ma
         const window: Cats = { ...held, system: held.system + (snapshot?.system ?? 0), schemas: held.schemas + (snapshot?.schemas ?? 0) };
         r = {
           key,
+          id: e.requestId ?? null,
           parentTool,
           at: start,
           first: at,
@@ -223,6 +226,7 @@ export function foldLines(lines: string[], parentTool: string | null, file = "ma
       }
       r.last = at;
       r.line = i;
+      if (!r.id && e.requestId) r.id = e.requestId;
       const u = e.message.usage ?? {};
       r.input = u.input_tokens != null ? num(u.input_tokens) : r.input;
       r.cacheRead = u.cache_read_input_tokens != null ? num(u.cache_read_input_tokens) : r.cacheRead;
@@ -325,6 +329,7 @@ export function foldModelCalls(lines: string[], file: string): Req[] {
     const start = sent?.at ?? at;
     out.push({
       key: `${file}:${came.requestId ?? i}`,
+      id: came.requestId ?? null,
       parentTool: null,
       at: start,
       first: at,

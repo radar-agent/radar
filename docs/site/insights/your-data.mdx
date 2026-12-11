@@ -3,7 +3,7 @@ title: Where your data goes
 description: What stays on your machine, what each AI model provider, git host and connected service receives, what waits for your OK, and how to control each one.
 ---
 
-Radar keeps what it knows in one folder on your computer. Data leaves it only to go to places you set up: the AI model your agents run on, the git host your code lives on, and the services you connect, such as Slack or Google Drive. Radar itself sends nothing to its makers or anyone else: no telemetry, no usage statistics, no update checks.
+Radar keeps what it knows in one folder on your computer. Data leaves it only to go to places you set up: the AI model your agents run on, the git host your code lives on, and the services you connect, such as Slack or Google Drive. Radar itself sends nothing to its makers or anyone else: no telemetry, no usage statistics, no update checks. The AI coding tools Radar starts report their token usage to Radar over a port on your own computer, which Radar keeps in its folder ([where the numbers come from](/docs/insights/usage#where-the-numbers-come-from)); for those runs, Codex's own usage metrics, which go to OpenAI by default, are turned off.
 
 So the honest answer to "who sees my code?" is: whoever provides the model you chose. If that's a model running on your own computer, nobody else does. If it's a hosted model, that provider does, under its terms, and Radar tells you for each one whether those terms let it train on what it's sent.
 

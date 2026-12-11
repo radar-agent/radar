@@ -148,7 +148,7 @@ test("Codex names its own session: the lead's is the first rollout begun in its 
 });
 
 test("Claude Code pausing an interactive session at a limit is the agent down; its other notes aren't", async () => {
-  const { claudeMessage } = await import("../src/harness/claude.ts");
+  const { claudeMessage } = await import("../src/harness/claude/index.ts");
   const { resetTime } = await import("../src/harness/down.ts");
   const paused = { type: "system", subtype: "informational", content: "Usage limit reached · set to continue automatically at 5:30pm" };
   const grace = {

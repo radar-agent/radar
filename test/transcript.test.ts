@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { banner } from "../src/conductor/worker.ts";
-import { ClaudeHarness } from "../src/harness/claude.ts";
+import { ClaudeHarness } from "../src/harness/claude/index.ts";
 import { Transcript, wrap } from "../src/harness/transcript.ts";
 import { DEFAULT_CONFIG } from "../src/lib/config.ts";
 import { addRepo } from "../src/pool/pool.ts";

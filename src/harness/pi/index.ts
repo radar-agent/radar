@@ -4,15 +4,17 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentEnvSpec } from "../lib/agent-env.ts";
-import type { Config } from "../lib/config.ts";
-import { EFFORT_LEVELS } from "../lib/effort.ts";
-import { APP_DEFAULTS } from "../lib/home.ts";
-import { type DataUse, openRouterDataUse, TERMS } from "./data-use.ts";
+import type { AgentEnvSpec } from "../../lib/agent-env.ts";
+import type { Config } from "../../lib/config.ts";
+import { EFFORT_LEVELS } from "../../lib/effort.ts";
+import { APP_DEFAULTS } from "../../lib/home.ts";
+import { type DataUse, openRouterDataUse, TERMS } from "../data-use.ts";
 import {
   type Harness,
   type HarnessAdapter,
   type InteractiveSpec,
+  type Ledger,
+  type LedgerOpts,
   NO_USAGE,
   onPath,
   type RunResult,
@@ -22,11 +24,13 @@ import {
   specModel,
   type Tool,
   type Usage,
-} from "./harness.ts";
-import { chatMessage, chatParts, effortArg, foldStream, headlessFromStream, mappedTools, promptBox, runEnv } from "./kit.ts";
-import { isHosted, localLaunch, mapServers, proxyLaunch } from "./mcp.ts";
-import { discoverPi, PI_PROVIDERS, piAuthKind, piModelInfo, piOpenRouterPrivate } from "./offers.ts";
-import { Transcript } from "./transcript.ts";
+} from "../harness.ts";
+import { chatMessage, chatParts, effortArg, foldStream, headlessFromStream, mappedTools, promptBox, runEnv } from "../kit.ts";
+import { isHosted, localLaunch, mapServers, proxyLaunch } from "../mcp.ts";
+import { discoverPi, PI_PROVIDERS, piAuthKind, piModelInfo, piOpenRouterPrivate } from "../offers.ts";
+import { readTelemetry, telemetryDir, telemetryLedger } from "../telemetry.ts";
+import { Transcript } from "../transcript.ts";
+import { PI_TELEMETRY, piSessionLedger } from "./telemetry.ts";
 
 /** Whether a pi provider may train on what it's sent: its terms, or the account it's logged in with. */
 export function piDataUse(connection: string | null, model: string | null, custom: boolean): DataUse {
@@ -57,6 +61,9 @@ export const PI_ENV: AgentEnvSpec = {
 export const PI_GUARD = join(APP_DEFAULTS, "harness", "pi", "radar-guard.ts");
 /** Radar's MCP client for pi (pi itself starts with --no-mcp): loaded only when a run has servers. */
 export const PI_MCP = join(APP_DEFAULTS, "harness", "pi", "radar-mcp.ts");
+/** Radar's usage extension (defaults/harness/pi/radar-usage.ts): each request, tool call, compaction and cache
+ *  refresh, written to the session's telemetry file. */
+export const PI_USAGE = join(APP_DEFAULTS, "harness", "pi", "radar-usage.ts");
 
 /** The servers in the shape pi's MCP extension starts them: everything over stdio, a hosted server through Radar's
  *  proxy. A server that signs in with OAuth in the harness is left out: pi has no sign-in of its own for one (Radar's,
@@ -129,6 +136,7 @@ export function piParser(tx: Transcript): StreamCommand["parse"] {
       isError?: boolean;
       message?: PiMessage;
       error?: unknown;
+      id?: unknown;
     };
     try {
       ev = JSON.parse(line);
@@ -137,6 +145,19 @@ export function piParser(tx: Transcript): StreamCommand["parse"] {
     }
     const failed = piLineError(ev);
     if (failed) return { print: `\x1b[31m✗ ${failed}\x1b[0m`, error: failed };
+    // The session header: the id its telemetry is filed under (radar-usage.ts).
+    if (ev.type === "session" && typeof ev.id === "string") return { session: ev.id };
+    // A compaction's summary is a model call of its own, outside the messages.
+    const compacted = ev.type === "compaction_end" ? (ev.result as { usage?: PiMessage["usage"] } | undefined)?.usage : undefined;
+    if (compacted) {
+      const u = compacted;
+      usage.input += u.input ?? 0;
+      usage.output += u.output ?? 0;
+      usage.cacheRead += u.cacheRead ?? 0;
+      usage.cacheWrite += u.cacheWrite ?? 0;
+      usage.costUsd += u.cost?.total ?? 0;
+      return { usage: { ...usage } };
+    }
     if (ev.type === "tool_execution_start" && ev.toolName === PI_REPLY_TOOL) return { reply: ev.args ?? {} };
     if (ev.type === "tool_execution_start") return { print: tx.tool(ev.toolName ?? "?", ev.args ?? {}, ev.toolCallId) };
     if (ev.type === "tool_execution_end") {
@@ -202,6 +223,7 @@ export class PiHarness implements Harness {
       effort?: RunSpec["effort"];
       mcp?: RunSpec["mcp"];
       reply?: RunSpec["reply"];
+      env?: RunSpec["env"];
     },
     dir: string | null,
   ): string[] {
@@ -214,6 +236,10 @@ export class PiHarness implements Harness {
       ...(tools.length ? ["--tools", tools.join(",")] : ["--no-tools"]),
       "--extension",
       PI_GUARD,
+      "--extension",
+      PI_USAGE,
+      "--radar-telemetry",
+      telemetryDir(this.name, { ...process.env, ...spec.env }),
       "--no-mcp",
       ...(dir ? mcpArgs(spec.mcp, dir) : []),
       ...(model ? ["--model", model] : []),
@@ -265,6 +291,16 @@ export class PiHarness implements Harness {
       argv: ["pi", "--mode", "json", "--no-session", "--append-system-prompt", sysFile, ...this.common(spec, spec.scratchDir), spec.prompt],
       parse: piParser(new Transcript({ cwd: spec.cwd, label: spec.label ?? spec.role })),
     };
+  }
+
+  /** A session's requests and tool calls: from Radar's extension (PI_TELEMETRY), else from pi's own session file. */
+  ledger(cwd: string, session: string, o: LedgerOpts = {}): Ledger | null {
+    const env = o.env ?? process.env;
+    const t = readTelemetry(this.name, session, env);
+    if (t?.length) return telemetryLedger(session, t, this.name);
+    const file = piSessionFile(cwd, session, env);
+    const l = file ? piSessionLedger(file, session) : null;
+    return l ? { ...l, harness: this.name } : null;
   }
 
   interactiveCommand(spec: InteractiveSpec): string[] {
@@ -341,6 +377,7 @@ export const piAdapter: HarnessAdapter = {
   // Its conversation, under the id Radar starts it with (--session-id), in the chat lines Claude Code writes too.
   sessionLog: { file: (cwd, o) => piSessionFile(cwd, o.id, o.env), message: chatMessage, parts: chatParts },
   tui: promptBox(),
+  telemetry: PI_TELEMETRY,
   hook: {
     calls: (p) => [{ name: String(p.tool ?? "?"), input: (p.input ?? {}) as Record<string, unknown> }],
     deny: (reason) => JSON.stringify({ block: true, reason }),

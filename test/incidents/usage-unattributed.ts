@@ -54,6 +54,28 @@ const quiet = (session: string): Harness => ({
     ms: 9000,
     session,
   }),
+  // pi's telemetry (Radar's extension): the run's one model request, matching its totals.
+  ledger: (_cwd, s) => ({
+    session: s,
+    harness: "pi",
+    requests: [
+      {
+        seq: 1,
+        parentTool: null,
+        at: Date.now() - 9000,
+        ms: 9000,
+        ttftMs: null,
+        model: "deepseek-v4.1-flash",
+        input: 4000,
+        cacheRead: 20_000,
+        cacheWrite: 0,
+        output: 300,
+        tools: 0,
+        compacted: false,
+      },
+    ],
+    tools: [],
+  }),
   interactiveCommand: () => [],
   streamCommand: () => ({ argv: [], parse: () => null }),
 });

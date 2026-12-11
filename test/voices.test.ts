@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import type { Harness, RunResult, RunSpec } from "../src/harness/harness.ts";
-import { parsePiEvents } from "../src/harness/pi.ts";
+import { parsePiEvents } from "../src/harness/pi/index.ts";
 import { editRatio, lineDiff } from "../src/learn/edits.ts";
 import { digest, runSleep } from "../src/learn/sleep.ts";
 import { frontmatter } from "../src/lib/layers.ts";

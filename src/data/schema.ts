@@ -865,6 +865,11 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE workers ADD COLUMN variant TEXT;
   `,
+  // 50: what made a request when it wasn't the agent's own turn (a tool's own model call, a compaction, a cache
+  // refresh), in its harness's words, from the harness's telemetry (src/harness/telemetry.ts).
+  `
+  ALTER TABLE requests ADD COLUMN via TEXT;
+  `,
 ];
 
 const hashes = new Map<string, number>();

@@ -19,7 +19,7 @@ import { isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { isLoggedOut, isUsageLimit, resetTime } from "../src/harness/down.ts";
 import type { HarnessAdapter, InteractiveSpec, RunSpec, Tool } from "../src/harness/harness.ts";
-import { effortArg, StreamFold } from "../src/harness/kit.ts";
+import { effortArg, ownCommand, StreamFold } from "../src/harness/kit.ts";
 import { ADAPTERS, harnessModel, harnessNotes } from "../src/harness/registry.ts";
 import { parseRoute, type Route } from "../src/harness/routes.ts";
 import { downIn } from "../src/lead/fallback.ts";
@@ -30,7 +30,13 @@ import { type World, world } from "./helpers.ts";
 // Stand-ins for every harness's binary, and nothing else that could be one: a test never reaches a real CLI.
 const BIN = mkdtempSync(join(tmpdir(), "radar-contract-bin-"));
 process.env.PATH = `${BIN}:/usr/bin:/bin`;
-process.on("exit", () => rmSync(BIN, { recursive: true, force: true }));
+// A harness started under `radar telemetry-sink` files its telemetry in this home, never the person's.
+const HOME_DIR = mkdtempSync(join(tmpdir(), "radar-contract-home-"));
+process.env.RADAR_HOME = HOME_DIR;
+process.on("exit", () => {
+  rmSync(BIN, { recursive: true, force: true });
+  rmSync(HOME_DIR, { recursive: true, force: true });
+});
 
 type Fixture = {
   /** A configuration it runs on (its model is swapped to check the model reaches it). */
@@ -228,15 +234,17 @@ function fake(bin: string): () => string[] {
 function starts(a: HarnessAdapter, r: Route, o: Parameters<typeof runSpec>[1] = {}): [string, string[], string | null][] {
   const h = a.create(w.cfg);
   const stream = h.streamCommand(inTab(r, o));
-  const argvOf = fake(stream.argv[0] as string);
+  // A harness whose telemetry Radar receives starts under `radar telemetry-sink`: the stand-in is its own command.
+  const own = ownCommand(stream.argv);
+  const argvOf = fake(own[0] as string);
   h.runHeadless(runSpec(r, o));
   const headless = argvOf();
-  assert.ok(headless.length, `${a.name}: the headless run started ${stream.argv[0]}`);
+  assert.ok(headless.length, `${a.name}: the headless run started ${own[0]}`);
   const tab = inTab(r, o);
   return [
     ["headless", headless, null],
-    ["stream", stream.argv, null],
-    ["interactive", h.interactiveCommand(tab), tab.scratchDir],
+    ["stream", own, null],
+    ["interactive", ownCommand(h.interactiveCommand(tab)), tab.scratchDir],
   ];
 }
 

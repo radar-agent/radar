@@ -7,7 +7,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { applyCatalog, budgetHold, budgetsOf, effortFor, layerOff, windowEnd, windowStart } from "../src/harness/catalog.ts";
 import { type RouteState, roleRouteLine } from "../src/harness/models-view.ts";
 import { OfferError, parsePiModels, readModelsJson, removeServer, saveServer, setProviderKey, tokens } from "../src/harness/offers.ts";
-import { parsePiEvents } from "../src/harness/pi.ts";
+import { parsePiEvents } from "../src/harness/pi/index.ts";
 import { accountOf, harnessModel, parseRoute, pickRoute, routesFor, routeText, validateRoutes } from "../src/harness/routes.ts";
 import { DEFAULT_CONFIG, patchConfig } from "../src/lib/config.ts";
 import { nowMs } from "../src/lib/time.ts";

@@ -1,6 +1,6 @@
 // The usage ledger: where a run's tokens and time went. Three tables:
 //   run_context   the compiled starting context of each run, one row per section (soul, role, rules, memory, …)
-//   requests      one row per model request (from the harness's transcript: src/harness/claude-transcript.ts)
+//   requests      one row per model request (from what the harness reports: its adapter's `ledger`, src/harness/telemetry.ts)
 //   tool_runs     one row per tool call
 // Numbers only: prompts, arguments and output stay in the harness's own transcript.
 //
@@ -216,6 +216,7 @@ function inserts(db: Db, harness: string, grain: Grain) {
         context: r.context ?? r.input + r.cacheRead + r.cacheWrite,
         tools: r.tools,
         compacted: r.compacted ? 1 : 0,
+        via: r.via ?? null,
         ...Object.fromEntries([...CAT_COLS, "o_reasoning", "o_calls"].map((c, i) => [c, cats[i]])),
         ...Object.fromEntries(cols.map((k) => [k, tags[k]])),
         harness,

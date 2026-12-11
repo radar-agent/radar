@@ -60,7 +60,7 @@ function news(idle: boolean): Promise<string> {
 
 /** A one-shot run's shaped reply (RADAR_REPLY_SCHEMA, a JSON Schema file): a tool pi holds to the schema, telling the
  *  model what's wrong until it fits, that ends the run when called. Radar reads its arguments from pi's event stream
- *  (src/harness/pi.ts: PI_REPLY_TOOL). */
+ *  (src/harness/pi/index.ts: PI_REPLY_TOOL). */
 // biome-ignore lint/suspicious/noExplicitAny: pi's ExtensionAPI isn't a dependency of Radar.
 function replyTool(pi: any): void {
   const file = process.env.RADAR_REPLY_SCHEMA;

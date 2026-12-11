@@ -18,6 +18,7 @@ import {
 import * as cursors from "../data/tables/cursors.ts";
 import { ADAPTERS, adapterOf } from "../harness/registry.ts";
 import { accountOf, parseRoute, type Route, routeText } from "../harness/routes.ts";
+import { telemetryWritten } from "../harness/telemetry.ts";
 import type { Config } from "../lib/config.ts";
 import { nowMs } from "../lib/time.ts";
 import { catchUpSummaries, recordLedgerSince, usageTags } from "./ledger.ts";
@@ -67,9 +68,13 @@ export function foldLead(
     let done = false;
     for (const a of candidates) {
       const h = a.create(c.cfg);
-      // A harness with a session log: its file says whether there's anything to read, and whether it changed.
-      const file = a.sessionLog?.file(c.home.root, { id: s.id, ...env }) ?? null;
-      if (a.sessionLog && (!file || !existsSync(file))) continue;
+      // A harness with a session log: its file, and the telemetry Radar keeps for the session, say whether there's
+      // anything to read and whether it changed. Telemetry alone is enough for one whose log Radar can't find by its
+      // id (Codex's interactive app).
+      const logged = a.sessionLog?.file(c.home.root, { id: s.id, ...env }) ?? null;
+      const file = logged && existsSync(logged) ? logged : null;
+      const told = telemetryWritten(a.name, s.id, o.env);
+      if (a.sessionLog && !file && told == null) continue;
       if (!h.ledger) {
         if (file) {
           out.skipped.push(`${s.id} (${a.label} can't be read into the ledger yet)`);
@@ -79,7 +84,7 @@ export function foldLead(
         continue;
       }
       const key = `lead-ledger:${s.id}`;
-      const mtime = file ? Math.floor(statSync(file).mtimeMs) : null;
+      const mtime = file || told != null ? Math.max(file ? Math.floor(statSync(file).mtimeMs) : 0, told ?? 0) : null;
       if (mtime != null && cursor(key) === mtime) {
         done = true;
         break;
@@ -101,10 +106,11 @@ export function foldLead(
       out.skipped.push(`${s.id} (${named.label} keeps no usage report Radar reads)`);
   }
   try {
-    // A run's own report where its harness keeps one by session id (no checkout needed: Grok Build's), else a summary.
+    // A run's own report where its harness keeps one by session id (no checkout needed: Grok Build's report, the
+    // telemetry Radar keeps), else a summary.
     out.summaries = catchUpSummaries(c.db, (u) => {
       const a = adapterOf(u.harness);
-      if (!a || a.sessionLog || !u.session) return null;
+      if (!a || !u.session || (a.sessionLog && telemetryWritten(a.name, u.session, o.env) == null)) return null;
       return a.create(c.cfg).ledger?.(c.home.root, u.session, env) ?? null;
     });
   } catch {}

@@ -165,7 +165,7 @@ A small model (tagged `small` on the Models page, or any model on a server the p
 | `src/harness/models-view.ts` | The view the UI, the CLI and the lead share; scorecards; `testRoute` |
 | `src/harness/index.ts` | `runRole` with fallback, or on a configuration it's given (`routeBlocked`); `connectionEnv`; `recordUsage` |
 | `src/harness/kit.ts`, `down.ts`, `holds.ts`, `src/lib/effort.ts` | What adapters share: the stream's reduction (`StreamFold`), the hook, run and connection environments, effort mapping; the agent being down (`isAgentDown`, `resetTime`, with each adapter's `down` words); holds per connection, read from the agent exits (`agentsFailing`, `probing`) |
-| `src/harness/claude.ts`, `pi.ts`, `codex.ts`, `grok/` | The adapters: discovery, model, effort, connections, hooks, error reporting, session logs. How to write one: `src/harness/README.md` |
+| `src/harness/claude/`, `pi/`, `codex/`, `grok/` | The adapters: discovery, model, effort, connections, hooks, error reporting, session logs, telemetry. How to write one: `src/harness/README.md` |
 | `src/harness/pick.ts` | `routeForWork`: the configuration work starts on now (the conductor's and the briefing's), `isSmall` |
 | `src/conductor/conductor.ts` | `routeForTicket`, holding and probing per connection, caps reached |
 | `src/conductor/worker.ts` | A worker's run on its configuration |

@@ -1,10 +1,10 @@
-// pi as a harness (src/harness/pi.ts): what it's started with on each of its three paths (a headless run, a worker's
+// pi as a harness (src/harness/pi/index.ts): what it's started with on each of its three paths (a headless run, a worker's
 // stream, an attended tab), and its event stream read the same way on both the headless and the worker's path.
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { PI_GUARD, PiHarness, parsePiEvents, piAdapter } from "../src/harness/pi.ts";
+import { PI_GUARD, PiHarness, parsePiEvents, piAdapter } from "../src/harness/pi/index.ts";
 import { harnessNotes } from "../src/harness/registry.ts";
 import { type World, world } from "./helpers.ts";
 

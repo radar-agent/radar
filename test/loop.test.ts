@@ -154,7 +154,7 @@ test("risk and effort: full risk means high effort at least; never max; xhigh ne
 });
 
 test("Claude Code workers run at the ticket's effort", async () => {
-  const { ClaudeHarness } = await import("../src/harness/claude.ts");
+  const { ClaudeHarness } = await import("../src/harness/claude/index.ts");
   const s = new ClaudeHarness(w.cfg).streamCommand({
     role: "coder",
     system: "",
@@ -195,7 +195,7 @@ test("breaking a rule on purpose is recorded with its reason; a rule broken ofte
 });
 
 test("the lead's conversation resumes with today's instructions; a new one gets an id Radar chose", async () => {
-  const { ClaudeHarness, claudeTranscript } = await import("../src/harness/claude.ts");
+  const { ClaudeHarness, claudeTranscript } = await import("../src/harness/claude/index.ts");
   const h = new ClaudeHarness(w.cfg);
   const base = {
     role: "lead",
@@ -206,11 +206,12 @@ test("the lead's conversation resumes with today's instructions; a new one gets 
     tier: "frontier" as const,
     scratchDir: w.dir,
   };
-  const resumed = h.interactiveCommand({ ...base, session: { id: "abc", resume: true } });
+  const { ownCommand } = await import("../src/harness/kit.ts");
+  const resumed = ownCommand(h.interactiveCommand({ ...base, session: { id: "abc", resume: true } }));
   assert.deepEqual(resumed.slice(0, 3), ["claude", "--resume", "abc"]);
   assert.ok(resumed.includes("--append-system-prompt-file"), "today's system prompt");
   assert.equal(resumed.at(-1), "first message", "a prompt goes in as the resumed conversation's next message");
-  const fresh = h.interactiveCommand({ ...base, session: { id: "new-id", resume: false } });
+  const fresh = ownCommand(h.interactiveCommand({ ...base, session: { id: "new-id", resume: false } }));
   assert.deepEqual(fresh.slice(0, 3), ["claude", "--session-id", "new-id"]);
   assert.equal(fresh.at(-1), "first message");
   assert.equal(claudeTranscript("/Users/x/.radar", "abc", { CLAUDE_CONFIG_DIR: "/c" }), "/c/projects/-Users-x--radar/abc.jsonl");

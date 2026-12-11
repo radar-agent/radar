@@ -321,7 +321,7 @@ test("AI attribution in commits is refused unless the config allows it, on every
   assert.equal(decide(commit("🤖 Generated with [Claude Code](https://claude.com/claude-code)"), coder, w.home).allow, false);
   assert.equal(decide(commit("Co-Authored-By: Sam Lee <sam@example.com>"), coder, w.home).allow, true, "people can still co-author");
   assert.equal(decide(commit("Co-Authored-By: Claude <noreply@anthropic.com>"), coder, w.home, { attribution: true }).allow, true);
-  const { claudeHookSettings } = await import("../src/harness/claude.ts");
+  const { claudeHookSettings } = await import("../src/harness/claude/index.ts");
   assert.equal((claudeHookSettings() as { attribution?: boolean }).attribution, false);
   assert.match(
     JSON.stringify((claudeHookSettings() as { hooks: { Stop: unknown } }).hooks.Stop),

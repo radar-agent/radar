@@ -522,12 +522,14 @@ From the lead, after a day of PR rounds (2026-12-01). Today a budget is a rule t
 
 ## Considered, not chosen
 
-- **Claude Code's built-in OpenTelemetry** (`CLAUDE_CODE_ENABLE_TELEMETRY` sends per-request tokens, cost and tool durations to an OTLP endpoint). It only covers Claude Code, and it would need an OTLP receiver in Radar. The stream already carries the same facts for every harness.
 - **Storing the context itself**, to browse what each request held, as dsh's Context Browser does. Disk is a hard constraint, and the harnesses already keep transcripts. The per-run view reads the transcript on demand instead (Next, item 6).
 - **Folding everything from transcripts** instead of the stream. Transcripts live on the machine that ran the agent, and Claude Code prunes them. The stream reaches the hub as the run happens. Transcripts are only for the lead and for backfill.
 - **A Docker budget as a percentage.** Docker doesn't report its disk's capacity without running a container, so the budget is in GB.
 
 ## Decisions
+
+- **Harness telemetry, built.** The stream and the transcript don't carry every model call: Claude Code's WebSearch makes one of its own that no transcript shows (a quarter of one research run's tokens), and pi's compactions and cache refreshes aren't messages. Each harness's usage now comes from its most complete source, declared on its adapter (`telemetry`, `src/harness/README.md`): Claude Code's and Codex's OpenTelemetry through `radar telemetry-sink`, Radar's pi extension, Grok Build's `usage.json`. Grok Build's OpenTelemetry was left out: per turn like its report, protobuf only, no cost, and it ignores resource attributes.
+
 
 Recommended in the lead's review; the person approved starting.
 

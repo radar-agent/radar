@@ -4,13 +4,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentEnvSpec } from "../lib/agent-env.ts";
-import type { Config } from "../lib/config.ts";
-import type { EffortLevel } from "../lib/effort.ts";
-import { run } from "../lib/run.ts";
-import { hookCommand } from "../lib/self.ts";
-import { foldTranscript } from "./claude-transcript.ts";
-import { TERMS } from "./data-use.ts";
+import type { AgentEnvSpec } from "../../lib/agent-env.ts";
+import type { Config } from "../../lib/config.ts";
+import type { EffortLevel } from "../../lib/effort.ts";
+import { run } from "../../lib/run.ts";
+import { hookCommand } from "../../lib/self.ts";
+import { TERMS } from "../data-use.ts";
 import {
   type Harness,
   type HarnessAdapter,
@@ -27,11 +26,25 @@ import {
   specModel,
   type Tool,
   type Usage,
-} from "./harness.ts";
-import { chatMessage, chatParts, claudeHooks, effortArg, hubSecretOf, mappedTools, promptBox, runEnv, vaultConnectionEnv } from "./kit.ts";
-import { claudeServer, mapServers } from "./mcp.ts";
-import type { ConnectionStatus, Offer } from "./offers.ts";
-import { Transcript } from "./transcript.ts";
+} from "../harness.ts";
+import {
+  chatMessage,
+  chatParts,
+  claudeHooks,
+  effortArg,
+  hubSecretOf,
+  mappedTools,
+  promptBox,
+  runEnv,
+  vaultConnectionEnv,
+  withTelemetry,
+} from "../kit.ts";
+import { claudeServer, mapServers } from "../mcp.ts";
+import type { ConnectionStatus, Offer } from "../offers.ts";
+import { mergeTelemetry, readTelemetry, telemetryLedger } from "../telemetry.ts";
+import { Transcript } from "../transcript.ts";
+import { CLAUDE_TELEMETRY } from "./telemetry.ts";
+import { foldTranscript } from "./transcript.ts";
 
 /** Claude Code's login and model choice: what its environment may carry, and the credential scrub for what it starts. */
 export const CLAUDE_ENV: AgentEnvSpec = {
@@ -77,11 +90,14 @@ export function claudeLedger(cwd: string, session: string, env: NodeJS.ProcessEn
     const real = realpathSync(cwd);
     if (real !== cwd) dirs.push(real);
   } catch {}
+  const tel = readTelemetry("claude", session, env);
   for (const d of dirs) {
     const path = claudeTranscript(d, session, env);
-    if (existsSync(path)) return foldTranscript(path, session, o);
+    if (!existsSync(path)) continue;
+    const l = foldTranscript(path, session, o);
+    return l && tel ? mergeTelemetry(l, tel) : l;
   }
-  return null;
+  return tel?.length ? telemetryLedger(session, tel) : null;
 }
 
 /** Where Claude Code compacts on its own, in tokens, when the person set CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (a percentage
@@ -179,8 +195,18 @@ export class ClaudeHarness implements Harness {
     // A shaped reply: Claude Code gives the model a StructuredOutput tool held to the schema, and returns its value as
     // `structured_output`.
     const reply = spec.reply ? ["--json-schema", JSON.stringify(spec.reply)] : [];
-    const args = ["-p", "--output-format", "json", "--session-id", session, ...sys, ...reply, ...this.common(spec)];
-    const r = run("claude", args, {
+    const [bin, ...args] = withTelemetry(this.name, CLAUDE_TELEMETRY, [
+      "claude",
+      "-p",
+      "--output-format",
+      "json",
+      "--session-id",
+      session,
+      ...sys,
+      ...reply,
+      ...this.common(spec),
+    ]) as [string, ...string[]];
+    const r = run(bin, args, {
       cwd: spec.cwd,
       input: spec.prompt,
       timeoutMs: spec.timeoutMs ?? 10 * 60_000,
@@ -223,7 +249,7 @@ export class ClaudeHarness implements Harness {
   streamCommand(spec: InteractiveSpec): StreamCommand {
     const sysFile = join(spec.scratchDir, `${spec.role}.system.md`);
     writeFileSync(sysFile, spec.system);
-    const argv = [
+    const argv = withTelemetry(this.name, CLAUDE_TELEMETRY, [
       "claude",
       "-p",
       "--output-format",
@@ -232,7 +258,7 @@ export class ClaudeHarness implements Harness {
       "--append-system-prompt-file",
       sysFile,
       ...this.common(spec),
-    ];
+    ]);
     const tx = new Transcript({ cwd: spec.cwd, label: spec.label ?? spec.role });
     return {
       argv,
@@ -318,15 +344,23 @@ export class ClaudeHarness implements Harness {
     // conversation's next message.
     const prompt = spec.prompt.trim() ? [spec.prompt] : [];
     if (spec.session?.resume)
-      return ["claude", "--resume", spec.session.id, "--append-system-prompt-file", sysFile, ...this.common(spec), ...prompt];
-    return [
+      return withTelemetry(this.name, CLAUDE_TELEMETRY, [
+        "claude",
+        "--resume",
+        spec.session.id,
+        "--append-system-prompt-file",
+        sysFile,
+        ...this.common(spec),
+        ...prompt,
+      ]);
+    return withTelemetry(this.name, CLAUDE_TELEMETRY, [
       "claude",
       ...(spec.session ? ["--session-id", spec.session.id] : []),
       "--append-system-prompt-file",
       sysFile,
       ...this.common(spec),
       ...prompt,
-    ];
+    ]);
   }
 }
 
@@ -494,5 +528,6 @@ export const claudeAdapter: HarnessAdapter = {
   autoCompact: (window, env) => claudeAutoCompact(window, env),
   // A UserPromptSubmit hook's stdout is added to the prompt as is.
   tui: promptBox(),
+  telemetry: CLAUDE_TELEMETRY,
   hook: claudeHooks({ prompt: "stdout" }),
 };

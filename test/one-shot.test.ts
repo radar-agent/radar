@@ -108,7 +108,7 @@ test("usage-complete holds every harness that keeps a ledger to it, asked of the
       )
       .run(nowMs(), harness, "coder", null, "m", 100, 10, 0, 0, 0, 0, 1, session);
   add("claude", "s-claude");
-  add("pi", "s-pi"); // pi keeps no ledger: not held to one
+  add("grok", "s-grok"); // Grok Build's report is per turn and misses some calls: not held to one
   const what = inv.check(w.db, 0).map((v) => v.what);
   assert.equal(what.length, 1);
   assert.match(what[0] ?? "", /session s-claude/);
