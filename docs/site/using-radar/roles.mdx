@@ -80,7 +80,7 @@ What each part means:
 | Part | What it is |
 |---|---|
 | **Tools** | What the agent may use: read files, search, run commands, edit, the web. **Read-only** means it may run only commands that change nothing. **Commits** says whether it keeps what it changes (a reviewer doesn't). |
-| **MCP servers** | The connected tools it may call beyond the code: a [service](/docs/integrations/services)'s, or a server you added with `radar mcp add`. |
+| **MCP servers** | The connected tools it may call beyond the code: a [service](/docs/integrations/tools-and-services)'s, or a server you added with `radar mcp add`. |
 | **Services** | The services whose read commands it may run (`radar <service> <verb>`). |
 | **Tier** | `frontier` or `small`: the size of model the role needs, used when it has no models of its own. |
 | **Budget** | How many tokens of starting context Radar may hand it: its instructions, your rules, its task and what memory has on it ([what an agent starts with](/docs/using-radar/memory#what-an-agent-starts-with)). |
