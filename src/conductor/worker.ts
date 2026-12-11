@@ -66,6 +66,7 @@ import { riskOf } from "../tasks/risk.ts";
 import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
 import { LiveTracker } from "../usage/live-context.ts";
 import { paneTitle } from "./conductor.ts";
+import { askSetup } from "./person-asks.ts";
 import { runScript } from "./script.ts";
 import { silence } from "./silence.ts";
 import { CHECK_TRIES, checkChange, escalate, routeOfRun, specOf } from "./small.ts";
@@ -190,7 +191,9 @@ export function finishRun(
         .filter((m) => m.name !== machine && m.online && m.enabled && !m.refused && !unhealthy(c.db, m.name, repo))
         .map((m) => m.name);
       const blame = markUnhealthy(c.db, machine, repo, e.setup.step, e.setup.output, id, elsewhere.length > 0);
+      // Ruled out with nowhere else to go, the ticket also waits on its own, so the machine's next try is another's.
       if (blame.on === "ticket") retryAt = blame.retry;
+      else if (blame.stops) retryAt = Math.max(blame.ticketRetry, blame.retry + 60_000);
       event(c.db, `machine:${machine}`, "setup_failed", id, {
         machine,
         repo,
@@ -200,7 +203,11 @@ export function finishRun(
         blame: blame.on,
         spread: blame.spread,
         elsewhere,
+        ...(blame.stops ? { stops: true } : {}),
       });
+      // The repo's work waits for this machine: only the person can fix it, so they're asked (once).
+      if (blame.stops && blame.first)
+        askSetup(c.db, { machine, repo, step: e.setup.step, output: e.setup.output, tickets: blame.tickets, retry: blame.retry });
     }
     const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", { error: `${e.why} on ${machine}`, agentDown: true, retryAt });
     if (!after) endWorker(c.db, id, epoch, "done");

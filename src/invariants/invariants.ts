@@ -370,6 +370,22 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
+    id: "person-fixes-asked",
+    says: "A problem only the person can fix is in their inbox while it lasts: a connection held because it lost its login, and a machine ruled out for a repo with nowhere else to run its work (its setup failing for ticket after ticket). One ask each, not one per try.",
+    incident:
+      "2026-12-11: Claude Code lost its login overnight and was started about forty times in five hours, each start raising a keychain prompt nobody could answer; after a reboot Docker was down and 45 runs failed setup in 13 minutes. Neither reached the person's inbox",
+    check(db, since) {
+      const out: Violation[] = [];
+      for (const e of events(db, ["workers_held"], since))
+        if (e.p.kind === "login" && e.p.account && !q.askedWithRef(db, `connection-login:${e.p.account}`, e.at, 60_000))
+          out.push(v(this.id, e, `${e.p.account} was held for a lost login with no ask in the person's inbox`));
+      for (const e of events(db, ["setup_failed"], since))
+        if (e.p.stops === true && !q.askedWithRef(db, `machine-setup:${e.p.machine}|${e.p.repo}`, e.at, 60_000))
+          out.push(v(this.id, e, `${e.p.machine} was ruled out for ${e.p.repo} with no ask in the person's inbox`));
+      return out;
+    },
+  },
+  {
     id: "usage-attributed",
     says: "Every run reaches the usage ledger, on every harness: per day and harness, the ledger holds at least 99% of the tokens the runs' `usage` rows report (by their own requests, or a summary row). Rows tagged as Radar's own session belong to a session `radar lead` noted, and every switch of the lead's configuration is followed by a note of the session it started.",
     incident:

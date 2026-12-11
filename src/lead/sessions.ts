@@ -25,7 +25,7 @@ import { lastAgentExit, lastLimitLiftedSeq, lastResumedSeq } from "../data/queri
 import { leadActionsSince } from "../data/queries/lead.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import { budgetHold } from "../harness/catalog.ts";
-import { isAgentDown } from "../harness/down.ts";
+import { isAgentDown, isLoggedOut } from "../harness/down.ts";
 import { agentsFailing, LIMIT_HOLD_MS } from "../harness/holds.ts";
 import { plainScreen } from "../harness/kit.ts";
 import { adapterOf, harnessLabel, installed } from "../harness/registry.ts";
@@ -448,6 +448,9 @@ export class LeadSessions {
         if (!best) return;
         const acct = this.unproven(best);
         if (acct) {
+          // A lost login is the person's to fix, and starting the agent to see is what can prompt them for it: back
+          // only once it's lifted (their answer, radar resume, or a worker that ran on it).
+          if (isLoggedOut(String(lastAgentExit(this.c.db, acct)?.payload.why ?? ""))) return;
           const p = this.deps.checkLimit(acct);
           if (!p) {
             // A harness with no limit check goes by the hold's end; one that stalled named no reset, so it waits

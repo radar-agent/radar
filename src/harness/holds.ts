@@ -1,6 +1,6 @@
 // Holds (AGENTS.md, "Hold"): a usage limit (until it resets), a lost login, or a run of quick deaths. Read from the
 // agent exits in the event log, so every reader sees the same hold.
-import type { Db } from "../data/db.ts";
+import { type Actor, type Db, event } from "../data/db.ts";
 import {
   agentExitsSince,
   claimedAndGoing,
@@ -22,23 +22,30 @@ export const HOLD_MS = 10 * 60_000;
  *  (`radar resume <connection>` once they have). */
 export const LIMIT_HOLD_MS = 30 * 60_000;
 export const LIMIT_HOLD_MAX_MS = 8 * 60 * 60_000;
-/** How many of a connection's latest exits are read to find its run of unstated limits. */
-const UNSTATED_STREAK = 50;
+/** How long a lost login holds at most: each probe that finds it still lost doubles the hold from HOLD_MS, since only
+ *  the person logs in again (and says so in their inbox, or with `radar resume <connection>`). */
+export const LOGIN_HOLD_MAX_MS = 2 * 60 * 60_000;
+/** How many of a connection's latest exits are read to find its run of unstated limits or lost logins. */
+const STREAK = 50;
 
-/** The hold after the newest of `exits` (newest first), all on one connection: LIMIT_HOLD_MS, doubled for every exit
- *  in the run of unstated usage limits ending with it that came after the hold before it had ended (a probe). */
-function unstatedHoldMs(exits: { at: number; payload: unknown }[]): number {
+/** The hold after the newest of `exits` (newest first), all on one connection: `base`, doubled up to `max` for every
+ *  exit in the run of exits matching `same` ending with it that came after the hold before it had ended (a probe). */
+function backedOffMs(
+  exits: { at: number; payload: unknown }[],
+  same: (why: string | undefined, at: number) => boolean,
+  base: number,
+  max: number,
+): number {
   const run: number[] = [];
   for (const e of exits) {
-    const why = (e.payload as { why?: string }).why;
-    if (!isUsageLimit(why) || resetTime(why as string, e.at) !== null) break;
+    if (!same((e.payload as { why?: string }).why, e.at)) break;
     run.unshift(e.at);
   }
-  let hold = LIMIT_HOLD_MS;
-  for (let i = 1; i < run.length; i++)
-    if ((run[i] as number) >= (run[i - 1] as number) + hold) hold = Math.min(hold * 2, LIMIT_HOLD_MAX_MS);
+  let hold = base;
+  for (let i = 1; i < run.length; i++) if ((run[i] as number) >= (run[i - 1] as number) + hold) hold = Math.min(hold * 2, max);
   return hold;
 }
+const unstated = (why: string | undefined, at: number) => isUsageLimit(why) && resetTime(why as string, at) === null;
 /** A usage-limit hold lets a probe through this often before the stated reset, since a limit can lift early. A probe
  *  into a limit still in force costs its ticket no attempt, and the hold goes on. */
 export const LIMIT_PROBE_MS = 60 * 60_000;
@@ -81,22 +88,32 @@ export function agentsFailing(
   if (isUsageLimit(newest.why)) {
     const stated = resetTime(newest.why as string, newest.at);
     if (stated === null) {
-      const until = newest.at + unstatedHoldMs(agentExitsSince(db, resumed, UNSTATED_STREAK, account));
+      const until = newest.at + backedOffMs(agentExitsSince(db, resumed, STREAK, account), unstated, LIMIT_HOLD_MS, LIMIT_HOLD_MAX_MS);
       return until > now ? { since: newest.at, until, why: newest.why as string, kind: "limit" } : null;
     }
     const resets = Math.max(stated, newest.at + 60_000);
     const until = Math.min(resets, newest.at + LIMIT_PROBE_MS);
     return until > now ? { since: newest.at, until, resets, why: newest.why as string, kind: "limit" } : null;
   }
-  // Logged out: one death is enough. Hold for HOLD_MS, then probe (the person may have logged in meanwhile).
-  if (isLoggedOut(newest.why))
-    return now - newest.at < HOLD_MS ? { since: newest.at, until: newest.at + HOLD_MS, why: newest.why as string, kind: "login" } : null;
+  // Logged out: one death is enough. Hold, then probe in case the person logged in without saying so; each probe that
+  // finds it still logged out doubles the hold.
+  if (isLoggedOut(newest.why)) {
+    const until =
+      newest.at + backedOffMs(agentExitsSince(db, resumed, STREAK, account), (why) => isLoggedOut(why), HOLD_MS, LOGIN_HOLD_MAX_MS);
+    return until > now ? { since: newest.at, until, why: newest.why as string, kind: "login" } : null;
+  }
   if (!newest.quick) return null;
   if (last.length < CRASH_RUN || !last.every((x) => x.quick) || now - newest.at >= HOLD_MS) return null;
   return { since: newest.at, until: newest.at + HOLD_MS, why: last.find((x) => x.why)?.why ?? "no reason given", kind: "crash" };
 }
 
 export type Hold = NonNullable<ReturnType<typeof agentsFailing>>;
+
+/** Ends the hold on one connection now (`radar resume <connection>`, or the person saying they logged in): a
+ *  `limit_lifted`, which agentsFailing reads like a passing limit check. */
+export function liftHold(db: Db, actor: Actor, account: string, why: string, was?: string): void {
+  event(db, actor, "limit_lifted", null, { account, why, ...(was ? { was } : {}) });
+}
 
 /** Whether a hold on `account` of `kind` carries on one already in force (recorded, not yet over, not ended by a
  *  resume or a lifted limit): another worker meeting the same limit extends the hold, and isn't news. */

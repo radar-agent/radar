@@ -103,6 +103,8 @@ function setupNews(p: Record<string, unknown>, ticket: string | null, out: strin
   const head = `${p.repo}'s ${p.step} step failed on ${p.machine}${out ? ` (${first(out, 200)})` : ""}, so ${ticket}'s agent didn't start (no attempt spent)`;
   const until = local(Number(p.retry_at), "time");
   const steps = `the steps are the person's (radar repo step ${p.repo})`;
+  if (p.stops === true)
+    return `${head}. It failed for ticket after ticket with nowhere else to run ${p.repo}'s work, so ${p.repo}'s work waits for ${p.machine}: one ticket tries at ${until}, the wait doubling each time. The person is asked in their inbox to fix it (it's the machine, such as Docker not running, or the step: ${steps}); their answer tries again at once`;
   if (p.blame === "ticket" && !p.spread)
     return `${head}. Only ${ticket} waits, until ${until}; ${p.repo}'s other work goes on. If its branch lacks something the step needs (added on its base since), no agent can rebase it, as the step runs first: ${steps}, so tell them the step should skip what isn't there`;
   const where =
@@ -323,7 +325,7 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
       items.push({
         seq: r.seq,
         at: r.at,
-        text: `workers can't start: the agent isn't logged in (${first(String(p.why ?? ""), 120)}). The person logs in (claude, then /login), then radar resume`,
+        text: `${p.account ?? "a connection"} isn't logged in (${first(String(p.why ?? ""), 120)}), so nothing starts on it: the person is asked in their inbox to log in, and their answer starts work on it again. Roles with another configuration use it meanwhile; don't start the logged-out agent yourself to check`,
       });
     } else if (r.kind === "budget_reached") {
       items.push({
