@@ -74,7 +74,8 @@ test("a script role runs its commands instead of an agent, commits in the checko
       `echo "export const client = 2;" \\`,
       "  > client.ts",
       "git add client.ts",
-      'git commit -qm "chore: regenerate the API client"',
+      // A script gets an agent's environment, which leaves the tests' GIT_AUTHOR_* out: it names its own author.
+      'git -c user.name=t -c user.email=t@t commit -qm "chore: regenerate the API client"',
       'radar done "$RADAR_TICKET" --status done --handoff "regenerated the client"',
       "```",
     ].join("\n"),
@@ -82,7 +83,7 @@ test("a script role runs its commands instead of an agent, commits in the checko
   assert.deepEqual(loadRole(sim.w.home, "regen").script, [
     'echo "export const client = 2;" > client.ts',
     "git add client.ts",
-    'git commit -qm "chore: regenerate the API client"',
+    'git -c user.name=t -c user.email=t@t commit -qm "chore: regenerate the API client"',
     'radar done "$RADAR_TICKET" --status done --handoff "regenerated the client"',
   ]);
   const t = sim.ticket("Regenerate the API client");
