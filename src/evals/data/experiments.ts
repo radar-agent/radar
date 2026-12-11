@@ -1,5 +1,5 @@
-// The `experiments` table (src/evals/data/schema.ts): a challenger configuration tested against a role's current one
-// on one type of work.
+// The `experiments` table (src/evals/data/schema.ts): a challenger tested against what a role runs now on one type of
+// work: another configuration (kind route), or a version of the role itself (kind role: its id is the version's).
 
 import { type Static, Type } from "typebox";
 import type { Db } from "../../data/db.ts";
@@ -17,6 +17,10 @@ export const ExperimentRow = Type.Object({
   ended_at: Nullable(Type.Integer()),
   why: Nullable(Type.String()),
   result: Nullable(Type.String()),
+  kind: Type.Union([Type.Literal("route"), Type.Literal("role")]),
+  change: Nullable(Type.String()),
+  hypothesis: Nullable(Type.String()),
+  proposed_by: Nullable(Type.String()),
 });
 export type ExperimentRow = Static<typeof ExperimentRow>;
 export type ExperimentInsert = InsertOf<ExperimentRow, "id" | "role" | "task_type" | "incumbent" | "challenger" | "status" | "started_at">;

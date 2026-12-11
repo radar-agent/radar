@@ -861,6 +861,10 @@ export const MIGRATIONS: string[] = [
     version INTEGER NOT NULL
   );
   `,
+  // 49: the version of its role a run ran as, when an advisor chose one (src/roles/roles.ts, variants).
+  `
+  ALTER TABLE workers ADD COLUMN variant TEXT;
+  `,
 ];
 
 const hashes = new Map<string, number>();

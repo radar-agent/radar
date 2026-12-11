@@ -11,7 +11,7 @@ import * as notes from "../data/tables/notes.ts";
 import * as repos from "../data/tables/repos.ts";
 import * as voices from "../data/tables/voices.ts";
 import type { Home } from "../lib/home.ts";
-import { resolveFile } from "../lib/layers.ts";
+import { type Layer, resolveFile } from "../lib/layers.ts";
 import { durationMs, nowMs } from "../lib/time.ts";
 import { MemoryError } from "../memory/notes.ts";
 
@@ -20,7 +20,7 @@ export type IdentityFile = (typeof IDENTITY)[number];
 
 const fileOf = (home: Home, name: IdentityFile) => join(home.root, `${name}.md`);
 
-export function showIdentity(home: Home, name: IdentityFile): { text: string; layer: "home" | "app" | "project"; path: string } | null {
+export function showIdentity(home: Home, name: IdentityFile): { text: string; layer: Layer["name"]; path: string } | null {
   const r = resolveFile(home, ".", `${name}.md`);
   return r ? { text: readFileSync(r.path, "utf8"), layer: r.layer, path: r.path } : null;
 }

@@ -47,4 +47,14 @@ export const EVALS_MIGRATIONS: string[] = [
   );
   CREATE INDEX improvements_role ON improvements (role, task_type, status);
   `,
+  // 2: experiments on versions of a role (its prompt, description, skills, tools, budget), not only on configurations.
+  `
+  ALTER TABLE experiments ADD COLUMN kind TEXT NOT NULL DEFAULT 'route'; -- route: configurations; role: a version of the role
+  ALTER TABLE experiments ADD COLUMN change TEXT;      -- role: the change the version makes (JSON, a RolePatch)
+  ALTER TABLE experiments ADD COLUMN hypothesis TEXT;  -- role: what the change should improve, and why
+  ALTER TABLE experiments ADD COLUMN proposed_by TEXT; -- role: who proposed it
+  ALTER TABLE improvements ADD COLUMN kind TEXT NOT NULL DEFAULT 'route';
+  ALTER TABLE improvements ADD COLUMN change TEXT;     -- role: the change applied (JSON, a RolePatch)
+  ALTER TABLE improvements ADD COLUMN undo TEXT;       -- role: the change that puts back what it replaced (JSON, a RolePatch)
+  `,
 ];

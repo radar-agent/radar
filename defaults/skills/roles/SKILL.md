@@ -33,3 +33,5 @@ radar role new triage --description "Sorts incoming bug reports: reproduces, lab
 ## Change one
 
 Change a role's prompt, skills or models when the person asks, or when its record shows it struggling: `radar usage --by role`, review results in `radar models brief`, and repeated re-briefs of its tickets. Change one thing at a time and say what you changed and why. `radar role history <role>` and `radar role restore` undo a change.
+
+When you're not sure a change helps, test it instead of applying it: `radar improve try <role> --append-prompt "…"|--prompt|--description|--skills|--tools|--budget … --why "<the pattern you saw, with ticket ids, and what should get better>"` runs it on a share of the role's real work against the role as written, and Radar applies it only if it does better. `radar improve history <role>` is everything tried on a role, with what got better and what got worse: read it before you change a role, so you build on what won and don't repeat what lost. The tuner proposes these tests on its own; you can too.

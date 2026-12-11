@@ -38,6 +38,7 @@ import { streamStates } from "../tasks/drive.ts";
 import { listStreams, streamCounts, streamOf } from "../tasks/streams.ts";
 import { listTickets, readyTickets, staleClaims, type Ticket } from "../tasks/tickets.ts";
 import { BRIEFING, SETUP_PROBLEMS } from "./briefing.ts";
+import { capabilityBrief } from "./capabilities.ts";
 
 type Brief = Pick<Ticket, "id" | "title" | "priority">;
 
@@ -470,6 +471,7 @@ export function situation(
         `- Autonomy: ${autonomyLine(a)} (0 off: only the person queues, what you file is a proposal; 1 ask: what you queue waits for the person's yes; 2 queue: you plan a stream that runs dry; 3 plan: a plan pass does, and you hear what it queued).`,
       );
   }
+  lines.push(...capabilityBrief({ db, cfg, home: c.home }));
 
   // Since last time.
   if (o.since) {

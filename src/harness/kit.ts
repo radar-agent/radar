@@ -36,10 +36,11 @@ import {
 
 /** What an agent's hooks need to reach radar: the command that runs it, and the role and ticket they speak for. Every
  *  start sets it: a command hook reads RADAR_ROLE and RADAR_TICKET, pi's extension also RADAR_HOOK_CMD. */
-export const hookEnv = (role: string, ticket?: string | null): Record<string, string> => ({
+export const hookEnv = (role: string, ticket?: string | null, variant?: string | null): Record<string, string> => ({
   RADAR_HOOK_CMD: RADAR_CMD,
   RADAR_ROLE: role,
   ...(ticket ? { RADAR_TICKET: ticket } : {}),
+  ...(variant ? { RADAR_ROLE_VARIANT: variant } : {}),
 });
 
 /** A run's environment: the allowlist and its harness's login variables (`spec`, src/lib/agent-env.ts), what the
