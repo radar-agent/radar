@@ -19,10 +19,12 @@ import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import type { Forge } from "../forge/forge.ts";
 import { forgeFor } from "../forge/router.ts";
+import { liftHold } from "../harness/holds.ts";
 import { loadConfig } from "../lib/config.ts";
 import { defaultHome, type Home } from "../lib/home.ts";
 import { newId } from "../lib/ids.ts";
 import { nowMs } from "../lib/time.ts";
+import { recheck } from "../machines/health.ts";
 import { isRef, MemoryError } from "../memory/notes.ts";
 import { index } from "../memory/search.ts";
 import { postDraft } from "../prs/review-draft.ts";
@@ -32,6 +34,13 @@ import { getStream } from "../tasks/streams.ts";
 import { canQueue, getTicket, isLead, patchTicket, setStatus } from "../tasks/tickets.ts";
 
 export type Option = asks.AskRow["options"][number];
+
+/** An ask's context ref for a connection that lost its login (`connection-login:<harness/connection>`): yes lifts its
+ *  hold. */
+export const CONNECTION_LOGIN_REF = "connection-login:";
+/** An ask's context ref for a machine that can't ready a repo's checkouts (`machine-setup:<machine>|<repo>`): yes
+ *  rechecks it, so work goes there again now. */
+export const MACHINE_SETUP_REF = "machine-setup:";
 export type Ask = asks.AskRow;
 
 export function getAsk(db: Db, id: string): Ask | null {
@@ -191,6 +200,12 @@ export function answerAsk(
     if (ref.startsWith("drive-queue:") && choice === 0) {
       const id = ref.slice("drive-queue:".length);
       if (getTicket(db, id)?.status === "backlog") setStatus(db, actor, id, "todo", { reason: `${ask.id}: the person said to queue it` });
+    }
+    if (ref.startsWith(CONNECTION_LOGIN_REF) && choice === 0)
+      liftHold(db, actor, ref.slice(CONNECTION_LOGIN_REF.length), "the person logged in");
+    if (ref.startsWith(MACHINE_SETUP_REF) && choice === 0) {
+      const [machine = "", repo] = ref.slice(MACHINE_SETUP_REF.length).split("|");
+      recheck(db, actor, machine, repo);
     }
     if (ref.startsWith("drive-resume:") && choice === 0) {
       const s = getStream(db, ref.slice("drive-resume:".length));

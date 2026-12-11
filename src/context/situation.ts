@@ -118,7 +118,7 @@ function holdLine(h: { account: string } & Hold): string {
     h.kind === "limit"
       ? `${h.account} hit a usage limit (${h.why}): nothing starts on it until ${local(h.until)}${h.resets && h.resets > h.until ? `, when one worker tries it again (the limit says it resets at ${local(h.resets)})` : ""}`
       : h.kind === "login"
-        ? `${h.account} isn't logged in (${h.why}): nothing starts on it until ${local(h.until)}, then one worker tries again; the person logs in`
+        ? `${h.account} isn't logged in (${h.why}): the person is asked in their inbox to log in, and their answer starts work on it again; meanwhile nothing starts on it until ${local(h.until)}, then one worker tries (the wait doubling each time it's still logged out). Don't start the logged-out agent yourself to check`
         : `the last few agents on ${h.account} died within seconds having spent nothing (${h.why}): nothing starts on it until ${local(h.until)}`;
   return `${what}. That's the agent, not the tickets: don't requeue or rewrite them for it. Roles with another configuration fall through to it (the Models line says what each starts on now; \`radar models route <role>\` shows one); \`radar resume ${h.account}\` if the person says it's back`;
 }

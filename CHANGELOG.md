@@ -28,6 +28,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A tool that lost its login ("Not logged in") is asked of you once, in your inbox; answering **I've logged in** starts work on it again at once. Until then Radar tries it less and less often (ten minutes, doubling to two hours) and starts it for nothing else: Radar's own conversation no longer checks it every few minutes, which on a Mac brought up a keychain prompt each time.
+- On a repo's only machine, a checkout step failing for three different tasks in a row (Docker not running, say) pauses the repo's work there and asks you once to fix it, instead of starting every queued task in turn to fail the same way (and leaving a tab open for each). One task tries each time the wait ends, a different one each time, and answering **It's fixed** tries again at once.
 - A worker could never run `radar trunk land-branch`: the rule refusing `radar trunk land` to agents matched it too. A worker building a task may now land on the trunk its task owns, whichever role builds.
 - A pi run's usage counts the model call that compacts its conversation (it was left out of the run's totals, so spending caps read low).
 - A change you make to a role from the web UI applies as yours: the role editor took it for an agent's, and held what widens the role for your own yes.

@@ -26,6 +26,8 @@ import {
   LIMIT_HOLD_MAX_MS,
   LIMIT_HOLD_MS,
   LIMIT_PROBE_MS,
+  LOGIN_HOLD_MAX_MS,
+  liftHold,
   probing,
   QUICK_CRASH_MS,
 } from "../harness/holds.ts";
@@ -71,6 +73,7 @@ import { claim, readyTickets, release, staleClaims, type Ticket } from "../tasks
 import { foldLead } from "../usage/lead.ts";
 import { clockTick } from "./clock.ts";
 import { runJobs } from "./jobs.ts";
+import { askLogin, settlePersonAsks } from "./person-asks.ts";
 import { escalate, filePlan, needsPlan, planRefused } from "./small.ts";
 
 /** label: a short id (the ticket); title: what it's doing, shown on its pane; group: share a tab with others of the
@@ -236,6 +239,8 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   // 1b. Checkouts borrowed for a push or a PR whose process died mid-way (a restart during a pre-push hook): its
   // `finally` never ran, so give them back here, or the pool is a checkout short for good.
   reclaimBorrowed(pc, undefined, now);
+  // The person's asks for a lost login or a machine that can't set up, whose problem went away without an answer.
+  settlePersonAsks(c.db);
 
   // 2. Close the panes whose owner finished: soon after a clean hand-back (its handoff has the story), later after a
   // failure (so the person can read what went wrong). Only panes Radar recorded, each checked against Herdr first,
@@ -283,6 +288,8 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
           kind: held.kind,
           ...(holdContinues(c.db, account, held.kind, now) ? { continues: true } : {}),
         });
+        // Only the person logs in: asked once, in their inbox, however many probes find it still logged out.
+        if (held.kind === "login") askLogin(c.db, account, held.why, held.until);
       }
       // Held for a usage limit: check whether it's still there, rather than assume it until the reset.
       if (held?.kind === "limit") c.limitCheck?.(account);
@@ -573,7 +580,7 @@ function heldMessage(account: string, held: NonNullable<ReturnType<typeof agents
       : `not starting work on ${who} until ${local(held.until)}: it hit a usage limit (${held.why}).${checks} ${rest}`;
   }
   if (held.kind === "login")
-    return `not starting work on ${who}: it isn't logged in (${held.why}). Log in, then radar resume; otherwise one tries again at ${local(held.until, "time")}. ${rest}`;
+    return `not starting work on ${who}: it isn't logged in (${held.why}). The person is asked in their inbox to log in; their answer (or radar resume ${account}) starts work on it again. Meanwhile one tries at ${local(held.until, "time")}, and each try that finds it still logged out doubles the wait, up to ${LOGIN_HOLD_MAX_MS / 3600_000} hours. Roles with another route fall through to it.`;
   return `not starting work on ${who} until ${local(held.until)}: the last ${CRASH_RUN} died within seconds having spent nothing (${held.why}). One try after that. ${rest}`;
 }
 
@@ -776,7 +783,7 @@ export async function runConductor(c: ConductorCtx, signal: AbortSignal): Promis
  *  others keep theirs. Returns what the hold was, or null when there was none. */
 export function resumeWorkers(db: Db, actor: Actor, account?: string): string | null {
   const held = agentsFailing(db, nowMs(), account);
-  if (account) event(db, actor, "limit_lifted", null, { account, why: "radar resume", ...(held ? { was: held.why } : {}) });
+  if (account) liftHold(db, actor, account, "radar resume", held?.why);
   else event(db, actor, "workers_resumed", null, held ? { was: held.why } : {});
   return held ? held.why : null;
 }

@@ -377,3 +377,12 @@ export function invariantsBrokenSince(db: Db, since: number): { at: number; payl
     payload: string;
   }[];
 }
+
+/** Whether an ask carrying context `ref` was in the person's inbox at `at`: filed by `at` plus `graceMs`, and not
+ *  settled before `at`. */
+export const askedWithRef = (db: Db, ref: string, at: number, graceMs: number): boolean =>
+  stmt(
+    db,
+    `SELECT 1 FROM asks, json_each(asks.context) c
+       WHERE c.value = ? AND asks.created_at <= ? AND (asks.answered_at IS NULL OR asks.answered_at >= ?) LIMIT 1`,
+  ).get(ref, at + graceMs, at) !== undefined;

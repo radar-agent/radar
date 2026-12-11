@@ -85,7 +85,7 @@ Radar stopped starting agents on one connection (how it reaches a model and who 
 | What happened | How long it holds |
 |---|---|
 | A usage limit | Until the reset the agent's message states (half an hour if it states none). For a reset more than an hour away, one worker tries after an hour, and each hour after, in case it lifted early. For Claude Code, Radar also sends a one-word request on its cheapest model every five minutes and lifts the hold as soon as one goes through, so a limit you reset or bought more of doesn't wait |
-| A lost login | Ten minutes, then one worker tries. Log in again, then `radar resume` |
+| A lost login | Ten minutes, then one worker tries; each try that finds it still logged out doubles the wait, up to two hours. Radar asks you in your inbox to log in again, once however long it lasts, and answering **I've logged in** starts work on it at once (as does `radar resume <connection>`). Nothing else starts the logged-out tool meanwhile, Radar's own conversation included: on a Mac, each start can bring up a keychain prompt |
 | Three runs in a row that each died within 20 seconds having spent nothing | Ten minutes, then one worker tries |
 | A [spending cap](/docs/concepts/models) set with `--hold` (`radar models budget <connection> --day 20 --hold`) | Until the cap's day, week or month is over. `radar models` shows it as `OVER, held`; `radar resume` doesn't end it: raise the cap, or remove it with `radar models budget <connection> --clear` |
 
@@ -96,7 +96,7 @@ radar resume claude/subscription    # that connection's hold only
 radar resume                        # every hold
 ```
 
-Radar's own conversation is affected too: when its connection is held and it has another configuration, its tab moves to it at a quiet moment, and moves back once the limit has lifted ([Models](/docs/concepts/models)).
+Radar's own conversation is affected too: when its connection is held and it has another configuration, its tab moves to it at a quiet moment, and moves back once the limit has lifted ([Models](/docs/concepts/models)). After a lost login it moves back only once you've said you logged in, or a worker has run on that connection again.
 
 ### A workstream gets no new work
 
@@ -138,7 +138,7 @@ radar patch config config --budget '{"minFreeGiB": 20, "minFreeInodePct": 5, "do
 
 ### "my-app's up step failed on local" (or setup, or health)
 
-A repo's [checkout steps](/docs/scaling/checkout-setup) didn't get the checkout ready, so the agent didn't start. The task goes back without spending an attempt and waits a while (ten minutes, doubling to four hours). If the step fails for other tasks too, that machine gets none of the repo's work for a while, unless it's the only machine that can take it ([when a step fails](/docs/scaling/checkout-setup#when-a-step-fails)). If only some branches fail, the step probably needs something those branches don't have yet: make it skip what isn't there. `radar machine list` shows the end of what the step printed; `radar logs --task <id>` has all of it. Fix the step (`radar repo step <repo>`) or the machine (a port in use, Docker not running), then `radar machine recheck <machine>`.
+A repo's [checkout steps](/docs/scaling/checkout-setup) didn't get the checkout ready, so the agent didn't start. The task goes back without spending an attempt and waits a while (ten minutes, doubling to four hours). If the step fails for other tasks too, that machine gets none of the repo's work for a while. On the only machine that happens once three different tasks have failed in a row, and Radar asks you in your inbox to fix it ([when a step fails](/docs/scaling/checkout-setup#when-a-step-fails)). If only some branches fail, the step probably needs something those branches don't have yet: make it skip what isn't there. `radar machine list` shows the end of what the step printed; `radar logs --task <id>` has all of it. Fix the step (`radar repo step <repo>`) or the machine (a port in use, Docker not running), then `radar machine recheck <machine>`.
 
 ## Agents
 

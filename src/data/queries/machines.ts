@@ -47,3 +47,28 @@ export function setupFailuresOf(db: Db, ticket: string, since: number): number {
     stmt(db, "SELECT COUNT(*) AS n FROM events WHERE kind = 'setup_failed' AND ticket = ? AND at > ?").get(ticket, since) as { n: number }
   ).n;
 }
+
+/** How many different tickets other than `except` had a checkout fail a step on `machine` for `repo` since the repo
+ *  last readied a checkout there or was rechecked (its last `setup_recovered` or `setup_recheck`). */
+export function setupFailingTickets(db: Db, machine: string, repo: string, except: string): number {
+  return (
+    stmt(
+      db,
+      `SELECT COUNT(DISTINCT ticket) AS n FROM events
+         WHERE kind = 'setup_failed' AND json_extract(payload, '$.machine') = ? AND json_extract(payload, '$.repo') = ? AND ticket != ?
+           AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE kind IN ('setup_recovered', 'setup_recheck')
+             AND json_extract(payload, '$.machine') = ? AND COALESCE(json_extract(payload, '$.repo'), ?) = ?), 0)`,
+    ).get(machine, repo, except, machine, repo, repo) as { n: number }
+  ).n;
+}
+
+/** Runs of `repo`'s tickets going now on `machine` that started at or after `since`. */
+export function repoRunsSince(db: Db, machine: string, repo: string, since: number): number {
+  return (
+    stmt(
+      db,
+      `SELECT COUNT(*) AS n FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch
+         WHERE COALESCE(w.machine, 'local') = ? AND t.repo = ? AND t.status = 'in_progress' AND w.started_at >= ?`,
+    ).get(machine, repo, since) as { n: number }
+  ).n;
+}
