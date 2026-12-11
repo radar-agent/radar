@@ -18,7 +18,7 @@ import { type AgentEnvSpec, agentEnv } from "../lib/agent-env.ts";
 import { type EffortLevel, nearestEffort } from "../lib/effort.ts";
 import type { Home } from "../lib/home.ts";
 import { run } from "../lib/run.ts";
-import { RADAR_CMD } from "../lib/self.ts";
+import { BIN, RADAR_CMD } from "../lib/self.ts";
 import { readSecret } from "../secrets/vault.ts";
 import {
   type HookIO,
@@ -29,6 +29,7 @@ import {
   type SessionPart,
   type StreamCommand,
   type StreamEvent,
+  type TelemetrySpec,
   type Tool,
   type TuiSpec,
   type Usage,
@@ -42,6 +43,20 @@ export const hookEnv = (role: string, ticket?: string | null, variant?: string |
   ...(ticket ? { RADAR_TICKET: ticket } : {}),
   ...(variant ? { RADAR_ROLE_VARIANT: variant } : {}),
 });
+
+/** A harness's command, run under `radar telemetry-sink` when the harness sends OpenTelemetry Radar keeps
+ *  (TelemetrySpec.otlp); otherwise the command itself. `key`: the session Radar named the run, for a harness whose
+ *  telemetry names a session of its own choosing (Codex's interactive app), so the ledger finds it by Radar's id. */
+export function withTelemetry(harness: string, t: TelemetrySpec, argv: string[], key?: string | null): string[] {
+  if (!t.otlp) return argv;
+  return [process.execPath, BIN, "telemetry-sink", "--harness", harness, ...(key ? ["--key", key] : []), "--", ...argv];
+}
+
+/** The harness's own command inside one withTelemetry wrapped (the command itself when it isn't). */
+export function ownCommand(argv: string[]): string[] {
+  const at = argv[1] === BIN && argv[2] === "telemetry-sink" ? argv.indexOf("--") : -1;
+  return at >= 0 ? argv.slice(at + 1) : argv;
+}
 
 /** A run's environment: the allowlist and its harness's login variables (`spec`, src/lib/agent-env.ts), what the
  *  caller gave (`env`: Radar's home, PATH, the connection's key), then the hook's. */

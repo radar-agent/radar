@@ -3,13 +3,13 @@
 // harness's name.
 import type { Config } from "../lib/config.ts";
 import { nowMs } from "../lib/time.ts";
-import { claudeAdapter } from "./claude.ts";
-import { codexAdapter } from "./codex.ts";
+import { claudeAdapter } from "./claude/index.ts";
+import { codexAdapter } from "./codex/index.ts";
 import type { DataUse } from "./data-use.ts";
 import { grokAdapter } from "./grok/index.ts";
 import type { Harness, HarnessAdapter, ModelInfo } from "./harness.ts";
 import { type Discovery, discoveryCache } from "./offers.ts";
-import { piAdapter } from "./pi.ts";
+import { piAdapter } from "./pi/index.ts";
 import type { Route } from "./routes.ts";
 
 export const ADAPTERS: HarnessAdapter[] = [claudeAdapter, piAdapter, codexAdapter, grokAdapter];

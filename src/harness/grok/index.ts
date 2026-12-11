@@ -43,6 +43,7 @@ import {
 } from "../kit.ts";
 import type { ConnectionStatus, Offer } from "../offers.ts";
 import { Transcript } from "../transcript.ts";
+import { GROK_TELEMETRY } from "./telemetry.ts";
 
 const NAME = "grok";
 /** Its own login lives in GROK_HOME; an xAI key in the shell would switch it from the sign-in to the key. */
@@ -491,6 +492,7 @@ export const grokAdapter: HarnessAdapter = {
         }
       : { trains: "setting", why: "your Grok account's data setting decides", check: "https://grok.com/settings" },
   tui: promptBox(),
+  telemetry: GROK_TELEMETRY,
   hook: claudeHooks({ aliases: GROK_TOOLS, inputKeys: KEYS, prompt: null }),
   // No sessionLog: Grok Build keeps each conversation in a store Radar can't read line by line, so a Grok Build lead
   // neither resumes nor notices a limit mid-conversation. What was typed into it is a plain file, which the lead

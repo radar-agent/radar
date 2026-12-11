@@ -19,6 +19,7 @@ import type { DataUse } from "./data-use.ts";
 import type { McpServerSpec } from "./mcp.ts";
 import type { HarnessStatus, Offer } from "./offers.ts";
 import type { Route } from "./routes.ts";
+import type { TelemetryRecord } from "./telemetry.ts";
 
 /** Tools a role may name; each harness maps them to its own. */
 export const TOOLS = ["read", "write", "edit", "bash", "grep", "find", "web", "artifacts"] as const;
@@ -59,6 +60,12 @@ export type LedgerRequest = {
   /** Its last block is in the transcript and its tool calls have their results: a session still going (Radar's own)
    *  folds only settled requests. Absent: settled. */
   settled?: boolean;
+  /** The provider's request id, when the harness reports one: joins a transcript's request to the same request in
+   *  its telemetry (src/harness/telemetry.ts: mergeTelemetry). Not recorded. */
+  id?: string | null;
+  /** What made it when it wasn't the agent's own turn, in the harness's words: a tool's own model call, a compaction,
+   *  a cache refresh. Absent or null: the agent's own. */
+  via?: string | null;
 };
 /** One tool call of a run. Tokens are estimated (characters / 4). */
 export type LedgerTool = {
@@ -326,7 +333,35 @@ export type HarnessAdapter = {
    *  setting it reads, a documented threshold); null when it can't. Insights draws the headroom past it. None: Insights
    *  falls back to where the ledger saw it compact. */
   autoCompact?(window: number, env?: NodeJS.ProcessEnv): number | null;
+  /** How its runs' usage reaches the ledger (src/harness/telemetry.ts). */
+  telemetry: TelemetrySpec;
   hook: HookIO;
+};
+
+/** One OpenTelemetry log event as `radar telemetry-sink` hands it to an adapter: its name, when it was sent, and its
+ *  attributes with the resource's (OTLP's typed values as plain ones; a number may arrive as a string). */
+export type OtlpEvent = { name: string; at: number; attrs: Record<string, string | number | boolean | null> };
+
+/** How a harness's usage reaches the ledger, and how much of it does. The docs' harness page and the usage-complete
+ *  invariant read the facts; `otlp` is how its telemetry is captured. */
+export type TelemetrySpec = {
+  /** Where its ledger comes from, in a phrase ("OpenTelemetry events, joined to the transcript"). */
+  source: string;
+  /** What one ledger row is: one model request, or one turn of several (its own report is per turn). */
+  grain: "request" | "turn";
+  /** Every model call of a run reaches the ledger, a tool's own and a compaction's included, so a run's rows add up to
+   *  its usage totals. The usage-complete invariant holds each such harness to it. */
+  complete: boolean;
+  /** What its ledger can't say, each in a phrase ("cost", "tool durations"). */
+  gaps: string[];
+  /** It sends OpenTelemetry logs itself: its commands run under `radar telemetry-sink` (kit: withTelemetry), which
+   *  receives them on a local port and keeps what `record` makes of each event, filed by the session it names. `env`
+   *  turns its exporter on; the sink adds OTEL_EXPORTER_OTLP_ENDPOINT, and puts the endpoint in place of `{{otlp}}`
+   *  in the command for a harness that takes it as an argument. */
+  otlp?: {
+    env: Record<string, string>;
+    record(e: OtlpEvent): { session: string | null; record: TelemetryRecord } | null;
+  };
 };
 
 export interface Harness {

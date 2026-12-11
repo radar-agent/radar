@@ -3,7 +3,7 @@
 // Codex), so errors are printed as a denial for pre-tool and as nothing for prompts.
 import { readFileSync } from "node:fs";
 import { openDb } from "../../data/db.ts";
-import { claudeAdapter } from "../../harness/claude.ts";
+import { claudeAdapter } from "../../harness/claude/index.ts";
 import { adapterOf } from "../../harness/registry.ts";
 import { handleHook } from "../../hook/hook.ts";
 import { defaultHome, ensureHome } from "../../lib/home.ts";

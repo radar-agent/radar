@@ -29,8 +29,9 @@ import { REPEAT_MS, STARVED_MS, streamStates } from "../tasks/drive.ts";
 import { GENERAL, getStream, listStreams, streamOf } from "../tasks/streams.ts";
 import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets, stepBackTarget, waitsOnStepBack } from "../tasks/tickets.ts";
 
-/** The harnesses that keep a usage ledger: each adapter's harness says whether it can read one (`ledger`). */
-const ledgerHarnesses = () => ADAPTERS.filter((a) => typeof a.create(DEFAULT_CONFIG).ledger === "function").map((a) => a.name);
+/** The harnesses whose every model call reaches the ledger, request by request (their TelemetrySpec says `complete`):
+ *  their runs' rows add up to their usage totals (usage-complete). */
+const ledgerHarnesses = () => ADAPTERS.filter((a) => a.telemetry.complete && a.telemetry.grain === "request").map((a) => a.name);
 
 export type { Invariant, InvariantSettings, Violation };
 
@@ -347,9 +348,9 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "usage-complete",
-    says: "Every run with tokens, on a harness that keeps a usage ledger (Claude Code today), has its requests in the ledger, adding up to at least 99% of the run's total.",
+    says: "Every run with tokens, on a harness whose telemetry reaches every model call (its adapter says `complete`: Claude Code, Codex and pi), has its requests in the ledger, adding up to at least 99% of the run's total.",
     incident:
-      "2026-12-01: the ledger's guard (docs/plans/insights.md); a recorded run with a subagent showed the stream undercounting, so the ledger reads the transcript",
+      "2026-12-01: the ledger's guard (docs/plans/insights.md); a recorded run with a subagent showed the stream undercounting, so the ledger reads the transcript. 2026-12-10: a researcher's web searches made model calls no transcript shows (a quarter of one run's tokens), so the ledger joins each harness's own telemetry",
     check(db, since) {
       const kept = ledgerHarnesses();
       if (!kept.length) return [];

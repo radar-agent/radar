@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { CodexHarness } from "../src/harness/codex.ts";
+import { CodexHarness } from "../src/harness/codex/index.ts";
 import { harnessByName } from "../src/harness/index.ts";
 import { ADAPTERS } from "../src/harness/registry.ts";
 import { parseRoute } from "../src/harness/routes.ts";

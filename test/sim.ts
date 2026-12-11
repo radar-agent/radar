@@ -12,7 +12,7 @@ import { endedRun, LocalWorkerApi } from "../src/conductor/worker-api.ts";
 import { event } from "../src/data/db.ts";
 import * as herdrPanes from "../src/data/tables/herdr-panes.ts";
 import type { PrSnap } from "../src/forge/forge.ts";
-import { claudeTranscript } from "../src/harness/claude.ts";
+import { claudeTranscript } from "../src/harness/claude/index.ts";
 import { grokPromptHistory } from "../src/harness/grok/index.ts";
 import { type Ledger, NO_USAGE, type Usage } from "../src/harness/harness.ts";
 import { parseRoute } from "../src/harness/routes.ts";

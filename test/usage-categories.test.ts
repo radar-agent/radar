@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 // The registry first: Claude Code's adapter module is part of it (importing it alone first trips the import cycle).
 import "../src/harness/registry.ts";
-import { claudeTranscript } from "../src/harness/claude.ts";
-import { foldTranscript, skillOf } from "../src/harness/claude-transcript.ts";
+import { claudeTranscript } from "../src/harness/claude/index.ts";
+import { foldTranscript, skillOf } from "../src/harness/claude/transcript.ts";
 import { parseRoute } from "../src/harness/routes.ts";
 import { recordLeadStart } from "../src/lead/sessions.ts";
 import { consoleLogger } from "../src/lib/log.ts";

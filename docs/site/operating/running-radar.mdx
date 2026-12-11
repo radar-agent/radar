@@ -111,6 +111,7 @@ Everything Radar keeps is in one folder, `~/.radar` (or the folder `RADAR_HOME` 
 | `trash.noindex/` | Checkouts being removed, deleted slowly by `radar trash empty` |
 | `context/` | Each ticket's long-form context |
 | `documents/` | What Radar writes for you: drafts, documents, decks |
+| `telemetry/<harness>/` | What each AI coding tool reported about its runs' model requests and tool calls (numbers and ids only), until the usage ledger reads it; removed after two weeks ([where the numbers come from](/docs/insights/usage#where-the-numbers-come-from)) |
 | `sources/`, `drop/` | Meeting notes and transcripts Radar has read, and the folder `radar ingest` reads new ones from |
 | `bin/radar` | A small script that lets every agent Radar starts run `radar` |
 | `roles/`, `prompts/`, `skills/`, `styles/`, `voices/` | Your overrides of Radar's defaults, by name |

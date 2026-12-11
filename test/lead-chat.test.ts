@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import "../src/harness/registry.ts"; // the adapters, loaded in the order the app loads them
-import { claudeTranscript } from "../src/harness/claude.ts";
-import { codexParts } from "../src/harness/codex.ts";
+import { claudeTranscript } from "../src/harness/claude/index.ts";
+import { codexParts } from "../src/harness/codex/index.ts";
 import { chatParts } from "../src/harness/kit.ts";
 import { cleanTyped, LeadLine, leadMessages, leadSession, SessionFold } from "../src/lead/chat.ts";
 import type { LeadIO } from "../src/lead/deliver.ts";

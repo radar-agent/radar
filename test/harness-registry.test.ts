@@ -5,9 +5,10 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { tell } from "../src/conductor/tell.ts";
-import { ClaudeHarness } from "../src/harness/claude.ts";
-import { CodexHarness, parseCodexEvents, patchCalls, toml } from "../src/harness/codex.ts";
+import { ClaudeHarness } from "../src/harness/claude/index.ts";
+import { CodexHarness, parseCodexEvents, patchCalls, toml } from "../src/harness/codex/index.ts";
 import type { HarnessAdapter, Tool } from "../src/harness/harness.ts";
+import { ownCommand } from "../src/harness/kit.ts";
 import { ADAPTERS, adapter, harnessModel, vetoWarning } from "../src/harness/registry.ts";
 import { parseRoute, routeText } from "../src/harness/routes.ts";
 import { handleHook } from "../src/hook/hook.ts";
@@ -296,7 +297,9 @@ exit 1
       scratchDir: w.dir,
       mcp: { github: { command: ["gh-mcp"], secret: false } },
     };
-    const sub = h.interactiveCommand({ ...lead, connection: "subscription" });
+    const wrapped = h.interactiveCommand({ ...lead, connection: "subscription", session: { id: "lead-1", resume: false } });
+    assert.ok(wrapped.join(" ").includes("telemetry-sink --harness codex --key lead-1 --"), "its telemetry is filed under Radar's id");
+    const sub = ownCommand(wrapped);
     const s = sub.join(" ");
     assert.equal(sub[0], "codex");
     assert.ok(!sub.includes("--ignore-user-config"), "the interactive app would refuse to start");

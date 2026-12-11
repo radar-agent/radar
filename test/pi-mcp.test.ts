@@ -1,4 +1,4 @@
-// pi's MCP servers from Radar (defaults/harness/pi/radar-mcp.ts, and the pi adapter's part in src/harness/pi.ts): the
+// pi's MCP servers from Radar (defaults/harness/pi/radar-mcp.ts, and the pi adapter's part in src/harness/pi/index.ts): the
 // adapter loads the extension only when a run has servers, a hosted one through Radar's proxy and an OAuth one left
 // out; the extension starts each server over stdio, registers its tools as mcp__<server>__<tool> (switched on by --tools),
 // relays a call and its result, turns an error result into a failed call, and leaves out a server that won't start.
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import extension, { toPi } from "../defaults/harness/pi/radar-mcp.ts";
 import type { Tool } from "../src/harness/harness.ts";
-import { PI_MCP, PiHarness, piServers } from "../src/harness/pi.ts";
+import { PI_MCP, PiHarness, piServers } from "../src/harness/pi/index.ts";
 import { DEFAULT_CONFIG } from "../src/lib/config.ts";
 import { type World, world } from "./helpers.ts";
 

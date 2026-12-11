@@ -1,6 +1,6 @@
 # Harnesses
 
-A harness is an agent runtime Radar drives: Claude Code (`claude.ts`), pi (`pi.ts`), Codex (`codex.ts`), Grok Build (`grok/`). Each is one adapter (`HarnessAdapter`, `harness.ts`) listed in `ADAPTERS` (`registry.ts`). An adapter declares facts about its harness: its flags, its stream's shape, its hook format, its words for being down, where it writes a session. The behaviour lives in core and in the kit (`kit.ts`), the same for every harness. Nothing outside an adapter branches on a harness's name: it asks the adapter.
+A harness is an agent runtime Radar drives: Claude Code (`claude/`), pi (`pi/`), Codex (`codex/`), Grok Build (`grok/`). Each has a folder: `index.ts` for the adapter, `telemetry.ts` for how its usage reaches the ledger, and whatever else is its own (Claude Code's `transcript.ts`). Each is one adapter (`HarnessAdapter`, `harness.ts`) listed in `ADAPTERS` (`registry.ts`). An adapter declares facts about its harness: its flags, its stream's shape, its hook format, its words for being down, where it writes a session. The behaviour lives in core and in the kit (`kit.ts`), the same for every harness. Nothing outside an adapter branches on a harness's name: it asks the adapter.
 
 How configurations, connections and roles pick a harness is in `docs/MODELS.md`. This page is about writing an adapter.
 
@@ -38,13 +38,27 @@ Each of these is a flag in `supports` or an optional field. Radar decides by the
 | The Radar panel | `sessionLog.parts`: what a line carries for showing the conversation (text, tool calls, their results); the kit's `chatParts` reads Claude Code's and pi's logs | the web UI's Radar panel shows only the messages it sent, and says why |
 | Limit checks | `limitCheck`: the cheapest request a connection can make | a held connection waits for its reset, with an hourly probe; a lead that stops answering moves on its silence alone, and comes back no sooner than half an hour later |
 | Carry-over without a log | `typedLog(cwd, {since})`: what was typed into its sessions in a folder since a time, for a harness with no readable `sessionLog` (Grok Build's prompt history) | when the lead leaves it, the next session carries only what the lead did, from the event log |
-| Usage ledger | `Harness.ledger(cwd, session, { idleMs, now, env })`: requests and tool calls from a session. Each request may carry `est` (its window by category, raw characters ÷ 4, from `src/usage/categories.ts`), `gen` (its output's reasoning, answers and call arguments) and `settled` (folded once its tool results are in, for Radar's own session, which is read while it goes on). Each tool may carry the `skill` it loaded. A report kept by session id rather than by checkout (Grok Build's per-turn usage.json) can be read with no session log, so a lead on it is counted too; a row may be a turn (`grain: "turn"`, with `context` its requests' average window) | each run is one summary row in the ledger (its usage totals and tags); with no `est`, a request's categories stay "not split" |
+| Usage ledger | `Harness.ledger(cwd, session, { idleMs, now, env })`: requests and tool calls from a session, from what its `telemetry` declares (below). Each request may carry `est` (its window by category, raw characters ÷ 4, from `src/usage/categories.ts`), `gen` (its output's reasoning, answers and call arguments) and `settled` (folded once its tool results are in, for Radar's own session, which is read while it goes on). Each tool may carry the `skill` it loaded. A report kept by session id rather than by checkout (Grok Build's per-turn usage.json) can be read with no session log, so a lead on it is counted too; a row may be a turn (`grain: "turn"`, with `context` its requests' average window) | each run is one summary row in the ledger (its usage totals and tags); with no `est`, a request's categories stay "not split" |
 | Auto-compaction | `autoCompact(window, env)`: the context size at which the harness compacts on its own, when its settings say | the run's view uses the fullest window seen before a compaction on the same configuration, or draws no point |
 | A worker note | `workerNote`: a limit of the harness that Radar can't lift, and the way around it | nothing extra is said |
 
 `sessionLog.file` gets the id Radar started the session under, for a harness that takes one (Claude Code and pi). It also gets `since`, for a harness that names its own session: Codex's log is the first rollout begun in the lead's folder after that time. Grok Build declares no `sessionLog`: it keeps a conversation in a content-addressed store Radar can't read line by line. It declares `typedLog` instead.
 
 Every adapter declares `tui`: the key that sends what's in its interactive input box (Herdr's key names) and how to read that box from its screen (`input(screen)`: "" when empty, null when none shows). The screen comes with its styling (SGR escapes). The kit's `promptBox()` reads the `>`/`❯`/`›` prompt line the agent TUIs draw, bottom up, and takes text drawn faint there (a placeholder, Claude Code's suggested next prompt) as an empty box; `plainScreen()` and `styledCells()` are there for an adapter that reads its own. Radar types into the lead's tab only through it (`deliverToLead`, `src/lead/deliver.ts`).
+
+## Telemetry: how a harness's usage reaches Insights
+
+Every adapter declares `telemetry` (a `TelemetrySpec`, `harness.ts`): where its ledger comes from (`source`), what one row is (`grain`: a request, or a turn for a harness that reports per turn), whether every model call of a run reaches it (`complete`: a tool's own calls, a compaction's and a cache refresh's included, so a run's rows add up to its usage totals; the usage-complete invariant holds each such harness to it), and what it can't say (`gaps`). `test/telemetry.test.ts` checks every adapter declares it, and that one with `otlp` starts its worker under the sink.
+
+The ledger's shape is the same for every harness: a `TelemetryRecord` per request or tool call (`telemetry.ts`), numbers and ids only, kept per session in `<home>/telemetry/<harness>/<session>.jsonl` until `ledger()` reads it, and removed after two weeks (`pruneTelemetry`). `telemetryLedger` turns records into ledger rows; `mergeTelemetry` completes a transcript's rows with the requests only telemetry has, joined by request id and placed under the tool call that was running when each was made. A request made by something other than the agent's own turn carries `via` (`web_search_tool`, `compaction`, `cache_warm`), recorded on the `requests` row.
+
+There are three ways to fill it, by what the harness offers:
+
+- **It sends OpenTelemetry logs** (Claude Code, Codex): declare `otlp`, with the `env` that turns its exporter on and `record`, which turns one `OtlpEvent` into a record and names its session. Wrap every command with `withTelemetry` (kit). It runs under `radar telemetry-sink` (`telemetry-sink.ts`), which listens on a free local port, points the harness at it (`OTEL_EXPORTER_OTLP_ENDPOINT`, and `{{otlp}}` in an argument for a harness configured by flags, as Codex is), files each event's record, forwards SIGTERM, SIGHUP and SIGQUIT (SIGINT reaches the agent from the terminal), kills an agent still running 4 s after a stop, and exits as the agent did. Without a port the agent runs without telemetry. Pass `key` (Radar's session id) when the harness names its sessions itself (Codex's interactive app), so the lead's fold finds it by Radar's id. `ownCommand` unwraps it. The sink takes OTLP/JSON only.
+- **It has extensions** (pi): ship one that writes records itself (`defaults/harness/pi/radar-usage.ts`), given the folder by a flag (`telemetryDir`).
+- **It keeps its own report** (Grok Build's `usage.json`, a transcript): read it in `ledger()`, and say in `gaps` what it misses.
+
+The stream parser should still name the session (`StreamEvent.session`) and count every model call it sees in `usage` (pi's `compaction_end`), since holds and spending caps read the run's totals.
 
 ## What core does for every adapter
 
@@ -63,13 +77,14 @@ Every adapter declares `tui`: the key that sends what's in its interactive input
 2. Declare what it is: `name`, `label`, `install`, `docs` (start at `"Community"`), `notes`, `supports`, `efforts` and `env`.
 3. Declare how it starts. `create` returns a `Harness` with `runHeadless`, `streamCommand` (a worker's stream: the argv, its stdin, and a parser) and `interactiveCommand` (the lead's tab). If it streams events, take `runHeadless` from `headlessFromStream` so that you write one parser. Pass the model (`modelArg`), the connection and `effortArg(efforts, spec.effort)`. Build the environment with `runEnv`.
 4. Declare its tools (`ToolAliases`, or a table for `mappedTools`) and its hooks (`claudeHooks()` if it follows Claude Code's format, or a `HookIO` of its own). Wire the pre-tool hook through `hookCommand`.
-5. Declare its interactive screen (`tui`: `promptBox()` from the kit, unless its input box or submit key differ).
-6. Declare what it reads from the harness itself (`discover`, `modelInfo`, `pickByDefault`, `dataUse`, `legacyRoute`), its `connections` if Radar gives or withholds their keys, and `hubSecret`.
-7. Declare its words: `down` for what it says at a limit, when its login is gone, and when a limit resets. Capture them from the harness itself (see below), not from memory.
-8. If its sessions can be read, declare `sessionLog`, and turn on `supports.resume` only if the log takes Radar's id.
-9. List it in `ADAPTERS` (`registry.ts`).
-10. Add its entry to `FIXTURES` in `test/harness-contract.test.ts`: a stream that failed, one that recovered, its down words, and session-log lines. The contract tests fail until the entry is there. Add a test file of its own for anything particular to it (`test/grok.test.ts` is an example).
-11. Add a `<Harness name="<name>">` block to each `<HarnessTabs>` in `docs/site/quickstart/index.mdx`. The docs build fails without one.
+5. Declare its `telemetry` (above), and capture it on every path: headless, the worker's stream, and the interactive command.
+6. Declare its interactive screen (`tui`: `promptBox()` from the kit, unless its input box or submit key differ).
+7. Declare what it reads from the harness itself (`discover`, `modelInfo`, `pickByDefault`, `dataUse`, `legacyRoute`), its `connections` if Radar gives or withholds their keys, and `hubSecret`.
+8. Declare its words: `down` for what it says at a limit, when its login is gone, and when a limit resets. Capture them from the harness itself (see below), not from memory.
+9. If its sessions can be read, declare `sessionLog`, and turn on `supports.resume` only if the log takes Radar's id.
+10. List it in `ADAPTERS` (`registry.ts`).
+11. Add its entry to `FIXTURES` in `test/harness-contract.test.ts`: a stream that failed, one that recovered, its down words, and session-log lines. The contract tests fail until the entry is there. Add a test file of its own for anything particular to it (`test/grok.test.ts` is an example).
+12. Add a `<Harness name="<name>">` block to each `<HarnessTabs>` in `docs/site/quickstart/index.mdx`. The docs build fails without one.
 
 If the new harness needs a change outside its folder, grow the kit or the adapter interface rather than adding a special case.
 

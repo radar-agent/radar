@@ -7,7 +7,7 @@ AI models are paid by the **token**, a piece of a word: every request an agent m
 
 Say your coders' runs feel slow and expensive. `radar usage --by program --role coder` might show they spend a third of their time in `pnpm test`; `radar usage --by section`, that every run starts with thousands of tokens of rules before it reads the task; and `radar usage --by waste` finds the pull request rounds that pushed nothing. You can ask Radar the same questions ("where did today's tokens go?"), or open the **Insights** page and click through them.
 
-Request-by-request numbers come from Claude Code and Grok Build; pi and Codex runs are counted per run, with exact totals. [Insights](/docs/insights) has the other records Radar keeps.
+Claude Code, Codex and pi runs are counted request by request, including the model calls a tool makes on its own; Grok Build runs are counted turn by turn. [Insights](/docs/insights) has the other records Radar keeps.
 
 ## What Radar records
 
@@ -19,7 +19,7 @@ Every run Radar starts records three things in its database, numbers only (no pr
 
 Each row is tagged as it's written with the ticket, its epic, workstream and repo, the role, the configuration (`claude/subscription/opus@high`), the harness, the machine, its PR, and what kind of run it was (`run`, `round`, `stepback`, `gate` for the review's reviewers and verifiers, `lead` for your conversations with Radar, `oneshot` for anything else run once, including a question you ask Radar about an inbox item).
 
-Every run reaches it, whatever its harness. Claude Code's runs are read request by request from its transcript, and Grok Build's turn by turn from its own usage report. A run on a harness with no per-request report (pi, Codex) is one summary row with its exact totals and all its tags. Anything Radar couldn't pin (a run with no role recorded, a session of Radar's from before its configuration was noted) is left empty and shown as **Unattributed**, never guessed.
+Every run reaches it, whatever its harness ([Where the numbers come from](#where-the-numbers-come-from) says how for each). A run whose report couldn't be read is one summary row with its exact totals and all its tags. Anything Radar couldn't pin (a run with no role recorded, a session of Radar's from before its configuration was noted) is left empty and shown as **Unattributed**, never guessed.
 
 A worker's requests are added when its run ends, so a run shows up then. A card or report that's missing data says what's missing rather than guessing.
 
@@ -134,7 +134,28 @@ A **ticket's page** has a **Runs** section. Pick a run to see:
 
 ## Radar's own sessions
 
-Your conversations with Radar are counted too, as the role `lead` and kind `lead`. Every session `radar lead` starts is noted with its harness and configuration, including the one it switches to when a connection stops. Every two minutes the conductor reads what's new: Radar's Claude Code transcript, request by request, or Grok Build's usage report, turn by turn. `radar usage` reads it before it reports. One of Radar's sessions opens in Insights like a run (`scope=session:<id>`). Radar on pi or Codex isn't counted yet. A question you ask Radar from the inbox runs once, so it counts as a `oneshot`, not as Radar's session.
+Your conversations with Radar are counted too, as the role `lead` and kind `lead`. Every session `radar lead` starts is noted with its harness and configuration, including the one it switches to when a connection stops. Every two minutes the conductor reads what's new, from the same sources as a run's (below). `radar usage` reads it before it reports. One of Radar's sessions opens in Insights like a run (`scope=session:<id>`). A question you ask Radar from the inbox runs once, so it counts as a `oneshot`, not as Radar's session.
+
+## Where the numbers come from
+
+Each AI coding tool (a harness) reports its usage in its own way, so Radar reads each one where it's most complete. Every source stays on your machine: nothing goes anywhere but Radar's own folder.
+
+| Harness | Read from | Per | What it doesn't say |
+|---|---|---|---|
+| Claude Code | its transcript, completed by its OpenTelemetry events | request | nothing the ledger needs |
+| Codex | its OpenTelemetry events | request | cost (priced from the model catalog), when each request started, what each window held |
+| pi | Radar's own pi extension | request | what each window held |
+| Grok Build | its own usage report (`usage.json`) | turn | each request, cost, tool calls, whether a compaction's model calls count |
+
+Some model calls never show in a harness's transcript or event stream. Claude Code's WebSearch tool makes a model call of its own (a research run that searches a lot can spend a quarter of its tokens there), and pi makes one to summarise a conversation when it compacts and another to keep its prompt cache warm. Radar records these too, each marked with what made it (`web_search_tool`, `compaction`, `cache_warm`) and placed under the tool call that made it.
+
+How it's captured:
+
+- **Claude Code and Codex** send OpenTelemetry, a standard format for reporting what a program does. Radar starts each of them under `radar telemetry-sink`, which receives that report on a local port (`127.0.0.1`) while the agent runs. Claude Code is told to send logs only, with no prompts, tool details or request bodies. Codex is set up the same way, and its metrics, which go to OpenAI by default, are turned off.
+- **pi** loads Radar's extension (`radar-usage.ts`), which writes each request, tool call, compaction and cache refresh as it happens. A session with no such record falls back to pi's own session file.
+- **Grok Build** keeps a usage report per session, which Radar reads as it is.
+
+These reports are kept in `~/.radar/telemetry/<harness>/<session>.jsonl` until the ledger has read them, and removed after two weeks. They hold numbers and ids only.
 
 ## Next
 

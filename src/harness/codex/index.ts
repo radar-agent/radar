@@ -16,18 +16,20 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentEnvSpec } from "../lib/agent-env.ts";
-import type { Config } from "../lib/config.ts";
-import type { EffortLevel } from "../lib/effort.ts";
-import { run } from "../lib/run.ts";
-import { hookCommand } from "../lib/self.ts";
-import { nowMs, systemZone } from "../lib/time.ts";
-import { openRouterDataUse, TERMS } from "./data-use.ts";
+import type { AgentEnvSpec } from "../../lib/agent-env.ts";
+import type { Config } from "../../lib/config.ts";
+import type { EffortLevel } from "../../lib/effort.ts";
+import { run } from "../../lib/run.ts";
+import { hookCommand } from "../../lib/self.ts";
+import { nowMs, systemZone } from "../../lib/time.ts";
+import { openRouterDataUse, TERMS } from "../data-use.ts";
 import {
   type Harness,
   type HarnessAdapter,
   type InteractiveSpec,
   type KeyedConnection,
+  type Ledger,
+  type LedgerOpts,
   NO_USAGE,
   onPath,
   type RunResult,
@@ -38,11 +40,23 @@ import {
   specModel,
   type Tool,
   type Usage,
-} from "./harness.ts";
-import { claudeHooks, effortArg, foldStream, headlessFromStream, hubSecretOf, promptBox, runEnv, vaultConnectionEnv } from "./kit.ts";
-import { isHosted, localLaunch, mapServers, proxyLaunch } from "./mcp.ts";
-import { type ConnectionStatus, type Offer, piModelInfo } from "./offers.ts";
-import { Transcript } from "./transcript.ts";
+} from "../harness.ts";
+import {
+  claudeHooks,
+  effortArg,
+  foldStream,
+  headlessFromStream,
+  hubSecretOf,
+  promptBox,
+  runEnv,
+  vaultConnectionEnv,
+  withTelemetry,
+} from "../kit.ts";
+import { isHosted, localLaunch, mapServers, proxyLaunch } from "../mcp.ts";
+import { type ConnectionStatus, type Offer, piModelInfo } from "../offers.ts";
+import { readTelemetry, telemetryLedger } from "../telemetry.ts";
+import { Transcript } from "../transcript.ts";
+import { CODEX_OTEL_CONFIG, CODEX_TELEMETRY } from "./telemetry.ts";
 
 /** Codex's login: CODEX_HOME (where its ChatGPT login lives) and the key variables a connection sets. Not
  *  OPENAI_BASE_URL, which Codex ignores; a base URL is set on the command line (model_providers). */
@@ -156,6 +170,8 @@ export function codexParser(tx: Transcript, cost: { input: number; output: numbe
       return /^Reading additional input/.test(line) ? null : { print: line };
     }
     const it = ev.item;
+    // The thread it runs as: its telemetry is filed under it (CODEX_TELEMETRY).
+    if (ev.type === "thread.started" && ev.thread_id) return { session: ev.thread_id };
     if (ev.type === "item.started" && it?.type === "command_execution")
       return { print: tx.tool("bash", { command: it.command ?? "" }, it.id) };
     if (ev.type === "item.completed" && it) {
@@ -385,6 +401,7 @@ export class CodexHarness implements Harness {
       ...set("approval_policy", "never"), // Radar's hook decides; nothing waits on a prompt
       ...set("shell_environment_policy.exclude", [KEY_VAR, "CODEX_API_KEY", "OPENAI_API_KEY"]),
       ...(Object.keys(mcp).length ? set("mcp_servers", mcp) : []),
+      ...Object.entries(CODEX_OTEL_CONFIG).flatMap(([k, v]) => set(k, v)),
       "-s",
       writes ? "danger-full-access" : "read-only",
     ];
@@ -399,7 +416,16 @@ export class CodexHarness implements Harness {
       effort: null,
     }).cost;
     return {
-      argv: ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", ...this.common(spec), "-"],
+      argv: withTelemetry(this.name, CODEX_TELEMETRY, [
+        "codex",
+        "exec",
+        "--json",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--ignore-user-config",
+        ...this.common(spec),
+        "-",
+      ]),
       input: spec.prompt,
       parse: codexParser(new Transcript({ cwd: spec.cwd, label }), cost),
       quiet: /^Reading additional input from stdin/,
@@ -419,18 +445,31 @@ export class CodexHarness implements Harness {
     return this.exec(spec, spec.label ?? spec.role);
   }
 
+  /** A session's requests and tool calls, from its telemetry (CODEX_TELEMETRY): its thread's, or the lead's under
+   *  Radar's session id. */
+  ledger(_cwd: string, session: string, o: LedgerOpts = {}): Ledger | null {
+    const t = readTelemetry(this.name, session, o.env ?? process.env);
+    return t?.length ? telemetryLedger(session, t, this.name) : null;
+  }
+
   /** The interactive app, as close to `codex exec`'s isolation as it allows: the provider is pinned (common) and the
    *  person's MCP servers are switched off one by one (ownMcpOff). --no-daemon keeps the session in this process, with
    *  the environment Radar gave it, never in a shared background server started with another environment. */
   interactiveCommand(spec: InteractiveSpec): string[] {
     writeFileSync(join(spec.scratchDir, `${spec.role}.system.md`), spec.system);
-    return [
-      "codex",
-      "--no-daemon",
-      ...this.common(spec, true),
-      ...ownMcpOff(spec.cwd, Object.keys(spec.mcp ?? {}), this.listMcp),
-      ...(spec.prompt.trim() ? [spec.prompt] : []),
-    ];
+    // Its telemetry names a conversation of Codex's choosing: filed under Radar's session id instead, for the ledger.
+    return withTelemetry(
+      this.name,
+      CODEX_TELEMETRY,
+      [
+        "codex",
+        "--no-daemon",
+        ...this.common(spec, true),
+        ...ownMcpOff(spec.cwd, Object.keys(spec.mcp ?? {}), this.listMcp),
+        ...(spec.prompt.trim() ? [spec.prompt] : []),
+      ],
+      spec.session?.id,
+    );
   }
 }
 
@@ -602,6 +641,7 @@ export const codexAdapter: HarnessAdapter = {
   sessionLog: { file: (cwd, o) => codexSessionFile(cwd, o), message: codexMessage, parts: codexParts },
   // Codex follows Claude Code's hook format; a prompt's addition goes in hookSpecificOutput.
   tui: promptBox(),
+  telemetry: CODEX_TELEMETRY,
   hook: claudeHooks({
     prompt: "context",
     split: (name, input) => (name === "apply_patch" ? patchCalls(String(input.command ?? "")) : null),

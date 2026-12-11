@@ -6,8 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { ClaudeHarness, resultUsage } from "../src/harness/claude.ts";
-import { foldTranscript } from "../src/harness/claude-transcript.ts";
+import { ClaudeHarness, resultUsage } from "../src/harness/claude/index.ts";
+import { foldTranscript } from "../src/harness/claude/transcript.ts";
 import { recordUsage } from "../src/harness/index.ts";
 import { checkInvariants } from "../src/invariants/invariants.ts";
 import { DEFAULT_CONFIG } from "../src/lib/config.ts";

@@ -46,6 +46,7 @@ export const RequestRow = Type.Object({
   harness: Type.String(),
   grain: Type.String(),
   usage_id: Nullable(Type.Integer()),
+  via: Nullable(Type.String()),
 });
 export type RequestRow = Static<typeof RequestRow>;
 /** The harness is always named: every row comes from one. */

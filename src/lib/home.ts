@@ -37,6 +37,9 @@ export type Home = {
   prompts: string;
   styles: string;
   voices: string;
+  /** What harnesses report about their runs' requests and tool calls, one file per session, until the usage ledger
+   *  reads it (src/harness/telemetry.ts). Files go after two weeks. */
+  telemetry: string;
 };
 
 export function homeAt(root: string, profile = "default"): Home {
@@ -56,6 +59,7 @@ export function homeAt(root: string, profile = "default"): Home {
     prompts: join(root, "prompts"),
     styles: join(root, "styles"),
     voices: join(root, "voices"),
+    telemetry: join(root, "telemetry"),
   };
 }
 

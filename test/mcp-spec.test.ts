@@ -4,8 +4,8 @@
 // any of it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ClaudeHarness } from "../src/harness/claude.ts";
-import { CodexHarness } from "../src/harness/codex.ts";
+import { ClaudeHarness } from "../src/harness/claude/index.ts";
+import { CodexHarness } from "../src/harness/codex/index.ts";
 import type { Tool } from "../src/harness/harness.ts";
 import type { McpServerSpec } from "../src/harness/mcp.ts";
 import { DEFAULT_CONFIG } from "../src/lib/config.ts";

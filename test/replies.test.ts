@@ -6,10 +6,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { Type } from "typebox";
-import { ClaudeHarness } from "../src/harness/claude.ts";
+import { ClaudeHarness } from "../src/harness/claude/index.ts";
 import type { Harness, RunResult, RunSpec } from "../src/harness/harness.ts";
 import { runRole } from "../src/harness/index.ts";
-import { PI_REPLY_TOOL, PiHarness } from "../src/harness/pi.ts";
+import { PI_REPLY_TOOL, PiHarness } from "../src/harness/pi/index.ts";
 import { jsonValues, readReply } from "../src/harness/reply.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { REVIEW } from "../src/review/replies.ts";
