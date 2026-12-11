@@ -16,6 +16,7 @@ export function patchOf(a: Args): RolePatch {
   if (a.flags.has("use-for"))
     throw new UsageError("--use-for is now part of --description: one text saying what the role is for, what it's best at and its limits");
   if (a.flags.has("prompt")) p.prompt = flag(a, "prompt") ?? "";
+  if (a.flags.has("script")) p.script = (flag(a, "script") ?? "").replace(/\\n/g, "\n");
   if (a.flags.has("kind")) p.kind = flag(a, "kind") as RoleKind;
   if (a.flags.has("tier")) p.tier = flag(a, "tier") as "frontier" | "small";
   if (a.flags.has("skills")) p.skills = flags(a, "skills");

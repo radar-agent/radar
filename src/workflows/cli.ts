@@ -10,6 +10,7 @@ import { allStages, ENDS } from "../tasks/stages.ts";
 import { GENERAL } from "../tasks/streams.ts";
 import { getTicket } from "../tasks/tickets.ts";
 import { numbersLine, stageNumbers } from "./numbers.ts";
+import { repeats } from "./repeats.ts";
 import {
   getWorkflow,
   listWorkflows,
@@ -273,8 +274,43 @@ export const workflowNumbers = defineCommand({
   },
 });
 
+export const workflowRepeats = defineCommand({
+  name: "workflow repeats",
+  group: "roles",
+  flags: ["stage", "since", "min", "json"],
+  help: "radar workflow repeats [--stage s] [--since 30d] [--min 3]   runs of a stage that keep running the same commands: jobs for a script role",
+  context: { proc: "cli", console: "info" },
+  run: (c, a) => {
+    const since = sinceFlag(flag(a, "since") ?? "30d");
+    const min = Number(flag(a, "min") ?? 3);
+    if (!Number.isInteger(min) || min < 2) throw new UsageError("--min is a whole number, 2 or more");
+    const stage = flag(a, "stage");
+    const found = repeats(c.db, since, { min, ...(stage ? { stage } : {}) });
+    if (bool(a, "json")) return out(JSON.stringify(found, null, 2));
+    if (!found.length) return out("No stage's runs repeated the same commands in that window.\n");
+    return out(
+      `${found
+        .map((r) => {
+          const name = `${r.stage}-script`;
+          const script = r.commands.join("\n").replace(/'/g, "'\\''");
+          return [
+            `${r.stage}: ${r.runs} runs on ${r.tickets} tickets ran only these commands and changed nothing by hand (${r.roles.join(", ")}; ${Math.round(r.fresh / 1000)}k tokens a run):`,
+            ...r.commands.map((x) => `    ${x}`),
+            r.cut ? "  A command was cut where it was recorded: check it before you use it." : "",
+            `  Quoted text is "…": fill it in. As a script role, run first by a workflow rule with an agent's rule after it:`,
+            `    radar role new ${name} --description "…" --script '${script}'`,
+          ]
+            .filter(Boolean)
+            .join("\n");
+        })
+        .join("\n\n")}\n`,
+    );
+  },
+});
+
 export const WORKFLOW_COMMANDS = [
   workflowNumbers,
+  workflowRepeats,
   workflowList,
   workflowShow,
   workflowSet,

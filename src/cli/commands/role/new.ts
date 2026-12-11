@@ -8,7 +8,7 @@ import { afterChange, patchOf, ROLE_CONTEXT } from "./shared.ts";
 export default defineCommand({
   name: "role new",
   aliases: ["role create"],
-  help: `radar role new <name> --description "…" [--from <role>] [--prompt "…"] [--tier frontier|small]
+  help: `radar role new <name> --description "…" [--from <role>] [--prompt "…" | --script "<commands>"] [--tier frontier|small]
                                [--skills a,b] [--domains a,b] [--budget N] [--models "<configuration> …"]
                                [--tools read,write,… --read-only true|false --commits true|false --mcp a,b --services a,b
                                --why "…"]   a role of your own; its description says what it's for, what it's best
@@ -22,9 +22,9 @@ export default defineCommand({
     });
     return out(
       [
-        `Created ${r.name}: ${r.tools.join(", ")}${r.readOnly ? " (read-only)" : ""}. The lead can give it tickets (--role ${r.name}).`,
+        `Created ${r.name}: ${r.script ? `a script of ${r.script.length} command${r.script.length === 1 ? "" : "s"}, with ` : ""}${r.tools.join(", ")}${r.readOnly ? " (read-only)" : ""}. The lead can give it tickets (--role ${r.name}).`,
         ...afterChange(c, a, r),
-        ...(a.flags.has("models") ? [] : [`Its models: radar models route ${r.name} … (until then, the * list)`]),
+        ...(a.flags.has("models") || r.script ? [] : [`Its models: radar models route ${r.name} … (until then, the * list)`]),
       ].join("\n"),
     );
   },

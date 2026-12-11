@@ -19,15 +19,16 @@ import type { Ledger, Tool, Usage } from "../harness/harness.ts";
 import { connectionEnv, recordUsage } from "../harness/index.ts";
 import { isSmall } from "../harness/pick.ts";
 import { adapter, installed, modelInfo } from "../harness/registry.ts";
-import { accountOf, parseRoute, type Route, routesFor, routeText } from "../harness/routes.ts";
+import { accountOf, isScriptRoute, parseRoute, type Route, routesFor, routeText, SCRIPT_ROUTE } from "../harness/routes.ts";
 import type { Tier } from "../lib/config.ts";
 import type { EffortLevel } from "../lib/effort.ts";
 import { readLayered } from "../lib/layers.ts";
 import { markHealthy } from "../machines/health.ts";
 import { packSkills, type ShippedSkill } from "../node/skills.ts";
+import { decide } from "../policy/policy.ts";
 import { slotOfTicket } from "../pool/pool.ts";
 import { findRepo, landing } from "../pool/repos.ts";
-import { variantPath } from "../roles/roles.ts";
+import { loadRole, variantPath } from "../roles/roles.ts";
 import { allValues } from "../secrets/vault.ts";
 import { conventionsFor, draftPath } from "../tasks/pr-draft.ts";
 import { riskOf } from "../tasks/risk.ts";
@@ -35,6 +36,7 @@ import { chooseRole } from "../tasks/stage-roles.ts";
 import { getTicket, heartbeat, mustGet, type Ticket, TicketError } from "../tasks/tickets.ts";
 import { contextRows, recordContext, recordLedger, usageTags } from "../usage/ledger.ts";
 import { type LiveSnapshot, recordLive } from "../usage/live-context.ts";
+import { scriptCommands } from "./script.ts";
 import { SMALL_NOTE, specOf } from "./small.ts";
 import { appendOutput, deliver } from "./tell.ts";
 import { banner, finishRun, howTo, recordExit, runAgent, type WorkerCtx } from "./worker.ts";
@@ -67,6 +69,9 @@ export type StartInfo = {
   skills?: ShippedSkill[];
   /** How long the run may last before Radar stops it: set for small models (src/conductor/small.ts). */
   timeLimitMs?: number | null;
+  /** A script role's run (src/conductor/script.ts): its commands, each with why the policy refuses it (or null), run
+   *  instead of an agent. Absent for an agent's run. */
+  script?: { command: string; refused: string | null }[];
 };
 
 /** How a run ended, for the hand-back. */
@@ -79,6 +84,8 @@ export type RunEnd = {
   harnessError: string;
   /** Radar stopped it, and why. */
   stopped: string | null;
+  /** It ran a script role's commands, not an agent. */
+  script?: boolean;
   /** What stopped it: the stuck detector, the run's spending limit (on a worker machine), the run losing the hub
    *  (its node cut off past its lease, or its daemon gone), or the agent going silent past workerIdleMinutes. */
   stopKind?: "stuck" | "spend" | "cut-off" | "setup" | "requested" | "taken" | "time" | "idle";
@@ -219,6 +226,40 @@ export function startInfo(
   // The version of its role an advisor chose for this run (an experiment's challenger), from its workers row. A worker
   // machine gets the version's text as the role's file (roleFile), so its hooks load it by the role's name.
   const variant = workers.get(c.db, { ticket: id, epoch })?.variant ?? null;
+  const role = loadRole(c.home, roleName, variant);
+  if (role.script) {
+    // Checked here, where the policy and the role's file are, against the run's own stage, as each command an agent
+    // runs is (src/hook/hook.ts).
+    const stage = workers.get(c.db, { ticket: id, epoch })?.stage ?? null;
+    const script = scriptCommands(roleName, role.script).map((command) => {
+      const d = decide({ tool: "bash", name: "Bash", input: { command }, cwd: o.cwd }, role, c.home, {
+        attribution: c.cfg.attribution,
+        stage,
+      });
+      return { command, refused: d.allow ? null : d.reason };
+    });
+    const s: StartInfo = {
+      ticket,
+      role: roleName,
+      variant: o.remote ? null : variant,
+      banner: banner(c.db, ticket, roleName, o.cwd),
+      system: "",
+      prompt: "",
+      tokens: 0,
+      rules: 0,
+      tools: role.tools,
+      tier: role.tier,
+      route: routeText(SCRIPT_ROUTE),
+      effort: null,
+      level,
+      env: {},
+      secrets: o.remote ? {} : Object.fromEntries(allValues(c)),
+      roleFile: null,
+      script,
+    };
+    keep?.(s);
+    return s;
+  }
   const ctx = compile(c, {
     role: roleName,
     variant,
@@ -320,6 +361,7 @@ export function endedRun(
   e: RunEnd,
 ): { quick: boolean; code: number } {
   const harness = run.harness ?? run.route?.harness ?? "custom";
+  const script = Boolean(e.script) || isScriptRoute(run.route);
   // Bookkeeping: a failed write here (a schema problem) is logged, never the run's failure.
   try {
     recordUsage(
@@ -346,6 +388,7 @@ export function endedRun(
     usd: e.usage.costUsd,
     why: e.why,
     stopped: Boolean(e.stopped),
+    script,
     ...(run.route ? { account: accountOf(run.route), route: routeText(run.route) } : {}),
   });
   return { quick, code };

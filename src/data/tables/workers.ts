@@ -42,6 +42,11 @@ export const remove = (db: Db, key: Pick<WorkerRow, "ticket" | "epoch">): number
 export const patchWhere = table.patchWhere;
 export const removeWhere = table.removeWhere;
 
+/** A ticket's newest run (its highest epoch), ended or not. */
+export function latest(db: Db, ticket: string): WorkerRow | undefined {
+  return stmt(db, "SELECT * FROM workers WHERE ticket = ? ORDER BY epoch DESC LIMIT 1").get(ticket) as WorkerRow | undefined;
+}
+
 /** Marks a run ended, keeping the first end time and outcome recorded (a later report doesn't overwrite them). */
 export function end(db: Db, ticket: string, epoch: number, outcome: string, now: number): void {
   stmt(db, "UPDATE workers SET ended_at = COALESCE(ended_at, ?), outcome = COALESCE(outcome, ?) WHERE ticket = ? AND epoch = ?").run(

@@ -47,7 +47,7 @@ export default {
           : null,
     });
     GLANCE.add(
-      "- *Workflows*: `radar workflow` (which role runs each stage, per stream and repo), `radar workflow which [--stream s] [--repo r] [--ticket id]` (the role each stage runs for that work, and why), `radar workflow numbers [--since 30d]` (each stage's runs, tokens and what a ticket cost after it). Change one with `radar workflow set <name> --stage <stage>=<role> [when checks=<re> labels=<a,b> title=<re>]… [--streams a] [--repos x] --why \"…\"` (rules tried in order; the first that matches runs); `history` and `restore` undo. A locked workflow is the person's.",
+      "- *Workflows*: `radar workflow` (which role runs each stage, per stream and repo), `radar workflow which [--stream s] [--repo r] [--ticket id]` (the role each stage runs for that work, and why), `radar workflow numbers [--since 30d]` (each stage's runs, tokens and what a ticket cost after it), `radar workflow repeats [--stage s]` (a stage's runs that keep running the same commands and change nothing by hand: each a script role to write, with the command that makes it). Change one with `radar workflow set <name> --stage <stage>=<role> [when checks=<re> labels=<a,b> title=<re>]… [--streams a] [--repos x] --why \"…\"` (rules tried in order; the first that matches runs); `history` and `restore` undo. A locked workflow is the person's.",
     );
     // Locking a workflow decides what the lead may change, so it's the person's. Matches flags between the words;
     // setLocked refuses an agent's actor too.

@@ -14,7 +14,7 @@
 // or a spending cap holds a connection, so work falls through to a role's next configuration.
 import type { Db } from "../data/db.ts";
 import type { Config, HarnessName, Tier } from "../lib/config.ts";
-import { parseRoute, type Route, RouteError, validateRoutes } from "../lib/config-sections.ts";
+import { parseRoute, type Route, RouteError, SCRIPT_ROUTE_TEXT, validateRoutes } from "../lib/config-sections.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../lib/effort.ts";
 import { point } from "../lib/modules.ts";
 import { modelFor } from "./harness.ts";
@@ -26,6 +26,12 @@ export function routeText(r: Route): string {
   if (!r.connection || !r.model) return r.harness;
   return `${r.harness}/${r.connection}/${r.model}${r.effort ? `@${r.effort}` : ""}`;
 }
+
+/** What a script role's run records as its configuration: it starts no agent, so no harness, model or connection is
+ *  involved, and no limit, hold or switch applies to it. No harness adapter is named `script`. */
+export const SCRIPT_ROUTE: Route = parseRoute(SCRIPT_ROUTE_TEXT);
+export const isScriptRoute = (r: string | Route | null | undefined): boolean =>
+  (typeof r === "string" ? r : r?.harness) === SCRIPT_ROUTE.harness;
 
 /** The connection a configuration counts against: a limit or a spending cap on it holds only its configurations. */
 export const accountOf = (r: Pick<Route, "harness" | "connection">) => `${r.harness}/${r.connection ?? "default"}`;

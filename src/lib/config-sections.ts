@@ -10,9 +10,14 @@ export class RouteError extends Error {
   override name = "RouteError";
 }
 
+/** What a script role's run records as its configuration (src/harness/routes.ts): it starts no agent. It parses back
+ *  from a run's record, and is never one a role's routes may list. */
+export const SCRIPT_ROUTE_TEXT = "script";
+
 /** Parses a configuration: `harness/connection/model@effort`, or a short form. */
 export function parseRoute(s: string): Route {
   const text = s.trim();
+  if (text === SCRIPT_ROUTE_TEXT) return { harness: SCRIPT_ROUTE_TEXT, connection: null, model: null, effort: null };
   // Short forms: claude:opus, pi:provider/model, claude, pi.
   const old = /^(claude|pi)(?::(.+))?$/.exec(text);
   if (old) {
@@ -43,6 +48,8 @@ export function validateRoutes(routes: unknown): void {
     if (!Array.isArray(list) || !list.length) throw new RouteError(`routes.${role} is a non-empty list of configurations`);
     for (const s of list) {
       if (typeof s !== "string") throw new RouteError(`routes.${role}: each configuration is a string`);
+      if (s.trim() === SCRIPT_ROUTE_TEXT)
+        throw new RouteError(`routes.${role}: script isn't a configuration (a script role runs no model, and needs none)`);
       parseRoute(s);
     }
   }

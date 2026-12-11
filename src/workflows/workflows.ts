@@ -13,7 +13,7 @@ import { isPerson } from "../lib/actor.ts";
 import type { Home } from "../lib/home.ts";
 import { nowMs } from "../lib/time.ts";
 import { prStatus } from "../prs/prs.ts";
-import { type RoleBinding, type RoleQuestion, unfit } from "../tasks/stage-roles.ts";
+import { type RoleBinding, type RoleQuestion, scriptRanLast, unfit } from "../tasks/stage-roles.ts";
 import { allStages, stageDef } from "../tasks/stages.ts";
 import { GENERAL } from "../tasks/streams.ts";
 import { isLead } from "../tasks/tickets.ts";
@@ -231,7 +231,8 @@ export function bindStage(q: RoleQuestion): RoleBinding | null {
       } catch {
         continue;
       }
-      if (hit)
+      // A script that ran last on the ticket gives way to the next rule (src/tasks/stage-roles.ts).
+      if (hit && !scriptRanLast(q.db, q.ticket?.id, r.role))
         return {
           role: r.role,
           by: `${w.name} workflow v${w.version}${r.when ? ` (${ruleText(r)})` : ""}`,

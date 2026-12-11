@@ -539,6 +539,8 @@ export type RoleInfo = {
   persona: boolean;
   budget: number;
   body: string;
+  /** A script role's commands, run instead of an agent; null for an agent's role. */
+  script: string[] | null;
   layer: "app" | "home" | "project";
   builtIn: boolean;
   path: string;
