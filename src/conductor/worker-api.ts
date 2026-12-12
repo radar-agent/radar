@@ -186,7 +186,11 @@ export class LocalWorkerApi implements WorkerApi {
   async finish(e: RunEnd & { quick: boolean }): Promise<void> {
     // The hand-back (the review gate, the push) runs synchronously, so the run's heartbeat timer can't fire meanwhile:
     // it renews the claim itself before each long step.
-    finishRun(this.c, this.ticket, this.epoch, e, (ms) => void beat(this.c, this.ticket, this.epoch, ms ?? this.c.cfg.leaseMs));
+    finishRun(this.c, this.ticket, this.epoch, e, (ms) => {
+      try {
+        beat(this.c, this.ticket, this.epoch, ms ?? this.c.cfg.leaseMs);
+      } catch {}
+    });
   }
 }
 
@@ -335,14 +339,16 @@ export function startInfo(
 
 /** A heartbeat, and what a failed one means: the agent handing the ticket back itself (`radar done`) releases the
  *  claim but keeps its epoch, which is success; anyone else releasing it under our epoch took it back; a newer claim
- *  means the run lost it. */
+ *  means the run lost it. A write that failed while the claim is still ours (a busy database) throws: the claim
+ *  stands, and the next beat renews it. */
 export function beat(c: WorkerCtx, id: string, epoch: number, ms: number): Beat {
   try {
     heartbeat(c.db, id, epoch, ms);
     return "ok";
-  } catch {
+  } catch (e) {
     const now = getTicket(c.db, id);
-    if (!now || now.claim_epoch !== epoch || now.claimed_by) return "lost";
+    if (!now || now.claim_epoch !== epoch) return "lost";
+    if (now.claimed_by) throw e;
     return releasedBy(c.db, id, epoch) === `agent:worker-${id}` ? "handed-back" : "taken-back";
   }
 }
