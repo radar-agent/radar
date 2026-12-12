@@ -21,7 +21,7 @@ import { ADAPTERS } from "../harness/registry.ts";
 import { CLEAN_OUTCOMES, dueAt, OVERDUE_SLACK_MS } from "../herdr/panes.ts";
 import { DEFAULT_CONFIG } from "../lib/config.ts";
 import { local, nowMs } from "../lib/time.ts";
-import { unlandedCommits } from "../pool/land.ts";
+import { landedOn, unlandedCommits } from "../pool/land.ts";
 import { findRepo, landing } from "../pool/repos.ts";
 import { leftovers } from "../prs/closeout.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
@@ -280,8 +280,9 @@ export const INVARIANTS: Invariant[] = [
         const t = getTicket(db, e.ticket);
         if (t?.status !== "done") return [];
         const left = unlandedCommits(db, t);
+        const onto = landedOn(db, t.id) ?? t.base ?? "its base";
         return left.length
-          ? [v(this.id, e, `${t.id} went done with ${left.length} commit(s) of its own not on ${t.base ?? "its base"} (it lands locally)`)]
+          ? [v(this.id, e, `${t.id} went done with ${left.length} commit(s) of its own not on ${onto} (it lands locally)`)]
           : [];
       });
     },

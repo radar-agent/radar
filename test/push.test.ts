@@ -148,6 +148,26 @@ test("the hook gets an agent's environment, not Radar's, and the git that pushes
   }
 });
 
+// A repo whose hook runs its integration tests names their database in its `env` (radar repo env), as its agents get it.
+test("the hook gets the repo's env, resolved for its checkout, as the checkout's agent does", () => {
+  hook();
+  const t = ticketOn("radar/with-db");
+  w.db
+    .prepare("UPDATE repos SET steps = ? WHERE name = 'app'")
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: ${VAR} is the env template syntax
+    .run(JSON.stringify({ env: { VITEST_DATABASE_URL: "postgresql://127.0.0.1:${RADAR_PORT_BASE}/vitest" } }));
+  const r = withCheckout(w.pc, t.id, (s) => {
+    const bin = join(s.path, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "checker"), `#!/bin/sh\necho "db=[$VITEST_DATABASE_URL] base=[$RADAR_PORT_BASE]"\n`);
+    chmodSync(join(bin, "checker"), 0o755);
+    return forgePush({ db: w.db, home: w.home }, s.path, ["origin", "refs/heads/radar/with-db:refs/heads/radar/with-db"], "radar/with-db");
+  });
+  const m = /db=\[postgresql:\/\/127\.0\.0\.1:(\d+)\/vitest\] base=\[(\d+)\]/.exec(`${r.stdout}${r.stderr}`);
+  assert.ok(m, `the hook had the repo's variable: ${r.stdout}${r.stderr}`);
+  assert.equal(m[1], m[2], "resolved with the checkout's own ports");
+});
+
 test("a core.hooksPath in the repo's own config that points outside the repo is refused, and nothing runs from it", () => {
   const t = ticketOn("radar/aimed");
   const outside = join(w.dir, "elsewhere-hooks");

@@ -28,6 +28,11 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A push's pre-push hook gets the repo's own variables (`radar repo env`), resolved for the checkout it runs in, as the checkout's agent does: a hook that runs integration tests against the checkout's database no longer fails for want of its URL.
+- A worker whose heartbeat found the database busy no longer takes that as a lost claim and stops its agent mid-run; the claim stands and the next heartbeat renews it. Radar's processes also wait up to 30 seconds (was 5) for another one's write before a write fails with "database is locked".
+- The `local-done-is-landed` check measures a ticket's commits against the branch it landed on (a trunk), not its recorded base, so a ticket filed without `--base` that landed on its trunk is no longer reported with the whole trunk as its stranded commits.
+- `radar patch ticket <id> --base <branch>` works once the ticket has its branch, while it isn't running, so a ticket filed with the wrong base can be put right.
+
 - A tool that lost its login ("Not logged in") is asked of you once, in your inbox; answering **I've logged in** starts work on it again at once. Until then Radar tries it less and less often (ten minutes, doubling to two hours) and starts it for nothing else: Radar's own conversation no longer checks it every few minutes, which on a Mac brought up a keychain prompt each time.
 - On a repo's only machine, a checkout step failing for three different tasks in a row (Docker not running, say) pauses the repo's work there and asks you once to fix it, instead of starting every queued task in turn to fail the same way (and leaving a tab open for each). One task tries each time the wait ends, a different one each time, and answering **It's fixed** tries again at once.
 - A worker could never run `radar trunk land-branch`: the rule refusing `radar trunk land` to agents matched it too. A worker building a task may now land on the trunk its task owns, whichever role builds.
