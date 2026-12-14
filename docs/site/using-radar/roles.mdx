@@ -128,6 +128,8 @@ radar skill set triage-bugs --append-body "Label anything from the support inbox
 
 You and Radar write skills; workers don't, since every role that lists a skill follows it.
 
+Skills also come in [plugins](/docs/using-radar/plugins), named after the plugin they came from (`demo-video:demo-video`). A role takes every skill of a plugin by naming the plugin: `radar role set writer --plugins demo-video`.
+
 Skills are defined once and given to roles by name, so one skill can serve several roles and a role can have none:
 
 ```sh

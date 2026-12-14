@@ -1,6 +1,6 @@
 # Plan: plugins and skills, with their requirements
 
-Status: proposed (2026-12-09). Nothing built.
+Status: being built in the `plugins` module (`src/plugins/`). Built: 1 (reading and checking, roles that use plugins).
 
 A skill is instructions an agent follows, and often the scripts, references and assets it uses. Radar's skills today are instructions only (`defaults/skills/`, yours in `~/.radar/skills/`, chosen by name per role and put in the prompt by `src/context/compile.ts`). The skills people actually use do more: a demo-video skill records the product with Playwright, narrates with edge-tts and cuts with ffmpeg; a daily error sweep or an account-health report reads Datadog, Sentry, a CRM and Linear. Each says what it needs in prose or a shell script, and nothing checks it before an agent is halfway through.
 
@@ -131,6 +131,15 @@ Plugins are an extension point of `docs/plans/modules.md`: Radar's built-in skil
 4. **Ready where it runs:** the briefing and the prompt, tickets that name skills, placement and route choice.
 5. **One copy for every harness:** adapters deliver skills natively where they can; Radar's own skills move into a built-in plugin.
 6. **The packager,** then existing skills, in the order above.
+
+### What building it taught
+
+- **Step 1 (built).** The plugins module adds one core point, `LAYER_SOURCES`: each installed plugin's `skills/` and `agents/` folders become a layer under the person's and over the modules', with the plugin's name as a prefix (`demo-video:narrator`). The person's home layer may hold the same prefixed name, which is how a person overrides a plugin's role or skill, and a role copied from a plugin is written in Radar's format. A layered skill is named by its folder, never its frontmatter, so a plugin's skill can't take a built-in's name.
+- **Harness abilities** are a `supports.abilities` map on each adapter (`artifacts`, `mcp`, `subagents`, `web`, `images`), each `true` or `"interactive"`. Claude Code's artifacts are `"interactive"`: a headless `-p` run has no Artifact tools, so a skill that needs them is ready for the lead and for interactive workers only. Radar gives no agent the Task tool, so `subagents` is no harness's today.
+- **A role's "tools" were already taken:** `tools:` names harness tools. A role names plugins with `plugins:` (every skill, server and command of each) and single plugin skills in `skills:`; adding a plugin widens a role, as adding an MCP server does.
+- **Python needs uv.** `uv sync` with `UV_PROJECT_ENVIRONMENT` in the data folder is the only install path; without uv the plugin is installable once uv is (with the person's OK).
+- **Commands (`commands/*.md`) aren't read yet,** and a plugin's hooks are never installed: every agent tool call already goes through Radar's hook.
+- **Recurring jobs** belong in `metadata.radar.jobs` (a skill, a schedule, a brief): reports that run weekly or every weekday are the first plugins people write.
 
 ## Still to check
 

@@ -12,6 +12,7 @@ export const MODULES: Module[] = [
   (await import("../evals/module.ts")).default,
   (await import("../tools/module.ts")).default,
   (await import("../workflows/module.ts")).default,
+  (await import("../plugins/module.ts")).default,
 ];
 
 export const loaded = loadModules(MODULES);

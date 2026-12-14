@@ -408,7 +408,7 @@ export function situation(
   // Roles the lead may give tickets: what each is and what it's for, so a ticket gets the right one (src/roles/).
   const workers = listRoleInfo(c.home).filter((r) => r.kind === "worker");
   lines.push(
-    `- Roles for tickets (\`--role <name>\` on radar new or patch; none: coder with a repo, researcher without; \`radar role show <name>\`):${workers.map((r) => `\n  - ${r.name}${r.layer === "app" ? "" : " (the person's)"}: ${r.description}`).join("")}`,
+    `- Roles for tickets (\`--role <name>\` on radar new or patch; none: coder with a repo, researcher without; \`radar role show <name>\`):${workers.map((r) => `\n  - ${r.name}${r.layer === "app" || r.layer === "module" ? "" : r.layer === "plugin" ? " (from a plugin)" : " (the person's)"}: ${r.description}`).join("")}`,
   );
 
   // Repos.

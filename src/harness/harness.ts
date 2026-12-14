@@ -222,6 +222,10 @@ export type DownWords = {
  *    its switch says so (registry: harnessNotes).
  *  - reply: a one-shot run can be held to a JSON Schema (RunSpec.reply) and hand back the value (RunResult.reply);
  *    without it, the shape is asked for in the prompt and read from the reply's text. */
+/** What a run can do beyond Radar's own tools, which a skill may need (a plugin's `metadata.radar.harness`). */
+export const ABILITIES = ["artifacts", "mcp", "subagents", "web", "images"] as const;
+export type Ability = (typeof ABILITIES)[number];
+
 export type Supports = {
   veto: "hard" | "advisory" | "none";
   steer: boolean;
@@ -232,6 +236,9 @@ export type Supports = {
   background: boolean;
   mcp: boolean;
   reply: boolean;
+  /** The abilities its runs have (`mcp` is the field above): true, or "interactive" when only its own terminal UI has
+   *  it (workerMode interactive, the lead's tab). One it lacks is left out. */
+  abilities: Partial<Record<Exclude<Ability, "mcp">, true | "interactive">>;
 };
 
 /** What Radar knows about a configuration's model without running anything. */

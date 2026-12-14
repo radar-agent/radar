@@ -12,14 +12,15 @@ import { frontmatter, listLayered } from "../lib/layers.ts";
 
 export type Skill = { name: string; description: string; path: string; body: string; files: string[] };
 
-/** Every skill in the layers (yours over the app's), by name. */
+/** Every skill in the layers (yours over the app's), by name: its folder's, with its plugin's in front for a plugin's
+ *  (`demo-video:demo-video`), whatever its SKILL.md says (Agent Skills has the two agree). */
 export function listSkills(home: Home): Skill[] {
   return listLayered(home, "skills", { dirs: true }).flatMap((s) => {
     const file = join(s.path, "SKILL.md");
     if (!existsSync(file)) return [];
     const { data, body } = frontmatter(readFileSync(file, "utf8"));
     const files = readdirSync(s.path).filter((n) => n !== "SKILL.md" && !n.startsWith("."));
-    return [{ name: String(data.name ?? s.name), description: String(data.description ?? ""), path: s.path, body: body.trim(), files }];
+    return [{ name: s.name, description: String(data.description ?? ""), path: s.path, body: body.trim(), files }];
   });
 }
 
@@ -38,6 +39,7 @@ export function loadSkill(db: Db, home: Home, name: string, by: { actor: Actor; 
 
 export type SkillPatch = { description?: string; body?: string; append?: string };
 const SKILL_NAME = /^[a-z][a-z0-9-]{1,40}$/;
+const PLUGIN_SKILL_NAME = /^(?:[a-z0-9][a-z0-9-]*:)?[a-z0-9][a-z0-9-]{1,40}$/;
 
 /** Writes a skill of yours (~/.radar/skills/<name>/SKILL.md), new or changed; a built-in one gets your copy, which
  * overrides it. The person and the lead write skills (as they write roles' prompts); no other agent does, since every
@@ -46,7 +48,9 @@ export function writeSkill(db: Db, home: Home, actor: Actor, name: string, p: Sk
   const a = String(actor);
   if (a.startsWith("agent:") && a !== "agent:lead")
     throw new SkillError("skills are written by your lead (today, Radar) or the person: say what should change in your handoff");
-  if (!SKILL_NAME.test(name)) throw new SkillError("a skill's name is lowercase letters, digits and dashes, 2 to 41 characters");
+  // Your copy of a plugin's skill keeps its name (`demo-video:narrate`); a new skill of yours has no plugin.
+  if (!(o.create ? SKILL_NAME : PLUGIN_SKILL_NAME).test(name))
+    throw new SkillError("a skill's name is lowercase letters, digits and dashes, 2 to 41 characters");
   const cur = listSkills(home).find((x) => x.name === name);
   if (o.create && cur) throw new SkillError(`there's already a skill ${name} (radar skill set ${name} … to change it)`);
   if (!o.create && !cur) throw new SkillError(`no skill ${name} (radar skill new ${name} --description "…" --body "…")`);

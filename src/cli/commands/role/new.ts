@@ -11,7 +11,7 @@ export default defineCommand({
   help: `radar role new <name> --description "…" [--from <role>] [--prompt "…" | --script "<commands>"] [--tier frontier|small]
                                [--skills a,b] [--domains a,b] [--budget N] [--models "<configuration> …"]
                                [--tools read,write,… --read-only true|false --commits true|false --mcp a,b --services a,b
-                               --why "…"]   a role of your own; its description says what it's for, what it's best
+                               --plugins a,b --why "…"]   a role of your own; its description says what it's for, what it's best
                                at and its limits (read-only research tools unless --from copies another's; what widens
                                a role, asked by an agent, waits for the person's yes in their inbox)`,
   context: ROLE_CONTEXT,

@@ -541,7 +541,7 @@ export type RoleInfo = {
   body: string;
   /** A script role's commands, run instead of an agent; null for an agent's role. */
   script: string[] | null;
-  layer: "app" | "home" | "project";
+  layer: "app" | "module" | "plugin" | "home" | "project";
   builtIn: boolean;
   path: string;
 };

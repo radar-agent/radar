@@ -1,0 +1,42 @@
+{
+  "name": "demo-video",
+  "version": "1.2.0",
+  "description": "Build a branded product demo video from a screen recording, with narration and captions",
+  "engines": { "radar": ">=0.3.0" },
+  "network": { "hosts": ["brand.example.com", "speech.platform.bing.com", "api.openai.com"] },
+  "userConfig": {
+    "openai_api_key": {
+      "type": "string",
+      "title": "OpenAI API key",
+      "sensitive": true,
+      "required": false,
+      "description": "Only for paid narration (gpt-4o-mini-tts), with the requester's approval"
+    }
+  },
+  "metadata": {
+    "radar": {
+      "compatibility": { "platforms": ["darwin", "linux"], "runtimes": { "python": ">=3.9", "node": ">=18" } },
+      "programs": [
+        {
+          "name": "ffmpeg",
+          "version": ">=7",
+          "versionFrom": ["ffmpeg", "-version"],
+          "check": ["sh", "-c", "ffmpeg -hide_banner -encoders | grep -q libx264"],
+          "checkSays": "ffmpeg needs libx264",
+          "install": { "brew": "ffmpeg", "apt": "ffmpeg" }
+        }
+      ],
+      "setup": [
+        {
+          "run": ["npx", "playwright", "install", "chromium"],
+          "done": "ms-playwright",
+          "env": { "PLAYWRIGHT_BROWSERS_PATH": "${CLAUDE_PLUGIN_DATA}/ms-playwright" }
+        },
+        { "run": ["python3", "${CLAUDE_PLUGIN_ROOT}/skills/demo-video/scripts/fetch_brand.py"], "done": "brand/fonts.json" }
+      ],
+      "env": { "DEMO_VIDEO_CACHE": "${CLAUDE_PLUGIN_DATA}", "OPENAI_API_KEY": "${user_config.openai_api_key}" },
+      "attended": true,
+      "outputs": ["file"]
+    }
+  }
+}

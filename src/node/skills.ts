@@ -14,7 +14,7 @@ const FILE_MAX = 256 * 1024; // a skill is instructions, not data: anything bigg
 const FOLDER_MAX = 1024 * 1024;
 
 /** The role's skill folders, for a run on a worker machine. */
-export function packSkills(home: Home, role: Pick<Role, "skills">): ShippedSkill[] {
+export function packSkills(home: Home, role: Pick<Role, "skills"> & { plugins?: string[] }): ShippedSkill[] {
   return roleSkills(home, role).map((s) => {
     const files: Record<string, string> = {};
     let total = 0;
@@ -40,8 +40,9 @@ export function packSkills(home: Home, role: Pick<Role, "skills">): ShippedSkill
 export function unpackSkills(home: Home, skills: ShippedSkill[], ...texts: string[]): string[] {
   let out = texts;
   for (const s of skills) {
-    if (!/^[\w.-]+$/.test(s.name) || s.name.startsWith(".")) continue;
-    const dest = join(home.skills, s.name);
+    if (!/^[\w.-]+(:[\w.-]+)?$/.test(s.name) || s.name.startsWith(".")) continue;
+    // A plugin's skill (`demo-video:narrate`) gets a folder of its own name with the colon spelled out.
+    const dest = join(home.skills, s.name.replace(":", "--"));
     for (const [rel, body] of Object.entries(s.files)) {
       const p = normalize(join(dest, rel));
       if (isAbsolute(rel) || !p.startsWith(dest + sep)) continue;

@@ -20,11 +20,11 @@ export default defineCommand({
     const routes = c.cfg.routes?.[r.name] ?? c.cfg.routes?.["*"];
     return out(
       [
-        `${r.name} (${r.kind}${r.builtIn ? (r.layer === "app" ? ", built in" : ", your copy of a built-in role") : ", yours"})`,
+        `${r.name} (${r.kind}${r.layer === "plugin" ? ", from a plugin" : r.builtIn ? (r.layer === "app" ? ", built in" : ", your copy of a built-in role") : ", yours"})`,
         `  ${r.description || `(no description: the lead can't tell what it's for; radar role set ${r.name} --description …)`}`,
         `  Tools: ${r.tools.join(", ") || "none"}${r.readOnly ? " (read-only)" : ""} · tier ${r.tier} · budget ${r.budget} tokens`,
         `  Commits its work: ${r.commits ? "yes" : "no (what it leaves is discarded)"} · MCP servers: ${r.mcp.join(", ") || "none of its own"} · services: ${r.services.join(", ") || "none of its own"}`,
-        `  Skills: ${r.skills.join(", ") || "none"} · rule domains: ${r.domains.join(", ") || "none"}`,
+        `  Skills: ${r.skills.join(", ") || "none"}${r.plugins.length ? ` · plugins: ${r.plugins.join(", ")}` : ""} · rule domains: ${r.domains.join(", ") || "none"}`,
         r.script
           ? `  A script: runs its ${r.script.length} command${r.script.length === 1 ? "" : "s"} below instead of an agent, so no model`
           : `  Models: ${routes?.length ? routes.join(" → ") : "the harness default"}${c.cfg.routes?.[r.name] ? "" : " (the * list)"}   radar models route ${r.name} …`,

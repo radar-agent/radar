@@ -4,6 +4,12 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- Plugins: Radar reads plugins in Claude Code's format (`.claude-plugin/plugin.json`, `skills/`, `agents/`, `.mcp.json`, `bin/`), and Codex's, from `~/.radar/plugins/`. A plugin's skills and roles are named after it (`demo-video:demo-video`, `demo-video:narrator`), so two plugins never clash, and sit under yours and over Radar's own: a role uses a plugin's skill as it uses a built-in one, and your copy of a plugin's role or skill overrides it. A folder with only a `SKILL.md` works too, as a plugin of one. What a plugin needs that Claude Code's format doesn't say (platforms, Python and Node versions, programs and how to install them, setup steps, what the AI coding tool must be able to do, services) goes in `metadata.radar`, which Claude Code ignores.
+- `radar plugin list` and `radar plugin check <name> [--harness h]` say whether each plugin, and each of its skills, can run here: ready, installable (with the exact steps, a system program only with your OK) or unavailable (and what would fix it). Each `SKILL.md` is checked against the Agent Skills format.
+- A role names the plugins it uses (`radar role new|set --plugins a,b`, `plugins:` in its file) and sees every skill they have; `radar role show` says whether each is ready. Adding a plugin to a role widens it, so Radar's request waits for your yes, as for an MCP server. A plugin's roles (`agents/*.md`) are roles: Claude Code's tool names are read as Radar's, and one Radar doesn't give is passed over.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

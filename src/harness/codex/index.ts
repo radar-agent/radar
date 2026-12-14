@@ -540,6 +540,7 @@ export const codexAdapter: HarnessAdapter = {
     background: false,
     mcp: true,
     reply: false,
+    abilities: { web: true, images: true },
   },
   notes: [
     "Codex calls its hooks a guardrail rather than a complete boundary: read-only roles also run in its read-only sandbox (roles that write run without one, held by Radar's hook alone), and its web search (not hooked) is off unless a role uses the web",

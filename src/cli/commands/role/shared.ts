@@ -26,6 +26,7 @@ export function patchOf(a: Args): RolePatch {
   if (a.flags.has("commits")) p.commits = bool(a, "commits");
   if (a.flags.has("mcp")) p.mcp = flags(a, "mcp");
   if (a.flags.has("services")) p.services = flags(a, "services");
+  if (a.flags.has("plugins")) p.plugins = flags(a, "plugins");
   if (a.flags.has("budget")) {
     const n = Number(flag(a, "budget"));
     if (!Number.isInteger(n)) throw new UsageError("--budget is a whole number of tokens");

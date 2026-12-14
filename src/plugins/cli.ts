@@ -1,0 +1,26 @@
+// The plugins module's commands (src/plugins/cli/) and its section of `radar help`.
+import { UsageError } from "../cli/args.ts";
+import { type Command, defineCommand, runIn } from "../cli/command.ts";
+import type { Section } from "../cli/help.ts";
+import { checkCommand, listCommand, PLUGIN_CONTEXT } from "./cli/check.ts";
+
+/** `radar plugin`: on its own, the list. */
+const plugin = defineCommand({
+  name: "plugin",
+  aliases: ["plugins"],
+  group: "plugins",
+  context: PLUGIN_CONTEXT,
+  run: (c, a) => {
+    if (!a.pos[0]) return runIn(listCommand, c, a);
+    throw new UsageError(`radar plugin has no verb ${a.pos[0]} (radar help plugin)`);
+  },
+});
+
+export const COMMANDS: Command[] = [plugin, listCommand, checkCommand].map((c) => ({ ...c, group: "plugins" }));
+
+export const HELP: Section = {
+  id: "plugins",
+  title: "plugins (Claude Code's plugin format: skills, roles, MCP servers and commands, with what each needs; ~/.radar/plugins/)",
+  after: "memory",
+  entries: [],
+};

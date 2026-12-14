@@ -25,7 +25,8 @@ const TOOL_ABOUT: Record<string, string> = {
   web: "search and read the web",
   artifacts: "publish pages",
 };
-const origin = (r: RoleInfo) => (r.layer === "app" ? null : r.builtIn ? "edited" : "yours");
+const origin = (r: RoleInfo) =>
+  r.layer === "app" || r.layer === "module" ? null : r.layer === "plugin" ? "plugin" : r.builtIn ? "edited" : "yours";
 
 export function Roles() {
   const v = useApi<RolesView>("/api/roles");
@@ -305,9 +306,9 @@ export function RolePage({ name }: { name: string }) {
           </a>
         }
         title={<span className="font-mono">{r.name}</span>}
-        sub={`${r.kind === "worker" ? `Tickets can name it: --role ${r.name}.` : "One of Radar's own roles: Radar runs it itself."} ${r.layer === "app" ? "Radar's built-in role; a change makes it yours." : r.builtIn ? "Your copy of a built-in role." : "A role of your own."}`}
+        sub={`${r.kind === "worker" ? `Tickets can name it: --role ${r.name}.` : "One of Radar's own roles: Radar runs it itself."} ${r.layer === "app" || r.layer === "module" ? "Radar's built-in role; a change makes it yours." : r.layer === "plugin" ? "From a plugin; a change makes it yours." : r.builtIn ? "Your copy of a built-in role." : "A role of your own."}`}
       >
-        {r.layer !== "app" ? (
+        {r.layer === "home" || r.layer === "project" ? (
           <Button size="sm" variant="outline" onClick={() => setRemoving(true)}>
             {r.builtIn ? "Back to Radar's" : "Remove"}
           </Button>

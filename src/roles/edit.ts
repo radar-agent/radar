@@ -17,8 +17,8 @@ import { openTicketsOnRole, roleChange, roleChanges } from "../data/queries/role
 import { TOOLS, type Tool } from "../harness/harness.ts";
 import { isPerson } from "../lib/actor.ts";
 import { loadConfig } from "../lib/config.ts";
-import { APP_DEFAULTS, type Home } from "../lib/home.ts";
-import { DEFAULT_DIRS, frontmatter, type Layer, readLayered, resolveFile } from "../lib/layers.ts";
+import type { Home } from "../lib/home.ts";
+import { frontmatter, type Layer, readLayered, resolveFile, shippedFile } from "../lib/layers.ts";
 import { LEVELS } from "../tasks/autonomy.ts";
 import { describe, listRoles, loadRole, ROLE_KINDS, type Role, RoleError, type RoleKind } from "./roles.ts";
 
@@ -46,6 +46,8 @@ export type RolePatch = {
   commits?: boolean;
   mcp?: string[];
   services?: string[];
+  /** Plugins it uses: their skills, MCP servers and `bin/` commands. */
+  plugins?: string[];
   /** Makes it a script role whose body is these commands, one per line (src/conductor/script.ts); "" makes it an
    *  agent's role again, whose body `prompt` then gives. */
   script?: string;
@@ -68,7 +70,7 @@ export function readGrantRef(ref: string): { role: string; patch: RolePatch } {
 }
 
 /** Fields that say what a role may do: an agent narrows them, and only the person widens them. */
-export const GRANTS: (keyof RolePatch)[] = ["tools", "read_only", "commits", "mcp", "services"];
+export const GRANTS: (keyof RolePatch)[] = ["tools", "read_only", "commits", "mcp", "services", "plugins"];
 /** An agent, however its command is recorded (`human:<you> via lead` is the lead in your session; `via ui` is you). */
 export const isAgent = (actor: Actor) => String(actor).startsWith("agent:") || (/ via /.test(String(actor)) && !isPerson(actor));
 const listOf = (v: unknown): string[] =>
@@ -85,6 +87,8 @@ function widening(data: Record<string, unknown>, patch: RolePatch): RolePatch {
   if (patch.commits === true && !commits) w.commits = true;
   if (adds(data.mcp, patch.mcp)) w.mcp = patch.mcp as string[];
   if (adds(data.services, patch.services)) w.services = patch.services as string[];
+  // A plugin brings its MCP servers and commands with its skills, so adding one widens the role like adding a server.
+  if (adds(data.plugins, patch.plugins)) w.plugins = patch.plugins as string[];
   return w;
 }
 
@@ -108,15 +112,17 @@ function split(
   return { now, pending: Object.keys(pending).length ? pending : null, granted: false };
 }
 const NAME = /^[a-z][a-z0-9-]{1,30}$/;
-/** It ships with Radar: the app's, or a module's (DEFAULT_DIRS). */
-const builtIn = (name: string) =>
-  existsSync(join(APP_DEFAULTS, "roles", `${name}.md`)) || DEFAULT_DIRS.list().some((d) => existsSync(join(d, "roles", `${name}.md`)));
+/** It ships with Radar (the app's, a module's) or with a plugin: removing your copy puts that one back. */
+const builtIn = (home: Home, name: string) => shippedFile(home, "roles", `${name}.md`) !== null;
+/** What removing your copy of `name` puts back, in words. */
+const shippedWords = (home: Home, name: string) =>
+  shippedFile(home, "roles", `${name}.md`)?.layer === "plugin" ? `its plugin's ${name}` : `Radar's built-in role`;
 const homeFile = (home: Home, name: string) => join(home.roles, `${name}.md`);
 
 export function roleInfo(home: Home, name: string): RoleInfo {
   const role = loadRole(home, name);
   const at = resolveFile(home, "roles", `${name}.md`);
-  return { ...role, layer: at?.layer ?? "app", builtIn: builtIn(name), path: at?.path ?? "" };
+  return { ...role, layer: at?.layer ?? "app", builtIn: builtIn(home, name), path: at?.path ?? "" };
 }
 
 /** Every role, workers first; one whose file doesn't load is left out (its error shows in `radar role show`). */
@@ -143,6 +149,7 @@ const ORDER = [
   "configures",
   "domains",
   "skills",
+  "plugins",
   "mcp",
   "services",
   "read_only",
@@ -178,7 +185,7 @@ function apply(data: Record<string, string | string[] | number>, patch: RolePatc
     delete data.use_for;
   }
   for (const k of ["description", "kind", "tier"] as const) if (patch[k] !== undefined) data[k] = String(patch[k]).trim();
-  for (const k of ["skills", "domains", "tools", "mcp", "services"] as const)
+  for (const k of ["skills", "domains", "tools", "mcp", "services", "plugins"] as const)
     if (patch[k] !== undefined) data[k] = (patch[k] as string[]).map((x) => x.trim()).filter(Boolean);
   if (patch.budget !== undefined) data.budget = patch.budget;
   if (patch.read_only !== undefined) data.read_only = patch.read_only ? "true" : "false";
@@ -236,6 +243,7 @@ export function undoOf(home: Home, name: string, patch: RolePatch): RolePatch {
     commits: r.commits,
     mcp: r.mcp,
     services: r.services,
+    plugins: r.plugins,
     script: r.script ? r.script.join("\n") : "",
   };
   // Undoing a change to or from a script puts back the body it replaced as well.
@@ -250,15 +258,25 @@ export function widens(home: Home, name: string, patch: RolePatch): RolePatch {
   return widening(frontmatter(text).data, patch);
 }
 
+/** A role's frontmatter as your copy of it starts: a plugin's role (Claude Code's agent format) in Radar's, with its tools
+ *  and plugins as Radar read them and Claude Code's own keys (`name`, `model`) left out. */
+function ownFrontmatter(home: Home, name: string, text: string): ReturnType<typeof frontmatter> {
+  const fm = frontmatter(text);
+  if (resolveFile(home, "roles", `${name}.md`)?.layer !== "plugin") return fm;
+  const r = loadRole(home, name);
+  const { name: _n, model: _m, ...rest } = fm.data;
+  return { data: { ...rest, tools: r.tools, plugins: r.plugins }, body: fm.body };
+}
+
 /** Changes a role. A built-in one gets your copy, which overrides it from then on. What an agent asks for that widens
  * the role isn't written: it comes back as `pending`, for the person to grant. */
 export function setRole(db: Db, home: Home, actor: Actor, name: string, patch: RolePatch): RoleResult {
   check(home, patch);
   const text = readLayered(home, "roles", `${name}.md`);
   if (text === null) throw new RoleError(`no role ${name} (radar role list)`);
-  if (patch.kind !== undefined && builtIn(name) && patch.kind !== loadRole(home, name).kind)
+  if (patch.kind !== undefined && builtIn(home, name) && patch.kind !== loadRole(home, name).kind)
     throw new RoleError(`${name} is one of Radar's own ${loadRole(home, name).kind} roles: its kind stays`);
-  const { data, body } = frontmatter(text);
+  const { data, body } = ownFrontmatter(home, name, text);
   const { now, pending, granted } = split(home, actor, data, patch);
   const fields = Object.keys(now).filter((k) => now[k as keyof RolePatch] !== undefined);
   if (!fields.length) return { ...roleInfo(home, name), pending };
@@ -314,15 +332,17 @@ export function createRole(db: Db, home: Home, actor: Actor, name: string, patch
 export function removeRole(db: Db, home: Home, actor: Actor, name: string): string {
   const path = homeFile(home, name);
   if (!existsSync(path))
-    throw new RoleError(builtIn(name) ? `${name} is already Radar's built-in role` : `no role ${name} of yours (radar role list)`);
-  if (!builtIn(name)) {
+    throw new RoleError(
+      builtIn(home, name) ? `${name} is already ${shippedWords(home, name)}` : `no role ${name} of yours (radar role list)`,
+    );
+  if (!builtIn(home, name)) {
     const open = openTicketsOnRole(db, name);
     if (open.length) throw new RoleError(`open tickets use ${name} (${open.join(", ")}): give them another role first`);
   }
   const previous = readFileSync(path, "utf8");
   rmSync(path);
   event(db, actor, "role_changed", null, { role: name, previous, removed: true });
-  return builtIn(name) ? `${name} is back to Radar's built-in role` : `removed ${name}`;
+  return builtIn(home, name) ? `${name} is back to ${shippedWords(home, name)}` : `removed ${name}`;
 }
 
 export type RoleChange = { seq: number; at: number; actor: string; role: string; what: string };
@@ -360,14 +380,21 @@ export function restoreRole(db: Db, home: Home, actor: Actor, seq: number): stri
   if (p.previous === null) {
     if (!existsSync(path)) throw new RoleError(`${p.role} has no copy of yours to take back`);
     const current = readFileSync(path, "utf8");
-    if (isAgent(actor) && !builtIn(p.role)) throw new RoleError("removing a role is the person's or the lead's through radar role remove");
-    if (isAgent(actor) && !agentGrants(home) && !sameTools(current, readFileSync(join(APP_DEFAULTS, "roles", `${p.role}.md`), "utf8")))
+    if (isAgent(actor) && !builtIn(home, p.role))
+      throw new RoleError("removing a role is the person's or the lead's through radar role remove");
+    if (
+      isAgent(actor) &&
+      !agentGrants(home) &&
+      !sameTools(current, readFileSync((shippedFile(home, "roles", `${p.role}.md`) as { path: string }).path, "utf8"))
+    )
       throw new RoleError(
         `restoring #${seq} would change what ${p.role} may do (its tools, read-only, commits, MCP servers or services): that's the person's`,
       );
     rmSync(path);
     event(db, actor, "role_changed", null, { role: p.role, previous: current, restored: seq });
-    return builtIn(p.role) ? `${p.role} is back to Radar's built-in role` : `${p.role} removed (it didn't exist before #${seq})`;
+    return builtIn(home, p.role)
+      ? `${p.role} is back to ${shippedWords(home, p.role)}`
+      : `${p.role} removed (it didn't exist before #${seq})`;
   }
   const now = existsSync(path) ? readFileSync(path, "utf8") : (readLayered(home, "roles", `${p.role}.md`) ?? "");
   if (isAgent(actor) && !agentGrants(home) && !sameTools(now, p.previous))

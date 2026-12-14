@@ -60,11 +60,14 @@ export type CompileOpts = {
   dryRun?: boolean;
 };
 
-/** The skill folders a role can see, by name, from the layers (yours over the app's). */
-export function roleSkills(home: Home, role: Pick<Role, "skills">): { name: string; path: string }[] {
-  if (!role.skills.length) return [];
+/** The skill folders a role can see, by name, from the layers (yours over the app's): those it names, and every skill of
+ *  a plugin it names (`<plugin>:<skill>`, or a plugin of one skill under its own name). */
+export function roleSkills(home: Home, role: Pick<Role, "skills"> & { plugins?: string[] }): { name: string; path: string }[] {
+  const plugins = role.plugins ?? [];
+  if (!role.skills.length && !plugins.length) return [];
   const all = listLayered(home, "skills", { dirs: true });
-  return role.skills.includes("*") ? all : all.filter((s) => role.skills.includes(s.name));
+  if (role.skills.includes("*")) return all;
+  return all.filter((s) => role.skills.includes(s.name) || plugins.some((p) => s.name === p || s.name.startsWith(`${p}:`)));
 }
 
 /** Skills whose instructions together fit in this many tokens go into the prompt whole. Radar's own are 200 to 400
@@ -74,14 +77,14 @@ export const SKILL_INLINE_TOKENS = 1500;
 /** The skills a role can see, for its prompt: each one's instructions in full when they all fit in `inlineTokens`, so
  *  a model that wouldn't go and read a file still follows them; otherwise the index. A skill's other files are read
  *  on demand from its folder either way. */
-export function skillsSection(home: Home, role: Pick<Role, "skills">, inlineTokens = SKILL_INLINE_TOKENS): string {
+export function skillsSection(home: Home, role: Pick<Role, "skills"> & { plugins?: string[] }, inlineTokens = SKILL_INLINE_TOKENS): string {
   const skills = roleSkills(home, role).flatMap((s) => {
     const file = `${s.path}/SKILL.md`;
     return existsSync(file) ? [{ ...s, file, ...frontmatter(readFileSync(file, "utf8")) }] : [];
   });
   if (!skills.length) return "";
   const whole = skills.map(
-    (s) => `### Skill: ${s.data.name ?? s.name}
+    (s) => `### Skill: ${s.name}
 (${s.data.description ?? ""} Its folder: ${s.path})
 
 ${s.body.trim()}`,
@@ -92,12 +95,12 @@ ${s.body.trim()}`,
 
 /** One line per skill the role can see: name, when to load it, and its folder (for the files beside its SKILL.md).
  *  Loading through `radar skill` is what's counted (src/context/skills.ts), on every harness. */
-export function skillsIndex(home: Home, role: Pick<Role, "skills">): string {
+export function skillsIndex(home: Home, role: Pick<Role, "skills"> & { plugins?: string[] }): string {
   const lines = roleSkills(home, role).flatMap((s) => {
     const file = `${s.path}/SKILL.md`;
     if (!existsSync(file)) return [];
     const { data } = frontmatter(readFileSync(file, "utf8"));
-    const name = data.name ?? s.name;
+    const name = s.name;
     return [`- ${name}: ${data.description ?? ""} (\`radar skill ${name}\`; its folder: ${s.path})`];
   });
   return lines.length

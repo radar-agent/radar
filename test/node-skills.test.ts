@@ -60,6 +60,20 @@ test("a shipped skill can't write outside the worker machine's skills folder", (
   assert.equal(readFileSync(join(node.skills, "ok", "SKILL.md"), "utf8"), "fine");
 });
 
+test("a plugin's skill is shipped to a folder of its own name, the colon spelled out, and the prompt points there", () => {
+  w = world();
+  const node = ensureHome(homeAt(join(w.dir, "box")));
+  const [prompt] = unpackSkills(
+    node,
+    [{ name: "demo-video:narrate", from: "/hub/plugins/demo-video/skills/narrate", files: { "SKILL.md": "narrate" } }],
+    "its folder: /hub/plugins/demo-video/skills/narrate",
+  );
+  assert.equal(readFileSync(join(node.skills, "demo-video--narrate", "SKILL.md"), "utf8"), "narrate");
+  assert.equal(prompt, `its folder: ${join(node.skills, "demo-video--narrate")}`);
+  unpackSkills(node, [{ name: "a:b:c", from: "/x", files: { "SKILL.md": "x" } }]);
+  assert.ok(!existsSync(join(node.skills, "a--b:c")), "one plugin prefix, no more");
+});
+
 test("a role's skills go into its prompt in full while they're small, so a model that wouldn't open a file still has them", () => {
   w = world();
   const research = skillsSection(w.home, { skills: ["research"] });

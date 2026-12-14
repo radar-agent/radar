@@ -412,6 +412,8 @@ export const grokAdapter: HarnessAdapter = {
     background: false,
     mcp: false,
     reply: false,
+    // Radar starts it with --no-subagents, so its calls stay visible to the hook.
+    abilities: { web: true },
   },
   notes: [
     "Signed in with Cursor, it runs on your Cursor plan's usage: a fallback when another connection hits its limit",

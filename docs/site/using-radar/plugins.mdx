@@ -1,0 +1,137 @@
+---
+title: Plugins and skills
+description: Give Radar's agents new skills, roles and tools by adding a plugin in Claude Code's format, and see before any work starts whether each one can run on this machine.
+---
+
+**Assumes** the [quickstart](/docs/quickstart) and [roles](/docs/using-radar/roles).
+
+A plugin is a package of know-how for agents: instructions for a job (a skill), sometimes a kind of agent to do it (a role), and the scripts, programs and tools the job uses. Radar reads the plugins people already write for Claude Code, so one you or your team made for Claude Code works in Radar unchanged, on any AI coding tool Radar runs. Radar also checks what each one needs before an agent starts, so a job doesn't fail halfway because a program is missing.
+
+Say Sam's team has a plugin that turns a screen recording into a narrated demo video. It needs ffmpeg, Python and Node, a browser for recording, and a paid voice only when someone approves it. Sam puts the plugin's folder in `~/.radar/plugins/` and runs `radar plugin check demo-video`. Radar says ffmpeg is missing and that it would install it with Homebrew once Sam says yes, and that the browser and the Python and Node packages go into the plugin's own data folder. Sam gives the writer role the plugin, and from then on Radar can hand "make a demo video of the new export screen" to a writer.
+
+## What a plugin is
+
+A plugin is a folder laid out the way Claude Code lays one out:
+
+```
+demo-video/
+  .claude-plugin/plugin.json   what it is and what it needs (only "name" is required)
+  skills/demo-video/SKILL.md   a skill: when to use it, then the steps
+  agents/narrator.md           a role (Claude Code calls them agents)
+  .mcp.json                    MCP servers its skills call
+  bin/                         commands an agent can run
+  package.json, pyproject.toml Node and Python packages its scripts use
+```
+
+Radar reads Codex's layout too (`.codex-plugin/plugin.json`). A **skill on its own** (a folder with only a `SKILL.md`) also works: Radar treats it as a plugin of one.
+
+Each piece gets a name that says which plugin it came from, so two plugins never clash: the demo-video plugin's skill is `demo-video:demo-video` and its role is `demo-video:narrator`. A skill on its own keeps its own name.
+
+## Add one
+
+Put the plugin's folder in `~/.radar/plugins/`. Radar reads it from then on; nothing needs a restart.
+
+```bash
+cp -R ~/Downloads/demo-video ~/.radar/plugins/
+radar plugin list
+```
+
+```
++ demo-video  installable  1 skill  Build a branded product demo video from a screen recording, with narration and captions
+
+radar plugin check <name> says what each needs and how to get it.
+```
+
+Each plugin is **ready** (`✓`: it can run here now), **installable** (`+`: what's missing, Radar can install) or **unavailable** (`✗`: something only you can fix, such as connecting a service or setting a key).
+
+## Check what it needs
+
+`radar plugin check <name>` reads the plugin's manifest and each skill, then checks every requirement on this machine:
+
+```
+demo-video 1.2.0 (a plugin): installable
+  Build a branded product demo video from a screen recording, with narration and captions
+  Folder: ~/.radar/plugins/demo-video
+Needs:
+  ✓ Radar >=0.3.0
+  + its Node packages (package-lock.json), into its data folder
+  + its Python packages, without uv.lock (versions aren't pinned), into its data folder
+  ✓ its MCP servers (tts)
+  ✓ darwin
+  ✓ python3 >=3.9
+  ✓ node >=18
+  + ffmpeg isn't on PATH: brew install ffmpeg (with your OK)
+  + npx playwright install chromium (once, into its data folder)
+  + python3 ~/.radar/plugins/demo-video/skills/demo-video/scripts/fetch_brand.py (once, into its data folder)
+Skill demo-video:demo-video: installable (needs the person there)
+  Its own words on what it needs (not checked): macOS or Linux, with ffmpeg (libx264), Python 3.9+ and Node 18+.
+Roles: demo-video:narrator
+MCP servers: plugin_demo-video_tts
+Commands on an agent's PATH: demo-video
+To make it ready, Radar would run:
+  [your OK] brew install ffmpeg
+  npm ci --ignore-scripts   (in ~/.radar/plugins-data/demo-video)
+  uv sync --project ~/.radar/plugins/demo-video --no-install-project   (in ~/.radar/plugins-data/demo-video)
+  npx playwright install chromium   (in ~/.radar/plugins-data/demo-video)
+  python3 ~/.radar/plugins/demo-video/skills/demo-video/scripts/fetch_brand.py   (in ~/.radar/plugins-data/demo-video)
+```
+
+It also checks each `SKILL.md` against the [Agent Skills](https://agentskills.io) format. A missing `name` is common: Radar uses the folder's name and says so. A missing `description` stops the skill, because the description is how an agent knows when to use it.
+
+`--harness <name>` checks against one AI coding tool instead of every one installed (`radar plugin check demo-video --harness pi`). `--json` prints the result for a script.
+
+## Give a role a plugin
+
+A role uses a plugin by naming it. It then sees every skill the plugin has, and later its MCP servers and commands:
+
+```bash
+radar role set writer --plugins demo-video
+radar role show writer
+```
+
+A role can also name one skill of a plugin, as it names any skill: `radar role set writer --skills handoff,demo-video:demo-video`. `radar role show` ends with whether each plugin and plugin skill the role uses is ready, and if not, why:
+
+```
+  From plugins: demo-video installable (radar plugin check demo-video)
+```
+
+Adding a plugin to a role widens what it can do, like adding an MCP server: when Radar asks for it, the change waits for your yes in the inbox.
+
+A plugin's own roles (`agents/*.md`) are roles like any other: `radar role list` shows them as `[from a plugin]`, and a ticket can name one (`--role demo-video:narrator`). Radar reads Claude Code's tool names (`Read, Glob, WebFetch`) as its own (`read, find, web`) and passes over any it doesn't give (`Task`); a plugin role that lists no tools gets the read-only research tools. A plugin's role uses its own plugin's skills. Change one and you get your own copy, in Radar's format, as for a built-in role; `radar role remove` puts the plugin's back.
+
+## What a plugin can say it needs
+
+Radar uses the fields Claude Code's `plugin.json` already has, with their meaning: `userConfig` (settings, `sensitive` ones kept in Radar's vault), `dependencies` (other plugins), `engines` (`"radar": ">=0.5.0"` beside `"claude-code"`), `network.hosts` and `version`. What none of the formats covers goes in `metadata.radar`, which Claude Code ignores:
+
+| `metadata.radar` | What it says | Example |
+|---|---|---|
+| `compatibility.platforms` | The systems it runs on | `["darwin", "linux"]` |
+| `compatibility.runtimes` | Python and Node versions | `{ "python": ">=3.9", "node": ">=18" }` |
+| `programs` | Programs on `PATH`: a version range, how to read the version, an extra check, how to install per package manager | `{ "name": "ffmpeg", "version": ">=7", "versionFrom": ["ffmpeg", "-version"], "install": { "brew": "ffmpeg", "apt": "ffmpeg" } }` |
+| `setup` | Steps run once into its data folder, each with a file that says it's done | `{ "run": ["npx", "playwright", "install", "chromium"], "done": "ms-playwright" }` |
+| `env` | Variables its scripts read, from Radar's paths and its settings | `{ "DEMO_VIDEO_CACHE": "${CLAUDE_PLUGIN_DATA}" }` |
+| `harness` | What the AI coding tool must be able to do: `artifacts`, `mcp`, `subagents`, `web`, `images` | `["artifacts"]` |
+| `services` | Services Radar connects to, and the access needed | `{ "linear": "write" }` |
+| `attended` | It needs you there; unattended runs skip it | `true` |
+| `outputs` | What it makes, best first | `["artifact", "file"]` |
+| `skills.<name>` | Any of the above for one skill only | `{ "demo-video": { "programs": [ … ] } }` |
+
+A `harness` ability is checked against what each AI coding tool can do, as Radar's adapter for it says. Today `artifacts` (claude.ai artifacts) is Claude Code's, and only in its own window (the lead's tab, or workers set to interactive); no tool Radar runs gives its agents subagents.
+
+Version ranges read like npm's and Python's: `>=7`, `>=3.9,<4.0`, `^1.2`, `~1.2.3`, `~=3.9`, `7.x`.
+
+## Where things go
+
+| Path | What's there |
+|---|---|
+| `~/.radar/plugins/<name>/` | The plugin, as you added it |
+| `~/.radar/plugins-data/<name>/` | What it installs and keeps: its packages, downloads, caches. `${CLAUDE_PLUGIN_DATA}` in its manifest. |
+
+Radar never installs a plugin's hooks: every action an agent takes already goes through Radar's own check, and a plugin's hook would run beside it.
+
+## Next
+
+<Cards>
+  <Card title="Roles" href="/docs/using-radar/roles">Make a role of your own and give it skills and plugins.</Card>
+  <Card title="Linear, Notion and MCP" href="/docs/integrations/mcp-servers">Connect the services a plugin's skills use.</Card>
+</Cards>

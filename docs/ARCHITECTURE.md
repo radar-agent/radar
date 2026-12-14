@@ -27,7 +27,7 @@ This page is the map: what the core is, what each module adds and where, and how
                     │ register() adds         │ reads and writes
                     │ to the points           │ rows and events
 ┌───────────────────┴───────── modules ───────┴──────────────────────┐
-│   invariants    services    ingest    evals    tools               │
+│   invariants  services  ingest  evals  tools  workflows  plugins   │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -44,6 +44,7 @@ This page is the map: what the core is, what each module adds and where, and how
 | `ingest` (`src/ingest/`) | Meetings and messages in: what they promise, decide and teach, read in a tab of its own | `PIPELINES`, `JOB_TABS`, `CONDUCTOR_JOBS`, `BRIEFING`, `MODULE_COMMANDS`, `HELP_SECTIONS`, `UI_ROUTES` | `radar ingest …` | A meeting or message a service hands over is dropped (no pipeline takes it) |
 | `evals` (`src/evals/`) | Radar's recursive self-improvement (RSI) loop: how each configuration does on real work (`radar eval scorecard`), and Radar improving how roles run within the person's limits (`radar improve`, tests on real tickets of other configurations, of versions of a role and of another role at a stage, the tuner role that proposes them, each role's record in `radar improve history`) | `MODULE_SCHEMA`, `INVARIANT_RULES`, `ROUTE_ADVISORS`, `ROLE_ADVISORS`, `CONDUCTOR_JOBS`, `MODULE_COMMANDS`, `NEWS`, `GLANCE`, `CAPABILITIES`, `BASH_RULES`, `DEFAULT_DIRS`, `ROLE_NOTES` | Its tables and migrations (`data/`), four invariants (`rules.ts`), the tuner role (`defaults/roles/tuner.md`) | Every role runs on its routes as written; the module's tables stay, unread |
 | `tools` (`src/tools/`) | Radar's most-used commands as typed MCP tools for agents (`mcp__radar__done`, `…__note`, …), checked before they run | `MODULE_COMMANDS`, `CALL_AS`, `MCP_SOURCES`, `OPERATING` | `radar tools serve` | Agents type the same commands in their shell |
+| `plugins` (`src/plugins/`) | Plugins in Claude Code's format (`.claude-plugin/plugin.json`, or Codex's), with what each needs in `metadata.radar`: their skills (`<plugin>:<skill>`) and roles (`agents/*.md`) as a layer under the person's and over Radar's own, each checked against where it runs (platform, runtimes, programs, setup steps, packages, settings, harness abilities, services) | `LAYER_SOURCES`, `MODULE_SCHEMA`, `MODULE_COMMANDS`, `HELP_SECTIONS`, `ROLE_NOTES`, `GLANCE` | `radar plugin …`; installed plugins in `~/.radar/plugins/`, their data in `~/.radar/plugins-data/<name>/`; its tables (`data/`) | Plugins are folders nothing reads; every other skill and role works as before |
 | `workflows` (`src/workflows/`) | Which role runs each stage of the work, per stream and repo, as rules tried in order (a failing check's name, a label, the title); every version kept; the flow's numbers per stage and workflow; the Flow page | `MODULE_SCHEMA`, `STAGE_ROLES`, `MODULE_COMMANDS`, `UI_ROUTES`, `CAPABILITIES`, `NEWS`, `GLANCE`, `BASH_RULES` | `radar workflow …`; its tables (`data/`) | Every stage runs the role it names; its tables stay, unread |
 
 Modules don't import each other, and the core never imports a module. `radar doctor` names a module that couldn't load and why.
@@ -74,6 +75,7 @@ An extension point is a typed list, declared with `point<T>(name)` (`src/lib/mod
 | `STAGE_ROLES` | `src/tasks/stage-roles.ts` (`chooseRole`) | Which role runs a stage for some work, and where that comes from (the workflows module) |
 | `ROLE_ADVISORS` | `src/tasks/stage-roles.ts` (`chooseRole`, where a run starts) | Another role for one run of a stage: a challenger in an experiment on the stage, or one a won experiment applied |
 | `DEFAULT_DIRS` | `src/lib/layers.ts` | A folder of defaults it ships (`roles/`, `skills/`), under the person's and over the app's |
+| `LAYER_SOURCES` | `src/lib/layers.ts` (every skill and role lookup) | Folders it finds at run time, each a layer under the person's and over the modules' defaults, with a prefix for its entries' names (the plugins module: each installed plugin's skills and roles as `<plugin>:<name>`) |
 | `ROLE_NOTES` | `src/cli/commands/role/show.ts` | A line on `radar role show` |
 | `PIPELINES` | `src/pipelines/pipelines.ts` | What a meeting or message from outside is handed to |
 | `MODULE_SCHEMA` | `src/data/schema.ts` | Its own migrations, run once each after the core's (`module_migrations` keeps how far each module got) |
@@ -127,6 +129,7 @@ Not all of the core follows this yet: the review gate, the PR follower, workstre
 - `pool.noindex/<repo>/slot-<n>`: the reusable checkouts.
 - `trash.noindex/`: slots waiting for `radar trash empty`.
 - `bin/radar`: a shim so agents in any tab can run `radar`.
+- `plugins/<name>/`: installed plugins (the plugins module), and `plugins-data/<name>/`: what each installs and keeps (its packages, downloads, caches), kept across updates.
 
 Radar creates nothing outside this directory except git branches and worktree entries in the repos you add.
 
@@ -138,7 +141,7 @@ Radar creates nothing outside this directory except git branches and worktree en
 |---|---|---|
 | lib | `lib` | What everything stands on: the home, `config.json` and the shapes of its sections (`config-sections.ts`: a configuration's grammar, the catalog, a forge host), effort levels, logging, time, running a process, and the module contract (`modules.ts`). No records. |
 | data | `data` | The database: the connection, migrations, one adapter per table and the queries (below). Dumb CRUD: it imports nothing but `lib`. |
-| domain | `tasks`, `pool`, `memory`, `identity`, `roles`, `secrets`, `machines`, `usage`, `settings`, `inbox`, `resources`, `prs`, `forge`, `services`, `herdr`, `harness`, `policy`, `context`, `pipelines`, `ingest`, `learn`, `voices`, `styles`, `render`, `stance`, `review`, `audit`, `invariants`, `evals`, `tools`, `onboarding` | The records and their rules (tickets and runs, the pool, memory, PRs, asks, the four layers of models, the policy engine), pull requests (the follower, rounds, step-backs), the outside world (the git hosts, one adapter each; Herdr's tabs), what is built from the records (an agent's context, a one-shot agent run, the lead's briefing, the review gate), and the modules' folders. No loop and no worker. |
+| domain | `tasks`, `pool`, `memory`, `identity`, `roles`, `secrets`, `machines`, `usage`, `settings`, `inbox`, `resources`, `prs`, `forge`, `services`, `herdr`, `harness`, `policy`, `context`, `pipelines`, `ingest`, `learn`, `voices`, `styles`, `render`, `stance`, `review`, `audit`, `invariants`, `evals`, `tools`, `plugins`, `onboarding` | The records and their rules (tickets and runs, the pool, memory, PRs, asks, the four layers of models, the policy engine), pull requests (the follower, rounds, step-backs), the outside world (the git hosts, one adapter each; Herdr's tabs), what is built from the records (an agent's context, a one-shot agent run, the lead's briefing, the review gate), and the modules' folders. No loop and no worker. |
 | orchestration | `conductor`, `lead`, `node`, `hook` | The processes that run unattended and drive agents: the conductor and the worker's run, the lead's sessions and news, worker machines, and the hook every agent's tool call goes through (`src/hook/hook.ts`, `radar hook`). |
 | interfaces | `cli`, `ui` | How people reach Radar: the command line and the web UI's API, plus every module's `module.ts`, `cli.ts` and `web.ts`. Nothing imports them, but `radar ui` starting the UI's server. |
 
@@ -233,7 +236,7 @@ What an agent starts with is built by code (`src/context/compile.ts`) from its r
 
 ## Roles (src/roles/)
 
-A role is a markdown file: frontmatter (`description`, `kind`, `tools`, `read_only`, `tier`, `skills`, `domains`, `budget`, and for Radar's own `persona`, `configures`, `commits`) and its prompt as the body. They layer like prompts: a trusted project's `roles/`, then the home's, then the app's `defaults/roles/`.
+A role is a markdown file: frontmatter (`description`, `kind`, `tools`, `read_only`, `tier`, `skills`, `plugins`, `mcp`, `services`, `domains`, `budget`, and for Radar's own `persona`, `configures`, `commits`) and its prompt as the body. They layer like prompts: a trusted project's `roles/`, then the home's, then what `LAYER_SOURCES` finds (an installed plugin's `agents/*.md`, as `<plugin>:<agent>`), then the modules' and the app's `defaults/roles/`. A role from a plugin is read in Claude Code's agent format too: its tool names (`Read, Glob, WebFetch`) are Radar's (`read, find, web`), one Radar doesn't give (`Task`) is passed over, and with none listed it gets the read-only research tools. `plugins` names plugins whose every skill (`<plugin>:<skill>`), MCP server and `bin/` command the role uses; adding one widens the role, like `mcp`.
 
 - **Kinds.** `worker` roles are what the lead gives tickets (`--role`); its briefing lists them with their `description` (what each is for, what it's best at, its limits), which is how it chooses. A file with a `use_for` line from before the two were one field reads it as the rest of the description, and the next edit writes them as one. `system` roles Radar runs itself (the lead, the gate's reviewers, the ingester).
 - **Changing them** (`src/roles/edit.ts`, `radar role`, the Roles page): a change writes the home's copy, which overrides the built-in one, after checking the new text loads; the text it replaced goes in a `role_changed` event, so `radar role restore <seq>` can put any change back. Removing the home copy of a built-in role puts Radar's back; a role of yours that open tickets name can't be removed.

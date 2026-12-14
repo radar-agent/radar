@@ -347,6 +347,8 @@ export const piAdapter: HarnessAdapter = {
     background: false,
     mcp: true,
     reply: true,
+    // pi reads images with its read tool; it has no web tools (a role uses curl under the policy engine).
+    abilities: { images: true },
   },
   notes: ["a provider key your shell exports reaches the agent's shell (pi has no scrub); keys saved through Radar or pi auth don't"],
   efforts: PI_EFFORTS,
