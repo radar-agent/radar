@@ -149,7 +149,7 @@ test("improve invariants: a limit set by an agent, a change to a pinned role or 
 test("improve: without the evals module nothing advises routes and its invariants aren't checked", () => {
   recordImprovement(w.db, "conductor", docsChange);
   loadModules(MODULES.filter((m) => m.id !== "evals"));
-  assert.equal(ROUTE_ADVISORS.list().length, 0);
+  assert.ok(!ROUTE_ADVISORS.list().some((a) => a.id === "evals"), "other modules may advise; evals doesn't");
   assert.equal(advise(question("docs: x")).advice, null);
   event(w.db, "agent:lead", "improve_level_set", null, { role: "*", level: "apply" });
   assert.deepEqual(ids(), []);

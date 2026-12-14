@@ -577,7 +577,7 @@ test("Needs fixing names a plugin a role uses that isn't ready, with the first t
   setRole(w.db, w.home, "human:me", "writer", { plugins: ["demo-video"] });
   const lines = setupProblems({ db: w.db, home: w.home, cfg: w.cfg });
   assert.equal(lines.length, 1);
-  assert.match(lines[0] ?? "", /^The demo-video plugin \(writer uses it\) is (installable|unavailable) here \(fix: /);
+  assert.match(lines[0] ?? "", /^The demo-video plugin \(used by writer\) is (installable|unavailable) here \(fix: /);
 });
 
 test("policy: adding plugins, their settings and programs for the machine are the person's; listing, checking, installing into the data folder and running are anyone's", () => {

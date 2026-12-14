@@ -28,6 +28,7 @@ import { gaps } from "../identity/identity.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { frontmatter, listLayered, readLayered } from "../lib/layers.ts";
+import { point } from "../lib/modules.ts";
 import { getNote, listBeliefs } from "../memory/notes.ts";
 import { markApplied, rulesInScope } from "../memory/rules.ts";
 import { search } from "../memory/search.ts";
@@ -73,6 +74,20 @@ export function roleSkills(home: Home, role: Pick<Role, "skills"> & { plugins?: 
 /** Skills whose instructions together fit in this many tokens go into the prompt whole. Radar's own are 200 to 400
  *  each, so every built-in role's go in; a big skill of yours is listed instead, to be read when it applies. */
 export const SKILL_INLINE_TOKENS = 1500;
+
+/** The label a ticket names a skill it needs with: its run gets that skill on top of its role's. */
+export const SKILL_LABEL = "skill:";
+/** The skills a ticket names (`skill:<name>` labels). */
+export const ticketSkills = (t: { labels: string[] } | null | undefined): string[] =>
+  (t?.labels ?? []).filter((l) => l.startsWith(SKILL_LABEL)).map((l) => l.slice(SKILL_LABEL.length));
+
+/** Lines a module adds under an agent's skills about the ones that can't be used as they are on this run (the plugins
+ *  module: a plugin skill that isn't ready here, with what to do). `skills`: the names the run gets; `attended`: the
+ *  run is the harness's own UI, with the person there. */
+export const SKILL_NOTES =
+  point<(c: { db: Db; home: Home; cfg?: Partial<Config> }, skills: string[], o: { attended: boolean; lead: boolean }) => string[]>(
+    "skill-notes",
+  );
 
 /** The skills a role can see, for its prompt: each one's instructions in full when they all fit in `inlineTokens`, so
  *  a model that wouldn't go and read a file still follows them; otherwise the index. A skill's other files are read
@@ -202,14 +217,35 @@ export function operatingSection(home: Home): string {
     );
 }
 
+/** What modules say about the run's skills that can't be used as they are (SKILL_NOTES), as a section. */
+function skillNotes(c: { db: Db; home: Home; cfg?: Partial<Config> }, role: Role): string {
+  const names = roleSkills(c.home, role).map((s) => s.name);
+  if (!names.length) return "";
+  const attended = role.persona || c.cfg?.workerMode === "interactive";
+  const lines = SKILL_NOTES.list().flatMap((f) => {
+    try {
+      return f(c, names, { attended, lead: role.persona });
+    } catch {
+      return [];
+    }
+  });
+  return lines.length
+    ? `## Skills you can't use as they are here
+${lines.map((l) => `- ${l}`).join("\n")}`
+    : "";
+}
+
 /** When the person last talked with the lead (the end of that conversation), for "since you last talked". */
 export const lastTalked = (db: Db): number | null => lastJobAt(db, "lead");
 
 const isConfig = (cfg: Partial<Config> | undefined): cfg is Config => !!cfg && typeof cfg.maxWorkers === "number" && !!cfg.budget;
 
 export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: CompileOpts): Compiled {
-  const role = loadRole(c.home, o.role, o.variant);
   const t = o.ticket ?? null;
+  const own = loadRole(c.home, o.role, o.variant);
+  // A ticket's `skill:` labels add to its role's skills for this run.
+  const named = ticketSkills(t).filter((n) => !own.skills.includes(n));
+  const role: Role = named.length ? { ...own, skills: [...own.skills, ...named] } : own;
   const scopes = [...(t?.repo ? [`repo:${t.repo}`] : []), ...(o.scopes ?? [])];
 
   const rules = role.domains.length ? rulesInScope(c.db, role.domains, scopes) : [];
@@ -231,6 +267,7 @@ export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: Com
     { name: "role", text: `## Your role: ${role.name}\n${role.body}` },
     { name: "rules", text: ruleText },
     { name: "skills", text: skillsSection(c.home, role) },
+    { name: "skill-notes", text: skillNotes(c, role) },
     { name: "operating", text: persona ? operatingSection(c.home) : "" },
     {
       name: "state",

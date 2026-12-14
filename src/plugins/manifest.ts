@@ -5,6 +5,7 @@
 import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
 import { ABILITIES } from "../harness/harness.ts";
+import { scheduleProblem } from "./schedule.ts";
 import { validRange } from "./semver.ts";
 
 export type Problem = { level: "error" | "warning"; where: string; says: string };
@@ -208,12 +209,8 @@ function needsProblems(n: Needs, where: string, at: string): Problem[] {
 
 /** What's wrong with a job's schedule. */
 function jobProblems(j: Job, where: string): Problem[] {
-  const out: Problem[] = [];
-  const set = [j.every, j.cron].filter(Boolean).length;
-  if (!set && !j.at) out.push({ level: "error", where, says: `metadata.radar.jobs ${j.name}: say when (every, at or cron)` });
-  if (j.cron && (j.every || j.at))
-    out.push({ level: "error", where, says: `metadata.radar.jobs ${j.name}: cron, or every and at, not both` });
-  return out;
+  const why = scheduleProblem(j);
+  return why ? [{ level: "error", where, says: `metadata.radar.jobs ${j.name}: ${why}` }] : [];
 }
 
 /** The needs of one skill of a plugin: the plugin's own, then the skill's (`metadata.radar.skills.<name>`) added. */

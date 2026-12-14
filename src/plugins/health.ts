@@ -28,22 +28,26 @@ export function allChecks(c: C): PluginCheck[] {
 }
 
 /** Which roles use each plugin: a role of yours or Radar's that names it (a plugin's own roles don't count, or every
- *  plugin with a role would be in use). */
-export function usedBy(home: Home): Map<string, string[]> {
+ *  plugin with a role would be in use). `jobs`: a plugin with recurring jobs counts as used, by them. */
+export function usedBy(home: Home, o: { jobs?: boolean } = {}): Map<string, string[]> {
   const by = new Map<string, string[]>();
   for (const r of listRoles(home))
     for (const p of pluginsOf(home, r)) if (!r.startsWith(`${p.name}:`)) by.set(p.name, [...(by.get(p.name) ?? []), r]);
+  if (o.jobs)
+    for (const p of listPlugins(home))
+      if (p.manifest.radar.jobs?.length)
+        by.set(p.name, [...(by.get(p.name) ?? []), `its jobs (${p.manifest.radar.jobs.map((j) => j.name).join(", ")})`]);
   return by;
 }
 
 /** A line per plugin a role uses that isn't ready: what it is, who uses it, the first thing to do. */
 export function setupProblems(c: C): string[] {
-  const by = usedBy(c.home);
+  const by = usedBy(c.home, { jobs: true });
   return allChecks(c)
     .filter((x) => x.status !== "ready" && by.has(x.plugin))
     .map(
       (x) =>
-        `The ${x.plugin} plugin (${(by.get(x.plugin) ?? []).join(", ")} use${(by.get(x.plugin) ?? []).length === 1 ? "s" : ""} it) is ${x.status} here (fix: ${nextStep(x) ?? `radar plugin check ${x.plugin}`}; radar plugin check ${x.plugin} has the rest)`,
+        `The ${x.plugin} plugin (used by ${(by.get(x.plugin) ?? []).join(", ")}) is ${x.status} here (fix: ${nextStep(x) ?? `radar plugin check ${x.plugin}`}; radar plugin check ${x.plugin} has the rest)`,
     );
 }
 
@@ -67,12 +71,12 @@ export function doctorChecks(c: C): { bad: boolean; what: string; fix?: string }
       what: `plugins: ${plugins.length} installed, ${size(kib(pluginsDir(c.home)))} in ${pluginsDir(c.home)}, ${size(data)} of their data in ${dataRoot(c.home)}`,
     },
   ];
-  const by = usedBy(c.home);
+  const by = usedBy(c.home, { jobs: true });
   for (const x of allChecks(c).filter((y) => y.status !== "ready")) {
     const used = by.get(x.plugin);
     out.push({
       bad: Boolean(used),
-      what: `the ${x.plugin} plugin is ${x.status} here${used ? ` (${used.join(", ")} use${used.length === 1 ? "s" : ""} it)` : " (no role uses it)"}`,
+      what: `the ${x.plugin} plugin is ${x.status} here${used ? ` (used by ${used.join(", ")})` : " (no role uses it)"}`,
       fix: `${nextStep(x) ?? ""}${nextStep(x) ? "; " : ""}radar plugin check ${x.plugin} says why`,
     });
   }

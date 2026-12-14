@@ -209,7 +209,7 @@ Start with `radar plugin check <name>`. Its **What to do** list is complete: do 
 | `runs on darwin, linux, not win32` | It doesn't run on this system | Run it on a machine it supports |
 | A step `failed:` with its output | An install step broke | Read its output; fix that, then `radar plugin install <name>` again |
 
-`radar doctor` lists each plugin a role uses that isn't ready, with its first fix, and how much disk plugins take. Radar sees the same list under **Needs fixing**: it runs what it can (`radar plugin install`) and asks you, in your inbox, for the rest, with the exact command.
+`radar doctor` lists each plugin a role or a recurring job uses that isn't ready, with its first fix, and how much disk plugins take. Radar sees the same list under **Needs fixing**, and a line on every plugin in its briefing: it runs what it can (`radar plugin install`) and asks you, in your inbox, for the rest, with the exact command.
 
 ## Give a role a plugin
 
@@ -230,6 +230,36 @@ Adding a plugin to a role widens what it can do, like adding an MCP server: when
 
 A plugin's own roles (`agents/*.md`) are roles like any other: `radar role list` shows them as `[from a plugin]`, and a ticket can name one (`--role demo-video:narrator`). Radar reads Claude Code's tool names (`Read, Glob, WebFetch`) as its own (`read, find, web`) and passes over any it doesn't give (`Task`); a plugin role that lists no tools gets the read-only research tools. A plugin's role uses its own plugin's skills. Change one and you get your own copy, in Radar's format, as for a built-in role; `radar role remove` puts the plugin's back.
 
+## Work that needs a skill
+
+A task can name the skills it needs, on top of its role's: `radar new "Weekly dependency report" --skills reports:dep-report`. Each becomes a `skill:<name>` label. The agent on that task gets those skills in its prompt, and Radar starts the task where they can run:
+
+- **Which AI coding tool.** When a skill needs an ability (`artifacts`, `web`…), Radar tries the role's configurations whose tool has it first, and the rest after.
+- **Which machine.** Work that uses a plugin with something installed (packages, setup, programs, commands, a local MCP server) runs on this machine, where it's set up, not on a worker machine.
+- **What the agent is told.** Under its skills, the agent reads which of them can't run here and what to do: a worker hands back with the fix instead of working around it, and Radar runs what it can and asks you for the rest. A skill marked `attended` isn't used on a run without you there.
+
+## Recurring jobs
+
+A plugin can ask for work on a schedule, in `metadata.radar.jobs`. When one is due, Radar files a task for it, labelled with its skill, and the task runs like any other:
+
+```json
+"jobs": [
+  { "name": "dep-report", "skill": "dep-report", "every": "friday", "at": "15:00", "brief": "List outdated dependencies, and what each upgrade changes." },
+  { "name": "digest", "skill": "digest", "every": "weekday", "at": "17:10", "brief": "Write the day's recap.", "role": "writer" }
+]
+```
+
+| Field | What it says |
+|---|---|
+| `name`, `brief` | The job, and what its task asks for |
+| `skill` | The skill it uses: one of the plugin's (`dep-report`), or any skill by its full name |
+| `every` | A duration (`6h`, `7d`), or `day`, `weekday`, `week`, or a day's name (`friday`) |
+| `at` | `HH:MM`, in Radar's time zone (`timeZone`, else your computer's); 09:00 when a day is named without one |
+| `cron` | Instead of `every` and `at`: five fields, minute hour day month weekday (`10 17 * * 1-5`) |
+| `title`, `role`, `repo`, `priority` | The task's, when you want other than the defaults |
+
+`radar plugin jobs` lists each job, its schedule, when it's next due and the task it last filed. A job's schedule starts counting when Radar first reads it, so adding a plugin never files a backlog of past runs. When a job falls due while its last task is still open, or while its skill can't run here, Radar skips that run, records why, and lists the plugin under **Needs fixing** with its fix.
+
 ## What a plugin can say it needs
 
 Radar uses the fields Claude Code's `plugin.json` already has, with their meaning: `userConfig` (settings, `sensitive` ones kept in Radar's vault), `dependencies` (other plugins), `engines` (`"radar": ">=0.5.0"` beside `"claude-code"`), `network.hosts` and `version`. What none of the formats covers goes in `metadata.radar`, which Claude Code ignores:
@@ -246,6 +276,7 @@ Radar uses the fields Claude Code's `plugin.json` already has, with their meanin
 | `attended` | It needs you there; unattended runs skip it | `true` |
 | `outputs` | What it makes, best first | `["artifact", "file"]` |
 | `skills.<name>` | Any of the above for one skill only | `{ "demo-video": { "programs": [ … ] } }` |
+| `jobs` | Work on a schedule ([above](#recurring-jobs)) | `[{ "name": "dep-report", "skill": "dep-report", "every": "friday", "at": "15:00", "brief": "…" }]` |
 
 A `harness` ability is checked against what each AI coding tool can do, as Radar's adapter for it says. Today `artifacts` (claude.ai artifacts) is Claude Code's, and only in its own window (the lead's tab, or workers set to interactive); no tool Radar runs gives its agents subagents.
 

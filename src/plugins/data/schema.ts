@@ -26,4 +26,15 @@ export const PLUGINS_MIGRATIONS: string[] = [
     PRIMARY KEY (plugin, key)
   );
   `,
+  // 2: plugins' recurring jobs: when each was first seen and last filed.
+  `
+  CREATE TABLE plugin_jobs (
+    plugin       TEXT NOT NULL,
+    job          TEXT NOT NULL,             -- the job's name in metadata.radar.jobs
+    first_seen   INTEGER NOT NULL,          -- when Radar first read it: a schedule counts from here until it first runs
+    last_due     INTEGER,                   -- the last time it fell due (filed, or skipped while the last was open)
+    last_ticket  TEXT,                      -- the ticket it last filed
+    PRIMARY KEY (plugin, job)
+  );
+  `,
 ];

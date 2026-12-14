@@ -4,6 +4,7 @@ import { type Command, defineCommand, runIn } from "../cli/command.ts";
 import type { Section } from "../cli/help.ts";
 import { checkCommand, listCommand, PLUGIN_CONTEXT } from "./cli/check.ts";
 import { configCommand, installCommand } from "./cli/install.ts";
+import { jobsCommand } from "./cli/jobs.ts";
 import { mcpServeCommand, runCommand } from "./cli/run.ts";
 import { addCommand, removeCommand, updateCommand } from "./cli/sources.ts";
 
@@ -29,6 +30,7 @@ export const COMMANDS: Command[] = [
   runCommand,
   updateCommand,
   removeCommand,
+  jobsCommand,
   mcpServeCommand,
 ].map((c) => ({ ...c, group: "plugins" }));
 

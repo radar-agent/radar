@@ -43,7 +43,16 @@ import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { unhealthy } from "../machines/health.ts";
-import { LOCAL, listMachines, machineCap, nodeCanRun, noteMachineChanges, placeTicket, runningOn } from "../machines/machines.ts";
+import {
+  LOCAL,
+  listMachines,
+  machineCap,
+  nodeCanRun,
+  noteMachineChanges,
+  placementRuledOut,
+  placeTicket,
+  runningOn,
+} from "../machines/machines.ts";
 import { sampleHubSoon } from "../machines/vitals.ts";
 import { assign } from "../node/assign.ts";
 import { dockerBudgetSoon, dockerRoom } from "../pool/docker.ts";
@@ -421,7 +430,13 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
       picked: Picked;
     } | null = null;
     for (;;) {
-      const place = placeTicket(candidates, t, onMachine, c.cfg.maxWorkers, (m) => (t.repo ? unhealthy(c.db, m.name, t.repo, now) : null));
+      const place = placeTicket(
+        candidates,
+        t,
+        onMachine,
+        c.cfg.maxWorkers,
+        (m) => (t.repo ? unhealthy(c.db, m.name, t.repo, now) : null) ?? placementRuledOut(c.home, t, m),
+      );
       if (!place.machine) {
         if (!chosen && place.why && (hubRoom || candidates.length)) why.push(place.why);
         break;
@@ -541,7 +556,13 @@ export function routeForTicket(
     c.cfg,
     c.home,
     { role, stage: choice.stage, model: t.model, labels: t.labels },
-    { installed: (h) => harnessInstalled(c, h), held: blocked, fits, ownServer, advise: { db: c.db, cfg: c.cfg, role, ticket: t } },
+    {
+      installed: (h) => harnessInstalled(c, h),
+      held: blocked,
+      fits,
+      ownServer,
+      advise: { db: c.db, cfg: c.cfg, home: c.home, role, ticket: t },
+    },
   );
   return p.route ? { route: p.route, account: p.account, advice: p.advice, role: choice } : p;
 }
