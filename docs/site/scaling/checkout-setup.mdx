@@ -77,6 +77,8 @@ Each value is a template, filled in for each checkout once its services are up:
 - `${NAME}` is one of the checkout's own variables: `RADAR_PORT_BASE`, `COMPOSE_PROJECT_NAME`, `RADAR_SLOT_PATH`, `RADAR_REPO`.
 - `{port:<service>:<port>}` is the host port Compose published for that service's port, read with `docker compose port` in the checkout. Use it when Docker picks the port.
 
+The repo's pre-push hook gets the same variables when Radar pushes from the checkout, so a hook that runs the integration tests finds their database without anyone exporting it.
+
 A variable whose port Compose can't name (the service isn't running) is left out, and the worker's log says so. `radar repo env my-app` lists them, and `radar repo env my-app TEST_DATABASE_URL --clear` removes one. Names Radar sets itself (`RADAR_*`, `COMPOSE_PROJECT_NAME`) or that change what every program runs (`PATH`, `NODE_OPTIONS`, `LD_*`, `GIT_*` and a few more) are refused. The values are stored and shown in full, so never put a secret in one.
 
 </Step>

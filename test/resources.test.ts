@@ -139,10 +139,16 @@ describe("ticket", () => {
     assert.equal(slotsOf(w.db, "clone")[0]?.state, "free");
   });
 
-  test("repo and base are fixed once the branch exists", () => {
+  test("once the branch exists the repo is fixed, and the base moves only while the ticket isn't running", () => {
     create("repo", { path: w.clone });
     const id = startTicket();
-    assert.throws(() => patch("ticket", id, { base: "other" }), /fixed/);
+    assert.throws(() => patch("ticket", id, { repo: null }), /its repo is fixed/);
+    g(w.clone, "branch", "radar/ui--trunk");
+    assert.throws(() => patch("ticket", id, { base: "radar/ui--trunk" }), /is running .*once it's handed back/);
+    patch("ticket", id, { status: "review" });
+    assert.throws(() => patch("ticket", id, { base: "no-such-branch" }), /has no branch no-such-branch/);
+    patch("ticket", id, { base: "radar/ui--trunk" });
+    assert.equal(getTicket(w.db, id)?.base, "radar/ui--trunk", "a ticket filed with the wrong base is put right");
   });
 
   test("context is editable markdown", () => {

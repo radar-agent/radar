@@ -247,7 +247,7 @@ const ticket: Resource = {
       type: "string",
       access: "rw",
       nullable: true,
-      doc: "branch to start from (repo default when empty); fixed once the branch exists. A local trunk works: new work starts from it, and land: local puts the work back on it",
+      doc: "branch to start from (repo default when empty). Once the branch exists it changes only while the ticket isn't running, to a branch the repo has (one filed with the wrong base). A local trunk works: new work starts from it, and land: local puts the work back on it",
     },
     model: {
       type: "string",

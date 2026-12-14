@@ -39,14 +39,15 @@ import { createAsk, listAsks, withdrawAsk } from "../inbox/asks.ts";
 import { agentEnv } from "../lib/agent-env.ts";
 import { type Config, ConfigError, type ShepherdTrigger, shepherdTriggers } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
-import type { Logger } from "../lib/log.ts";
+import { consoleLogger, type Logger } from "../lib/log.ts";
 import { redact } from "../lib/redact.ts";
 import type { RunResult } from "../lib/run.ts";
 import { run } from "../lib/run.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { AI_ATTRIBUTION } from "../policy/policy.ts";
 import { slotAt, slotEnv } from "../pool/pool.ts";
-import { ignoresCheck, landing, listRepos, type Repo } from "../pool/repos.ts";
+import { findRepo, ignoresCheck, landing, listRepos, type Repo } from "../pool/repos.ts";
+import { resolveEnv, stepEnv } from "../pool/steps.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import { STAGE } from "../tasks/stages.ts";
 import type { Ticket } from "../tasks/tickets.ts";
@@ -935,6 +936,13 @@ function prePushHook(cwd: string): string | null {
   return join(dir, "pre-push");
 }
 
+/** The repo's `env` templates resolved in a checkout, as its agent gets them (src/pool/steps.ts). */
+function repoEnv(db: Db, repo: string, cwd: string, slotVars: Record<string, string>, pass?: string[]): Record<string, string> {
+  const env = findRepo(db, repo)?.steps.env;
+  if (!env || !Object.keys(env).length) return {};
+  return resolveEnv(env, cwd, stepEnv(cwd, slotVars, pass), consoleLogger("push", "warn"));
+}
+
 export function forgePush(
   c: { db: Db; home?: Home; cfg?: { agentEnvPass?: string[] } },
   cwd: string,
@@ -945,10 +953,11 @@ export function forgePush(
   const bin = join(cwd, "node_modules", ".bin");
   const fromSlot = slot ? slotEnv(slot, slot.ticket ?? "") : {};
   // git runs with Radar's environment and PATH (credentials to push; never a git or ssh from node_modules/.bin). The
-  // repo's hook is code from the branch, so it gets an agent's environment (src/lib/agent-env.ts), its slot's
-  // variables, and the checkout's tools first on PATH.
+  // repo's hook is code from the branch, so it gets what the checkout's agent gets (src/lib/agent-env.ts): its slot's
+  // variables, the repo's own `env` (its test database's URL, say), and the checkout's tools first on PATH.
   const env = { ...process.env, ...fromSlot, GIT_TERMINAL_PROMPT: "0" };
-  const hookEnv = agentEnv("custom", { ...fromSlot, GIT_TERMINAL_PROMPT: "0" }, { pass: c.cfg?.agentEnvPass });
+  const fromRepo = slot ? repoEnv(c.db, slot.repo, cwd, fromSlot, c.cfg?.agentEnvPass) : {};
+  const hookEnv = agentEnv("custom", { ...fromRepo, ...fromSlot, GIT_TERMINAL_PROMPT: "0" }, { pass: c.cfg?.agentEnvPass });
   if (existsSync(bin)) hookEnv.PATH = `${bin}${delimiter}${hookEnv.PATH ?? ""}`;
   const hookPath = prePushHook(cwd) ?? "";
   // Nothing internal goes out: a new branch named with one of Radar's ids, or new commits that mention one

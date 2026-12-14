@@ -27,9 +27,14 @@ export function stmt(db: Db, sql: string): StatementSync {
   return s;
 }
 
+/** How long a write waits for another process's write lock before failing with "database is locked". The conductor,
+ *  each worker, every agent's hook, the hub and the lead's commands share one database, and a release or a heartbeat
+ *  that gives up costs a checkout or a run; waiting is cheap next to that. */
+export const BUSY_TIMEOUT_MS = 30_000;
+
 export function openDb(path: string): Db {
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+  db.exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys = ON;`);
   migrate(db);
   return db;
 }

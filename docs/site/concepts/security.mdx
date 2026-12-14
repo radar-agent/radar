@@ -63,7 +63,7 @@ Agents can't write to Radar's code, its config, its database, roles, prompts or 
 
 A worker writes only in its own checkout and temp folders. A read-only role (researcher, reviewer, planner, step-back) writes only to temp folders, whatever command it runs. Every role is kept out of your shell's startup files, `~/.ssh`, your git config, LaunchAgents, and Claude Code's, Codex's and pi's own settings: one line there would run later, outside every guardrail. A repository's `.git` and `git config` writes are refused too, since its config and hooks run code for everyone who uses it.
 
-Radar's own git runs no hooks and no fsmonitor. The one hook it runs, a repo's pre-push on a push to your git host, gets an agent's environment, never Radar's.
+Radar's own git runs no hooks and no fsmonitor. The one hook it runs, a repo's pre-push on a push to your git host, gets an agent's environment, never Radar's: the checkout's variables and the repo's own (`radar repo env`), none of your shell's tokens.
 
 ### Fill or wreck the disk
 

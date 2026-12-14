@@ -184,7 +184,7 @@ Operations a resource doesn't offer come with a reason instead of a bare "not su
 
 | Resource | Create | Patch | Delete |
 |---|---|---|---|
-| `ticket` | ✓ (with `blocked_by`, `parent`, `discovered_from`, `context`) | ✓. Changing a claimed ticket's status goes through the hand-back, so its work is saved and the slot freed. `repo` and `base` are fixed once the branch exists. | Only if it never started. Otherwise cancel it, so its branch and history keep their meaning. |
+| `ticket` | ✓ (with `blocked_by`, `parent`, `discovered_from`, `context`) | ✓. Changing a claimed ticket's status goes through the hand-back, so its work is saved and the slot freed. `repo` is fixed once the branch exists; `base` then changes only while the ticket isn't running, to a branch the repo has. | Only if it never started. Otherwise cancel it, so its branch and history keep their meaning. |
 | `relation` | ✓ (cycle-checked) | no: a relation is only its ends and kind | ✓ |
 | `repo` | ✓ (validated against the clone: remotes, base, ref format) | ✓ every setting. Lowering `pool_size` trashes free slots, and is refused while one is leased. `path` can change only with no slots. | Refused while tickets are open. Then its slots go to trash, and your clone and branches are untouched. |
 | `slot` | no: made on demand, up to `pool_size` | `state: free` only, to repair a broken slot once it's clean | ✓ when free: to trash, recreated on demand |

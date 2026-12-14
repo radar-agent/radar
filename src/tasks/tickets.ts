@@ -395,6 +395,8 @@ export const PATCHABLE: (keyof TicketPatch)[] = [
  * and new value. `status` follows the same rules as setStatus. `repo` and `base` can change only before the ticket's
  * branch exists (its first claim). */
 export function patchTicket(db: Db, actor: Actor, id: string, patch: TicketPatch, o: { reason?: string } = {}): Ticket {
+  const was = getTicket(db, id);
+  if (was?.branch && "base" in patch && patch.base !== was.base) baseMovable(db, was, patch.base ?? null);
   return tx(db, () => {
     const t = mustGet(db, id);
     for (const k of Object.keys(patch))
@@ -417,8 +419,8 @@ export function patchTicket(db: Db, actor: Actor, id: string, patch: TicketPatch
     if (fields.land !== undefined && fields.land !== null && fields.land !== "pr" && fields.land !== "local")
       throw new TicketError("land is pr or local (empty: its epic's, stream's or repo's)");
     if (fields.stream) checkStream(db, fields.stream);
-    if (t.branch && (("repo" in fields && fields.repo !== t.repo) || ("base" in fields && fields.base !== t.base)))
-      throw new TicketError(`${id} already has branch ${t.branch} in ${t.repo}; its repo and base are fixed`);
+    if (t.branch && "repo" in fields && fields.repo !== t.repo)
+      throw new TicketError(`${id} already has branch ${t.branch} in ${t.repo}; its repo is fixed`);
     if (fields.repo && !repos.exists(db, { name: fields.repo })) throw new TicketError(`no repo named ${fields.repo}`);
     if (
       fields.acceptance !== undefined &&
@@ -549,6 +551,18 @@ function branchTaken(db: Db, repoPath: string | null, name: string): boolean {
   if (!repoPath) return false;
   const refs = run("git", ["-C", repoPath, "for-each-ref", "--format=%(refname)", `refs/heads/${name}`, `refs/remotes/*/${name}`]);
   return refs.ok && refs.stdout.trim() !== "";
+}
+
+/** Whether a ticket that has its branch may take `base` as its base: what its branch sits on, where it lands and what
+ *  its PR targets, so a ticket filed with the wrong one can be put right. Never while it runs (its worker works from
+ *  the old one), and only to a branch the repo has. */
+function baseMovable(db: Db, t: Ticket, base: string | null): void {
+  if (t.status === "in_progress") throw new TicketError(`${t.id} is running on ${t.branch}: change its base once it's handed back`);
+  const path = t.repo ? repoBranchInfo(db, t.repo)?.path : undefined;
+  if (!base || !path) return;
+  const has = (ref: string) => run("git", ["-C", path, "rev-parse", "--verify", "--quiet", ref], { timeoutMs: 30_000 }).ok;
+  if (!has(`refs/heads/${base}`) && !run("git", ["-C", path, "for-each-ref", "--count=1", `refs/remotes/*/${base}`]).stdout.trim())
+    throw new TicketError(`${t.repo} has no branch ${base}`);
 }
 
 /** The branch to push ticket `t` from `cwd`: its own, unless its name carries one of Radar's ids and `remote` has no

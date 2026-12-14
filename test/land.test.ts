@@ -8,7 +8,7 @@ import { event } from "../src/data/db.ts";
 import { checkInvariants } from "../src/invariants/invariants.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { decide } from "../src/policy/policy.ts";
-import { landTicket } from "../src/pool/land.ts";
+import { landTicket, unlandedCommits } from "../src/pool/land.ts";
 import { addRepo, lease, releaseSlot, updateRepo } from "../src/pool/pool.ts";
 import { landing, pushTicketBranch } from "../src/pool/repos.ts";
 import { createPr, openTicketPr } from "../src/prs/prs.ts";
@@ -174,6 +174,24 @@ test("invariant local-stays-local: a push or a PR for local work is flagged", ()
   const v = checkInvariants(w.db, 0, ["local-stays-local"]);
   assert.equal(v.length, 1);
   assert.match(v[0]?.what ?? "", /opened acme\/app#112 though it lands locally \(stream ui\)/);
+});
+
+test("invariant local-done-is-landed: a ticket landed on a trunk other than its base is landed, not stranded", () => {
+  const repo = setup();
+  // Filed without --base (its base is main), but its branch sits on the trunk, where it lands.
+  const t = createTicket(w.db, "agent:lead", { title: "Design system: a refused output", repo: repo.name, land: "local" });
+  claim(w.db, "conductor", t.id, "w", 600_000);
+  const slot = lease(w.pc, t.id);
+  g(slot.path, "reset", "-q", "--hard", TRUNK);
+  writeFileSync(join(slot.path, "harvest.txt"), "harvest\n");
+  g(slot.path, "add", "-A");
+  g(slot.path, "commit", "-qm", "fix(ui): a harvest closes on its added plant");
+  releaseSlot(w.pc, t.id);
+  w.db.prepare("UPDATE tickets SET status = 'review', claimed_by = NULL WHERE id = ?").run(t.id);
+  assert.ok(unlandedCommits(w.db, get(t.id)).length > 1, "before it lands: its commit and the trunk's, measured from main");
+  landTicket(w.db, "agent:lead", t.id, { onto: TRUNK });
+  assert.deepEqual(unlandedCommits(w.db, get(t.id)), [], "measured against the trunk it landed on");
+  assert.deepEqual(checkInvariants(w.db, 0, ["local-done-is-landed"]), []);
 });
 
 test("landing works on a machine with no git identity (a fresh worker machine, a CI runner): Radar commits as itself", () => {

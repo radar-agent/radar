@@ -123,13 +123,21 @@ export function ticketCommits(path: string, t: Pick<Ticket, "branch">, onto: str
   return r.ok ? r.stdout.trim().split("\n").filter(Boolean) : [];
 }
 
-/** The commits closing a ticket without landing it would strand: its own commits (ticketCommits onto its base), when
- *  it lands locally and its branch is here; none otherwise. */
+/** The branch ticket `id` last landed on (`radar land --onto`, a trunk), or null if it never landed: where its commits
+ *  are, whatever its recorded base. */
+export function landedOn(db: Db, id: string): string | null {
+  const e = events.find(db, { kind: "landed", ticket: id }, { order: [["seq", "desc"]] });
+  const onto = (e?.payload as { onto?: unknown } | undefined)?.onto;
+  return typeof onto === "string" ? onto : null;
+}
+
+/** The commits closing a ticket without landing it would strand: its own commits (ticketCommits) not on the branch it
+ *  landed on, else its base, when it lands locally and its branch is here; none otherwise. */
 export function unlandedCommits(db: Db, t: Ticket): string[] {
   const repo = t.repo ? findRepo(db, t.repo) : null;
   if (!repo || !t.branch || landing(db, repo, t).land !== "local") return [];
   if (!refExists(repo.path, `refs/heads/${t.branch}`)) return [];
-  const onto = t.base ?? repo.base;
+  const onto = landedOn(db, t.id) ?? t.base ?? repo.base;
   // Not past onto's remote copy: once a landed trunk is pushed, that would hide the landed copies --cherry-pick
   // matches the branch's commits against.
   const remotes = remotesFor(repo, onto).filter((r) => !r.endsWith(`/${onto}`));
