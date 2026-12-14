@@ -73,7 +73,7 @@ No `git worktree add`, no `git clone`, and no recursive deletes outside the agen
 
 Reading or writing `.env` files, credential files (`~/.netrc`, `~/.aws/credentials`, `gh`'s and the agent tools' logins and more) and private keys is refused, however the path is spelled, and so are the commands that print a credential (`gh auth token`, the keychain, 1Password's `op read`, cloud CLIs' token commands). So is reading Radar's own:
 
-- **the vault**, where `radar secret set` keeps your keys (in your keychain, or a file only you can read);
+- **the vault**, where `radar secret set` keeps your keys (in Radar's own keychain on macOS, or a file only you can read);
 - **the web UI's session token**: whoever holds it acts as you, on every page and in Radar's tab. No agent, Radar included, can start the web UI, and its link is never written to a log;
 - **a worker machine's token for its hub**, and the hub's TLS key.
 

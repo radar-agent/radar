@@ -32,7 +32,7 @@ afterEach(() => {
 type Msg = { ts: string; user?: string; bot_id?: string; text: string; thread_ts?: string };
 
 /** A workspace: Radar (UBOT), the person (UME), a colleague (UDANA); a DM, a watched channel and one Radar is only in. */
-function fakeSlack() {
+function fakeSlack(gone: string[] = []) {
   const history: Record<string, Msg[]> = { D1: [], C1: [], C2: [] };
   const posted: Record<string, unknown>[] = [];
   const calls: string[] = [];
@@ -40,6 +40,7 @@ function fakeSlack() {
     { id: "D1", is_im: true, user: "UME" },
     { id: "C1", name: "support", is_member: true },
     { id: "C2", name: "eng", is_member: true },
+    ...gone.map((id) => ({ id, is_im: true, user: "UGONE" })),
   ];
   const names: Record<string, string> = { UME: "Sam", UDANA: "Dana", UBOT: "Radar" };
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
@@ -53,6 +54,7 @@ function fakeSlack() {
       case "conversations.list":
         return ok({ channels: convs });
       case "conversations.history":
+        if (gone.includes(q.channel as string)) return new Response(JSON.stringify({ ok: false, error: "channel_not_found" }));
         return ok({ messages: after(history[q.channel as string] ?? [], q.oldest).filter((m) => !m.thread_ts || m.thread_ts === m.ts) });
       case "conversations.replies": {
         const all = history[q.channel as string] ?? [];
@@ -138,6 +140,16 @@ test("Slack: no history on first sight; the person's DM is direction, a colleagu
   // Three days on, the thread is let go.
   await slackMessages.poll(ctx(), third.cursor, T0 + 4 * 86_400_000);
   assert.deepEqual(slackState(w.db).threads, {});
+});
+
+test("Slack: a conversation Slack lists but won't open is skipped, and the rest are still read", async () => {
+  connect();
+  const { history } = fakeSlack(["D0GONE"]);
+  const first = await slackMessages.poll(ctx(), null, T0);
+  history.D1?.push({ ts: ts(10), user: "UME", text: "are you there?" });
+  const second = await slackMessages.poll(ctx(), first.cursor, T0 + 60_000);
+  assert.equal(second.found, 1);
+  assert.match(news().join("\n"), /are you there\?/);
 });
 
 test("Slack: a DM to the person goes at once; a reply others read waits for the person's OK", async () => {

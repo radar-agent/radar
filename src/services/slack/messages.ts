@@ -5,7 +5,7 @@
 // The cursor is each conversation's newest timestamp read, and each followed thread's. A conversation seen for the
 // first time starts from now: Radar doesn't read back through history.
 import type { Inbound } from "../../pipelines/pipelines.ts";
-import type { Source, SourceCtx } from "../service.ts";
+import { ServiceError, type Source, type SourceCtx } from "../service.ts";
 import {
   type Conversation,
   followThread,
@@ -73,7 +73,14 @@ export const slackMessages: Source = {
         continue;
       }
       const watched = slackState(c.db).channels?.[conv.id]?.mode === "watch";
-      const h = await slack<{ messages?: Message[] }>(c, "conversations.history", { channel: conv.id, oldest: since, limit: 200 });
+      // Slack lists some conversations it won't open (a DM with a deactivated user): skip one, keep reading the rest.
+      const h = await slack<{ messages?: Message[] }>(c, "conversations.history", { channel: conv.id, oldest: since, limit: 200 }).catch(
+        (e: unknown) => {
+          if (e instanceof ServiceError && /: (channel_not_found|not_in_channel)\b/.test(e.message)) return null;
+          throw e;
+        },
+      );
+      if (!h) continue;
       const msgs = (h.messages ?? []).filter((m) => said(m, bot)).sort((a, b) => Number(a.ts) - Number(b.ts));
       for (const m of msgs) {
         const toRadar = !!conv.is_im || (m.text ?? "").includes(`<@${bot}>`);

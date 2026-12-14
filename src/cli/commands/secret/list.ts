@@ -14,7 +14,7 @@ export default defineCommand({
     const rows = listSecrets(c.db);
     if (!rows.length)
       return out(
-        `No secrets yet. radar secret set NAME stores one (in your ${backend() === "keychain" ? "keychain" : `vault file, ${vaultFile(c.home)}`}).`,
+        `No secrets yet. radar secret set NAME stores one (in your ${backend() === "keychain" ? "Radar's keychain" : `vault file, ${vaultFile(c.home)}`}).`,
       );
     return out(
       rows

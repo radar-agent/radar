@@ -154,6 +154,7 @@ import schema from "./schema.ts";
 import search from "./search.ts";
 import secretImport from "./secret/import.ts";
 import secretList from "./secret/list.ts";
+import secretMove from "./secret/move.ts";
 import secretRm from "./secret/rm.ts";
 import secretSet from "./secret/set.ts";
 import secret from "./secret.ts";
@@ -367,6 +368,7 @@ export const COMMANDS: Command[] = [
   secret,
   secretImport,
   secretList,
+  secretMove,
   secretRm,
   secretSet,
   settings,

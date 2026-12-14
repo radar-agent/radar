@@ -166,9 +166,9 @@ const SECRET_DIRS: [string, RegExp][] = [
 const SECRET_FOLDERS = [".ssh", ".gnupg", ".aws", ".config/gh", ".docker", ".kube", ".config/gcloud", ".azure"];
 const SSH_KEYS = ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk"];
 
-/** Radar's own credentials, in its home: the vault, the web UI's session token (whoever holds it is the person, to
+/** Radar's own credentials, in its home: the vault (its file, or its keychain and that keychain's password), the web UI's session token (whoever holds it is the person, to
  *  every page and to Radar's tab), a worker machine's token for its hub, and the hub's TLS key. */
-const HOME_SECRETS = ["vault.env", "ui-token", "node.json", "hub/key.pem"];
+const HOME_SECRETS = ["vault.env", "radar.keychain-db", "keychain.pass", "ui-token", "node.json", "hub/key.pem"];
 const homeSecrets = (home: Home) => HOME_SECRETS.map((f) => join(home.root, f));
 /** Whether an absolute path is a credential: a tool's credential file in your home, a private key, Radar's own. */
 const SECRET_NAMES = new Set(

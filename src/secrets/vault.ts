@@ -1,11 +1,13 @@
 // The vault: the person's credentials, usable by Radar's own code and never seen by agents.
-//   - Values go to the OS keychain when there is one (macOS: through /usr/bin/security, a stable binary for the
-//     keychain's per-app access list), else to <home>/vault.env, a 0600 file. A secret can instead be a reference,
+//   - Values go to Radar's own keychain when there is one (macOS: <home>/radar.keychain-db, through /usr/bin/security, a
+//     stable binary for the keychain's per-app access list), else to <home>/vault.env, a 0600 file. A secret can instead be a reference,
 //     `op://vault/item/field` or `cmd:<command>`, resolved each time it's used.
 //   - The database keeps only metadata: name, where it lives, the last four characters, when set and last used.
 //   - Values are read only inside Radar's own processes, when needed. Nothing exports them into an agent's
 //     environment, and the policy engine refuses an agent every command that would print one.
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
@@ -84,20 +86,100 @@ const quoteForSecurity = (s: string) => {
   return `"${s}"`;
 };
 
+/** Radar's own keychain, a file in its home that never locks on a timer or on sleep, unlocked by Radar with a random
+ *  password kept beside it (0600). The login keychain locks whenever the person's does, and a background read of a
+ *  locked keychain raises a password dialog nobody may be there to answer. RADAR_KEYCHAIN names another (tests). */
+export const keychainPath = (home: Home) => process.env.RADAR_KEYCHAIN || join(home.root, "radar.keychain-db");
+export const keychainPassFile = (home: Home) => join(home.root, "keychain.pass");
+
+/** Makes Radar's keychain when there's none, and unlocks it (a no-op when it's open). Returns its path. */
+function openKeychain(home: Home): string {
+  const path = keychainPath(home);
+  const pf = keychainPassFile(home);
+  const q = quoteForSecurity;
+  if (!existsSync(path)) {
+    const pw = randomBytes(24).toString("hex");
+    writeFileSync(pf, `${pw}\n`, { mode: 0o600 });
+    chmodSync(pf, 0o600);
+    const r = run(SECURITY, ["-i"], { input: `create-keychain -p ${q(pw)} ${q(path)}\n`, timeoutMs: 30_000 });
+    if (!r.ok || /error|fail/i.test(r.stderr))
+      throw new SecretError(`couldn't make Radar's keychain: ${r.stderr.trim().split("\n")[0] ?? "no reason given"}`);
+    run(SECURITY, ["set-keychain-settings", path], { timeoutMs: 30_000 }); // no -t, no -l: it never locks by itself
+  }
+  const pw = readFileSync(pf, "utf8").trim();
+  run(SECURITY, ["-i"], { input: `unlock-keychain -p ${q(pw)} ${q(path)}\n`, timeoutMs: 30_000 });
+  return path;
+}
+
+/** Whether the item exists: reads its attributes only, which needs no permission and never prompts. */
+const keychainHas = (home: Home, name: string, path: string) =>
+  run(SECURITY, ["find-generic-password", "-s", service(home), "-a", name, path], { timeoutMs: 30_000 }).ok;
+
+/** The `security -i` line that stores a value. An item's access list (`-T`) is set only when the item is created:
+ *  passing it to an update changes the access list, which macOS confirms with a keychain password prompt, and an
+ *  OAuth refresh updates its tokens unattended every time a harness's MCP proxy starts on an expired one. */
+export function keychainSetLine(svc: string, name: string, value: string, exists: boolean, keychain: string): string {
+  const q = quoteForSecurity;
+  return exists
+    ? `add-generic-password -U -s ${q(svc)} -a ${q(name)} -w ${q(value)} ${q(keychain)}\n`
+    : `add-generic-password -s ${q(svc)} -a ${q(name)} -T ${SECURITY} -l ${q(`Radar: ${name}`)} -w ${q(value)} ${q(keychain)}\n`;
+}
+
 function keychainSet(home: Home, name: string, value: string): void {
-  const line = `add-generic-password -U -s ${quoteForSecurity(service(home))} -a ${quoteForSecurity(name)} -T ${SECURITY} -l ${quoteForSecurity(`Radar: ${name}`)} -w ${quoteForSecurity(value)}\n`;
-  const r = run(SECURITY, ["-i"], { input: line, timeoutMs: 30_000 });
+  const path = openKeychain(home);
+  const write = (exists: boolean) =>
+    run(SECURITY, ["-i"], { input: keychainSetLine(service(home), name, value, exists, path), timeoutMs: 30_000 });
+  const exists = keychainHas(home, name, path);
+  let r = write(exists);
+  // Another process created it between the check and the write: update the one it made.
+  if (!exists && /already exists/i.test(r.stderr)) r = write(true);
   if (!r.ok || /error|fail/i.test(r.stderr))
     throw new SecretError(`the keychain refused it: ${r.stderr.trim().split("\n")[0] ?? "no reason given"}`);
 }
 
-function keychainGet(home: Home, name: string): string | null {
-  const r = run(SECURITY, ["find-generic-password", "-s", service(home), "-a", name, "-w"], { timeoutMs: 30_000 });
-  return r.ok ? r.stdout.replace(/\n$/, "") : null;
+/** security's exit status for an item that isn't there (errSecItemNotFound). */
+const NOT_FOUND = 44;
+const loginKeychain = () => join(homedir(), "Library", "Keychains", "login.keychain-db");
+
+/** Moves every keychain secret Radar's own keychain doesn't hold yet from the login keychain, where values set before
+ *  Radar had its own were kept. Reading the login keychain raises a password dialog when it's locked, so only the
+ *  person starts this (`radar secret move`); nothing reads the login keychain on its own. */
+export function moveFromLogin(c: { home: Home; db: Db }): { moved: string[]; failed: { name: string; why: string }[] } {
+  const path = openKeychain(c.home);
+  const moved: string[] = [];
+  const failed: { name: string; why: string }[] = [];
+  for (const m of listSecrets(c.db)) {
+    if (m.source !== "keychain" || keychainHas(c.home, m.name, path)) continue;
+    const r = run(SECURITY, ["find-generic-password", "-s", service(c.home), "-a", m.name, "-w", loginKeychain()], { timeoutMs: 120_000 });
+    if (!r.ok) {
+      failed.push({
+        name: m.name,
+        why: r.status === NOT_FOUND ? "not in the login keychain either" : r.stderr.trim().split("\n")[0] || "refused",
+      });
+      continue;
+    }
+    keychainSet(c.home, m.name, r.stdout.replace(/\n$/, ""));
+    moved.push(m.name);
+  }
+  forgetValues();
+  return { moved, failed };
 }
 
+function keychainGet(c: { home: Home; db: Db }, name: string): { value: string | null; why?: string } {
+  const path = openKeychain(c.home);
+  const r = run(SECURITY, ["find-generic-password", "-s", service(c.home), "-a", name, "-w", path], { timeoutMs: 30_000 });
+  if (r.ok) return { value: r.stdout.replace(/\n$/, "") };
+  if (r.status === NOT_FOUND)
+    return {
+      value: null,
+      why: `${name} isn't in Radar's keychain: if it was set before Radar had its own, run radar secret move once (macOS asks for your login keychain password); else radar secret set ${name}`,
+    };
+  return { value: null, why: `Radar's keychain (${path}) refused ${name}: ${r.stderr.trim().split("\n")[0] ?? "no reason given"}` };
+}
+
+/** Removes it from Radar's keychain. A copy left in the login keychain stays: deleting there can raise a dialog. */
 function keychainDelete(home: Home, name: string): void {
-  run(SECURITY, ["delete-generic-password", "-s", service(home), "-a", name], { timeoutMs: 30_000 });
+  run(SECURITY, ["delete-generic-password", "-s", service(home), "-a", name, keychainPath(home)], { timeoutMs: 30_000 });
 }
 
 export function listSecrets(db: Db): SecretMeta[] {
@@ -164,8 +246,7 @@ export function readSecret(c: { home: Home; db: Db }, name: string, o: { touch?:
   let value: string | null = null;
   let why: string | undefined;
   if (m.source === "keychain") {
-    value = keychainGet(c.home, name);
-    if (value === null) why = `${name} is missing from the keychain (radar secret set ${name})`;
+    ({ value, why } = keychainGet(c, name));
   } else if (m.source === "file") {
     value = readFile(c.home).get(name) ?? null;
     if (value === null) why = `${name} is missing from ${vaultFile(c.home)} (radar secret set ${name})`;
