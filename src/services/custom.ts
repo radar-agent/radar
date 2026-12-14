@@ -5,7 +5,8 @@
 //   - header: a vault secret sent as a header, fetched with `radar mcp-auth <name>` (src/harness/mcp.ts), so it never
 //     sits in a config file, an argument or the agent's environment. A local server gets it as an environment variable
 //     through `radar mcp-run <name>`, which starts it.
-//   - oauth: the agent signs in itself (in Claude Code, /mcp in the lead's tab); Radar holds nothing.
+//   - oauth: Radar's own sign-in (radar mcp login), reached on every harness through radar mcp-proxy. A session that
+//     starts before the sign-in gets the server's tools when it lands, without a restart.
 //   - none.
 // The policy engine refuses an agent running mcp-auth or mcp-run itself.
 import type { Db } from "../data/db.ts";
@@ -54,10 +55,10 @@ export function mcpRunEnv(v: { db: Db; home: Home }, m: McpServerDef): Record<st
   return { [m.secret]: value };
 }
 
-/** The server as Radar gives it to an agent: no credential, only how it signs in. An OAuth server Radar is signed in to
- *  (radar mcp login) signs in with a header from Radar, so no harness asks the person to sign in again. */
-export function serverConfig(m: McpServerDef, db?: Db): McpServerSpec {
-  if (m.url) return { url: m.url, auth: authOf(m) === "oauth" && db && radarSignedIn(db, m.name) ? "header" : authOf(m) };
+/** The server as Radar gives it to an agent: no credential, only how it signs in. An OAuth server signs in with Radar's
+ *  sign-in (radar mcp login), never a harness's own, so no harness asks the person to sign in. */
+export function serverConfig(m: McpServerDef): McpServerSpec {
+  if (m.url) return { url: m.url, auth: authOf(m) === "oauth" ? "radar" : authOf(m) };
   return { command: m.command as string[], secret: Boolean(m.secret) };
 }
 
@@ -96,11 +97,7 @@ export function customService(m: McpServerDef): Service {
     connected: auth === "oauth" || !m.secret ? () => true : undefined,
     connect:
       PRESETS[m.name]?.how ??
-      (m.secret
-        ? `radar secret set ${m.secret}`
-        : auth === "oauth"
-          ? `radar mcp login ${m.name} (or sign in in the agent: /mcp in the lead's tab)`
-          : "nothing to set up"),
+      (m.secret ? `radar secret set ${m.secret}` : auth === "oauth" ? `radar mcp login ${m.name}` : "nothing to set up"),
     options: [
       {
         key: "access",
@@ -117,7 +114,7 @@ export function customService(m: McpServerDef): Service {
     mcp: {
       name: m.name,
       roles: m.roles ?? ["lead"],
-      server: (db) => (optionOf(db, s, "access") === "off" ? null : serverConfig(m, db)),
+      server: (db) => (optionOf(db, s, "access") === "off" ? null : serverConfig(m)),
       reads: (tool) => mcpReads(m, tool),
       ...(auth === "header" ? { authHeader: (v: { db: Db; home: Home }) => mcpAuthHeader(v, m) } : {}),
       ...(auth === "oauth"
@@ -134,7 +131,7 @@ export function customService(m: McpServerDef): Service {
       if (auth === "oauth") {
         const r = await handshake(m.url, {});
         return r.status === 401 || r.ok
-          ? { ok: true, account: `reachable; signs in with OAuth in each harness until radar mcp login ${m.name}` }
+          ? { ok: true, account: `reachable; not signed in yet: radar mcp login ${m.name}` }
           : { ok: false, why: `${m.url} answered ${r.status}` };
       }
       const r = await handshake(m.url, auth === "header" ? mcpAuthHeader(c, m) : {});

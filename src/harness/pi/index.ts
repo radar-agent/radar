@@ -66,8 +66,8 @@ export const PI_MCP = join(APP_DEFAULTS, "harness", "pi", "radar-mcp.ts");
 export const PI_USAGE = join(APP_DEFAULTS, "harness", "pi", "radar-usage.ts");
 
 /** The servers in the shape pi's MCP extension starts them: everything over stdio, a hosted server through Radar's
- *  proxy. A server that signs in with OAuth in the harness is left out: pi has no sign-in of its own for one (Radar's,
- *  radar mcp login, makes it a header server, which reaches pi). */
+ *  proxy. A server that signs in with OAuth in the harness is left out: pi has no sign-in of its own for one. pi lists
+ *  a server's tools as it loads, so one Radar signs in to mid-session has them from pi's next session. */
 export function piServers(mcp: RunSpec["mcp"]) {
   return mapServers(mcp, (name, s) => (isHosted(s) ? (s.auth === "oauth" ? null : proxyLaunch(name)) : localLaunch(name, s)));
 }

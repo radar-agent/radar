@@ -5,6 +5,7 @@
 
 import type { SQLInputValue, StatementResultingChanges } from "node:sqlite";
 import { type Static, type TObject, type TSchema, Type } from "typebox";
+import { unwrapProse } from "../lib/prose.ts";
 import { type Db, stmt } from "./db.ts";
 
 /** A column that may be NULL. */
@@ -27,12 +28,16 @@ export function defineTable<S extends TObject, K extends keyof Static<S> & strin
   row: S;
   key: readonly K[];
   json?: readonly (keyof Static<S> & string)[];
+  /** Columns that hold prose a person reads (a brief, a note, a message): each write keeps one line per paragraph
+   *  (unwrapProse), whoever wrote it, so no reader sees a line break in the middle of a sentence. */
+  prose?: readonly (keyof Static<S> & string)[];
 }) {
   type R = Static<S>;
   const { name, row, key } = def;
   const columns = Object.keys(row.properties);
   const known = new Set(columns);
   const json = new Set<string>(def.json ?? []);
+  const prose = new Set<string>(def.prose ?? []);
   const col = (c: string): string => {
     if (!known.has(c)) throw new Error(`${name} has no column ${c}`);
     return c;
@@ -49,6 +54,8 @@ export function defineTable<S extends TObject, K extends keyof Static<S> & strin
   };
   const value = (c: string, v: unknown): SQLInputValue =>
     json.has(c) && v !== null && v !== undefined ? JSON.stringify(v) : (v as SQLInputValue);
+  /** A value as it's written (an insert or a patch, never a filter). */
+  const written = (c: string, v: unknown): SQLInputValue => (prose.has(c) && typeof v === "string" ? unwrapProse(v) : value(c, v));
 
   const where = (w: Raw): [string, SQLInputValue[]] => {
     const parts: string[] = [];
@@ -117,7 +124,7 @@ export function defineTable<S extends TObject, K extends keyof Static<S> & strin
       const cols = Object.keys(r).filter((c) => (r as Raw)[c] !== undefined);
       const verb = o.or === "ignore" ? "INSERT OR IGNORE" : o.or === "replace" ? "INSERT OR REPLACE" : "INSERT";
       return stmt(db, `${verb} INTO ${name} (${cols.map(col).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).run(
-        ...cols.map((c) => value(c, (r as Raw)[c])),
+        ...cols.map((c) => written(c, (r as Raw)[c])),
       );
     },
     /** Sets the patch's defined columns on the row with this key; the number of rows changed. */
@@ -145,6 +152,6 @@ export function defineTable<S extends TObject, K extends keyof Static<S> & strin
     const cols = Object.keys(p).filter((c) => (p as Raw)[c] !== undefined);
     if (!cols.length) return 0;
     const sql = `UPDATE ${name} SET ${cols.map((c) => `${col(c)} = ?`).join(", ")}${ws}`;
-    return Number(stmt(db, sql).run(...cols.map((c) => value(c, (p as Raw)[c])), ...args).changes);
+    return Number(stmt(db, sql).run(...cols.map((c) => written(c, (p as Raw)[c])), ...args).changes);
   }
 }

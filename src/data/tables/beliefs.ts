@@ -25,7 +25,7 @@ export type BeliefInsert = InsertOf<
 >;
 export type BeliefPatch = Partial<Omit<BeliefRow, "id">>;
 
-export const table = defineTable({ name: "beliefs", row: BeliefRow, key: ["id"], json: ["evidence", "rests_on"] });
+export const table = defineTable({ name: "beliefs", row: BeliefRow, key: ["id"], json: ["evidence", "rests_on"], prose: ["claim"] });
 
 export const get = (db: Db, id: string): BeliefRow | undefined => table.get(db, { id });
 export const find = table.find;

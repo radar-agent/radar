@@ -29,7 +29,13 @@ export type AskRow = Static<typeof AskRow>;
 export type AskInsert = InsertOf<AskRow, "id" | "question" | "asked_by" | "created_at">;
 export type AskPatch = Partial<Omit<AskRow, "id">>;
 
-export const table = defineTable({ name: "asks", row: AskRow, key: ["id"], json: ["options", "context"] });
+export const table = defineTable({
+  name: "asks",
+  row: AskRow,
+  key: ["id"],
+  json: ["options", "context"],
+  prose: ["question", "why", "answer"],
+});
 
 export const get = (db: Db, id: string): AskRow | undefined => table.get(db, { id });
 export const find = table.find;

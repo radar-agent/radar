@@ -374,7 +374,7 @@ export class CodexHarness implements Harness {
     // proxy (radar mcp-proxy): Codex has no helper to fetch a header, and its other ways would put the secret on the
     // command line or in the agent's environment.
     const mcp = mapServers(spec.mcp, (name, s) =>
-      isHosted(s) ? (s.auth === "header" ? proxyLaunch(name) : { url: s.url }) : localLaunch(name, s),
+      isHosted(s) ? (s.auth === "header" || s.auth === "radar" ? proxyLaunch(name) : { url: s.url }) : localLaunch(name, s),
     );
     return [
       "--dangerously-bypass-hook-trust", // the hooks are Radar's own, passed here: nothing to review

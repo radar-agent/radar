@@ -181,29 +181,51 @@ type ModelsJson = {
 };
 export const readModelsJson = (dir = piDir()): ModelsJson => readJson(join(dir, "models.json")) as ModelsJson;
 
-function piCost(dir: string, provider: string, model: string, custom: ModelsJson): { input: number; output: number } | null {
+function piCost(
+  provider: string,
+  model: string,
+  custom: ModelsJson,
+  store: Record<string, { models?: StoreModel[] }>,
+): { input: number; output: number } | null {
   const c = custom.providers?.[provider]?.models?.find((m) => m.id === model)?.cost;
   if (c) return { input: c.input, output: c.output };
-  const store = readJson(join(dir, "models-store.json")) as Record<
-    string,
-    { models?: { id: string; cost?: { input: number; output: number } }[] }
-  >;
   const s = store[provider]?.models?.find((m) => m.id === model)?.cost;
   return s ? { input: s.input, output: s.output } : null;
 }
 
-function piCheck(provider: string): { ready: boolean; why: string | null; authType: string | null } {
+type PiCheck = { ready: boolean; why: string | null; authType: string | null };
+type PiCheckJson = { provider?: string; status?: string; reason?: string; authType?: string };
+const checkOf = (j: PiCheckJson): PiCheck => ({
+  ready: j.status === "ready",
+  why: j.status === "ready" ? null : (j.reason ?? j.status ?? "unknown").replace(/_/g, " "),
+  authType: j.authType ?? null,
+});
+
+function piCheck(provider: string): PiCheck {
   const r = run("pi", ["auth", "check", "--provider", provider, "--json"], { timeoutMs: 20_000, input: "" });
   try {
-    const j = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "{}") as { status?: string; reason?: string; authType?: string };
-    return {
-      ready: j.status === "ready",
-      why: j.status === "ready" ? null : (j.reason ?? j.status ?? "unknown").replace(/_/g, " "),
-      authType: j.authType ?? null,
-    };
+    return checkOf(JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "{}") as PiCheckJson);
   } catch {
     return { ready: false, why: (r.stderr || r.stdout).trim().slice(0, 200) || "pi auth check failed", authType: null };
   }
+}
+
+/** `pi auth check` for each provider. pi checks one provider per call, about a second each, so the calls run side by
+ *  side in one shell (the providers are its arguments, never part of the script) and each JSON reply names its
+ *  provider. One missing from the replies is checked on its own, for pi's own words on why. */
+export function piChecks(providers: string[]): Map<string, PiCheck> {
+  const out = new Map<string, PiCheck>();
+  if (!providers.length) return out;
+  const script = 'for p in "$@"; do pi auth check --provider "$p" --json </dev/null 2>/dev/null & done; wait';
+  const r = run("sh", ["-c", script, "sh", ...providers], { timeoutMs: 30_000, input: "" });
+  for (const line of r.stdout.split("\n")) {
+    try {
+      const j = JSON.parse(line) as PiCheckJson;
+      if (typeof j.provider === "string" && providers.includes(j.provider)) out.set(j.provider, checkOf(j));
+    } catch {}
+  }
+  for (const p of providers) if (!out.has(p)) out.set(p, piCheck(p));
+  return out;
 }
 
 type StoreModel = {
@@ -285,8 +307,8 @@ export function discoverPi(o: { extraModels: Record<string, string[]> }): { stat
       images: m.images,
       efforts: piEfforts(sm ?? { reasoning: m.thinking ?? false }),
       cost: isCustom(m.provider)
-        ? (piCost(dir, m.provider, m.model, custom) ?? { input: 0, output: 0 })
-        : piCost(dir, m.provider, m.model, custom),
+        ? (piCost(m.provider, m.model, custom, store) ?? { input: 0, output: 0 })
+        : piCost(m.provider, m.model, custom, store),
       custom: isCustom(m.provider),
     });
   }
@@ -310,6 +332,7 @@ export function discoverPi(o: { extraModels: Record<string, string[]> }): { stat
   }
   const connections: ConnectionStatus[] = [];
   const ids = new Set([...PI_PROVIDERS.map((p) => p.id), ...byProvider.keys(), ...Object.keys(custom.providers ?? {})]);
+  const checks = piChecks([...ids].filter((id) => !isCustom(id)));
   for (const id of ids) {
     const known = PI_PROVIDERS.find((p) => p.id === id);
     const n = byProvider.get(id) ?? 0;
@@ -329,7 +352,7 @@ export function discoverPi(o: { extraModels: Record<string, string[]> }): { stat
       });
       continue;
     }
-    const c = piCheck(id);
+    const c = checks.get(id) as PiCheck;
     connections.push({
       key: `pi/${id}`,
       harness: "pi",

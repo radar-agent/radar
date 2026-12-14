@@ -10,6 +10,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { claudeServer, type McpServerSpec } from "../src/harness/mcp.ts";
 import { loadConfig, patchConfig } from "../src/lib/config.ts";
 import { consoleLogger } from "../src/lib/log.ts";
+import { BIN } from "../src/lib/self.ts";
 import { readSecret } from "../src/secrets/vault.ts";
 import { customService } from "../src/services/custom.ts";
 import { allServices } from "../src/services/index.ts";
@@ -124,7 +125,11 @@ test("mcp oauth: radar signs in once, keeps the tokens in the vault, and every h
     const cfg = loadConfig(w.home);
     const svc = customService(cfg.mcpServers[0] as never);
     const v = { home: w.home, db: w.db };
-    assert.deepEqual(mcpServers(w.db, allServices(cfg), "lead").wiki, { url: s.url, auth: "oauth" }, "not signed in: the harness signs in");
+    assert.deepEqual(
+      mcpServers(w.db, allServices(cfg), "lead").wiki,
+      { url: s.url, auth: "radar" },
+      "not signed in yet: still Radar's sign-in, never the harness's",
+    );
 
     const st = await login(v, "human:me", svc, s.url, browser);
     assert.equal(s.seen.registered, 1);
@@ -135,8 +140,12 @@ test("mcp oauth: radar signs in once, keeps the tokens in the vault, and every h
     assert.doesNotMatch(JSON.stringify(oauthState(w.db, svc)), /at-|rt-/, "no token in the service's state");
 
     const lead = mcpServers(w.db, allServices(cfg), "lead");
-    assert.deepEqual(lead.wiki, { url: s.url, auth: "header" }, "signed in: a header from Radar");
-    assert.match(String(claudeServer("wiki", lead.wiki as McpServerSpec).headersHelper), /mcp-auth wiki$/);
+    assert.deepEqual(lead.wiki, { url: s.url, auth: "radar" }, "signed in: the same server, so a running session needs no change");
+    assert.deepEqual(claudeServer("wiki", lead.wiki as McpServerSpec), {
+      type: "stdio",
+      command: process.execPath,
+      args: [BIN, "mcp-proxy", "wiki"],
+    });
     assert.match((await oauthHeader(v, svc)).Authorization ?? "", /^Bearer at-/);
     assert.deepEqual(await svc.check?.({ ...v, cfg, log: consoleLogger("t", "off"), actor: "human:me" } as never), {
       ok: true,
@@ -145,7 +154,7 @@ test("mcp oauth: radar signs in once, keeps the tokens in the vault, and every h
 
     assert.equal(logout(v, "human:me", svc), true);
     assert.ok(!radarSignedIn(w.db, "wiki"));
-    assert.deepEqual(mcpServers(w.db, allServices(cfg), "lead").wiki, { url: s.url, auth: "oauth" }, "signed out: back to the harness");
+    assert.deepEqual(mcpServers(w.db, allServices(cfg), "lead").wiki, { url: s.url, auth: "radar" }, "signed out: still Radar's");
   } finally {
     s.close();
   }

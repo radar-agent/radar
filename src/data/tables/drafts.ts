@@ -22,7 +22,7 @@ export type DraftRow = Static<typeof DraftRow>;
 export type DraftInsert = InsertOf<DraftRow, "id" | "kind" | "brief" | "path" | "text" | "created_by" | "created_at">;
 export type DraftPatch = Partial<Omit<DraftRow, "id">>;
 
-export const table = defineTable({ name: "drafts", row: DraftRow, key: ["id"] });
+export const table = defineTable({ name: "drafts", row: DraftRow, key: ["id"], prose: ["brief", "text"] });
 
 export const get = (db: Db, id: string): DraftRow | undefined => table.get(db, { id });
 export const find = table.find;

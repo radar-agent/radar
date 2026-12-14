@@ -34,7 +34,7 @@ export type FindingInsert = InsertOf<
 >;
 export type FindingPatch = Partial<Omit<FindingRow, "id">>;
 
-export const table = defineTable({ name: "findings", row: FindingRow, key: ["id"] });
+export const table = defineTable({ name: "findings", row: FindingRow, key: ["id"], prose: ["summary", "scenario", "reason"] });
 
 export const get = (db: Db, id: string): FindingRow | undefined => table.get(db, { id });
 export const find = table.find;

@@ -21,7 +21,7 @@ export type NoteRow = Static<typeof NoteRow>;
 export type NoteInsert = InsertOf<NoteRow, "id" | "kind" | "title" | "created_by" | "created_at" | "updated_at">;
 export type NotePatch = Partial<Omit<NoteRow, "id">>;
 
-export const table = defineTable({ name: "notes", row: NoteRow, key: ["id"], json: ["links"] });
+export const table = defineTable({ name: "notes", row: NoteRow, key: ["id"], json: ["links"], prose: ["body"] });
 
 export const get = (db: Db, id: string): NoteRow | undefined => table.get(db, { id });
 export const find = table.find;

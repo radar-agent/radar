@@ -6,6 +6,7 @@
 // A send goes out at once when the person runs it, or when its grant is auto; with ask it's held in the outbox for
 // the person's approval (src/services/outbox.ts); with never it's refused.
 import { event } from "../data/db.ts";
+import { unwrapProse } from "../lib/prose.ts";
 import { hold } from "./outbox.ts";
 import { type Action, type ActionArgs, grantOf, isConnected, roleGrants, type Service, type ServiceCtx, ServiceError } from "./service.ts";
 
@@ -32,7 +33,9 @@ export async function runAction(c: ServiceCtx, s: Service, verb: string, a: Acti
     const grant = c.role ? grantOf(c.db, s, verb) : "auto";
     if (grant === "never")
       throw new ServiceError(`the person doesn't let Radar ${s.id} ${verb} (radar services set ${s.id} --grant ${verb}=ask lets it ask)`);
-    const o = await act.send.compose(c, a);
+    // Words someone reads keep one line per paragraph (unwrapProse): Slack, an email or Intercom wraps them to the reader's screen.
+    const composed = await act.send.compose(c, a);
+    const o = { ...composed, text: unwrapProse(composed.text) };
     if (grant === "ask") {
       const row = hold(c, s, act, o);
       return `Held for the person's OK: ${row.id}, ${o.target}. It's in their inbox; you'll hear when it's sent, edited, sent back with a note, or dropped.`;

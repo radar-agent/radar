@@ -197,11 +197,11 @@ The repo installs from a private package registry, and Radar's installs don't re
 
 ### Radar doesn't have an MCP server's tools
 
-Agents get a server's tools when they start: restart Radar (`radar stop`, then `radar`) after `radar mcp add`. `radar mcp` says whether the server works. Radar on Grok Build gets no MCP servers yet. On pi, a server that signs in with OAuth needs `radar mcp login <name>` first. Workers never get them: they ask Radar.
+Agents get the servers you've added when they start: restart Radar (`radar stop`, then `radar`) after `radar mcp add`. A server that signs in with OAuth needs `radar mcp login <name>`; you don't need to restart Radar after it in Claude Code or Codex, since the tools appear within a few seconds (on pi, from its next session). `radar mcp` says whether the server works. Radar on Grok Build gets no MCP servers yet. Workers never get them: they ask Radar.
 
-### An MCP server asks you to sign in again after Radar switched harness
+### An MCP server says it isn't signed in
 
-A server that signs in with OAuth keeps its sign-in in each harness (Claude Code's, or Codex's) until Radar holds it. Sign Radar in once, with `radar mcp login <name>`, and every harness reaches the server with that sign-in ([Sign in once, for every harness](/docs/integrations/mcp-servers#sign-in-once-for-every-harness)). Without it, run `/mcp` in Radar's tab and sign in again after each switch. A server with a token from the vault (`radar mcp add <name> --secret NAME`) doesn't need either.
+A server that signs in with OAuth uses Radar's sign-in on every harness, never one inside Claude Code or Codex. Run `radar mcp login <name>` once ([Sign in once, for every harness](/docs/integrations/mcp-servers#sign-in-once-for-every-harness)); a running Radar gets the tools within a few seconds. A server with a token from the vault (`radar mcp add <name> --secret NAME`) doesn't need it.
 
 ## Pull requests and git hosts
 

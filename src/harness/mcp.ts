@@ -13,8 +13,10 @@ import { point } from "../lib/modules.ts";
 import { BIN, RADAR_CMD } from "../lib/self.ts";
 
 /** A hosted server: its URL, and how it signs in (`header`: a secret from Radar's vault, sent as a header on each
- *  request; `oauth`: a sign-in, today the harness's own). */
-export type McpHosted = { url: string; auth: "none" | "header" | "oauth" };
+ *  request; `radar`: Radar's OAuth sign-in (`radar mcp login`), always through `radar mcp-proxy`, which waits for the
+ *  sign-in when there's none yet and then announces the tools, so signing in never needs a new session; `oauth`: a
+ *  sign-in the harness does itself). */
+export type McpHosted = { url: string; auth: "none" | "header" | "radar" | "oauth" };
 /** A server this machine starts: its command, whether it needs a secret from the vault in its environment, and
  *  variables it's started with (never a secret: a harness's config can be read back). */
 export type McpLocal = { command: string[]; secret: boolean; env?: Record<string, string> };
@@ -49,10 +51,11 @@ export const proxyLaunch = (name: string): { command: string; args: string[] } =
  *  `headersHelper`). */
 export const headerHelper = (name: string) => `${RADAR_CMD} mcp-auth ${name}`;
 
-/** A server in Claude Code's `--mcp-config` shape: a header comes from the helper, an OAuth server signs in in the
- *  harness, a local one starts as `localLaunch` says. */
+/** A server in Claude Code's `--mcp-config` shape: a header comes from the helper, Radar's sign-in through the proxy,
+ *  an OAuth server signs in in the harness, a local one starts as `localLaunch` says. */
 export function claudeServer(name: string, s: McpServerSpec): Record<string, unknown> {
   if (!isHosted(s)) return { type: "stdio", ...localLaunch(name, s) };
+  if (s.auth === "radar") return { type: "stdio", ...proxyLaunch(name) };
   return { type: "http", url: s.url, ...(s.auth === "header" ? { headersHelper: headerHelper(name) } : {}) };
 }
 
