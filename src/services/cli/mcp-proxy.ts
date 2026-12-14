@@ -5,6 +5,7 @@ import { UsageError } from "../../cli/args.ts";
 import { defineCommand } from "../../cli/command.ts";
 import { isHosted } from "../../harness/mcp.ts";
 import { serviceByMcp } from "../index.ts";
+import { radarSignedIn } from "../mcp-oauth.ts";
 import { runProxy } from "../mcp-proxy.ts";
 
 export default defineCommand({
@@ -16,11 +17,14 @@ export default defineCommand({
     const mcp = serviceByMcp(name, c.cfg)?.mcp;
     const spec = mcp?.server(c.db);
     if (!mcp || !spec || !isHosted(spec)) throw new UsageError("radar mcp-proxy <a hosted MCP server from radar mcp list>");
-    const sign = spec.auth === "header" ? mcp.authHeader : undefined;
+    const sign = spec.auth === "header" || spec.auth === "radar" ? mcp.authHeader : undefined;
     const header = (retry: boolean) => sign?.(c, { retry }) ?? {};
     await runProxy({
       url: spec.url,
       header,
+      name,
+      // Radar's sign-in, made after this session started (radar mcp login), is in the services table.
+      signedIn: () => spec.auth !== "radar" || radarSignedIn(c.db, name),
       input: process.stdin,
       output: process.stdout,
       warn: (m) => process.stderr.write(`${name}: ${m}\n`),

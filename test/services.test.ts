@@ -219,13 +219,13 @@ test("any MCP server connects from config: Notion by name, others by URL or comm
   setSecret(w, "human:me", "FILES_KEY", "files-secret-value-123456");
 
   const lead = mcpServers(w.db, allServices(cfg), "lead");
-  assert.deepEqual(lead.notion, { url: "https://mcp.notion.com/mcp", auth: "oauth" });
+  assert.deepEqual(lead.notion, { url: "https://mcp.notion.com/mcp", auth: "radar" });
   assert.deepEqual(lead.wiki, { url: "https://wiki.example.com/mcp", auth: "header" });
   assert.deepEqual(lead.files, { command: ["npx", "-y", "files-mcp"], secret: true });
-  // In Claude Code's shape: OAuth signs in in the agent (Radar holds nothing yet), a header comes from the helper, a
-  // local server with a secret starts through Radar.
+  // In Claude Code's shape: OAuth goes through Radar's proxy (its sign-in, whenever it's made), a header comes from the
+  // helper, a local server with a secret starts through Radar.
   const claude = (n: string) => claudeServer(n, lead[n] as McpServerSpec);
-  assert.deepEqual(claude("notion"), { type: "http", url: "https://mcp.notion.com/mcp" });
+  assert.deepEqual(claude("notion"), { type: "stdio", command: process.execPath, args: [BIN, "mcp-proxy", "notion"] });
   assert.deepEqual(claude("wiki"), { type: "http", url: "https://wiki.example.com/mcp", headersHelper: claude("wiki").headersHelper });
   assert.match(String(claude("wiki").headersHelper), /mcp-auth wiki$/);
   assert.deepEqual(claude("files"), { type: "stdio", command: process.execPath, args: [BIN, "mcp-run", "files"] });

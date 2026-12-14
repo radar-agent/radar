@@ -124,6 +124,64 @@ test("mcp proxy: a 401 asks for the header again and retries once; a refusal aft
   }
 });
 
+test("mcp proxy: started before Radar is signed in, it answers with no tools, then announces them once the sign-in lands", async () => {
+  const s = await fakeServer();
+  const input = new PassThrough();
+  const output = new PassThrough();
+  type Out = {
+    id?: number | string;
+    method?: string;
+    result?: { capabilities?: unknown; instructions?: string; tools?: unknown[] };
+    error?: { message: string };
+  };
+  const got: Out[] = [];
+  let buffered = "";
+  output.on("data", (c) => {
+    buffered += c;
+    const lines = buffered.split("\n");
+    buffered = lines.pop() ?? "";
+    for (const l of lines) if (l.trim()) got.push(JSON.parse(l));
+  });
+  let signedIn = false;
+  const header = () => {
+    if (!signedIn) throw new Error("Radar isn't signed in to wiki: radar mcp login wiki");
+    return { Authorization: "Bearer good" };
+  };
+  const until = async (f: () => boolean) => {
+    for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(f(), "timed out waiting");
+  };
+  try {
+    const done = runProxy({ url: s.url, header, signedIn: () => signedIn, name: "wiki", pollMs: 20, input, output });
+    for (const l of [init, initialized, list, call]) input.write(`${JSON.stringify(l)}\n`);
+    await until(() => got.length >= 3);
+    assert.deepEqual(got[0]?.result?.capabilities, { tools: { listChanged: true } }, "it says its tools may change");
+    assert.match(got[0]?.result?.instructions ?? "", /isn't signed in yet.*radar mcp login wiki/);
+    assert.deepEqual(got[1]?.result, { tools: [] }, "no tools yet");
+    assert.match(got[2]?.error?.message ?? "", /radar mcp login wiki/, "a call says what to run");
+    assert.equal(s.seen.length, 0, "nothing reaches the server without a sign-in");
+
+    signedIn = true; // radar mcp login, in another process
+    await until(() => got.some((m) => m.method === "notifications/tools/list_changed"));
+    assert.deepEqual(
+      s.seen.map((x) => [x.method, x.auth]),
+      [
+        ["initialize", "Bearer good"],
+        ["notifications/initialized", "Bearer good"],
+      ],
+      "the server is initialized once, signed in",
+    );
+    input.write(`${JSON.stringify({ ...list, id: 4 })}\n`);
+    await until(() => got.some((m) => m.id === 4));
+    assert.deepEqual(got.find((m) => m.id === 4)?.result, { tools: [{ name: "search" }] }, "the tools, in the same session");
+    assert.deepEqual(s.seen.at(-1)?.session, "sess-1");
+    input.end();
+    await done;
+  } finally {
+    s.close();
+  }
+});
+
 test("mcp proxy: SSE events are read one message each, skipping comments", () => {
   assert.deepEqual(sseMessages('data: {"a":1}\n\n: ping\n\nevent: message\ndata: {"b":\ndata: 2}\n\n'), [{ a: 1 }, { b: 2 }]);
 });

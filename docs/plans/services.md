@@ -207,7 +207,7 @@ do:   ticket.file  { repo: my-app, title: "{{issue.title}}", brief: "{{issue.url
    - `supports.mcp` stays the switch: an adapter turns it on once it delivers servers this way.
 4. **Presets are data.** Known servers (`notion` now; Datadog, Sentry, Intercom's next) move from `PRESETS` in `custom.ts` to files under `defaults/mcp/<name>.json` (url, auth, display name, doc, `reads`, how to connect), read like the defaults for roles. `radar mcp add <name>` finds one by name, and the display name comes from the file rather than an `if` in code.
 5. **`radar mcp`** shows each server's sign-in: who signs in (Radar or the harness), as whom where the server says, when the access token expires, and `radar mcp login <name>` for an OAuth server Radar doesn't hold yet.
-6. **Migration.** Existing `auth: "oauth"` servers keep the harness's own sign-in until the person runs `radar mcp login <name>`; after that, every harness gets them through the proxy. `radar mcp logout <name>` removes Radar's sign-in.
+6. **Migration.** An `auth: "oauth"` server reaches every harness through the proxy (`McpHosted.auth` `radar`), signed in or not; a harness's own sign-in is never used. Started before `radar mcp login`, the proxy answers the agent with no tools and the command to run, watches for the sign-in, then initializes the server and sends `notifications/tools/list_changed`, so a running session gets the tools (Claude Code, Codex; pi lists tools as it loads, so from its next session). `radar mcp logout <name>` removes Radar's sign-in.
 
 **Each piece can be taken out.** Any one of these can be removed and Radar still works, without that one thing:
 

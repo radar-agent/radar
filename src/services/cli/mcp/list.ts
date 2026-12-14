@@ -28,7 +28,7 @@ export default defineCommand({
             : `not connected: ${s.connect}`;
       lines.push(`${m.name.padEnd(10)} ${m.url ?? (m.command as string[]).join(" ")}`);
       lines.push(
-        `           signs in: ${authOf(m) === "header" ? `${m.secret} from the vault` : authOf(m) === "oauth" ? (radarSignedIn(c.db, m.name) ? "OAuth, Radar's sign-in" : `OAuth in each harness (radar mcp login ${m.name}: once, for all)`) : authOf(m)}; for ${(m.roles ?? ["lead"]).join(", ")}; agents may: ${optionOf(c.db, s, "access")}; ${state}`,
+        `           signs in: ${authOf(m) === "header" ? `${m.secret} from the vault` : authOf(m) === "oauth" ? (radarSignedIn(c.db, m.name) ? "OAuth, Radar's sign-in" : `OAuth, not signed in yet (radar mcp login ${m.name}: once, for every harness)`) : authOf(m)}; for ${(m.roles ?? ["lead"]).join(", ")}; agents may: ${optionOf(c.db, s, "access")}; ${state}`,
       );
     }
     return out(lines.join("\n"));
