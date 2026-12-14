@@ -5,6 +5,7 @@ import type { Section } from "../cli/help.ts";
 import { checkCommand, listCommand, PLUGIN_CONTEXT } from "./cli/check.ts";
 import { configCommand, installCommand } from "./cli/install.ts";
 import { mcpServeCommand, runCommand } from "./cli/run.ts";
+import { addCommand, removeCommand, updateCommand } from "./cli/sources.ts";
 
 /** `radar plugin`: on its own, the list. */
 const plugin = defineCommand({
@@ -18,9 +19,18 @@ const plugin = defineCommand({
   },
 });
 
-export const COMMANDS: Command[] = [plugin, listCommand, checkCommand, installCommand, configCommand, runCommand, mcpServeCommand].map(
-  (c) => ({ ...c, group: "plugins" }),
-);
+export const COMMANDS: Command[] = [
+  plugin,
+  listCommand,
+  checkCommand,
+  addCommand,
+  installCommand,
+  configCommand,
+  runCommand,
+  updateCommand,
+  removeCommand,
+  mcpServeCommand,
+].map((c) => ({ ...c, group: "plugins" }));
 
 export const HELP: Section = {
   id: "plugins",

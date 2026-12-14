@@ -11,7 +11,7 @@ Say Sam's team has a plugin that turns a screen recording into a narrated demo v
 
 ## Set one up, start to finish
 
-1. Put the plugin's folder in `~/.radar/plugins/`.
+1. Add it: `radar plugin add <folder | git URL | marketplace> [<plugin>]`, or put its folder in `~/.radar/plugins/`.
 2. Run `radar plugin check <name>`. It ends with **What to do**: each line is a command, and says whether it's yours or Radar can run it.
 3. Run what it says. Usually that's `radar plugin install <name>`, with `--programs` when the plugin needs a program for the whole machine (such as `brew install ffmpeg`), and `radar plugin config <name> <key>` for a key it needs.
 4. Give a role the plugin: `radar role set writer --plugins <name>`.
@@ -39,12 +39,39 @@ Each piece gets a name that says which plugin it came from, so two plugins never
 
 ## Add one
 
-Put the plugin's folder in `~/.radar/plugins/`. Radar reads it from then on; nothing needs a restart.
+`radar plugin add` copies a plugin into `~/.radar/plugins/<name>/` from a folder, a git repository or a marketplace. Adding runs nothing: Radar lists what the plugin would run as you, and what to do to make it ready.
 
 ```bash
-cp -R ~/Downloads/demo-video ~/.radar/plugins/
-radar plugin list
+radar plugin add ~/code/demo-video                        # a folder
+radar plugin add https://git.example.com/acme/demo-video.git#v1.2   # a git repository, at a branch, tag or commit
+radar plugin add github:acme/radar-plugins demo-video     # a plugin from a marketplace
 ```
+
+```
+Added demo-video 1.2.0 to ~/.radar/plugins/demo-video. Nothing of it has run.
+It runs, as you:
+  commands agents can run: bin/demo-video
+  MCP server tts: ${CLAUDE_PLUGIN_ROOT}/bin/demo-video tts-server
+  setup, once: npx playwright install chromium
+  setup, once: python3 ${CLAUDE_PLUGIN_ROOT}/skills/demo-video/scripts/fetch_brand.py
+  may install for the whole machine, with your OK: ffmpeg (brew: ffmpeg, apt: ffmpeg)
+  Node packages (package.json), with their install scripts off
+  Python packages (pyproject.toml), with uv
+  says it contacts: brand.example.com, speech.platform.bing.com, api.openai.com
+Skills: demo-video:demo-video · roles: demo-video:narrator
+It's installable here.
+What to do:
+  you: radar plugin install demo-video --programs   (runs brew install ffmpeg, for the whole machine, then installs the rest into its data folder)
+Give a role its skills: radar role set <role> --plugins demo-video
+```
+
+A plugin's scripts run as you, so adding, updating and removing plugins are yours alone: Radar's agents are refused these commands, and Radar asks you when it wants one.
+
+- **A git source** is pinned to the commit it was added at (`radar plugin add …#<branch|tag|commit>` picks one). `github:org/repo` is short for `https://github.com/org/repo.git`. `--path <subdir>` takes a plugin from a folder inside the repository.
+- **A marketplace** is a repository that lists plugins: Claude Code's (`.claude-plugin/marketplace.json`) or Codex's (`.agents/plugins/marketplace.json`). Name the plugin you want; without one, Radar lists what the marketplace has. An entry can be a folder in the marketplace, or another git repository; an npm package isn't fetched.
+- **By hand:** put the plugin's folder in `~/.radar/plugins/`. Radar reads it from then on, but has nothing to update it from.
+
+Nothing needs a restart. `radar plugin list` shows every plugin:
 
 ```
 + demo-video  installable  1 skill  Build a branded product demo video from a screen recording, with narration and captions
@@ -54,6 +81,22 @@ radar plugin check <name> says what each needs and how to get it.
 ```
 
 Each plugin is **ready** (`✓`: it can run here now), **installable** (`+`: what's missing, Radar can install) or **unavailable** (`✗`: something only you can fix, such as connecting a service or setting a key).
+
+## Update or remove one
+
+`radar plugin update <name>` fetches it again from where it was added (its marketplace, if it came from one) and shows what changed. Nothing moves until you add `--yes`:
+
+```
+demo-video: 1.2.0 → 1.2.1 (1c9c66aec0d4)
+What runs code (read these before you apply it):
+  changed .claude-plugin/plugin.json
+  changed bin/demo-video
+Nothing changed yet. Apply it: radar plugin update demo-video --yes
+```
+
+`--ref <branch|tag|commit>` moves a git plugin to another commit, back as well as forward. An update keeps the plugin's data folder; if its packages changed, `radar plugin check` lists installing them again.
+
+`radar plugin remove <name>` moves the plugin and its data folder to Radar's trash, and forgets its settings and the secrets among them. `radar trash empty` frees the space.
 
 ## Check what it needs
 

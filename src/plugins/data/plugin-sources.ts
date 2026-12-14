@@ -10,6 +10,7 @@ export const SourceRow = Type.Object({
   source: Type.String(),
   ref: Nullable(Type.String()),
   subdir: Nullable(Type.String()),
+  via: Nullable(Type.String()),
   sha: Nullable(Type.String()),
   version: Nullable(Type.String()),
   added_by: Type.String(),
