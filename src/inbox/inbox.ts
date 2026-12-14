@@ -215,10 +215,11 @@ function allItems(c: Ctx): Item[] {
     ((x.outcome === "propose" || x.outcome === "already-done") && nowMs() - x.updated_at < 86_400_000) || x.assignee === LEAD;
   // A ticket whose worker stopped to ask waits on the answers, not on a review: its asks are what's yours, and the
   // last answer puts it back on the queue (src/inbox/asks.ts).
+  const heads = branchHeads();
   for (const x of listTickets(c.db, { status: ["review"] }).filter(
     (x) => !askedTickets.has(x.id) && !leadDecides(x) && x.outcome !== "asked",
   )) {
-    const w = reviewWork(c, x);
+    const w = reviewWork(c, x, heads);
     const draft = w.kind === "code" ? readDraft(c.home, x.id) : null;
     const opening = w.kind === "code" ? openingState(c, x.id) : null;
     // A worker's proposal is decided like the lead decides it (src/tasks/proposals.ts); work that lands locally lands.
@@ -469,21 +470,38 @@ const clip = (s: string, n = 60_000) => (s.length > n ? `${s.slice(0, n)}\n…(c
 type Work = { kind: "pr" | "code" | "none"; commits: number; facts: string[]; pr: { key: string; url: string; state: string } | null };
 const workCache = new Map<string, Work>();
 
+/** A repo's branch heads (branch name to commit), read with one git call per repo the first time it's asked. */
+function branchHeads(): (repo: string) => Map<string, string> {
+  const byRepo = new Map<string, Map<string, string>>();
+  return (repo) => {
+    let m = byRepo.get(repo);
+    if (!m) {
+      m = new Map();
+      for (const line of git(repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"]).stdout.split("\n")) {
+        const at = line.indexOf(" ");
+        if (at > 0) m.set(line.slice(at + 1 + "refs/heads/".length), line.slice(0, at));
+      }
+      byRepo.set(repo, m);
+    }
+    return m;
+  };
+}
+
 /** What a ticket handed back for review produced: a PR, commits on a branch with no PR yet, or no code at all. Cached
  * per branch head, so the inbox stays fast however often it's read. */
-function reviewWork(c: Ctx, t: Ticket): Work {
+function reviewWork(c: Ctx, t: Ticket, heads: (repo: string) => Map<string, string>): Work {
   const pr = prForTicket(c.db, t.id, t.branch ?? "") ?? null;
   const repo = t.repo ? findRepo(c.db, t.repo) : null;
   if (!repo || !t.branch)
     return pr
       ? { kind: "pr", commits: 0, facts: [`PR ${pr.key.replace(/^[^/]+\//, "")} ${pr.state.toLowerCase()}`], pr }
       : { kind: "none", commits: 0, facts: [t.repo ? "no branch" : "no code: research or writing"], pr: null };
-  const head = git(repo.path, ["rev-parse", "--verify", "--quiet", `refs/heads/${t.branch}`]);
-  const key = `${t.id}@${head.stdout.trim()}@${pr?.key ?? ""}@${pr?.state ?? ""}`;
+  const sha = heads(repo.path).get(t.branch);
+  const key = `${t.id}@${sha ?? ""}@${pr?.key ?? ""}@${pr?.state ?? ""}`;
   const hit = workCache.get(key);
   if (hit) return hit;
   let w: Work;
-  if (!head.ok)
+  if (!sha)
     w = pr
       ? { kind: "pr", commits: 0, facts: [`PR ${pr.key.replace(/^[^/]+\//, "")} ${pr.state.toLowerCase()}`], pr }
       : { kind: "none", commits: 0, facts: ["no branch: nothing committed"], pr: null };

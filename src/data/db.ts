@@ -36,6 +36,10 @@ export function openDb(path: string): Db {
   const db = new DatabaseSync(path);
   db.exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys = ON;`);
   migrate(db);
+  // The planner's statistics (sqlite_stat1): without them SQLite guesses between indexes, and on events it guesses
+  // wrong (events_kind for a per-ticket count). Analyzes only tables that are new or have grown a lot since; otherwise
+  // a no-op, so every process may run it on open. The limit bounds a first run on a large database.
+  db.exec("PRAGMA analysis_limit = 1000; PRAGMA optimize = 0x10002;");
   return db;
 }
 

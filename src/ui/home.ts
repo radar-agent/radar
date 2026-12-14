@@ -19,7 +19,7 @@ import type { Ctx } from "../resources/registry.ts";
 import { holdOf, holdOverdue } from "../tasks/autonomy.ts";
 import { roleShown } from "../tasks/stage-roles.ts";
 import { GENERAL, listStreams, streamOf } from "../tasks/streams.ts";
-import { type StreamDrive, streamDrive, workGraph } from "./work.ts";
+import { type GraphNode, type StreamDrive, streamDrive, workGraph } from "./work.ts";
 
 export type HomeStream = {
   name: string;
@@ -141,10 +141,17 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
 
   // Each workstream, General when it has open work.
   const streams: HomeStream[] = [];
+  // One graph of every ticket, grouped by the stream each is in, rather than a graph per stream.
+  const byStream = new Map<string | null, GraphNode[]>();
+  for (const n of workGraph(db, { kind: "all" }, { now, doneDays: 0 }).nodes)
+    if (n.type !== "epic") {
+      const list = byStream.get(n.stream);
+      if (list) list.push(n);
+      else byStream.set(n.stream, [n]);
+    }
   for (const s of [...listStreams(db), null]) {
     const name = s?.name ?? GENERAL;
-    const g = workGraph(db, { kind: "stream", name }, { now, doneDays: 0 });
-    const t = g.nodes.filter((n) => n.type !== "epic");
+    const t = byStream.get(s?.name ?? null) ?? [];
     const n = (f: (x: (typeof t)[number]) => boolean) => t.filter(f).length;
     const open = n((x) => x.tone !== "done" && x.tone !== "cancelled");
     if (!s && !open && holdOf(cfg, null).held_since === null) continue;
