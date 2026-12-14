@@ -52,6 +52,7 @@ export const LEAD_NEWS_KINDS = [
   "run_salvaged",
   "setup_failed",
   "docker_over",
+  "slot_broken",
   "stream_starved",
   "chain_dead",
   "parked_planned",

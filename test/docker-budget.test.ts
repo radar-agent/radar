@@ -91,7 +91,7 @@ test("over the max: dangling images first, and it stops once under the target", 
   assert.equal(Math.round(e.free_before / 1e9), 7);
 });
 
-test("then all unused build cache, with no filter or size (the ones that freed nothing on Docker 29)", () => {
+test("then all unused build cache, shared records too (--all), with no filter or size (the ones that freed nothing on Docker 29)", () => {
   const pruned = fakeDockerDisk(
     [
       { images: 21, cache: 78 },
@@ -101,7 +101,7 @@ test("then all unused build cache, with no filter or size (the ones that freed n
     { free: [0, 0, 19] },
   );
   const r = dockerBudget(ctx());
-  assert.deepEqual(pruned(), ["image prune -f", "builder prune -f"]);
+  assert.deepEqual(pruned(), ["image prune -f", "builder prune -af"]);
   assert.deepEqual(
     r?.steps.map((s) => [s.name, s.freed]),
     [
@@ -122,7 +122,7 @@ test("under the floor free but under the max used: it prunes all the same", () =
     { free: [3, 3, 23] },
   );
   const r = dockerBudget(ctx());
-  assert.deepEqual(pruned(), ["image prune -f", "builder prune -f"]);
+  assert.deepEqual(pruned(), ["image prune -f", "builder prune -af"]);
   assert.equal(r?.over, false);
 });
 
@@ -131,8 +131,10 @@ test("every prune is forced (no prompt), and none touches tagged images, volumes
   dockerBudget(ctx());
   assert.ok(pruned().length);
   for (const p of pruned()) {
-    assert.match(p, / -f$/);
-    assert.doesNotMatch(p, /--all|-a\b|volume|container|system prune|--filter|--max-used-space|--keep-storage/);
+    assert.match(p, / -a?f$/);
+    assert.doesNotMatch(p, /volume|container|system prune|--filter|--max-used-space|--reserved-space|--keep-storage/);
+    // `--all` only on the build cache: on images it would delete tagged ones.
+    if (p.startsWith("image")) assert.doesNotMatch(p, /--all|-a/);
   }
 });
 

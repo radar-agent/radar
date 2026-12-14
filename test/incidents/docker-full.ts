@@ -41,10 +41,10 @@ export default {
 
       // The check runs while the run goes on, not only once it releases its checkout, and its prunes are the plain ones.
       sim.advance("5m");
-      dockerCheck.free = () => (DISK - (pruned().includes("builder prune -f") ? 78 : used)) * 1e9;
+      dockerCheck.free = () => (DISK - (pruned().includes("builder prune -af") ? 78 : used)) * 1e9;
       const started = await sim.tick();
       assert.equal(sim.get(e2e).status, "in_progress", "the test run is still going");
-      assert.deepEqual(pruned(), ["image prune -f", "builder prune -f"]);
+      assert.deepEqual(pruned(), ["image prune -f", "builder prune -af"]);
       const [e] = sim.db
         .prepare("SELECT payload FROM events WHERE kind = 'docker_pruned' ORDER BY seq DESC")
         .all()

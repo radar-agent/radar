@@ -57,6 +57,7 @@ import {
   PoolFull,
   reclaimBorrowed,
   releaseSlot,
+  SlotBroken,
   slotEnv,
   slotOfTicket,
 } from "../pool/pool.ts";
@@ -619,6 +620,12 @@ async function startOne(
         // capacity() said there was room, so a race: give the claim back without counting an attempt.
         release(c.db, actor, t.id, epoch, { to: "todo" }, policy, now);
         log.info("conductor.wait", e.message);
+        return false;
+      }
+      if (e instanceof SlotBroken) {
+        // The checkout failed, not the ticket: it's marked broken (radar doctor) and the next tick tries another.
+        release(c.db, actor, t.id, epoch, { to: "todo" }, policy, now);
+        log.warn("conductor.slot_broken", e.message);
         return false;
       }
       return fail("lease", e);

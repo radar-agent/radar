@@ -234,6 +234,84 @@ test("pool repair --save keeps a broken slot's uncommitted work on a salvage ref
   assert.equal(g(w.clone, "rev-parse", `refs/heads/${getTicket(w.db, t.id)?.branch}`), head, "the ticket's branch didn't move");
 });
 
+/** A slot left the way a cherry-pick of several commits leaves it once a commit lands mid-way: files clean, the pick's
+ *  sequencer still there, so git refuses every switch. Returns the slot's path. */
+async function slotMidCherryPick(): Promise<string> {
+  const { lease } = await import("../src/pool/pool.ts");
+  const { writeFileSync } = await import("node:fs");
+  const { claim } = await import("../src/tasks/tickets.ts");
+  addRepo(w.pc, { path: w.clone, pool_size: 1 });
+  g(w.clone, "switch", "-q", "-c", "carry");
+  for (const f of ["README.md", "a.txt"]) {
+    writeFileSync(join(w.clone, f), `carried ${f}\n`);
+    g(w.clone, "add", "-A");
+    g(w.clone, "commit", "-qm", `carry ${f}`);
+  }
+  g(w.clone, "switch", "-q", "main");
+  const t = createTicket(w.db, "t", { title: "carry", repo: "clone" });
+  claim(w.db, "t", t.id, "w1", 60_000);
+  const slot = lease(w.pc, t.id, { deps: false });
+  writeFileSync(join(slot.path, "README.md"), "mine\n");
+  g(slot.path, "commit", "-qam", "mine");
+  assert.throws(() => g(slot.path, "cherry-pick", "main..carry"));
+  g(slot.path, "commit", "-qam", "resolved");
+  assert.throws(() => g(slot.path, "switch", "--detach"), /while cherry-picking/, "the state that jams a checkout");
+  // Given back as an older release left it: free, on the branch, the pick still in progress.
+  w.db.prepare("UPDATE slots SET state='free', ticket=NULL WHERE repo='clone'").run();
+  return slot.path;
+}
+
+test("a lease ends a cherry-pick left in progress in a clean checkout, then switches", async () => {
+  const { lease } = await import("../src/pool/pool.ts");
+  const { opsInProgress } = await import("../src/pool/git.ts");
+  const { claim } = await import("../src/tasks/tickets.ts");
+  const path = await slotMidCherryPick();
+  assert.deepEqual(opsInProgress(path), ["cherry-pick"]);
+  const next = createTicket(w.db, "t", { title: "next", repo: "clone" });
+  claim(w.db, "t", next.id, "w2", 60_000);
+  const s = lease(w.pc, next.id, { deps: false });
+  assert.equal(s.path, path);
+  assert.deepEqual(opsInProgress(path), []);
+  assert.equal(g(path, "branch", "--show-current"), getTicket(w.db, next.id)?.branch);
+});
+
+test("pool repair ends a cherry-pick left in progress and frees the checkout only once it can switch", async () => {
+  const { repairSlot } = await import("../src/pool/pool.ts");
+  const { opsInProgress } = await import("../src/pool/git.ts");
+  const path = await slotMidCherryPick();
+  w.db.prepare("UPDATE slots SET state='broken', broken_why='cannot switch branch while cherry-picking' WHERE repo='clone'").run();
+  const s = repairSlot(w.pc, "clone", 1);
+  assert.equal(s.state, "free");
+  assert.deepEqual(opsInProgress(path), []);
+  assert.equal(g(path, "branch", "--show-current"), "", "detached");
+});
+
+test("a lease that fails because of its checkout breaks the checkout, not the ticket: no attempt, and Radar hears", async () => {
+  const { writeFileSync } = await import("node:fs");
+  const { leadEvents } = await import("../src/lead/wake.ts");
+  addRepo(w.pc, { path: w.clone, pool_size: 1 });
+  const c = conductor(new FakeLauncher());
+  const first = createTicket(w.db, "t", { title: "first", repo: "clone" });
+  await tick(c);
+  const slot = slotsOf(w.db, "clone")[0]?.path as string;
+  // Something outside any run left the checkout dirty after it was given back.
+  w.db.prepare("UPDATE tickets SET status='done', claimed_by=NULL WHERE id = ?").run(first.id);
+  w.db.prepare("UPDATE slots SET state='free', ticket=NULL WHERE repo='clone'").run();
+  writeFileSync(join(slot, "stray.txt"), "left behind\n");
+
+  const t = createTicket(w.db, "t", { title: "next", repo: "clone" });
+  const r = await tick(c);
+  assert.deepEqual(r.started, []);
+  const after = getTicket(w.db, t.id);
+  assert.equal(after?.status, "todo");
+  assert.equal(after?.attempts, 0, "the checkout failed, not the ticket");
+  assert.equal(slotsOf(w.db, "clone")[0]?.state, "broken");
+  const news = leadEvents(w.db, 0)
+    .items.map((i) => i.text)
+    .join("\n");
+  assert.match(news, /the checkout clone\/slot-1 is broken and out of use .*radar pool repair clone 1/);
+});
+
 test("agents dying within seconds at no cost, three in a row, hold new starts; one real run clears it", async () => {
   const { agentsFailing, CRASH_RUN, HOLD_MS } = await import("../src/conductor/conductor.ts");
   const { event } = await import("../src/data/db.ts");

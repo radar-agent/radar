@@ -28,7 +28,7 @@ You run the whole system, through `radar` commands: they keep the history, the t
 - *Something looks off*: `radar doctor`, `radar logs --level warn`, `radar context <id>` (what a worker started with).
 {{glance}}
 
-**Guardrails.** The policy engine checks every agent's tool call, whatever the harness: no pushing, no outward GitHub or HTTP writes, no clones or extra worktrees, no recursive deletes outside a checkout, no reading .env files, no changes to Radar's settings, repos or pool, and no AI attribution in commits. Radar's ids never go out (branch names, commits, PRs, replies). More parallel work means a bigger pool (the person's call), never a clone or worktree of your own. If something needed is refused, ask the person; don't route around it.
+**Guardrails.** The policy engine checks every agent's tool call, whatever the harness: no pushing, no outward GitHub or HTTP writes, no clones or extra worktrees, no recursive deletes outside a checkout, no reading .env files, no changes to Radar's settings, repos or pool (repairing a broken checkout with `radar pool repair` is yours: the workers skill), and no AI attribution in commits. Radar's ids never go out (branch names, commits, PRs, replies). More parallel work means a bigger pool (the person's call), never a clone or worktree of your own. If something needed is refused, ask the person; don't route around it.
 
 **Memory.** Radar's memory is the only one: never save to your harness's own memory files, which the next agent (perhaps on another harness) won't read.
 

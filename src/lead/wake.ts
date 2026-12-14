@@ -359,6 +359,13 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         at: r.at,
         text: `Docker is still over its disk budget after pruning (which freed ${g(p.freed ?? 0)}): ${g(p.total)} used of ${g(p.max)}${p.free === null || p.free === undefined ? "" : `, ${g(p.free)} free of the ${g(p.floor)} it needs`} (images ${g(p.images)}, build cache ${g(p.cache)}, volumes ${g(p.volumes)}).${short ? " Until there's room, no work starts in a checkout on this machine." : ""} What's left is tagged images, volumes and the cache they share, which Radar doesn't delete. Find who builds them (docker images) and file the cleanup in that repo, or tell the person: a bigger Docker disk (Docker Desktop: Settings, Resources) or the budget (radar pool docker)`,
       });
+    } else if (r.kind === "slot_broken") {
+      const [repo, slot] = String(p.slot ?? "").split("/slot-");
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `the checkout ${p.slot} is broken and out of use (${String(p.why ?? "").split("\n")[0]}). \`radar pool repair ${repo} ${slot}\` frees it once it's clean, ending a merge, rebase or cherry-pick left in progress; --save keeps uncommitted changes on a salvage ref first`,
+      });
     } else if (r.kind === "machine_online") {
       items.push({ seq: r.seq, at: r.at, text: `the worker machine ${p.machine} is back online` });
     } else if (r.kind === "machine_refused") {
