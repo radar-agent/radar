@@ -4,6 +4,12 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Fixed
+
+- A checkout left part way through a cherry-pick (a worker stopped on a conflict) no longer jams the pool. Releasing it puts the run's files on a salvage ref instead of committing conflict markers to the ticket's branch, and ends the operation; a lease ends one left in a clean checkout before switching branches; `radar pool repair` ends one too, and frees a checkout only once it can switch.
+- A lease that fails because of its checkout marks the checkout broken and puts the ticket back without counting an attempt, so a bad checkout no longer parks every ticket handed to it. Radar hears when a checkout breaks, with the command that repairs it.
+- Docker's build cache prune takes `--all`. Without it, Docker keeps the cache it counts as shared, which with the containerd image store can be all of it: each prune left over 50 GB of build cache that nothing used.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added

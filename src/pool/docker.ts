@@ -10,8 +10,10 @@
 // data. What finished tickets left (their containers, images tagged for them, unused volumes of Radar's own compose
 // projects) goes on every check, whatever the budget says (src/pool/leftovers.ts).
 //
-// The prunes take no filter or size: with the containerd image store, `--filter until=…` and `--max-used-space` free
-// nothing.
+// The prunes take no filter or size: with the containerd image store, `--filter until=…`, `--max-used-space` and
+// `--reserved-space` free nothing. The build cache prune takes `--all`: without it BuildKit skips every record it marks
+// shared, and with the containerd store that can be all of it, long after the images that shared it are gone. `--all`
+// deletes build cache only (the next build runs cold); images, volumes and containers are untouched.
 //
 // Free space is read with `df` in a throwaway container (`--network none`, an image already here, never a pull),
 // whose root is on Docker's own disk; `docker system df` says only what Docker uses.
@@ -153,7 +155,7 @@ export function dockerBudget(c: { db: Db; actor: Actor; log: Logger; budget?: Bu
   const steps: PruneStep[] = [];
   const plan: { name: string; args: string[] }[] = [
     { name: "dangling images", args: ["image", "prune", "-f"] },
-    { name: "unused build cache", args: ["builder", "prune", "-f"] },
+    { name: "unused build cache", args: ["builder", "prune", "-af"] },
   ];
   for (const s of plan) {
     if (use.total <= lim.target && !low()) break;

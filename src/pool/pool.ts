@@ -45,7 +45,7 @@ import { checkoutShares, checkStreams, listStreams, streamOf } from "../tasks/st
 import { mustGet } from "../tasks/tickets.ts";
 import { type PoolCtx, PoolError } from "./ctx.ts";
 import { dockerBudgetSoon } from "./docker.ts";
-import { commonDir, currentBranch, dirtyPaths, git, gitMust, refExists, worktrees } from "./git.ts";
+import { commonDir, currentBranch, dirtyPaths, endOps, git, gitMust, opsInProgress, refExists, worktrees } from "./git.ts";
 import { composeProject, removeTicketContainers } from "./leftovers.ts";
 import { installEnv, isAuthFailure } from "./registries.ts";
 import { getRepo, listRepos, type Repo, type RepoPatch, toplevel, validateRepo } from "./repos.ts";
@@ -57,6 +57,11 @@ export { addRepo, getRepo, listRepos, type Repo } from "./repos.ts";
 /** Every slot of the repo is leased and the repo is at its pool size: wait, don't copy. */
 export class PoolFull extends PoolError {
   override name = "PoolFull";
+}
+
+/** A lease failed because of the checkout, not the ticket: the slot is marked broken, and the ticket costs no attempt. */
+export class SlotBroken extends PoolError {
+  override name = "SlotBroken";
 }
 
 export type SlotState = "free" | "leased" | "broken";
@@ -235,6 +240,7 @@ function giveBack(c: PoolCtx, ticketId: string | null, slot: Slot, o: { kind?: s
       { repo: slot.repo, idx: slot.idx },
       { state: "broken", ticket: null, leased_at: null, broken_why: why, holder_pid: null },
     );
+    event(c.db, c.actor, "slot_broken", null, { slot: `${slot.repo}/slot-${slot.idx}`, why });
     log.error("pool.slot_broken", `couldn't give a borrowed checkout back cleanly; marked broken: ${why}`);
   }
 }
@@ -374,31 +380,40 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
     return slotOfTicket(c.db, ticketId) as Slot;
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    handBack(c, log, slot, why);
+    if (handBack(c, log, slot, why) === "broken") throw new SlotBroken(`slot-${slot.idx} of ${slot.repo} is broken: ${why}`);
     throw e;
   }
 }
 
-/** After a failed prepare: free the slot when it's a clean worktree of the repo, otherwise mark it broken. */
-function handBack(c: PoolCtx, log: Logger, slot: Slot, why: string): void {
+/** After a failed prepare: free the slot when it's a clean worktree of the repo that detaches (nothing left in
+ *  progress), otherwise mark it broken. */
+function handBack(c: PoolCtx, log: Logger, slot: Slot, why: string): "free" | "dropped" | "broken" {
   const repo = getRepo(c.db, slot.repo);
   let healthy = false;
   try {
-    healthy = existsSync(slot.path) && commonDir(slot.path) === commonDir(repo.path) && dirtyPaths(slot.path).length === 0;
+    // Detaching also lets go of the ticket's branch, so an idle slot never holds it.
+    healthy =
+      existsSync(slot.path) &&
+      commonDir(slot.path) === commonDir(repo.path) &&
+      dirtyPaths(slot.path).length === 0 &&
+      opsInProgress(slot.path).length === 0 &&
+      git(slot.path, ["switch", "--detach", "--quiet"]).ok;
   } catch {}
   if (healthy) {
-    // Detach so the ticket's branch isn't held by an idle slot.
-    git(slot.path, ["switch", "--detach", "--quiet"]);
     slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "free", ticket: null, leased_at: null });
     log.warn("pool.lease_failed", `slot handed back (free): ${why}`);
-  } else if (!existsSync(slot.path)) {
+    return "free";
+  }
+  if (!existsSync(slot.path)) {
     // Never made it to disk: forget the reservation entirely.
     slots.remove(c.db, { repo: slot.repo, idx: slot.idx });
     log.warn("pool.lease_failed", `slot reservation dropped: ${why}`);
-  } else {
-    slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "broken", ticket: null, leased_at: null, broken_why: why });
-    log.error("pool.slot_broken", `slot marked broken: ${why}`);
+    return "dropped";
   }
+  slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "broken", ticket: null, leased_at: null, broken_why: why });
+  event(c.db, c.actor, "slot_broken", null, { slot: `${slot.repo}/slot-${slot.idx}`, why });
+  log.error("pool.slot_broken", `slot marked broken: ${why}`);
+  return "broken";
 }
 
 /** Where new work on `base` starts: the remote's copy, fetched first; or the local branch when it's ahead (work landed
@@ -439,6 +454,9 @@ function prepare(c: PoolCtx, log: Logger, repo: Repo, slot: Slot, branch: string
   if (commonDir(slot.path) !== commonDir(repo.path)) throw new PoolError(`${slot.path} exists but isn't a worktree of ${repo.path}`);
   const dirty = dirtyPaths(slot.path);
   if (dirty.length) throw new PoolError(`slot ${slot.idx} has uncommitted changes (${dirty.length}); not touching it`);
+  // Clean, but a merge, rebase or cherry-pick still in progress blocks every switch: end it (nothing uncommitted is lost).
+  const ended = endOps(slot.path);
+  if (ended.length) log.warn("git.ended", `ended the ${ended.join(" and ")} left in progress in slot ${slot.idx}`);
 
   if (refExists(slot.path, `refs/heads/${branch}`)) {
     gitMust(slot.path, ["switch", "--quiet", branch]);
@@ -552,6 +570,7 @@ export function releaseSlot(c: PoolCtx, ticketId: string): { slot: Slot | null; 
   if (!slot) return { slot: null, wip: null };
   const log = c.log.with({ task: ticketId, repo: slot.repo, slot: `slot-${slot.idx}` });
   let wip: string | null = null;
+  let salvaged: string | null = null;
   try {
     if (!existsSync(slot.path)) throw new PoolError(`${slot.path} is gone`);
     // The role the run ran as (its workers row), else the one its stage would run.
@@ -559,21 +578,25 @@ export function releaseSlot(c: PoolCtx, ticketId: string): { slot: Slot | null; 
     const role = t ? (workers.get(c.db, { ticket: t.id, epoch: t.claim_epoch })?.role ?? chooseRole(c, { ticket: t }).role) : null;
     const keeps = !role || loadRoleSafe(c.home, role)?.commits !== false;
     const dirty = dirtyPaths(slot.path);
+    const ops = opsInProgress(slot.path);
     if (!keeps) {
-      // A role that doesn't change branches (a reviewer) leaves nothing behind: abort whatever it started, drop its
+      // A role that doesn't change branches (a reviewer) leaves nothing behind: end whatever it started, drop its
       // changes, and delete the throwaway branch it worked on, so the next lease starts from the PR's real head.
       const throwaway = currentBranch(slot.path);
-      for (const abort of [
-        ["merge", "--abort"],
-        ["rebase", "--abort"],
-        ["cherry-pick", "--abort"],
-      ])
-        git(slot.path, abort);
+      endOps(slot.path);
       gitMust(slot.path, ["reset", "--hard", "--quiet"]);
       gitMust(slot.path, ["clean", "-fd", "--quiet"]);
       gitMust(slot.path, ["switch", "--detach", "--quiet"]);
       if (throwaway?.includes("review-")) git(slot.path, ["branch", "-D", throwaway]);
       if (dirty.length) log.info("git.discard", `discarded ${dirty.length} change(s) a ${role} left (it doesn't keep work)`);
+    } else if (ops.length) {
+      // The run stopped part way through a merge, rebase or cherry-pick. Its files (conflict markers and all) go on a
+      // salvage ref, never onto the ticket's branch; the operation is ended so the checkout can switch again.
+      salvaged = dirty.length ? salvage(c, slot, `what ${ticketId} left part way through a ${ops.join(" and ")}`) : null;
+      endOps(slot.path);
+      gitMust(slot.path, ["reset", "--hard", "--quiet"]);
+      gitMust(slot.path, ["clean", "-fd", "--quiet"]);
+      log.warn("git.ended", `ended the ${ops.join(" and ")} the run left in progress${salvaged ? `; its files are on ${salvaged}` : ""}`);
     } else if (dirty.length) {
       const branch = currentBranch(slot.path);
       if (!branch) throw new PoolError(`slot ${slot.idx} has ${dirty.length} uncommitted changes on a detached HEAD`);
@@ -602,24 +625,57 @@ export function releaseSlot(c: PoolCtx, ticketId: string): { slot: Slot | null; 
     removeTicketContainers(c.db, ticketId, log);
     tx(c.db, () => {
       slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "free", ticket: null, leased_at: null, last_used_at: nowMs() });
-      event(c.db, c.actor, "slot_released", ticketId, { slot: `${slot.repo}/slot-${slot.idx}`, wip });
+      event(c.db, c.actor, "slot_released", ticketId, { slot: `${slot.repo}/slot-${slot.idx}`, wip, ...(salvaged ? { salvaged } : {}) });
     });
     log.info("pool.release", `slot free${wip ? ` (work saved as ${wip})` : ""}`);
     dockerBudgetSoon(c);
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
     slots.patch(c.db, { repo: slot.repo, idx: slot.idx }, { state: "broken", ticket: null, leased_at: null, broken_why: why });
+    event(c.db, c.actor, "slot_broken", ticketId, { slot: `${slot.repo}/slot-${slot.idx}`, why });
     log.error("pool.slot_broken", `couldn't release cleanly, slot left as it is and marked broken: ${why}`);
   }
   return { slot, wip };
 }
 
-/** Where `repairSlot(…, { save: true })` keeps what a broken slot held: a commit off its HEAD, on no branch. */
+/** Commits what the checkout holds (new files too, ignored ones aside) off its HEAD to a salvage ref, through a
+ *  throwaway index, so its own index, files and branches are untouched. Returns the ref. */
+function salvage(c: PoolCtx, s: Slot, message: string): string {
+  const index = join(gitMust(s.path, ["rev-parse", "--absolute-git-dir"]), "radar-salvage-index");
+  const env = { GIT_INDEX_FILE: index };
+  try {
+    gitMust(s.path, ["read-tree", "HEAD"], undefined, env);
+    gitMust(s.path, ["add", "--all"], undefined, env);
+    const tree = gitMust(s.path, ["write-tree"], undefined, env);
+    const sha = gitMust(s.path, [
+      "-c",
+      "user.name=radar",
+      "-c",
+      "user.email=radar@localhost",
+      "commit-tree",
+      tree,
+      "-p",
+      "HEAD",
+      "-m",
+      `wip: ${message}`,
+      "-m",
+      "Radar-WIP: true",
+    ]);
+    const ref = slotSalvageRef(s.repo, s.idx, nowMs());
+    gitMust(s.path, ["update-ref", ref, sha]);
+    event(c.db, c.actor, "slot_salvaged", s.ticket, { slot: `${s.repo}/slot-${s.idx}`, ref });
+    return ref;
+  } finally {
+    rmSync(index, { force: true });
+  }
+}
+
+/** Where `salvage` keeps what a slot held: a commit off its HEAD, on no branch. */
 export const slotSalvageRef = (repo: string, idx: number, at: number) => `refs/radar/salvage/slot-${repo}-${idx}/${at}`;
 
-/** Marks a broken slot free again once it's a clean worktree of its repo. With `save`, uncommitted changes (new files
- * too, ignored ones aside) are first committed off HEAD to a salvage ref, moving no branch, then the checkout is reset.
- * Returns the ref, if one was made. */
+/** Marks a broken slot free again once it's a clean worktree of its repo that can switch branches: an operation left
+ * in progress (a cherry-pick of several commits) is ended. With `save`, uncommitted changes are first kept on a salvage
+ * ref (`salvage`), moving no branch, then the checkout is reset. Returns the ref, if one was made. */
 export function repairSlot(c: PoolCtx, repo: string, idx: number, o: { save?: boolean } = {}): Slot & { saved?: string } {
   const s = slotsOf(c.db, repo).find((x) => x.idx === idx);
   if (!s) throw new PoolError(`no slot ${repo}/slot-${idx}`);
@@ -639,45 +695,17 @@ export function repairSlot(c: PoolCtx, repo: string, idx: number, o: { save?: bo
       `slot-${idx} has ${dirty.length} uncommitted change(s): \`radar pool repair ${repo} ${idx} --save\` keeps them on a salvage ref and frees the slot`,
     );
   if (dirty.length) {
-    // A merge, rebase or cherry-pick left half done would block the reset; its state is in the files we save.
-    for (const abort of [
-      ["merge", "--abort"],
-      ["rebase", "--abort"],
-      ["cherry-pick", "--abort"],
-    ])
-      git(s.path, abort);
-    // A throwaway index, so the checkout's own index and branches are untouched until the work is safe on its ref.
-    const index = join(gitMust(s.path, ["rev-parse", "--absolute-git-dir"]), "radar-salvage-index");
-    const env = { GIT_INDEX_FILE: index };
-    try {
-      gitMust(s.path, ["read-tree", "HEAD"], undefined, env);
-      gitMust(s.path, ["add", "--all"], undefined, env);
-      const tree = gitMust(s.path, ["write-tree"], undefined, env);
-      const sha = gitMust(s.path, [
-        "-c",
-        "user.name=radar",
-        "-c",
-        "user.email=radar@localhost",
-        "commit-tree",
-        tree,
-        "-p",
-        "HEAD",
-        "-m",
-        `wip: what ${repo}/slot-${idx} held when it was repaired (${dirty.length} change(s))`,
-        "-m",
-        "Radar-WIP: true",
-      ]);
-      saved = slotSalvageRef(repo, idx, nowMs());
-      gitMust(s.path, ["update-ref", saved, sha]);
-    } finally {
-      rmSync(index, { force: true });
-    }
-    gitMust(s.path, ["reset", "--hard", "--quiet"]);
-    gitMust(s.path, ["clean", "-fd", "--quiet"]);
-    event(c.db, c.actor, "slot_salvaged", null, { slot: `${repo}/slot-${idx}`, ref: saved, changes: dirty.length });
+    saved = salvage(c, s, `what ${repo}/slot-${idx} held when it was repaired (${dirty.length} change(s))`);
     c.log.info("pool.salvage", `slot-${idx}'s ${dirty.length} uncommitted change(s) saved to ${saved}`, { repo });
   }
-  git(s.path, ["switch", "--detach", "--quiet"]);
+  // A merge, rebase or cherry-pick left in progress blocks every switch, even with the files clean.
+  const ended = endOps(s.path);
+  if (dirty.length) {
+    gitMust(s.path, ["reset", "--hard", "--quiet"]);
+    gitMust(s.path, ["clean", "-fd", "--quiet"]);
+  }
+  gitMust(s.path, ["switch", "--detach", "--quiet"]);
+  if (ended.length) c.log.info("pool.repair", `slot-${idx}: ended the ${ended.join(" and ")} left in progress`, { repo });
   slots.patch(c.db, { repo, idx }, { state: "free", broken_why: null });
   c.log.info("pool.repair", `slot-${idx} is clean: free again`, { repo });
   return { ...(slotsOf(c.db, repo).find((x) => x.idx === idx) as Slot), ...(saved ? { saved } : {}) };

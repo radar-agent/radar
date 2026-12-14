@@ -1,6 +1,7 @@
 // Git helpers for the pool. Every call is argv-only with a timeout, and `GIT_OPTIONAL_LOCKS=0` so read-only status
 // calls never take the index lock out from under a worker.
-import { realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { must, type RunResult, run } from "../lib/run.ts";
 
 // Read at each call: later changes to process.env (an identity set for a run) must reach git.
@@ -29,6 +30,53 @@ export function refExists(cwd: string, ref: string): boolean {
 /** Tracked changes and untracked files git doesn't ignore. Ignored files (deps, build caches) never count. */
 export function dirtyPaths(cwd: string): string[] {
   return gitMust(cwd, ["status", "--porcelain", "--untracked-files=all"]).split("\n").filter(Boolean);
+}
+
+/** A git operation a checkout can be left part way through. */
+export type GitOp = "merge" | "rebase" | "am" | "cherry-pick" | "revert" | "bisect";
+
+/** The operations left in progress in a checkout, read from its git dir. A cherry-pick or revert of several commits
+ *  keeps `sequencer/` after a commit clears `CHERRY_PICK_HEAD`, and git refuses to switch branches until it's ended. */
+export function opsInProgress(cwd: string): GitOp[] {
+  const names = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_LOG"];
+  const paths = gitMust(cwd, ["rev-parse", ...names.flatMap((n) => ["--git-path", n])])
+    .split("\n")
+    .map((x) => (isAbsolute(x) ? x : join(cwd, x)));
+  const path = (n: string) => paths[names.indexOf(n)] as string;
+  const at = (n: string) => existsSync(path(n));
+  const ops = new Set<GitOp>();
+  if (at("MERGE_HEAD")) ops.add("merge");
+  if (at("rebase-merge")) ops.add("rebase");
+  if (at("rebase-apply")) ops.add(existsSync(join(path("rebase-apply"), "applying")) ? "am" : "rebase");
+  if (at("CHERRY_PICK_HEAD")) ops.add("cherry-pick");
+  if (at("REVERT_HEAD")) ops.add("revert");
+  if (at("sequencer")) {
+    const todo = join(path("sequencer"), "todo");
+    ops.add(existsSync(todo) && /^\s*revert\b/.test(readFileSync(todo, "utf8")) ? "revert" : "cherry-pick");
+  }
+  if (at("BISECT_LOG")) ops.add("bisect");
+  return [...ops];
+}
+
+// How each operation is ended. A cherry-pick or revert quits, keeping the commits it already made; a merge, rebase or
+// am aborts, which puts the branch back as it was (a rebase's and an am's commits are still on the original).
+const END: Record<GitOp, string[]> = {
+  merge: ["merge", "--abort"],
+  rebase: ["rebase", "--abort"],
+  am: ["am", "--abort"],
+  "cherry-pick": ["cherry-pick", "--quit"],
+  revert: ["revert", "--quit"],
+  bisect: ["bisect", "reset"],
+};
+
+/** Ends every operation left in progress, so the checkout can switch branches. A merge, rebase or am abort resets the
+ *  files it touched: save what the checkout holds first. Returns what it ended; throws if one is still in progress. */
+export function endOps(cwd: string): GitOp[] {
+  const ops = opsInProgress(cwd);
+  for (const op of ops) git(cwd, END[op]);
+  const left = opsInProgress(cwd);
+  if (left.length) throw new Error(`couldn't end the ${left.join(" and ")} in progress in ${cwd}`);
+  return ops;
 }
 
 export function currentBranch(cwd: string): string | null {

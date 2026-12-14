@@ -258,6 +258,8 @@ Docker's disk has already stopped work: on 2026-12-01 Docker ran out of space, a
 
 **What went wrong first (2026-12-01).** The first version pruned only past a used-space max, only on a checkout's release, with `--filter until=24h` and `--max-used-space <bytes>`. On Docker 29.9 with the containerd image store, both exited 0 and freed nothing, four times, while 13 to 19 GB was reclaimable (a plain `docker builder prune -f` by hand freed 19.2 GB). And a 35-minute UAT run held its checkout the whole time, so nothing checked while it filled the disk to 0 bytes free and its Postgres couldn't start. Replayed in `test/incidents/docker-full.ts`.
 
+**What went wrong next (2026-12-12).** The build cache sat at 57.6 GB after every prune, with `docker system df` calling 76 MB of it reclaimable. BuildKit marked all 297 records shared, and a prune without `--all` skips shared records; the images that had shared them were long gone. `--max-used-space` and `--reserved-space` freed nothing here either, with or without `--all`. `docker builder prune -af` freed all of it (83.9 GB by then), so the cache step takes `--all`. It deletes build cache only: the next build of each stack runs cold.
+
 **The budget**, in the existing disk budget, in GB:
 
 - `budget.dockerMaxGB` (80): past this used, prune. 0 turns all of Docker's budget off.
