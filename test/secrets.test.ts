@@ -21,8 +21,11 @@ import {
   keychainSessionFile,
   keychainSetLine,
   listSecrets,
+  PART_BYTES,
   readSecret,
+  securitySaid,
   setSecret,
+  splitValue,
   vaultFile,
 } from "../src/secrets/vault.ts";
 import { type World, world } from "./helpers.ts";
@@ -217,6 +220,20 @@ test("a keychain update changes only the value: setting the access list again ma
   assert.match(update, /"\/h\/radar\.keychain-db"\n$/, "always Radar's own keychain, never the login keychain");
 });
 
+test("a value too long for one security line is cut into parts on character boundaries, and security's errors never echo it", () => {
+  const long = `${"a".repeat(PART_BYTES - 1)}é${"b".repeat(PART_BYTES * 2)}`;
+  const parts = splitValue(long);
+  assert.equal(parts.join(""), long);
+  assert.ok(parts.every((p) => Buffer.byteLength(p) <= PART_BYTES));
+  assert.equal(parts[0]?.endsWith("a"), true, "é isn't split across two parts");
+  assert.throws(() => keychainSetLine("radar:/h", "MCP_X_TOKENS", long, false, "/h/k"), /can't take MCP_X_TOKENS in one line/);
+  const token = "eyJhbGciOiJSUzI1NiJ9.secret-token-body-0123456789";
+  const said = securitySaid(`security: unknown command "${token.slice(5)}"\nsecurity: returned 1`, token);
+  assert.doesNotMatch(said, /secret-token-body/);
+  assert.match(said, /^security: unknown command/);
+  assert.doesNotMatch(securitySaid(`security: unknown command "${token.slice(9)}`, token), /token-body/, "an unclosed quote too");
+});
+
 test("an agent can't read Radar's keychain", () => {
   const coder = loadRole(w.home, "coder");
   for (const f of ["radar.keychain-db"]) {
@@ -247,6 +264,22 @@ test("on macOS, Radar makes its own keychain, keeps its password in the login ke
       assert.equal(setSecret(w, "radar", "MCP_X_ACCESS", v).source, "keychain");
       assert.equal(readSecret(w, "MCP_X_ACCESS").value, v);
     }
+    // An OAuth access token (a JWT carrying its claims) can run past the line security -i reads whole: it's kept in
+    // parts, read back whole, replaced by a shorter value without leaving parts behind, and deleted with them.
+    const bundle = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${"eyJzdWIiOiJ1c2VyIn0".repeat(400)}.${"Sig_-0".repeat(200)}`;
+    setSecret(w, "radar", "MCP_X_TOKENS", bundle);
+    assert.equal(readSecret(w, "MCP_X_TOKENS").value, bundle);
+    const parts = () => (sec("dump-keychain", kc).match(/"acct"<blob>="MCP_X_TOKENS#/g) ?? []).length;
+    assert.equal(parts(), splitValue(bundle).length);
+    setSecret(w, "radar", "MCP_X_TOKENS", `${bundle}-refreshed`);
+    assert.equal(readSecret(w, "MCP_X_TOKENS").value, `${bundle}-refreshed`);
+    assert.equal(parts(), splitValue(`${bundle}-refreshed`).length, "the old value's parts are gone");
+    setSecret(w, "radar", "MCP_X_TOKENS", "short-token-12345");
+    assert.equal(readSecret(w, "MCP_X_TOKENS").value, "short-token-12345");
+    assert.equal(parts(), 0);
+    setSecret(w, "radar", "MCP_X_TOKENS", bundle);
+    deleteSecret(w, "radar", "MCP_X_TOKENS");
+    assert.equal(parts(), 0, "deleting it deletes its parts");
     const pw = sec("find-generic-password", "-s", `radar-keychain:${w.home.root}`, "-a", "radar", "-w", login).trim();
     assert.ok(pw.length >= 32, "its password is in the login keychain");
     assert.ok(
