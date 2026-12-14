@@ -8,7 +8,8 @@ import { out } from "../../cli/output.ts";
 import { UnknownHarness } from "../../harness/registry.ts";
 import { actionLines, nextStep } from "../advice.ts";
 import { checkCtx } from "../context.ts";
-import { findPlugin, readAll } from "../plugins.ts";
+import { draftDir } from "../drafts.ts";
+import { findPlugin, type Plugin, readAll, readPlugin } from "../plugins.ts";
 import { checkPlugin, type Finding, type PluginCheck, type Status } from "../requirements.ts";
 
 export const PLUGIN_CONTEXT = { proc: "cli", console: "warn" } as const;
@@ -26,15 +27,23 @@ const where = (c: Ctx, harness: string | undefined) => {
 
 const findingLine = (f: Finding) => `${MARK[f.status]} ${f.what}${f.fix && f.status !== "ready" ? `: ${f.fix}` : ""}`;
 
+/** Where a plugin came from, in a sentence. */
+export const originWords = (p: Plugin) =>
+  p.origin === "built-in"
+    ? "Built in: it comes with Radar"
+    : `${p.origin === "made by Radar" ? "Made by Radar" : "Added"}${p.overrides ? ", in place of the built-in one of its name" : ""}`;
+
 /** A plugin's check, as `radar plugin check` prints it. */
-export function checkText(c: Ctx, name: string, harness?: string): string {
-  const p = findPlugin(c.home, name);
+export function checkText(c: Ctx, name: string, harness?: string, draft = false): string {
+  const p = draft ? readDraft(c, name) : findPlugin(c.home, name);
   if (!p) throw new UsageError(`no plugin ${name} (radar plugin list)`);
   const r = checkPlugin(where(c, harness), p);
   const lines = [
     `${p.name}${p.version ? ` ${p.version}` : ""} (${p.kind === "skill" ? "a skill on its own" : p.format === "codex" ? "a Codex plugin" : "a plugin"}): ${r.status}`,
     `  ${p.description || "(no description)"}`,
-    `  Folder: ${p.root}`,
+    draft
+      ? `  A draft of Radar's, not in use yet (radar plugin release ${p.name}). Folder: ${p.root}`
+      : `  ${originWords(p)}. Folder: ${p.root}`,
   ];
   const errors = p.problems.filter((x) => x.level === "error");
   const warnings = p.problems.filter((x) => x.level === "warning");
@@ -63,30 +72,36 @@ export function checkText(c: Ctx, name: string, harness?: string): string {
 export const listCommand = defineCommand({
   name: "plugin list",
   aliases: ["plugin ls"],
-  help: "radar plugin list [--harness h] [--json]   every plugin installed (~/.radar/plugins/), and whether it's ready here",
+  help: "radar plugin list [--harness h] [--json]   every plugin: built-in, added, or made by Radar, and whether each is ready here",
   flags: ["harness", "json"],
   context: PLUGIN_CONTEXT,
   run: (c, a) => {
     const all = readAll(c.home);
     const ctx = where(c, flag(a, "harness"));
-    const checks: (PluginCheck & { kind: string; version: string | null; description: string })[] = all.plugins.map((p) => ({
-      ...checkPlugin(ctx, p),
-      kind: p.kind,
-      version: p.version,
-      description: p.description,
-    }));
+    const checks: (PluginCheck & { kind: string; version: string | null; description: string; origin: string; overrides: boolean })[] =
+      all.plugins.map((p) => ({
+        ...checkPlugin(ctx, p),
+        kind: p.kind,
+        version: p.version,
+        description: p.description,
+        origin: p.origin,
+        overrides: p.overrides,
+      }));
     if (bool(a, "json")) return out(JSON.stringify(checks, null, 2));
     if (!checks.length && !all.duplicates.length)
       return out(
         "No plugins. Add one: radar plugin add <folder | git URL | marketplace> [<plugin>], or put its folder in ~/.radar/plugins/.",
       );
     const w = Math.max(...checks.map((x) => x.plugin.length), 6);
+    const tag = (x: (typeof checks)[number]) => (x.overrides ? `${x.origin}*` : x.origin);
+    const o = Math.max(...checks.map((x) => tag(x).length), 5);
     return out(
       [
         ...checks.map(
           (x) =>
-            `${MARK[x.status]} ${x.plugin.padEnd(w)}  ${x.status.padEnd(11)}  ${x.skills.length} skill${x.skills.length === 1 ? "" : "s"}  ${x.description}${nextStep(x) ? `\n  ${" ".repeat(w)}  → ${nextStep(x)}` : ""}`,
+            `${MARK[x.status]} ${x.plugin.padEnd(w)}  ${tag(x).padEnd(o)}  ${x.status.padEnd(11)}  ${x.skills.length} skill${x.skills.length === 1 ? "" : "s"}  ${x.description}${nextStep(x) ? `\n  ${" ".repeat(w)}  → ${nextStep(x)}` : ""}`,
         ),
+        ...(checks.some((x) => x.overrides) ? ["", "* in place of the built-in plugin of its name"] : []),
         ...all.duplicates.map((d) => `✗ ${d.name.padEnd(w)}  passed over: another plugin is called ${d.name} (${d.root})`),
         "",
         "radar plugin check <name> says what each needs and how to get it.",
@@ -95,18 +110,26 @@ export const listCommand = defineCommand({
   },
 });
 
+/** A draft of Radar's, read where it's being written. */
+function readDraft(c: Ctx, name: string) {
+  const p = readPlugin(c.home, draftDir(c.home, name), "made by Radar");
+  if (!p) throw new UsageError(`no draft ${name} in ${draftDir(c.home, name)} (radar plugin draft ${name} --description "…")`);
+  return p;
+}
+
 export const checkCommand = defineCommand({
   name: "plugin check",
-  help: "radar plugin check <name> [--harness h] [--json]   one plugin: its manifest, what it and each skill needs, and what would make it ready",
-  flags: ["harness", "json"],
+  help: "radar plugin check <name> [--draft] [--harness h] [--json]   one plugin: its manifest, what it and each skill needs, and what would make it ready (--draft: Radar's draft of it)",
+  flags: ["harness", "json", "draft"],
   context: PLUGIN_CONTEXT,
   run: (c, a) => {
     const name = need(a.pos[0], "a plugin (radar plugin list)");
+    const draft = bool(a, "draft");
     if (bool(a, "json")) {
-      const p = findPlugin(c.home, name);
+      const p = draft ? readDraft(c, name) : findPlugin(c.home, name);
       if (!p) throw new UsageError(`no plugin ${name} (radar plugin list)`);
       return out(JSON.stringify({ ...checkPlugin(where(c, flag(a, "harness")), p), problems: p.problems }, null, 2));
     }
-    return out(checkText(c, name, flag(a, "harness")));
+    return out(checkText(c, name, flag(a, "harness"), draft));
   },
 });

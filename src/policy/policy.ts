@@ -140,6 +140,10 @@ export type Rule = { test: RegExp; reason: string };
 /** Rules modules add (src/lib/modules.ts), checked after core's. */
 export const BASH_RULES = point<Rule>("bash-deny");
 
+/** Folders in Radar's home that agents write, beside documents/ and context/: a module's working folder (the plugins
+ *  module's drafts, which run nothing until the lead releases one). */
+export const HOME_WRITABLE = point<(home: Home) => string>("home-writable");
+
 /** Where tools keep credentials in your home directory. Agents never read these, by any tool. */
 const CREDENTIAL_FILES = [
   ".netrc",
@@ -536,8 +540,10 @@ function writeProblem(raw: string, cwd: string, home: Home): string | null {
   if (within(p, canon(APP_ROOT)) && !within(canon(cwd), canon(APP_ROOT)))
     return "Radar's own code and defaults aren't changed by its agents";
   if (within(p, canon(home.root))) {
-    const ok = [home.documents, home.context].some((d) => within(p, canon(d))) || (own !== null && within(p, own));
-    return ok ? null : `in Radar's home, agents write only documents/, context/ and their own checkout (this writes ${raw})`;
+    const extra = HOME_WRITABLE.list().map((f) => f(home));
+    const ok = [home.documents, home.context, ...extra].some((d) => within(p, canon(d))) || (own !== null && within(p, own));
+    const names = ["documents/", "context/", ...extra.map((d) => `${relative(home.root, d)}/`)].join(", ");
+    return ok ? null : `in Radar's home, agents write only ${names} and their own checkout (this writes ${raw})`;
   }
   const mine = PERSONAL.find((f) => within(p, canon(join(homedir(), f))));
   if (mine) return `~/${mine} is your own setup (your shell's, ssh's, git's, launchd's or an agent tool's): agents don't change it`;

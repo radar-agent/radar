@@ -18,7 +18,7 @@ import { TOOLS, type Tool } from "../harness/harness.ts";
 import { isPerson } from "../lib/actor.ts";
 import { loadConfig } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
-import { frontmatter, type Layer, readLayered, resolveFile, shippedFile } from "../lib/layers.ts";
+import { frontmatter, type Layer, type Origin, readLayered, resolveFile, shippedFile } from "../lib/layers.ts";
 import { LEVELS } from "../tasks/autonomy.ts";
 import { describe, listRoles, loadRole, ROLE_KINDS, type Role, RoleError, type RoleKind } from "./roles.ts";
 
@@ -28,8 +28,38 @@ export type RoleInfo = Role & {
   layer: Layer["name"];
   /** It ships with Radar (your copy, if any, overrides it; removing yours puts it back). */
   builtIn: boolean;
+  /** Where the copy in use came from: `built-in`, `yours`, `added` (a plugin you added), `made by Radar`
+   *  (`withMakers` tells Radar's from yours). */
+  origin: Origin;
   path: string;
 };
+
+/** A role's origin in a few words, for lists: `built-in`, `yours`, `yours, over the built-in`, `made by Radar`, or a
+ *  plugin's (`from a plugin you added`). */
+export function originTag(r: Pick<RoleInfo, "origin" | "layer" | "builtIn">): string {
+  if (r.layer === "plugin")
+    return r.origin === "built-in"
+      ? "from a built-in plugin"
+      : r.origin === "made by Radar"
+        ? "from a plugin Radar made"
+        : "from a plugin you added";
+  if (r.origin === "built-in") return "built-in";
+  return r.builtIn ? `${r.origin}, over the built-in` : r.origin;
+}
+
+/** Roles with the ones Radar (the lead) created told from yours: a role in your home that the lead created (its latest
+ *  creation, if it was removed and made again) is `made by Radar`. */
+export function withMakers<T extends RoleInfo>(db: Db, roles: T[]): T[] {
+  const firsts = new Map<string, string>();
+  for (const c of roleChanges(db)) {
+    const p = JSON.parse(c.payload) as { role?: string; previous?: string | null; removed?: boolean; restored?: number };
+    if (p.role && p.previous === null && !p.removed && p.restored === undefined && !firsts.has(p.role)) firsts.set(p.role, c.actor);
+  }
+  return roles.map((r) => {
+    const by = firsts.get(r.name);
+    return r.origin === "yours" && by && (by === "agent:lead" || by.endsWith(" via lead")) ? { ...r, origin: "made by Radar" } : r;
+  });
+}
 
 /** What can change. `prompt` is the role's body. */
 export type RolePatch = {
@@ -122,7 +152,7 @@ const homeFile = (home: Home, name: string) => join(home.roles, `${name}.md`);
 export function roleInfo(home: Home, name: string): RoleInfo {
   const role = loadRole(home, name);
   const at = resolveFile(home, "roles", `${name}.md`);
-  return { ...role, layer: at?.layer ?? "app", builtIn: builtIn(home, name), path: at?.path ?? "" };
+  return { ...role, layer: at?.layer ?? "app", builtIn: builtIn(home, name), origin: at?.origin ?? "built-in", path: at?.path ?? "" };
 }
 
 /** Every role, workers first; one whose file doesn't load is left out (its error shows in `radar role show`). */

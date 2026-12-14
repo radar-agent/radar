@@ -71,16 +71,51 @@ A plugin's scripts run as you, so adding, updating and removing plugins are your
 - **A marketplace** is a repository that lists plugins: Claude Code's (`.claude-plugin/marketplace.json`) or Codex's (`.agents/plugins/marketplace.json`). Name the plugin you want; without one, Radar lists what the marketplace has. An entry can be a folder in the marketplace, or another git repository; an npm package isn't fetched.
 - **By hand:** put the plugin's folder in `~/.radar/plugins/`. Radar reads it from then on, but has nothing to update it from.
 
-Nothing needs a restart. `radar plugin list` shows every plugin:
+Nothing needs a restart. `radar plugin list` shows every plugin, and where it came from:
 
 ```
-+ demo-video  installable  1 skill  Build a branded product demo video from a screen recording, with narration and captions
++ demo-video  added  installable  1 skill  Build a branded product demo video from a screen recording, with narration and captions
               → you run radar plugin install demo-video --programs
 
 radar plugin check <name> says what each needs and how to get it.
 ```
 
 Each plugin is **ready** (`✓`: it can run here now), **installable** (`+`: what's missing, Radar can install) or **unavailable** (`✗`: something only you can fix, such as connecting a service or setting a key).
+
+## Built-in, added, or made by Radar
+
+Every plugin, skill and role says where it came from, in `radar plugin list`, `radar skill list`, `radar role list` and on the **Roles** page:
+
+| Tag | What it means |
+|---|---|
+| `built-in` | It comes with Radar and updates when Radar does |
+| `added` | You added it (`radar plugin add`, or by putting its folder in `~/.radar/plugins/`) |
+| `yours` | You wrote it (`radar skill new`, `radar role new`) |
+| `made by Radar` | Radar wrote it for you |
+
+**Built-in plugins** are for jobs any Radar user has. They live with Radar, not in `~/.radar/`, and anything one installs goes in its data folder, `~/.radar/plugins-data/<name>/`, like any plugin's. You can't update or remove a built-in plugin by hand, but you can replace one: add your own plugin with its name, and Radar uses yours instead (`radar plugin list` marks it `added*`). Remove yours and the built-in one is back.
+
+Plugins for your own team, data and accounts (a report on your own services, a chart from your team's tools) are never built in: they're `added` or `made by Radar`, and live in `~/.radar/plugins/`.
+
+## Plugins Radar makes
+
+When you ask for something you'll want again (a chart, a report, something to track), or ask a second time for something Radar made before, Radar offers to make it a plugin, so it runs the same way every time. It says what the plugin would do and what it would need from you. It makes one only if you say yes:
+
+1. A worker drafts it in `~/.radar/plugins-drafts/<name>/`, a git repository of its own: the skill, its scripts, and what it needs (programs, keys, a schedule). It tests the scripts on sample data, and `radar plugin check <name> --draft` must show nothing that stops it.
+2. Radar reads the draft and releases it: `radar plugin release <name>` puts the draft's last commit in use. Only what's committed goes in, never what a test installed.
+3. Radar installs what goes in the plugin's data folder, and asks you for the rest with the exact command: a program for the whole machine, or a key (`radar plugin config <name> <key>`).
+4. It does one real run before it tells you the plugin is ready.
+
+To change it later, Radar edits the draft. `radar plugin release <name>` then shows what changed, and `--yes` puts the new version in place. The old one goes to Radar's trash.
+
+```bash
+radar plugin draft uptime-chart --description "A weekly chart of a site's uptime and response times"
+radar plugin check uptime-chart --draft
+radar plugin release uptime-chart          # the first time: in use, tagged made by Radar
+radar plugin release uptime-chart --yes    # later: after seeing what changed
+```
+
+Radar may release and update only its own drafts. Adding a plugin from anywhere else, programs for the whole machine, and keys stay yours. Workers write drafts and never release them. The built-in `plugin-maker` plugin holds the steps Radar's workers follow: `plugin-maker:make` for a new plugin, and `plugin-maker:package` for turning an existing skill into one.
 
 ## Update or remove one
 
@@ -228,7 +263,7 @@ A role can also name one skill of a plugin, as it names any skill: `radar role s
 
 Adding a plugin to a role widens what it can do, like adding an MCP server: when Radar asks for it, the change waits for your yes in the inbox.
 
-A plugin's own roles (`agents/*.md`) are roles like any other: `radar role list` shows them as `[from a plugin]`, and a ticket can name one (`--role demo-video:narrator`). Radar reads Claude Code's tool names (`Read, Glob, WebFetch`) as its own (`read, find, web`) and passes over any it doesn't give (`Task`); a plugin role that lists no tools gets the read-only research tools. A plugin's role uses its own plugin's skills. Change one and you get your own copy, in Radar's format, as for a built-in role; `radar role remove` puts the plugin's back.
+A plugin's own roles (`agents/*.md`) are roles like any other: `radar role list` shows them as `[from a plugin you added]` (or `[from a built-in plugin]`), and a ticket can name one (`--role demo-video:narrator`). Radar reads Claude Code's tool names (`Read, Glob, WebFetch`) as its own (`read, find, web`) and passes over any it doesn't give (`Task`); a plugin role that lists no tools gets the read-only research tools. A plugin's role uses its own plugin's skills. Change one and you get your own copy, in Radar's format, as for a built-in role; `radar role remove` puts the plugin's back.
 
 ## Work that needs a skill
 
@@ -245,7 +280,7 @@ A plugin can ask for work on a schedule, in `metadata.radar.jobs`. When one is d
 ```json
 "jobs": [
   { "name": "dep-report", "skill": "dep-report", "every": "friday", "at": "15:00", "brief": "List outdated dependencies, and what each upgrade changes." },
-  { "name": "digest", "skill": "digest", "every": "weekday", "at": "17:10", "brief": "Write the day's recap.", "role": "writer" }
+  { "name": "recap", "skill": "recap", "every": "weekday", "at": "17:10", "brief": "Write the day's recap.", "role": "writer" }
 ]
 ```
 

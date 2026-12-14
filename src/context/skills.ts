@@ -6,11 +6,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Actor, type Db, event } from "../data/db.ts";
-import { roleStarts, skillLoads } from "../data/queries/skills.ts";
+import { roleStarts, skillCreators, skillLoads } from "../data/queries/skills.ts";
 import type { Home } from "../lib/home.ts";
-import { frontmatter, listLayered } from "../lib/layers.ts";
+import { frontmatter, listLayered, type Origin } from "../lib/layers.ts";
 
-export type Skill = { name: string; description: string; path: string; body: string; files: string[] };
+/** `origin`: where it came from, by its layer (src/lib/layers.ts); `skillOrigins` tells yours from Radar's. */
+export type Skill = { name: string; description: string; path: string; body: string; files: string[]; origin: Origin };
 
 /** Every skill in the layers (yours over the app's), by name: its folder's, with its plugin's in front for a plugin's
  *  (`demo-video:demo-video`), whatever its SKILL.md says (Agent Skills has the two agree). */
@@ -20,9 +21,23 @@ export function listSkills(home: Home): Skill[] {
     if (!existsSync(file)) return [];
     const { data, body } = frontmatter(readFileSync(file, "utf8"));
     const files = readdirSync(s.path).filter((n) => n !== "SKILL.md" && !n.startsWith("."));
-    return [{ name: s.name, description: String(data.description ?? ""), path: s.path, body: body.trim(), files }];
+    return [{ name: s.name, description: String(data.description ?? ""), path: s.path, body: body.trim(), files, origin: s.origin }];
   });
 }
+
+/** Skills with their origin as people read it: a skill in your home that Radar (the lead) created is `made by Radar`;
+ *  one you created, or put in the folder yourself, is `yours`. Your copy of a built-in skill is yours too. */
+export function skillOrigins(db: Db, home: Home): Skill[] {
+  const byRadar = new Set(
+    skillCreators(db)
+      .filter((c) => isLeadActor(c.actor))
+      .map((c) => c.skill),
+  );
+  return listSkills(home).map((s) => (s.origin === "yours" && byRadar.has(s.name) ? { ...s, origin: "made by Radar" } : s));
+}
+
+/** The lead, attended (`human:x via lead`) or not: what it writes is Radar's, not the person's. */
+const isLeadActor = (a: string) => a === "agent:lead" || a.endsWith(" via lead");
 
 export class SkillError extends Error {
   override name = "SkillError";

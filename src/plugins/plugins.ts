@@ -1,15 +1,32 @@
-// Installed plugins: each a folder in ~/.radar/plugins/, laid out as Claude Code's (`.claude-plugin/plugin.json`,
+// Plugins: the built-in ones that ship with Radar (defaults/plugins/), and yours, each a folder in ~/.radar/plugins/, laid out as Claude Code's (`.claude-plugin/plugin.json`,
 // `skills/<name>/SKILL.md`, `agents/`, `.mcp.json`, `bin/`) or Codex's (`.codex-plugin/plugin.json`), or a bare skill (a
 // folder with only its SKILL.md: a plugin of one). What a plugin keeps between runs (installed packages, downloads,
-// caches) is in ~/.radar/plugins-data/<name>/, which an update leaves alone. Nothing here writes: this reads.
+// caches) is in ~/.radar/plugins-data/<name>/, which an update leaves alone, so nothing is ever written into a built-in
+// plugin's folder. One of yours with a built-in's name overrides it. Nothing here writes: this reads.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, sep } from "node:path";
-import type { Home } from "../lib/home.ts";
-import { type FoundLayer, frontmatter } from "../lib/layers.ts";
+import { APP_DEFAULTS, type Home } from "../lib/home.ts";
+import { type FoundLayer, frontmatter, type Origin } from "../lib/layers.ts";
 import { type Manifest, type Problem, readManifest, skillProblems } from "./manifest.ts";
 
-/** Where installed plugins are. */
+/** Where your plugins are: added, dropped in, or made by Radar. */
 export const pluginsDir = (home: Home) => join(home.root, "plugins");
+
+let builtIn = join(APP_DEFAULTS, "plugins");
+/** Where the plugins that ship with Radar are. */
+export const builtInDir = () => builtIn;
+/** For tests: read built-in plugins from `dir`, or from Radar's own again (null). */
+export const setBuiltInDir = (dir: string | null) => void (builtIn = dir ?? join(APP_DEFAULTS, "plugins"));
+
+/** Which of your plugins Radar made (`made by Radar`): kept beside them, since a plugin's own files can say anything. */
+export const originsFile = (home: Home) => join(pluginsDir(home), ".origins.json");
+function recordedOrigins(home: Home): Record<string, Origin> {
+  try {
+    return JSON.parse(readFileSync(originsFile(home), "utf8")) as Record<string, Origin>;
+  } catch {
+    return {};
+  }
+}
 /** Where each plugin keeps what it installs and makes: `${CLAUDE_PLUGIN_DATA}`. */
 export const dataRoot = (home: Home) => join(home.root, "plugins-data");
 export const dataDir = (home: Home, name: string) => join(dataRoot(home), name);
@@ -31,8 +48,12 @@ export type PluginServer = { name: string; local: string; def: Record<string, un
 
 export type Plugin = {
   name: string;
-  /** Its folder in ~/.radar/plugins/. */
+  /** Its folder: in ~/.radar/plugins/, or in Radar's built-in plugins. */
   root: string;
+  /** `built-in` (ships with Radar), `added` (you added it, or put its folder in), or `made by Radar`. */
+  origin: Origin;
+  /** One of yours named as a built-in one, which it replaces. */
+  overrides: boolean;
   kind: "plugin" | "skill";
   format: "claude" | "codex" | null;
   manifest: Manifest;
@@ -67,7 +88,7 @@ function inside(root: string, rel: string): string | null {
 }
 
 /** Reads the plugin in `root`, or null for a folder that's neither a plugin nor a skill. */
-export function readPlugin(home: Home, root: string): Plugin | null {
+export function readPlugin(home: Home, root: string, origin: Origin = "added"): Plugin | null {
   const folder = basename(root);
   const found = MANIFESTS.find((m) => existsSync(join(root, m.path)));
   const bare = !found && existsSync(join(root, "SKILL.md"));
@@ -144,6 +165,8 @@ export function readPlugin(home: Home, root: string): Plugin | null {
   return {
     name,
     root,
+    origin,
+    overrides: false,
     kind: bare ? "skill" : "plugin",
     format: found?.format ?? null,
     manifest,
@@ -184,25 +207,36 @@ function mcpServers(root: string, plugin: string, m: Manifest, problems: Problem
   });
 }
 
-/** Every installed plugin, by name. A folder that isn't one is passed over; a second plugin of a name already taken is
- *  passed over too, and said (`duplicates`). */
+/** Every plugin, by name: yours, then the built-in ones yours don't override. A folder that isn't one is passed over;
+ *  a second plugin of yours with a name already taken is passed over too, and said (`duplicates`). */
 export function listPlugins(home: Home): Plugin[] {
   return readAll(home).plugins;
 }
 
 export function readAll(home: Home): { plugins: Plugin[]; duplicates: { name: string; root: string }[] } {
-  const dir = pluginsDir(home);
   const plugins: Plugin[] = [];
   const duplicates: { name: string; root: string }[] = [];
-  if (!isDir(dir)) return { plugins, duplicates };
-  for (const n of readdirSync(dir).sort()) {
-    if (n.startsWith(".")) continue;
-    const root = join(dir, n);
-    if (!isDir(root)) continue;
-    const p = readPlugin(home, root);
+  const origins = recordedOrigins(home);
+  const folders = (dir: string) =>
+    isDir(dir)
+      ? readdirSync(dir)
+          .sort()
+          .filter((n) => !n.startsWith(".") && isDir(join(dir, n)))
+          .map((n) => join(dir, n))
+      : [];
+  for (const root of folders(pluginsDir(home))) {
+    const p = readPlugin(home, root, origins[basename(root)] === "made by Radar" ? "made by Radar" : "added");
     if (!p) continue;
     if (plugins.some((x) => x.name === p.name)) duplicates.push({ name: p.name, root });
     else plugins.push(p);
+  }
+  const yours = plugins.length;
+  for (const root of folders(builtInDir())) {
+    const p = readPlugin(home, root, "built-in");
+    if (!p) continue;
+    const mine = plugins.slice(0, yours).find((x) => x.name === p.name);
+    if (mine) mine.overrides = true;
+    else if (!plugins.some((x) => x.name === p.name)) plugins.push(p);
   }
   return { plugins, duplicates };
 }
@@ -223,8 +257,10 @@ export function pluginLayers(home: Home): FoundLayer[] {
   };
   for (const p of listPlugins(home)) {
     const prefix = p.kind === "plugin" ? { prefix: p.name } : {};
-    for (const [dir, only] of group(p.skills.map((s) => s.dir))) out.push({ dir, kinds: { skills: "." }, only, ...prefix });
-    for (const [dir, only] of group(p.roles.map((r) => r.file))) out.push({ dir, kinds: { roles: "." }, only, ...prefix });
+    for (const [dir, only] of group(p.skills.map((s) => s.dir)))
+      out.push({ dir, kinds: { skills: "." }, only, origin: p.origin, ...prefix });
+    for (const [dir, only] of group(p.roles.map((r) => r.file)))
+      out.push({ dir, kinds: { roles: "." }, only, origin: p.origin, ...prefix });
   }
   layerCache.set(home.root, { sig, layers: out });
   return out;
@@ -234,8 +270,6 @@ export function pluginLayers(home: Home): FoundLayer[] {
 // come from changes: the plugins folder, a plugin's own, or the folders its skills and roles are in.
 const layerCache = new Map<string, { sig: string; layers: FoundLayer[] }>();
 function signature(home: Home): string {
-  const dir = pluginsDir(home);
-  if (!isDir(dir)) return "";
   const at = (p: string) => {
     try {
       return statSync(p).mtimeMs;
@@ -243,11 +277,15 @@ function signature(home: Home): string {
       return 0;
     }
   };
-  const parts = [String(at(dir))];
-  for (const n of readdirSync(dir)) {
-    const r = join(dir, n);
-    parts.push(n, String(at(r)));
-    for (const sub of ["skills", "agents", ...MANIFESTS.map((m) => m.path)]) parts.push(String(at(join(r, sub))));
+  const parts: string[] = [String(at(originsFile(home)))];
+  for (const dir of [pluginsDir(home), builtInDir()]) {
+    if (!isDir(dir)) continue;
+    parts.push(dir, String(at(dir)));
+    for (const n of readdirSync(dir)) {
+      const r = join(dir, n);
+      parts.push(n, String(at(r)));
+      for (const sub of ["skills", "agents", ...MANIFESTS.map((m) => m.path)]) parts.push(String(at(join(r, sub))));
+    }
   }
   return parts.join("|");
 }

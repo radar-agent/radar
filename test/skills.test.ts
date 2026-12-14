@@ -57,7 +57,7 @@ test("radar skill prints the skill and records who loaded it; radar skill stats 
       encoding: "utf8",
     });
   assert.match(radar(["skill", "handoff"], { RADAR_ROLE: "coder", RADAR_TICKET: "rd-1", RADAR_EPOCH: "1" }), /^# Skill: handoff\n/);
-  assert.match(radar(["skill", "list"]), /^handoff\s+How to hand work back/m);
+  assert.match(radar(["skill", "list"]), /^handoff\s+built-in\s+How to hand work back/m);
   const stats = JSON.parse(radar(["skill", "stats", "--json"])) as {
     skill: string;
     loads: number;

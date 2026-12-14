@@ -543,6 +543,8 @@ export type RoleInfo = {
   script: string[] | null;
   layer: "app" | "module" | "plugin" | "home" | "project";
   builtIn: boolean;
+  /** Where the copy in use came from (src/lib/layers.ts, Origin). */
+  origin: "built-in" | "yours" | "added" | "made by Radar" | "this repo's";
   path: string;
 };
 export type RoleChange = { seq: number; at: number; actor: string; role: string; what: string };

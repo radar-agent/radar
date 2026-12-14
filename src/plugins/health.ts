@@ -10,6 +10,7 @@ import { nowMs } from "../lib/time.ts";
 import { listRoles } from "../roles/roles.ts";
 import { nextStep } from "./advice.ts";
 import { checkCtx } from "./context.ts";
+import { draftsDir } from "./drafts.ts";
 import { pluginsOf } from "./mcp.ts";
 import { dataRoot, listPlugins, pluginsDir } from "./plugins.ts";
 import { checkPlugin, type PluginCheck } from "./requirements.ts";
@@ -61,14 +62,19 @@ const size = (k: number) => (k > 1024 * 1024 ? `${(k / 1024 / 1024).toFixed(1)} 
 export function doctorChecks(c: C): { bad: boolean; what: string; fix?: string }[] {
   const plugins = listPlugins(c.home);
   if (!plugins.length) return [];
-  let data = 0;
-  try {
-    data = readdirSync(dataRoot(c.home)).length ? kib(dataRoot(c.home)) : 0;
-  } catch {}
+  const used = (dir: string) => {
+    try {
+      return readdirSync(dir).length ? kib(dir) : 0;
+    } catch {
+      return 0;
+    }
+  };
+  const builtIn = plugins.filter((p) => p.origin === "built-in").length;
+  const drafts = used(draftsDir(c.home));
   const out: { bad: boolean; what: string; fix?: string }[] = [
     {
       bad: false,
-      what: `plugins: ${plugins.length} installed, ${size(kib(pluginsDir(c.home)))} in ${pluginsDir(c.home)}, ${size(data)} of their data in ${dataRoot(c.home)}`,
+      what: `plugins: ${plugins.length - builtIn} of yours (${size(used(pluginsDir(c.home)))} in ${pluginsDir(c.home)}) and ${builtIn} built in; ${size(used(dataRoot(c.home)))} of their data in ${dataRoot(c.home)}${drafts ? `; ${size(drafts)} of Radar's drafts in ${draftsDir(c.home)}` : ""}`,
     },
   ];
   const by = usedBy(c.home, { jobs: true });

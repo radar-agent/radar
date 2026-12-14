@@ -39,7 +39,7 @@ function reports(
     JSON.stringify({
       name: "reports",
       description: "Team reports",
-      metadata: { radar: { jobs, skills: { "kickoff": { attended: true }, chart: { harness: ["artifacts"] } } } },
+      metadata: { radar: { jobs, skills: { kickoff: { attended: true }, chart: { harness: ["artifacts"] } } } },
     }),
   );
   for (const [s, d] of [

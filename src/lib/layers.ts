@@ -8,13 +8,29 @@ import { join } from "node:path";
 import { APP_DEFAULTS, type Home } from "./home.ts";
 import { point } from "./modules.ts";
 
+/** Where a skill, role or plugin came from, as people read it: one that ships with Radar (`built-in`), one the person
+ *  wrote or added (`yours`, `added`), one Radar wrote itself (`made by Radar`), or a trusted repo's (`this repo's`). */
+export type Origin = "built-in" | "yours" | "added" | "made by Radar" | "this repo's";
+
 /** One layer for one kind of file. `prefix`: the entries' namespace (`<prefix>:<name>`), for a found layer that has one;
- *  `only`: the entries it holds, when its folder also holds other things. */
-export type Layer = { name: "project" | "home" | "plugin" | "module" | "app"; dir: string; prefix?: string; only?: string[] };
+ *  `only`: the entries it holds, when its folder also holds other things; `origin`: a found layer's (its plugin's). */
+export type Layer = {
+  name: "project" | "home" | "plugin" | "module" | "app";
+  dir: string;
+  prefix?: string;
+  only?: string[];
+  origin?: Origin;
+};
 
 /** A folder a module finds at run time (an installed plugin's): the kinds of file it holds and the folder each is in,
- *  under `dir` (`{ skills: "skills", roles: "agents" }`); `prefix` and `only` are Layer's. */
-export type FoundLayer = { dir: string; kinds: Record<string, string>; prefix?: string; only?: string[] };
+ *  under `dir` (`{ skills: "skills", roles: "agents" }`); `prefix`, `only` and `origin` are Layer's. */
+export type FoundLayer = { dir: string; kinds: Record<string, string>; prefix?: string; only?: string[]; origin?: Origin };
+
+/** A layer's origin: the app's and modules' are built in, a found layer says its own, a project's is the repo's. The
+ *  home layer's is `yours`; who wrote a file there (the person, or Radar) is in the event log, not the folder. */
+export const layerOrigin = (l: Pick<Layer, "name" | "origin">): Origin =>
+  l.origin ??
+  (l.name === "app" || l.name === "module" ? "built-in" : l.name === "project" ? "this repo's" : l.name === "plugin" ? "added" : "yours");
 
 /** Folders found at run time, each a layer under your home and over the modules' defaults: installed plugins. */
 export const LAYER_SOURCES = point<(home: Home) => FoundLayer[]>("layer-sources");
@@ -42,6 +58,7 @@ export function layers(home: Home, kind: string, projectDir?: string | null): La
         dir: join(f.dir, sub),
         ...(f.prefix ? { prefix: f.prefix } : {}),
         ...(f.only ? { only: f.only } : {}),
+        ...(f.origin ? { origin: f.origin } : {}),
       });
     }
   }
@@ -56,12 +73,12 @@ export function resolveFile(
   kind: string,
   rel: string,
   projectDir?: string | null,
-): { path: string; layer: Layer["name"] } | null {
+): { path: string; layer: Layer["name"]; origin: Origin } | null {
   for (const l of layers(home, kind, projectDir)) {
     const inLayer = relIn(l, rel);
     if (inLayer === null) continue;
     const p = join(l.dir, inLayer);
-    if (existsSync(p)) return { path: p, layer: l.name };
+    if (existsSync(p)) return { path: p, layer: l.name, origin: layerOrigin(l) };
   }
   return null;
 }
@@ -94,7 +111,7 @@ export function readLayered(home: Home, kind: string, rel: string, projectDir?: 
 /** Every entry name across the layers, each resolved to its highest layer. `dirs` lists directories (skills), else
  * files (roles, styles). */
 export function listLayered(home: Home, kind: string, o: { dirs?: boolean; ext?: string; projectDir?: string | null } = {}) {
-  const seen = new Map<string, { name: string; path: string; layer: Layer["name"] }>();
+  const seen = new Map<string, { name: string; path: string; layer: Layer["name"]; origin: Origin }>();
   for (const l of layers(home, kind, o.projectDir)) {
     if (!existsSync(l.dir)) continue;
     for (const n of readdirSync(l.dir)) {
@@ -106,7 +123,7 @@ export function listLayered(home: Home, kind: string, o: { dirs?: boolean; ext?:
       if (l.only && !l.only.includes(n)) continue;
       const bare = o.ext ? n.slice(0, -o.ext.length) : n;
       const name = l.prefix ? `${l.prefix}:${bare}` : bare;
-      if (!seen.has(name)) seen.set(name, { name, path: p, layer: l.name });
+      if (!seen.has(name)) seen.set(name, { name, path: p, layer: l.name, origin: layerOrigin(l) });
     }
   }
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));

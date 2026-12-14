@@ -3,7 +3,7 @@
 // runs nothing; it reports what the plugin would run. An update is shown (what changed in its manifest and in what runs
 // code) before it's applied. Everything is staged under ~/.radar/plugins/.staging/, and what a step leaves (a clone, a
 // replaced or removed plugin, its data folder) goes to Radar's trash.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, normalize, relative, resolve, sep } from "node:path";
 import { type Actor, type Db, event } from "../data/db.ts";
 import { isPerson } from "../lib/actor.ts";
@@ -14,7 +14,7 @@ import { deleteSecret, getMeta } from "../secrets/vault.ts";
 import { secretName } from "./config.ts";
 import * as settings from "./data/plugin-settings.ts";
 import * as sources from "./data/plugin-sources.ts";
-import { dataDir, findPlugin, type Plugin, pluginsDir, readPlugin } from "./plugins.ts";
+import { dataDir, findPlugin, originsFile, type Plugin, pluginsDir, readPlugin } from "./plugins.ts";
 
 export class SourceError extends Error {
   override name = "SourceError";
@@ -155,7 +155,7 @@ export function stage(home: Home, spec: string, pick?: string, o: { subdir?: str
   return stageOrigin(home, origin, pick, spec);
 }
 
-function stageOrigin(home: Home, origin: Origin, pick: string | undefined, spec: string): Staged {
+export function stageOrigin(home: Home, origin: Origin, pick: string | undefined, spec: string): Staged {
   const f = fetchOrigin(home, origin);
   const leftovers = [f.dir];
   try {
@@ -214,14 +214,38 @@ function personOnly(actor: Actor, what: string): void {
     throw new SourceError(`${what} is the person's: a plugin's scripts run as them. Tell them the command and why`);
 }
 
+/** A plugin Radar drafted itself is the person's or the lead's to put in use: the person said yes to it in chat, and
+ *  its code is Radar's own. A worker drafts; it never releases. */
+function personOrLead(actor: Actor, what: string): void {
+  const a = String(actor);
+  if (!(isPerson(a) || a === "agent:lead" || a.endsWith(" via lead")))
+    throw new SourceError(`${what} is your lead's (today, Radar) or the person's: say in your handoff that the draft is ready`);
+}
+
+/** Records which of the person's plugins Radar made (src/plugins/plugins.ts reads it). */
+function recordOrigin(home: Home, name: string, madeByRadar: boolean): void {
+  const file = originsFile(home);
+  let all: Record<string, string> = {};
+  try {
+    all = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+  } catch {}
+  if (madeByRadar) all[name] = "made by Radar";
+  else delete all[name];
+  mkdirSync(pluginsDir(home), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(all, null, 2)}\n`);
+}
+
 const sourceText = (o: Origin) => (o.kind === "folder" ? o.path : o.url);
 
-/** Moves a staged plugin into ~/.radar/plugins/<name> and records where it came from. */
-export function addStaged(c: { db: Db; home: Home }, actor: Actor, s: Staged): Plugin {
-  personOnly(actor, "adding a plugin");
+/** Moves a staged plugin into ~/.radar/plugins/<name> and records where it came from. `draft`: it's one of Radar's
+ *  own drafts (src/plugins/drafts.ts), which the lead may put in use too. */
+export function addStaged(c: { db: Db; home: Home }, actor: Actor, s: Staged, o: { draft?: boolean } = {}): Plugin {
+  if (o.draft) personOrLead(actor, "putting a draft plugin in use");
+  else personOnly(actor, "adding a plugin");
   const name = s.plugin.name;
   if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name)) throw new SourceError(`${name} isn't a name a plugin's folder can have`);
-  if (findPlugin(c.home, name) || existsSync(join(pluginsDir(c.home), name)))
+  const had = findPlugin(c.home, name);
+  if ((had && had.origin !== "built-in") || existsSync(join(pluginsDir(c.home), name)))
     throw new SourceError(
       `there's already a plugin ${name} (radar plugin update ${name} brings it up to date; radar plugin remove ${name} takes it out)`,
     );
@@ -243,8 +267,9 @@ export function addStaged(c: { db: Db; home: Home }, actor: Actor, s: Staged): P
     added_at: now,
     updated_at: now,
   });
-  event(c.db, actor, "plugin_added", null, { plugin: name, source: sourceText(s.origin), sha: s.sha, via: s.via });
-  return readPlugin(c.home, dest) as Plugin;
+  recordOrigin(c.home, name, Boolean(o.draft));
+  event(c.db, actor, "plugin_added", null, { plugin: name, source: sourceText(s.origin), sha: s.sha, via: s.via, draft: Boolean(o.draft) });
+  return readPlugin(c.home, dest, o.draft ? "made by Radar" : "added") as Plugin;
 }
 
 /** Drops a staged plugin that won't be added. */
@@ -329,6 +354,7 @@ export const unchanged = (c: Change) => !c.manifest.length && !c.runs.length && 
 
 /** Fetches a plugin's source again (its marketplace's entry, when it came from one; `ref` moves a git source). */
 export function stageUpdate(c: { db: Db; home: Home }, name: string, ref?: string): Staged {
+  builtInRefused(c.home, name, "updates with Radar");
   const row = sources.get(c.db, name);
   if (!row)
     throw new SourceError(
@@ -345,8 +371,9 @@ export function stageUpdate(c: { db: Db; home: Home }, name: string, ref?: strin
 }
 
 /** Puts a staged update in place: the old copy to the trash, its data folder kept. */
-export function applyUpdate(c: { db: Db; home: Home }, actor: Actor, s: Staged): Plugin {
-  personOnly(actor, "updating a plugin");
+export function applyUpdate(c: { db: Db; home: Home }, actor: Actor, s: Staged, o: { draft?: boolean } = {}): Plugin {
+  if (o.draft) personOrLead(actor, "updating a plugin from Radar's draft");
+  else personOnly(actor, "updating a plugin");
   const cur = findPlugin(c.home, s.plugin.name);
   if (!cur) throw new SourceError(`no plugin ${s.plugin.name} (radar plugin list)`);
   const dest = join(pluginsDir(c.home), s.plugin.name);
@@ -360,12 +387,21 @@ export function applyUpdate(c: { db: Db; home: Home }, actor: Actor, s: Staged):
     ...(s.origin.kind === "git" ? { ref: s.origin.ref } : {}),
   });
   event(c.db, actor, "plugin_updated", null, { plugin: s.plugin.name, sha: s.sha, version: s.plugin.version, previous: old });
-  return readPlugin(c.home, dest) as Plugin;
+  return readPlugin(c.home, dest, cur.origin) as Plugin;
+}
+
+/** A built-in plugin is Radar's: it changes with Radar, and one of yours with its name replaces it. */
+function builtInRefused(home: Home, name: string, why: string) {
+  if (findPlugin(home, name)?.origin === "built-in")
+    throw new SourceError(
+      `${name} is built in: it ${why}. To change it, add your own plugin named ${name}, which replaces it (copy its folder from radar plugin check ${name})`,
+    );
 }
 
 /** Takes a plugin out: its folder and its data folder to the trash, its source and settings forgotten. */
 export function removePlugin(c: { db: Db; home: Home }, actor: Actor, name: string): string[] {
   personOnly(actor, "removing a plugin");
+  builtInRefused(c.home, name, "comes with Radar, so it stays");
   const p = findPlugin(c.home, name);
   if (!p) throw new SourceError(`no plugin ${name} (radar plugin list)`);
   const trashed = [toTrash(c.home, p.root, name), toTrash(c.home, dataDir(c.home, name), `${name}-data`)].filter((x): x is string =>
@@ -376,6 +412,7 @@ export function removePlugin(c: { db: Db; home: Home }, actor: Actor, name: stri
     if (getMeta(c.db, secretName(name, k))) deleteSecret(c, String(actor), secretName(name, k));
   }
   sources.remove(c.db, name);
+  recordOrigin(c.home, name, false);
   event(c.db, actor, "plugin_removed", null, { plugin: name, trash: trashed });
   return trashed;
 }

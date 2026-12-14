@@ -18,7 +18,7 @@ import { setupProblems } from "../src/plugins/health.ts";
 import { installPlugin } from "../src/plugins/install.ts";
 import { readManifest } from "../src/plugins/manifest.ts";
 import { pluginServers } from "../src/plugins/mcp.ts";
-import { findPlugin, pluginsDir, readAll } from "../src/plugins/plugins.ts";
+import { findPlugin, pluginsDir, readAll, setBuiltInDir } from "../src/plugins/plugins.ts";
 import { checkPlugin } from "../src/plugins/requirements.ts";
 import { roleNote, roleUse } from "../src/plugins/roles.ts";
 import { pluginEnv, resolveCommand } from "../src/plugins/run.ts";
@@ -31,8 +31,16 @@ import { type World, world } from "./helpers.ts";
 const FIXTURE = join(import.meta.dirname, "fixtures", "plugins", "demo-video");
 
 let w: World;
-beforeEach(() => (w = world()));
-afterEach(() => w.cleanup());
+// Radar's built-in plugins are left out here, so each test sees only the plugins it puts in (test/plugin-origins.test.ts
+// has them). Commands run as their own process still see them.
+beforeEach(() => {
+  w = world();
+  setBuiltInDir(join(w.dir, "no-built-in-plugins"));
+});
+afterEach(() => {
+  setBuiltInDir(null);
+  w.cleanup();
+});
 
 /** Puts a copy of the fixture (or `from`) in the home's plugins folder, as `radar plugin add` would. */
 function install(name = "demo-video", from = FIXTURE): string {
@@ -380,7 +388,7 @@ test("radar plugin list and check, from the command line", () => {
       env: { ...process.env, RADAR_HOME: w.home.root, PATH: fakePath({ ...ALL, claude: "exit 0" }) },
       encoding: "utf8",
     });
-  assert.match(radar("plugin", "list"), /^\+ demo-video\s+installable\s+1 skill\s+Build a branded product demo video/m);
+  assert.match(radar("plugin", "list"), /^\+ demo-video\s+added\s+installable\s+1 skill\s+Build a branded product demo video/m);
   const check = radar("plugin", "check", "demo-video");
   assert.match(check, /^demo-video 1\.2\.0 \(a plugin\): installable$/m);
   assert.match(check, /^ {2}✓ ffmpeg >=7$/m);
@@ -390,7 +398,7 @@ test("radar plugin list and check, from the command line", () => {
   assert.match(check, /^radar plugin install runs, in order:$/m);
   assert.match(check, /^Roles: demo-video:narrator$/m);
   assert.match(check, /^ {2}✓ its MCP servers \(tts\)$/m, "Claude Code takes MCP servers");
-  assert.match(radar("role", "show", "demo-video:narrator"), /^demo-video:narrator \(worker, from a plugin\)/);
+  assert.match(radar("role", "show", "demo-video:narrator"), /^demo-video:narrator \(worker, from a plugin you added\)/);
   assert.equal(JSON.parse(radar("plugin", "check", "demo-video", "--json")).plugin, "demo-video");
 });
 
