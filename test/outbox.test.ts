@@ -10,7 +10,7 @@ import { consoleLogger } from "../src/lib/log.ts";
 import { setSecret } from "../src/secrets/vault.ts";
 import { runAction } from "../src/services/actions.ts";
 import { servicesBrief } from "../src/services/brief.ts";
-import { approve, drop, getOutbox, sendApproved, sendBack, waitingOutbox } from "../src/services/outbox.ts";
+import { approve, drop, getOutbox, revise, sendApproved, sendBack, waitingOutbox, withdraw } from "../src/services/outbox.ts";
 import { grantOf, type Outgoing, type Service, ServiceError, setGrant } from "../src/services/service.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -124,6 +124,40 @@ test("the person sends it, edits it (kept to learn from), sends it back with a n
   assert.match(heard, /acme: sent ob-[^ ]+ \(as-person 7\), as the person edited it: https:\/\/acme\.test\/m\/1/);
   assert.match(heard, /acme: the person sent back ob-.* with a note: “too stiff, say sorry first”/);
   assert.match(heard, /acme: the person dropped ob-/);
+});
+
+test("until the person decides, Radar revises a held message in place or withdraws it; never someone else's, never one decided", async () => {
+  const { s, sent } = acme();
+  setSecret(w, "human:me", "ACME_TOKEN", "acme-test-token-0000");
+  await runAction(ctx("lead"), s, "reply", args("7", "Thanks Dana, we're looking into it"));
+  await runAction(ctx("lead"), s, "reply", args("8", "Thanks Lee, fixed"));
+  const [a, b] = waitingOutbox(w.db);
+  assert.ok(a && b);
+  const lead = { db: w.db, home: w.home, actor: "human:me via lead" };
+
+  // Things changed: the same item now says the new text, and the person's edits are measured against it.
+  assert.match(revise(lead, a.id, "Thanks Dana, it's fixed in today's release", "the fix shipped"), /now says the new text/);
+  assert.equal(waitingOutbox(w.db).length, 2, "no second message beside it");
+  const items = inboxItems(person() as never).filter((i) => i.kind === "outbox");
+  assert.equal(items.find((i) => i.edit?.text?.includes("today's release"))?.edit?.text, "Thanks Dana, it's fixed in today's release");
+  approve(person(), a.id, undefined, () => {});
+  await sendApproved(ctx(null), a.id, [s]);
+  assert.equal(sent[0]?.text, "Thanks Dana, it's fixed in today's release");
+  assert.equal(listEdits(w.db).length, 0, "sent as Radar last wrote it: not an edit by the person");
+  assert.throws(() => revise(lead, a.id, "too late"), /is sent/, "a decided message can't change");
+
+  // One the person sent back is rewritten in place and waits again.
+  sendBack(person(), b.id, "say sorry first");
+  assert.match(news().join("\n"), new RegExp(`radar outbox revise ${b.id}`));
+  assert.throws(() => revise({ ...lead, actor: "agent:worker-rd-other" }, b.id, "x"), /only it, the lead or the person/);
+  revise(lead, b.id, "Sorry for the wait, Lee: it's fixed");
+  assert.equal(getOutbox(w.db, b.id)?.status, "waiting");
+
+  // Or taken back: it leaves the inbox and is never sent.
+  assert.match(withdraw(lead, b.id, "Lee already heard on the call"), /withdrawn: it won't be sent/);
+  assert.equal(getOutbox(w.db, b.id)?.status, "dropped");
+  assert.equal(inboxItems(person() as never).filter((i) => i.kind === "outbox").length, 0);
+  await assert.rejects(sendApproved(ctx(null), b.id, [s]), /only what the person approved is sent/);
 });
 
 test("a send that fails comes back to the person to try again or drop, and Radar hears why", async () => {

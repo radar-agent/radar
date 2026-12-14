@@ -5,7 +5,7 @@
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { HELP_SECTIONS } from "../cli/help.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
-import { BRIEFING, OPERATING, SETUP_PROBLEMS } from "../context/briefing.ts";
+import { BRIEFING, GLANCE, OPERATING, SETUP_PROBLEMS } from "../context/briefing.ts";
 import { CAPABILITIES } from "../context/capabilities.ts";
 import { event } from "../data/db.ts";
 import { MCP_SOURCES } from "../harness/mcp.ts";
@@ -31,7 +31,7 @@ const mcpCall = (name: string) => {
 
 /** How the lead uses services, in its operating manual. */
 const MANUAL =
-  "**Connected services.** Your briefing's *Connected services* lists each service the person has connected (Google, Linear, Slack, an MCP server\u2026): what it gives, the `radar <service> <verb>` commands you may run and any MCP tools you have. Nothing else is connected, so don't offer what isn't listed; `radar connect` shows what could be, and connecting one is the person's. Workers don't reach services: put what a worker needs from one in its brief, and carry results back. On Claude Code you have Artifact tools: publish a page when the person would rather read or share one than scroll the tab, and never put secrets or a customer's data on one.";
+  "**Connected services.** Your briefing's *Connected services* lists each service the person has connected (Google, Linear, Slack, an MCP server\u2026): what it gives, the `radar <service> <verb>` commands you may run and any MCP tools you have. Nothing else is connected, so don't offer what isn't listed; `radar connect` shows what could be, and connecting one is the person's. Workers don't reach services: put what a worker needs from one in its brief, and carry results back. On Claude Code you have Artifact tools: publish a page when the person would rather read or share one than scroll the tab, and never put secrets or a customer's data on one. A message held for the person's OK (`radar outbox` lists them) that no longer fits is yours to fix before they decide: `radar outbox revise <id> --body <file|->` replaces its text in place, `radar outbox withdraw <id> --why \"…\"` takes it back. Never file a second one beside it.";
 
 export default {
   id: "services",
@@ -42,6 +42,9 @@ export default {
     UI_ROUTES.add(...ROUTES);
     INBOX_SOURCES.add({ kind: "outbox", label: "Messages waiting for your OK", items: outboxItems });
     OPERATING.add(MANUAL);
+    GLANCE.add(
+      '- *Messages waiting for the person*: `radar outbox` (what you held for their OK and what came of each). Until they decide, `radar outbox revise <id> --body <file|-> [--why "…"]` replaces one\'s text in place (also one they sent back) and `radar outbox withdraw <id> --why "…"` takes it back; sending is theirs.',
+    );
     BRIEFING.add((c) => servicesBrief(c.db, allServices(c.cfg)));
     SETUP_PROBLEMS.add((c) => serviceProblems(c.db));
     CAPABILITIES.add({
