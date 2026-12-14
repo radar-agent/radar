@@ -24,7 +24,7 @@ export type CommitmentRow = Static<typeof CommitmentRow>;
 export type CommitmentInsert = InsertOf<CommitmentRow, "id" | "text" | "owner" | "created_by" | "created_at" | "updated_at">;
 export type CommitmentPatch = Partial<Omit<CommitmentRow, "id">>;
 
-export const table = defineTable({ name: "commitments", row: CommitmentRow, key: ["id"] });
+export const table = defineTable({ name: "commitments", row: CommitmentRow, key: ["id"], prose: ["text"] });
 
 export const get = (db: Db, id: string): CommitmentRow | undefined => table.get(db, { id });
 export const find = table.find;

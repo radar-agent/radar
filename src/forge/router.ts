@@ -8,6 +8,7 @@
 import type { Db } from "../data/db.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
+import { unwrapProse } from "../lib/prose.ts";
 import { iso, nowMs } from "../lib/time.ts";
 import { listRepos } from "../pool/repos.ts";
 import { readSecret } from "../secrets/vault.ts";
@@ -139,10 +140,11 @@ export class ForgeRouter implements Forge {
     );
   }
 
+  // Every body a forge is sent keeps one line per paragraph (unwrapProse): the host's page wraps it.
   reply(threadId: string, body: string): void {
     outbound({ "the reply": body });
     const u = this.unwrap(threadId);
-    u.forge.reply(u.id, body);
+    u.forge.reply(u.id, unwrapProse(body));
   }
   resolve(threadId: string): void {
     const u = this.unwrap(threadId);
@@ -151,12 +153,16 @@ export class ForgeRouter implements Forge {
   comment(prId: string, body: string): void {
     outbound({ "the comment": body });
     const u = this.unwrap(prId);
-    u.forge.comment(u.id, body);
+    u.forge.comment(u.id, unwrapProse(body));
   }
   review(prId: string, r: Parameters<Forge["review"]>[1]): string {
     outbound({ "the review": r.body, ...Object.fromEntries(r.comments.map((c) => [`its comment on ${c.path}:${c.line}`, c.body])) });
     const u = this.unwrap(prId);
-    return u.forge.review(u.id, r);
+    return u.forge.review(u.id, {
+      ...r,
+      body: unwrapProse(r.body),
+      comments: r.comments.map((c) => ({ ...c, body: unwrapProse(c.body) })),
+    });
   }
   prState(pr: PrRef): PrSnap["state"] | null {
     return this.forRepo(pr.owner, pr.name).prState(pr);
@@ -179,7 +185,7 @@ export class ForgeRouter implements Forge {
     outbound({ "the PR's title": o.title, "the PR's body": o.body, "its branch name": o.head });
     const u = this.unwrap(o.repositoryId);
     const key = this.keyOf(u.forge);
-    const pr = u.forge.openPr({ ...o, repositoryId: u.id });
+    const pr = u.forge.openPr({ ...o, body: unwrapProse(o.body), repositoryId: u.id });
     return { ...pr, id: this.wrap(key, pr.id) };
   }
   closePr(prId: string): void {
@@ -194,7 +200,7 @@ export class ForgeRouter implements Forge {
     // Checks only the fields being rewritten.
     outbound({ "the PR's new title": o.title, "the PR's new body": o.body });
     const u = this.unwrap(prId);
-    u.forge.editPr(u.id, o);
+    u.forge.editPr(u.id, o.body === undefined ? o : { ...o, body: unwrapProse(o.body) });
   }
   attach(repo: { owner: string; name: string }, file: { name: string; bytes: Buffer }): string {
     return this.forRepo(repo.owner, repo.name).attach(repo, file);

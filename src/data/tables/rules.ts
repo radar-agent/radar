@@ -35,7 +35,13 @@ export type RuleRow = Static<typeof RuleRow>;
 export type RuleInsert = InsertOf<RuleRow, "id" | "statement" | "domain" | "source" | "created_by" | "created_at" | "updated_at">;
 export type RulePatch = Partial<Omit<RuleRow, "id">>;
 
-export const table = defineTable({ name: "rules", row: RuleRow, key: ["id"], json: ["evidence", "counter_evidence"] });
+export const table = defineTable({
+  name: "rules",
+  row: RuleRow,
+  key: ["id"],
+  json: ["evidence", "counter_evidence"],
+  prose: ["statement"],
+});
 
 export const get = (db: Db, id: string): RuleRow | undefined => table.get(db, { id });
 export const find = table.find;

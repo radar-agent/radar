@@ -2,6 +2,7 @@
 // Row contract and CRUD (src/data/table.ts); single-table operations with their own SQL go below them.
 
 import { type Static, Type } from "typebox";
+import { unwrapProse } from "../../lib/prose.ts";
 import { type Db, stmt } from "../db.ts";
 import { defineTable, type InsertOf, Nullable, type Raw } from "../table.ts";
 
@@ -58,7 +59,13 @@ export type TicketRow = Static<typeof TicketRow>;
 export type TicketInsert = InsertOf<TicketRow, "id" | "title" | "created_by" | "created_at" | "updated_at">;
 export type TicketPatch = Partial<Omit<TicketRow, "id">>;
 
-export const table = defineTable({ name: "tickets", row: TicketRow, key: ["id"], json: ["acceptance", "labels"] });
+export const table = defineTable({
+  name: "tickets",
+  row: TicketRow,
+  key: ["id"],
+  json: ["acceptance", "labels"],
+  prose: ["brief", "handoff"],
+});
 
 export const get = (db: Db, id: string): TicketRow | undefined => table.get(db, { id });
 export const find = table.find;
@@ -121,7 +128,7 @@ export function releaseRow(
     db,
     `UPDATE tickets SET status = ?, claimed_by = NULL, lease_expires_at = NULL, attempts = ?, defer_until = ?,
          last_error = ?, handoff = COALESCE(?, handoff), updated_at = ? WHERE id = ?`,
-  ).run(r.status, r.attempts, r.deferUntil, r.lastError, r.handoff, r.now, id);
+  ).run(r.status, r.attempts, r.deferUntil, r.lastError, r.handoff === null ? null : unwrapProse(r.handoff), r.now, id);
 }
 
 /** Claimed tickets whose lease ran out before `now`. */

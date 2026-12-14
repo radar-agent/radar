@@ -1,5 +1,6 @@
 // Queries for asks (src/inbox/asks.ts) that read more than the asks table.
 
+import { unwrapProse } from "../../lib/prose.ts";
 import { type Db, stmt } from "../db.ts";
 
 /** Tickets whose worker stopped to ask (in review, outcome "asked") with no ask left open, by id; just `ticket` when given. */
@@ -22,9 +23,10 @@ export const askWithRef = (db: Db, ref: string): { id: string; status: string } 
 
 /** An open ask on `ticket` with this exact question, if one is waiting. */
 export const openAskLike = (db: Db, ticket: string, question: string): { id: string } | undefined =>
-  stmt(db, "SELECT id FROM asks WHERE ticket = ? AND status = 'open' AND question = ? ORDER BY created_at LIMIT 1").get(ticket, question) as
-    | { id: string }
-    | undefined;
+  stmt(db, "SELECT id FROM asks WHERE ticket = ? AND status = 'open' AND question = ? ORDER BY created_at LIMIT 1").get(
+    ticket,
+    unwrapProse(question),
+  ) as { id: string } | undefined;
 
 /** The oldest open ask whose context has a reference starting with `prefix`, if any. */
 export const openAskWithRefPrefix = (db: Db, prefix: string): string | null =>

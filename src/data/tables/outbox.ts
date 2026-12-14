@@ -39,7 +39,7 @@ export type OutboxInsert = InsertOf<
 >;
 export type OutboxPatch = Partial<Omit<OutboxRow, "id">>;
 
-export const table = defineTable({ name: "outbox", row: OutboxRow, key: ["id"] });
+export const table = defineTable({ name: "outbox", row: OutboxRow, key: ["id"], prose: ["text", "original"] });
 
 export const get = (db: Db, id: string): OutboxRow | undefined => table.get(db, { id });
 export const find = table.find;

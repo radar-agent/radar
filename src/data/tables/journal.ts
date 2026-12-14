@@ -26,7 +26,13 @@ export type JournalEntryRow = Static<typeof JournalEntryRow>;
 export type JournalEntryInsert = InsertOf<JournalEntryRow, "id" | "type" | "title" | "date" | "created_by" | "created_at" | "updated_at">;
 export type JournalEntryPatch = Partial<Omit<JournalEntryRow, "id">>;
 
-export const table = defineTable({ name: "journal", row: JournalEntryRow, key: ["id"], json: ["options"] });
+export const table = defineTable({
+  name: "journal",
+  row: JournalEntryRow,
+  key: ["id"],
+  json: ["options"],
+  prose: ["context", "choice", "why", "body"],
+});
 
 export const get = (db: Db, id: string): JournalEntryRow | undefined => table.get(db, { id });
 export const find = table.find;

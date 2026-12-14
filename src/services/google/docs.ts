@@ -1,5 +1,7 @@
 // Google Docs: a new Doc from Markdown or from a template (a Doc or a .docx, by URL, id or name), and edits to an
 // existing Doc: text added at its start or end, text replaced, {{placeholders}} filled.
+
+import { unwrapProse } from "../../lib/prose.ts";
 import { type Action, type ActionArgs, flagOf, needFlag, ServiceError, textFrom } from "../service.ts";
 import { DOCS, gapi } from "./api.ts";
 import { GoogleError, type Vault } from "./auth.ts";
@@ -72,7 +74,7 @@ export const docsActions: Action[] = [
     async run(c, a) {
       const doc = await createDoc(c, {
         title: needFlag(a, "title"),
-        body: textFrom(a, "body"),
+        body: unwrapProse(textFrom(a, "body")),
         template: flagOf(a, "template"),
         folder: flagOf(a, "folder"),
         fill: fills(a),
@@ -94,8 +96,8 @@ export const docsActions: Action[] = [
       const old = flagOf(a, "replace");
       if (old !== undefined) requests.push(replace(old, needFlag(a, "with")));
       requests.push(...fillAll(fills(a)));
-      if (a.flags.has("prepend")) requests.push(prepend(`${textFrom(a, "prepend").replace(/\n?$/, "\n")}`));
-      if (a.flags.has("append")) requests.push(append(`\n${textFrom(a, "append")}`));
+      if (a.flags.has("prepend")) requests.push(prepend(`${unwrapProse(textFrom(a, "prepend")).replace(/\n?$/, "\n")}`));
+      if (a.flags.has("append")) requests.push(append(`\n${unwrapProse(textFrom(a, "append"))}`));
       if (!requests.length) throw new ServiceError("say what to change: --append, --prepend, --replace … --with …, or --fill key=value");
       const replies = await editDoc(c, f.id, requests);
       const replaced = replies.reduce((n, r) => n + (r.replaceAllText?.occurrencesChanged ?? 0), 0);

@@ -297,10 +297,8 @@ function brief(p: PrSnap, items: Item[], round: number): string {
     "What needs doing now:",
     ...items.map((i) => `- [${i.key}] ${i.text}`),
     "",
-    "`radar pr show` has the full PR as Radar last read it (it doesn't call GitHub). Push with `radar pr push`, answer",
-    "threads with `radar pr reply`, and use `radar pr skip <key> --why` for anything you've decided not to change.",
-    `If this PR's change is already on \`${p.baseRef}\` (another PR or commit landed it), don't redo it: hand back with`,
-    '`radar done --outcome already-done --handoff "superseded by <PR number or commit sha>: <your evidence>"`.',
+    "`radar pr show` has the full PR as Radar last read it (it doesn't call GitHub). Push with `radar pr push`, answer threads with `radar pr reply`, and use `radar pr skip <key> --why` for anything you've decided not to change.",
+    `If this PR's change is already on \`${p.baseRef}\` (another PR or commit landed it), don't redo it: hand back with \`radar done --outcome already-done --handoff "superseded by <PR number or commit sha>: <your evidence>"\`.`,
   ].join("\n");
 }
 
@@ -739,11 +737,7 @@ function reviewRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, repo: Rep
   if (handled(c.db, row.key).has(key)) return;
   let t = row.ticket ? getTicket(c.db, row.ticket) : null;
   if (t?.status === "in_progress" || t?.status === "todo") return;
-  const text = [
-    `Review ${snap.url} ("${snap.title}") by ${snap.author}, at head ${snap.headSha.slice(0, 10)}: branch \`${snap.headRef}\` into \`${snap.baseRef}\`.`,
-    "Your review was requested. Read the change against its purpose, run what proves it, and write one review with",
-    "`radar pr review`: what must change (with file and line), what's worth a look, and what's good. Don't commit.",
-  ].join("\n");
+  const text = `Review ${snap.url} ("${snap.title}") by ${snap.author}, at head ${snap.headSha.slice(0, 10)}: branch \`${snap.headRef}\` into \`${snap.baseRef}\`. Your review was requested. Read the change against its purpose, run what proves it, and write one review with \`radar pr review\`: what must change (with file and line), what's worth a look, and what's good. Don't commit.`;
   if (!t) {
     t = createTicket(c.db, actor, {
       title: `Review PR #${snap.number}: ${clip(snap.title, 80)}`,
