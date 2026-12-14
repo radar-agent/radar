@@ -4,6 +4,10 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- Radar can fix a message it holds for your OK before you decide: `radar outbox revise <id> --body <file|->` replaces its text in place (the same inbox item; also one you sent back with a note), and `radar outbox withdraw <id> --why "…"` takes it back so it's never sent. When things change, you see one message per reply, not an old draft beside a new one. An agent changes only its own; Radar and you, any.
+
 ### Changed
 
 - On macOS, Radar keeps its secrets in a keychain of its own, `~/.radar/radar.keychain-db`, set never to lock. Its password is random and kept in your login keychain, which Radar reads once per boot to unlock it, so a backup of `~/.radar` can't open it; agents are refused the keychain. Your login keychain locks whenever you do, and Radar's background reads of it raised a password dialog each time, piling up while you were away. Radar doesn't read your secrets there on its own: `radar secret move` moves the secrets already there into Radar's keychain, once (macOS asks for your password once).

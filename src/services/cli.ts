@@ -13,7 +13,9 @@ import mcp from "./cli/mcp.ts";
 import mcpAuth from "./cli/mcp-auth.ts";
 import mcpProxy from "./cli/mcp-proxy.ts";
 import mcpRun from "./cli/mcp-run.ts";
+import outboxRevise from "./cli/outbox/revise.ts";
 import outboxSend from "./cli/outbox/send.ts";
+import outboxWithdraw from "./cli/outbox/withdraw.ts";
 import outbox from "./cli/outbox.ts";
 import servicesRead from "./cli/services/read.ts";
 import servicesSet from "./cli/services/set.ts";
@@ -33,6 +35,8 @@ export const COMMANDS: Command[] = [
   mcpRun,
   outbox,
   outboxSend,
+  outboxRevise,
+  outboxWithdraw,
   services,
   servicesRead,
   servicesSet,
@@ -59,5 +63,7 @@ export const HELP: Section = {
     "services set#3",
     "services set#4",
     "outbox",
+    "outbox revise",
+    "outbox withdraw",
   ],
 };

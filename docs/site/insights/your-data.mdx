@@ -59,6 +59,8 @@ Anything Radar would send where other people will read it waits in your inbox un
 
 ```sh
 radar outbox                                       # what's waiting, and what came of the latest
+radar outbox revise ob-k2x9 --body new.md          # Radar's: new text for one still waiting, in place
+radar outbox withdraw ob-k2x9 --why "no longer true"   # Radar's: take one back before you decide
 radar services set slack --grant post=ask          # make Slack posts wait for you
 ```
 

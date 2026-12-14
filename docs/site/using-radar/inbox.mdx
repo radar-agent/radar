@@ -185,10 +185,10 @@ When Radar writes something other people will read, it doesn't send it on its ow
 
 - **send** (`a`): it goes out exactly as shown.
 - **edit and send** (`e` in the pane, which opens it in your editor; the prefilled box in the web UI): your version goes out, and Radar keeps the difference as an edit to [learn from](/docs/using-radar/memory#rules).
-- **send it back** with a note (`t`): Radar rewrites it and asks again.
+- **send it back** with a note (`t`): Radar rewrites it in place, and the same message asks again.
 - **drop** (`x`): it never goes.
 
-Radar hears which you chose. Sending runs in a process of its own, so the inbox never waits on Slack or Intercom. A send that fails comes back to the inbox with the error, to **try again** or **drop**.
+Radar hears which you chose. Until you decide, the message is still Radar's to fix: when things change (the bug got fixed, the customer wrote again), it rewrites the waiting message in place (`radar outbox revise`) or takes it back (`radar outbox withdraw`), so you see one message per reply, never an old draft beside a new one. Sending runs in a process of its own, so the inbox never waits on Slack or Intercom. A send that fails comes back to the inbox with the error, to **try again** or **drop**.
 
 Each kind of message has a **grant**: *ask* (wait for you), *auto* (send at once) or *never*. What goes at once by default is what only you or your team read: a DM from Radar to you, an internal note on a customer conversation (`radar intercom note`). Anything other people read waits. Anything that would appear as you, such as a reply to a customer from your Intercom account, always waits, whatever you set. Sharing a Google file or inviting guests to an event emails other people, so those wait too.
 

@@ -1,7 +1,8 @@
 // The outbox: what a service would send that waits for the person's approval. A send whose grant is `ask` (anything
 // other people read, and always anything that appears as the person) is held here instead of going out. The person
 // sends it as it is, edits it and sends their version, sends it back with a note for Radar to rewrite, or drops it,
-// from the inbox; Radar hears what came of it as news. Their edits are kept as edits to learn from.
+// from the inbox; Radar hears what came of it as news. Their edits are kept as edits to learn from. Until the person
+// decides, Radar may revise a message it holds (in place) or withdraw it.
 //
 // Sending runs in a process of its own (`radar outbox send <id>`), so the inbox and the web UI never wait on a
 // service. It sends only what the person approved, exactly as they left it.
@@ -86,7 +87,7 @@ export function sendBack(c: Who, id: string, note: string): string {
     c.db,
     c.actor,
     r.service,
-    `the person sent back ${id} (${r.target}) with a note: “${note}”. Rewrite it and send it again for their OK.`,
+    `the person sent back ${id} (${r.target}) with a note: “${note}”. Rewrite it: radar outbox revise ${id} --body <file|->.`,
     r.ticket,
   );
   return `${id} is back with Radar, with your note`;
@@ -97,6 +98,45 @@ export function drop(c: Who, id: string): string {
   decide(c, id, { status: "dropped" });
   serviceNews(c.db, c.actor, r.service, `the person dropped ${id} (${r.target}): it won't be sent.`, r.ticket);
   return `${id} dropped`;
+}
+
+/** A message Radar holds that it may still change: waiting for the person, or sent back to it with their note. The
+ *  person and the lead (`human:<user> via lead`) may change any; an agent only one it asked for (a worker is
+ *  `agent:worker-<ticket>`, so any run of that ticket). */
+function ownRow(c: Who, id: string): OutboxRow {
+  const r = outbox.get(c.db, id);
+  if (!r) throw new ServiceError(`no ${id} in the outbox`);
+  if (r.status !== "waiting" && r.status !== "returned")
+    throw new ServiceError(`${id} is ${r.status}: only a message still waiting for the person, or sent back, can change`);
+  if (!c.actor.startsWith("human:") && c.actor !== r.asked_by)
+    throw new ServiceError(`${id} was asked for by ${r.asked_by}: only it, the lead or the person change it`);
+  return r;
+}
+
+/** Replaces a held message's text in place (the same id, target and inbox item), back to waiting for the person's OK.
+ *  The new text is Radar's own, so it becomes the original the person's edits are measured against. */
+export function revise(c: Who, id: string, text: string, why?: string | null): string {
+  const r = ownRow(c, id);
+  const t = text.trim();
+  if (!t) throw new ServiceError("the new text is empty");
+  outbox.patch(c.db, id, {
+    text: t,
+    original: t,
+    ...(why ? { why } : {}),
+    status: "waiting",
+    decided_by: null,
+    decided_at: null,
+  });
+  event(c.db, c.actor, "outbox_revised", r.ticket, { id, was: r.status });
+  return `${id} (${r.target}) now says the new text, and waits for the person's OK`;
+}
+
+/** Takes back a held message that no longer fits: it won't be sent, and leaves the person's inbox. */
+export function withdraw(c: Who, id: string, why?: string | null): string {
+  const r = ownRow(c, id);
+  decide(c, id, { status: "dropped", note: `withdrawn${why ? `: ${why}` : ""}` });
+  event(c.db, c.actor, "outbox_withdrawn", r.ticket, { id, why: why ?? null });
+  return `${id} (${r.target}) withdrawn: it won't be sent`;
 }
 
 function failedRow(db: Db, id: string): OutboxRow {
