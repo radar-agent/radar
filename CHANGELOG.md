@@ -4,6 +4,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 
 - Radar can fix a message it holds for your OK before you decide: `radar outbox revise <id> --body <file|->` replaces its text in place (the same inbox item; also one you sent back with a note), and `radar outbox withdraw <id> --why "…"` takes it back so it's never sent. When things change, you see one message per reply, not an old draft beside a new one. An agent changes only its own; Radar and you, any.
