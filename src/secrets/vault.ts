@@ -117,12 +117,9 @@ function openKeychain(home: Home): string {
       timeoutMs: 120_000,
     });
     if (!kept.ok || /error|fail/i.test(kept.stderr))
-      throw new SecretError(
-        `couldn't keep Radar's keychain password in your login keychain: ${kept.stderr.trim().split("\n")[0] ?? "no reason given"}`,
-      );
+      throw new SecretError(`couldn't keep Radar's keychain password in your login keychain: ${securitySaid(kept.stderr, pw)}`);
     const r = run(SECURITY, ["-i"], { input: `create-keychain -p ${q(pw)} ${q(path)}\n`, timeoutMs: 30_000 });
-    if (!r.ok || /error|fail/i.test(r.stderr))
-      throw new SecretError(`couldn't make Radar's keychain: ${r.stderr.trim().split("\n")[0] ?? "no reason given"}`);
+    if (!r.ok || /error|fail/i.test(r.stderr)) throw new SecretError(`couldn't make Radar's keychain: ${securitySaid(r.stderr, pw)}`);
     run(SECURITY, ["set-keychain-settings", path], { timeoutMs: 30_000 }); // no -t, no -l: it never locks by itself
     writeFileSync(keychainSessionFile(home), `${bootedAt()}\n`);
     return path;
@@ -133,7 +130,7 @@ function openKeychain(home: Home): string {
   });
   if (!pw.ok)
     throw new SecretError(
-      `Radar's keychain is locked and its password couldn't be read from your login keychain (${pw.stderr.trim().split("\n")[0] || `status ${pw.status}`}); Radar asks again on its next read`,
+      `Radar's keychain is locked and its password couldn't be read from your login keychain (${securitySaid(pw.stderr)}); Radar asks again on its next read`,
     );
   run(SECURITY, ["-i"], { input: `unlock-keychain -p ${q(pw.stdout.replace(/\n$/, ""))} ${q(path)}\n`, timeoutMs: 30_000 });
   writeFileSync(keychainSessionFile(home), `${bootedAt()}\n`);
@@ -144,26 +141,92 @@ function openKeychain(home: Home): string {
 const keychainHas = (home: Home, name: string, path: string) =>
   run(SECURITY, ["find-generic-password", "-s", service(home), "-a", name, path], { timeoutMs: 30_000 }).ok;
 
+/** The longest line `security -i` takes whole: it reads each command into a fixed buffer, cuts a longer line there
+ *  and runs the rest as another command, echoing it (the value) in its error. */
+const SECURITY_LINE_BYTES = 4000;
+/** A value longer than this is kept as parts (keychainSet). */
+export const PART_BYTES = 2048;
+/** What the item `<name>` holds when its value is in parts: the parts' generation and count. The parts are the items
+ *  `<name>#<gen>.<i>`; a new value's parts are written before the item naming them, so a read never joins two values. */
+const PARTS_RE = /^radar-parts:([0-9a-f]{8}):(\d+)$/;
+const partName = (name: string, gen: string, i: number) => `${name}#${gen}.${i}`;
+
+/** `value` cut into pieces of at most `max` UTF-8 bytes, never inside a character. */
+export function splitValue(value: string, max = PART_BYTES): string[] {
+  const parts: string[] = [];
+  let cur = "";
+  let bytes = 0;
+  for (const ch of value) {
+    const b = Buffer.byteLength(ch);
+    if (bytes + b > max) {
+      parts.push(cur);
+      cur = "";
+      bytes = 0;
+    }
+    cur += ch;
+    bytes += b;
+  }
+  parts.push(cur);
+  return parts;
+}
+
+/** The first line of what `security` said, safe to show: it echoes the text it was given in quotes, and that text
+ *  can be a secret. */
+export function securitySaid(stderr: string, secret = ""): string {
+  let line = (stderr.trim().split("\n")[0] ?? "").replace(/"[^"]*"?/g, '"…"');
+  for (const piece of secret ? splitValue(secret, 8) : []) if (piece.length >= 8) line = line.split(piece).join("…");
+  return line.slice(0, 200) || "no reason given";
+}
+
 /** The `security -i` line that stores a value. An item's access list (`-T`) is set only when the item is created:
  *  passing it to an update changes the access list, which macOS confirms with a keychain password prompt, and an
  *  OAuth refresh updates its tokens unattended every time a harness's MCP proxy starts on an expired one. */
 export function keychainSetLine(svc: string, name: string, value: string, exists: boolean, keychain: string): string {
   const q = quoteForSecurity;
-  return exists
+  const line = exists
     ? `add-generic-password -U -s ${q(svc)} -a ${q(name)} -w ${q(value)} ${q(keychain)}\n`
     : `add-generic-password -s ${q(svc)} -a ${q(name)} -T ${SECURITY} -l ${q(`Radar: ${name}`)} -w ${q(value)} ${q(keychain)}\n`;
+  if (Buffer.byteLength(line) > SECURITY_LINE_BYTES)
+    throw new SecretError(`the keychain can't take ${name} in one line: its home path is too long; use RADAR_VAULT=file`);
+  return line;
 }
 
-function keychainSet(home: Home, name: string, value: string): void {
-  const path = openKeychain(home);
+/** Stores one item (a whole value, a part, or the item naming the parts). */
+function keychainPut(home: Home, name: string, value: string, path: string): void {
   const write = (exists: boolean) =>
     run(SECURITY, ["-i"], { input: keychainSetLine(service(home), name, value, exists, path), timeoutMs: 30_000 });
   const exists = keychainHas(home, name, path);
   let r = write(exists);
   // Another process created it between the check and the write: update the one it made.
   if (!exists && /already exists/i.test(r.stderr)) r = write(true);
-  if (!r.ok || /error|fail/i.test(r.stderr))
-    throw new SecretError(`the keychain refused it: ${r.stderr.trim().split("\n")[0] ?? "no reason given"}`);
+  if (!r.ok || /error|fail/i.test(r.stderr)) throw new SecretError(`the keychain refused it: ${securitySaid(r.stderr, value)}`);
+}
+
+/** An item's stored text, or why it couldn't be read (`status` is security's exit status). */
+function keychainRead(home: Home, name: string, path: string): { text: string | null; status: number | null; stderr: string } {
+  const r = run(SECURITY, ["find-generic-password", "-s", service(home), "-a", name, "-w", path], { timeoutMs: 30_000 });
+  return { text: r.ok ? r.stdout.replace(/\n$/, "") : null, status: r.status, stderr: r.stderr };
+}
+
+/** Deletes the parts an item's text names, if it names any. */
+function dropParts(home: Home, name: string, text: string | null, path: string): void {
+  const m = text ? PARTS_RE.exec(text) : null;
+  if (!m) return;
+  for (let i = 0; i < Number(m[2]); i++)
+    run(SECURITY, ["delete-generic-password", "-s", service(home), "-a", partName(name, m[1] as string, i), path], { timeoutMs: 30_000 });
+}
+
+function keychainSet(home: Home, name: string, value: string): void {
+  const path = openKeychain(home);
+  const before = keychainHas(home, name, path) ? keychainRead(home, name, path).text : null;
+  const parts = splitValue(value);
+  if (parts.length === 1) keychainPut(home, name, value, path);
+  else {
+    const gen = randomBytes(4).toString("hex");
+    for (const [i, p] of parts.entries()) keychainPut(home, partName(name, gen, i), p, path);
+    keychainPut(home, name, `radar-parts:${gen}:${parts.length}`, path);
+  }
+  dropParts(home, name, before, path);
 }
 
 /** security's exit status for an item that isn't there (errSecItemNotFound). */
@@ -181,7 +244,7 @@ export function moveFromLogin(c: { home: Home; db: Db }): { moved: string[]; fai
     if (!r.ok) {
       failed.push({
         name: m.name,
-        why: r.status === NOT_FOUND ? "not in the login keychain either" : r.stderr.trim().split("\n")[0] || "refused",
+        why: r.status === NOT_FOUND ? "not in the login keychain either" : securitySaid(r.stderr),
       });
       continue;
     }
@@ -194,20 +257,34 @@ export function moveFromLogin(c: { home: Home; db: Db }): { moved: string[]; fai
 
 function keychainGet(c: { home: Home; db: Db }, name: string): { value: string | null; why?: string } {
   const path = openKeychain(c.home);
-  const r = run(SECURITY, ["find-generic-password", "-s", service(c.home), "-a", name, "-w", path], { timeoutMs: 30_000 });
-  if (r.ok) return { value: r.stdout.replace(/\n$/, "") };
+  const r = keychainRead(c.home, name, path);
+  const m = r.text === null ? null : PARTS_RE.exec(r.text);
+  if (r.text !== null && !m) return { value: r.text };
+  if (m) {
+    let value = "";
+    for (let i = 0; i < Number(m[2]); i++) {
+      const part = keychainRead(c.home, partName(name, m[1] as string, i), path);
+      if (part.text === null)
+        return { value: null, why: `part ${i + 1} of ${name} is missing from Radar's keychain (radar secret set ${name})` };
+      value += part.text;
+    }
+    return { value };
+  }
   if (r.status === NOT_FOUND)
     return {
       value: null,
       why: `${name} isn't in Radar's keychain: if it was set before Radar had its own, run radar secret move once (macOS asks for your login keychain password); else radar secret set ${name}`,
     };
   rmSync(keychainSessionFile(c.home), { force: true }); // locked since (a logout, "lock all"): the next read unlocks it
-  return { value: null, why: `Radar's keychain (${path}) refused ${name}: ${r.stderr.trim().split("\n")[0] ?? "no reason given"}` };
+  return { value: null, why: `Radar's keychain (${path}) refused ${name}: ${securitySaid(r.stderr)}` };
 }
 
-/** Removes it from Radar's keychain. A copy left in the login keychain stays: deleting there can raise a dialog. */
+/** Removes it, and its parts, from Radar's keychain. A copy left in the login keychain stays: deleting there can
+ *  raise a dialog. */
 function keychainDelete(home: Home, name: string): void {
-  run(SECURITY, ["delete-generic-password", "-s", service(home), "-a", name, keychainPath(home)], { timeoutMs: 30_000 });
+  const path = keychainPath(home);
+  if (keychainHas(home, name, path)) dropParts(home, name, keychainRead(home, name, path).text, path);
+  run(SECURITY, ["delete-generic-password", "-s", service(home), "-a", name, path], { timeoutMs: 30_000 });
 }
 
 export function listSecrets(db: Db): SecretMeta[] {

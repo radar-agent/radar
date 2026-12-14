@@ -915,6 +915,12 @@ export const MIGRATIONS: string[] = [
    WHERE ticket IS NOT NULL;
   CREATE INDEX requests_stage ON requests (stage, at) WHERE stage IS NOT NULL;
   `,
+  // Lookups by kind (the latest limit_lifted, every pr_round) and a ticket's PRs. A prs row carries its status JSON,
+  // so a scan of prs reads the whole table.
+  `
+  CREATE INDEX events_kind ON events (kind, seq);
+  CREATE INDEX prs_ticket ON prs (ticket);
+  `,
 ];
 
 const hashes = new Map<string, number>();

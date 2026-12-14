@@ -162,5 +162,7 @@ export function chooseRole(
   return done(defaultRole(stage, repo), "stage", "the stage's");
 }
 
-/** The role a ticket's next run would start as, for showing: no advisors asked, nothing checked against roles. */
-export const roleShown = (db: Db, t: T, streams?: Stream[]): string => chooseRole({ db, home: null }, { ticket: t, streams }).role;
+/** The role a ticket's next run would start as, for showing: no advisors asked, nothing checked against roles.
+ *  `stream`: the ticket's, when the caller has already resolved it. */
+export const roleShown = (db: Db, t: T, streams?: Stream[], stream?: string | null): string =>
+  chooseRole({ db, home: null }, { ticket: t, streams, ...(stream !== undefined ? { stream } : {}) }).role;

@@ -326,16 +326,30 @@ export function fleet(db: Db, o: { stream?: string; range?: string; now?: number
       return null;
     }
   };
+  // Each ticket's spans, runs and events, in their order, grouped once rather than filtered per agent.
+  const groupBy = <T extends { ticket: string | null }>(xs: T[]) => {
+    const m = new Map<string, T[]>();
+    for (const x of xs) {
+      if (x.ticket === null) continue;
+      const list = m.get(x.ticket);
+      if (list) list.push(x);
+      else m.set(x.ticket, [x]);
+    }
+    return m;
+  };
+  const spansOf = groupBy(spans);
+  const runsOf = groupBy(runRows);
+  const eventsOf = groupBy(events);
   const agents: FleetAgent[] = workerIds.map((id) => {
     const t = tickets.get(id) as TicketRow;
-    const mine = spans.filter((x) => x.ticket === id);
+    const mine = spansOf.get(id) ?? [];
     const last = mine.at(-1) as Span;
-    const run = runRows.filter((r) => r.ticket === id).at(-1);
+    const run = runsOf.get(id)?.at(-1);
     const running = t.status === "in_progress" && last.end === null;
     const l = running ? live.get(id) : undefined;
     const ledger = led.get(id) ?? { tokens: 0, steps: 0 };
     const ctx = l ? { context: l.context, at: l.at } : lastCtx.get(id);
-    const evs = events.filter((e) => e.ticket === id);
+    const evs = eventsOf.get(id) ?? [];
     const ms = mine.reduce((n, x) => n + Math.max(0, Math.min(x.end ?? now, now) - Math.max(x.start, since)), 0);
     return {
       id: workerLane(id),

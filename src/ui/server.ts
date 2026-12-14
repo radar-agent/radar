@@ -185,6 +185,9 @@ async function body(req: IncomingMessage, limit = 2_000_000): Promise<Record<str
   }
 }
 
+/** The rows a record list shows (packages/web/src/pages/Records.tsx). */
+const LIST_ROWS = 500;
+
 const json = (res: ServerResponse, status: number, data: unknown) => {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(JSON.stringify(data));
@@ -707,7 +710,17 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         const id = rawId ? decodeURIComponent(rawId) : undefined;
         const r = RESOURCES.find((x) => x.name === name || x.plural === name);
         if (!r) throw new HttpError(404, `no resource ${name}`);
-        if (req.method === "GET" && !id) return json(res, 200, perform(c, r.name, "list", { filter: q }));
+        // A list is a table of the resource's columns, first LIST_ROWS rows; one more says there are more. A whole
+        // record (a ticket's brief and handoff) is read one at a time.
+        if (req.method === "GET" && !id) {
+          const keep = new Set([...r.columns, "id", "name", "seq"]);
+          const rows = (perform(c, r.name, "list", { filter: q }) as Record_[]).slice(0, LIST_ROWS + 1);
+          return json(
+            res,
+            200,
+            rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => keep.has(k)))),
+          );
+        }
         if (req.method === "GET") return json(res, 200, withHtml(r.name, perform(c, r.name, "get", { id }) as Record_));
         if (req.method === "POST") return json(res, 201, perform(uc, r.name, "create", { input: await body(req) }));
         if (req.method === "PATCH")

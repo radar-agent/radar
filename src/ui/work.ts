@@ -160,8 +160,8 @@ export function workGraph(db: Db, scope: Scope, o: { doneDays?: number; now?: nu
       role:
         t.type === "epic"
           ? "epic"
-          : (workers.get(t.id)?.role ?? roleShown(db, { ...t, labels: JSON.parse(t.labels) as string[] } as never, streams)),
-      stream: scope.kind === "stream" ? (scope.name === GENERAL ? null : scope.name) : streamOfId(t),
+          : (workers.get(t.id)?.role ?? roleShown(db, { ...t, labels: JSON.parse(t.labels) as string[] } as never, streams, streamOfId(t))),
+      stream: streamOfId(t),
       epic: epicOf(t.id),
       attempts: t.attempts,
       error: t.last_error,
