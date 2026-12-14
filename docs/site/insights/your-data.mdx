@@ -13,7 +13,7 @@ So the honest answer to "who sees my code?" is: whoever provides the model you c
 
 Everything Radar keeps is in `~/.radar` (or the folder `RADAR_HOME` names): the database (tasks, memory, rules, the event log, the usage ledger), the logs, the working copies of your code, the documents Radar writes, and the meeting notes it has read. [Running Radar](/docs/operating/running-radar#files-and-logs) lists every file.
 
-Secrets (API keys, tokens) aren't in that folder on macOS: they're in your keychain. Elsewhere they're in `~/.radar/vault.env`, readable only by your user. Agents can't read either: the guardrail refuses it, and Radar uses a credential for them when they need one ([Security](/docs/concepts/security#read-secrets)). `radar secret list` shows the names, where each lives, its last four characters and when it was last used.
+Secrets (API keys, tokens) are on macOS in Radar's own keychain, `~/.radar/radar.keychain-db`, which never locks. Its password is random and kept in your login keychain, so a copy of `~/.radar` can't open it. Elsewhere they're in `~/.radar/vault.env`, readable only by your user. Agents can't read either: the guardrail refuses it, and Radar uses a credential for them when they need one ([Security](/docs/concepts/security#read-secrets)). `radar secret list` shows the names, where each lives, its last four characters and when it was last used.
 
 The web UI listens on `127.0.0.1` only, so other computers can't reach it, and asks for a token.
 

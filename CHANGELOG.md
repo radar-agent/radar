@@ -4,8 +4,14 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Changed
+
+- On macOS, Radar keeps its secrets in a keychain of its own, `~/.radar/radar.keychain-db`, set never to lock. Its password is random and kept in your login keychain, which Radar reads once per boot to unlock it, so a backup of `~/.radar` can't open it; agents are refused the keychain. Your login keychain locks whenever you do, and Radar's background reads of it raised a password dialog each time, piling up while you were away. Radar doesn't read your secrets there on its own: `radar secret move` moves the secrets already there into Radar's keychain, once (macOS asks for your password once).
+
 ### Fixed
 
+- Refreshing an MCP server's sign-in (`radar mcp login`) no longer asks for your keychain password. Each refresh re-set the stored token's access list, which macOS confirms with a password dialog; with nobody there to answer, the refresh failed and every harness that started next asked again. Radar now sets an item's access list only when it creates it.
+- Slack's poll skips a conversation Slack lists but won't open (`channel_not_found`, as for a DM with a deactivated user) and keeps reading the rest, instead of failing whole every minute. When Slack's token is in the vault but can't be read, the error says why instead of asking you to connect Slack again.
 - A checkout left part way through a cherry-pick (a worker stopped on a conflict) no longer jams the pool. Releasing it puts the run's files on a salvage ref instead of committing conflict markers to the ticket's branch, and ends the operation; a lease ends one left in a clean checkout before switching branches; `radar pool repair` ends one too, and frees a checkout only once it can switch.
 - A lease that fails because of its checkout marks the checkout broken and puts the ticket back without counting an attempt, so a bad checkout no longer parks every ticket handed to it. Radar hears when a checkout breaks, with the command that repairs it.
 - Docker's build cache prune takes `--all`. Without it, Docker keeps the cache it counts as shared, which with the containerd image store can be all of it: each prune left over 50 GB of build cache that nothing used.

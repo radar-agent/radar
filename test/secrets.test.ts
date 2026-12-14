@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { setupProblems } from "../src/context/situation.ts";
@@ -13,7 +14,17 @@ import { exposed, redact, setKnown } from "../src/lib/redact.ts";
 import { decide } from "../src/policy/policy.ts";
 import { installEnv } from "../src/pool/registries.ts";
 import { loadRole } from "../src/roles/roles.ts";
-import { allValues, deleteSecret, importDotenv, listSecrets, readSecret, setSecret, vaultFile } from "../src/secrets/vault.ts";
+import {
+  allValues,
+  deleteSecret,
+  importDotenv,
+  keychainSessionFile,
+  keychainSetLine,
+  listSecrets,
+  readSecret,
+  setSecret,
+  vaultFile,
+} from "../src/secrets/vault.ts";
 import { type World, world } from "./helpers.ts";
 
 let w: World;
@@ -194,4 +205,67 @@ test("a secret an agent saw is a problem until it's replaced, and the lead hears
   );
   deleteSecret(w, "human:me", "SLACK_BOT_TOKEN");
   assert.ok(!setupProblems(w.db, w.home, cfg).some((p) => /SLACK_BOT_TOKEN/.test(p)), "deleting it clears the problem too");
+});
+
+test("a keychain update changes only the value: setting the access list again makes macOS ask for the keychain password", () => {
+  const create = keychainSetLine("radar:/h", "MCP_X_ACCESS", "tok-one-123456", false, "/h/radar.keychain-db");
+  assert.match(create, /-T \/usr\/bin\/security/, "a new item trusts /usr/bin/security, so reading it never prompts");
+  assert.doesNotMatch(create, / -U /);
+  const update = keychainSetLine("radar:/h", "MCP_X_ACCESS", "tok-two-654321", true, "/h/radar.keychain-db");
+  assert.match(update, /^add-generic-password -U /);
+  assert.doesNotMatch(update, / -T /, "an update that passes -T changes the access list, which prompts");
+  assert.match(update, /"\/h\/radar\.keychain-db"\n$/, "always Radar's own keychain, never the login keychain");
+});
+
+test("an agent can't read Radar's keychain", () => {
+  const coder = loadRole(w.home, "coder");
+  for (const f of ["radar.keychain-db"]) {
+    const file_path = join(w.home.root, f);
+    assert.equal(decide({ tool: "read", name: "Read", input: { file_path }, cwd: "/tmp/slot" }, coder, w.home).allow, false, f);
+    const command = `cat ${file_path}`;
+    assert.equal(decide({ tool: "bash", name: "Bash", input: { command }, cwd: "/tmp/slot" }, coder, w.home).allow, false, command);
+  }
+});
+
+test("on macOS, Radar makes its own keychain, keeps its password in the login keychain, and stores a token refreshed twice without a prompt", {
+  skip: process.platform !== "darwin" || !existsSync("/usr/bin/security"),
+}, () => {
+  const sec = (...args: string[]) => execFileSync("/usr/bin/security", args, { timeout: 15_000, stdio: "pipe" }).toString();
+  const kc = join(w.dir, "radar-test.keychain-db");
+  const login = join(w.dir, "login-test.keychain-db"); // stands in for the login keychain: the real one is never touched
+  sec("create-keychain", "-p", "login-test", login);
+  const env = {
+    RADAR_VAULT: process.env.RADAR_VAULT,
+    RADAR_KEYCHAIN: process.env.RADAR_KEYCHAIN,
+    RADAR_LOGIN_KEYCHAIN: process.env.RADAR_LOGIN_KEYCHAIN,
+  };
+  try {
+    sec("unlock-keychain", "-p", "login-test", login);
+    Object.assign(process.env, { RADAR_VAULT: "keychain", RADAR_KEYCHAIN: kc, RADAR_LOGIN_KEYCHAIN: login });
+    // A prompt would block `security` until run()'s timeout, and the write would throw.
+    for (const v of ["access-token-one-1234", "access-token-two-5678", "access-token-three-9012"]) {
+      assert.equal(setSecret(w, "radar", "MCP_X_ACCESS", v).source, "keychain");
+      assert.equal(readSecret(w, "MCP_X_ACCESS").value, v);
+    }
+    const pw = sec("find-generic-password", "-s", `radar-keychain:${w.home.root}`, "-a", "radar", "-w", login).trim();
+    assert.ok(pw.length >= 32, "its password is in the login keychain");
+    assert.ok(
+      !readdirSync(w.home.root).some(
+        (f) => statSync(join(w.home.root, f)).isFile() && readFileSync(join(w.home.root, f), "utf8").includes(pw),
+      ),
+      "and nowhere in the home",
+    );
+    // Locked (a reboot, a logout, "lock all"), it's unlocked again with the password from the login keychain.
+    sec("lock-keychain", kc);
+    rmSync(keychainSessionFile(w.home));
+    assert.equal(readSecret(w, "MCP_X_ACCESS").value, "access-token-three-9012");
+    // One in the database but not in Radar's keychain is never looked for in the login keychain: it names the command.
+    sec("delete-generic-password", "-s", `radar:${w.home.root}`, "-a", "MCP_X_ACCESS", kc);
+    assert.match(readSecret(w, "MCP_X_ACCESS").why ?? "", /isn.t in Radar.s keychain: .*radar secret move/);
+  } finally {
+    for (const [k, v] of Object.entries(env))
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    for (const k of [kc, login]) if (existsSync(k)) sec("delete-keychain", k);
+  }
 });

@@ -2,7 +2,7 @@
 // elsewhere. Reads are GETs; writes are JSON POSTs.
 import type { Db } from "../../data/db.ts";
 import type { Home } from "../../lib/home.ts";
-import { readSecret } from "../../secrets/vault.ts";
+import { getMeta, readSecret } from "../../secrets/vault.ts";
 import { ServiceError, setState, stateOf } from "../service.ts";
 
 export const SLACK_TOKEN = "SLACK_BOT_TOKEN";
@@ -38,8 +38,11 @@ export async function slack<T = Record<string, unknown>>(
   params: Params = {},
   o: { post?: boolean } = {},
 ): Promise<T> {
-  const token = readSecret(v, SLACK_TOKEN).value;
-  if (!token) throw new ServiceError("Radar isn't connected to Slack: radar connect slack");
+  const { value: token, why } = readSecret(v, SLACK_TOKEN);
+  if (!token)
+    throw new ServiceError(
+      getMeta(v.db, SLACK_TOKEN) && why ? `Slack's token can't be read: ${why}` : "Radar isn't connected to Slack: radar connect slack",
+    );
   const url = new URL(`https://slack.com/api/${method}`);
   let init: RequestInit = { headers: { authorization: `Bearer ${token}` } };
   if (o.post)

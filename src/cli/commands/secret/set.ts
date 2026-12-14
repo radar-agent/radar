@@ -29,7 +29,7 @@ export default defineCommand({
         : m.source === "cmd"
           ? `\`${m.ref}\`, run each time it's needed`
           : m.source === "keychain"
-            ? "your keychain"
+            ? "Radar's keychain"
             : vaultFile(c.home);
     return out(`${n} is in ${where}${m.tail ? ` (…${m.tail})` : ""}. Radar reads it when it acts; agents never see it.`);
   },

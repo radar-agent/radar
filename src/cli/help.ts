@@ -187,8 +187,8 @@ export const SECTIONS: Section[] = [
   },
   {
     id: "secrets",
-    title: "secrets (kept in your keychain, or a 0600 file; agents never see them)",
-    entries: ["secret set", "secret set#2", "secret list", "secret rm", "deps"],
+    title: "secrets (kept in Radar's own keychain, or a 0600 file; agents never see them)",
+    entries: ["secret set", "secret set#2", "secret list", "secret rm", "secret move", "deps"],
   },
 ];
 
