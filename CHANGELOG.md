@@ -6,7 +6,7 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
-- On macOS, Radar keeps its secrets in a keychain of its own, `~/.radar/radar.keychain-db`, set never to lock, which Radar unlocks with a random password kept beside it (`keychain.pass`, readable only by you; agents are refused both). Your login keychain locks whenever you do, and Radar's background reads of it raised a password dialog each time, piling up while you were away. Radar never reads your login keychain on its own: `radar secret move` moves the secrets already there into Radar's keychain, once (macOS asks for your password once).
+- On macOS, Radar keeps its secrets in a keychain of its own, `~/.radar/radar.keychain-db`, set never to lock. Its password is random and kept in your login keychain, which Radar reads once per boot to unlock it, so a backup of `~/.radar` can't open it; agents are refused the keychain. Your login keychain locks whenever you do, and Radar's background reads of it raised a password dialog each time, piling up while you were away. Radar doesn't read your secrets there on its own: `radar secret move` moves the secrets already there into Radar's keychain, once (macOS asks for your password once).
 
 ### Fixed
 

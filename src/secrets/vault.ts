@@ -1,13 +1,14 @@
 // The vault: the person's credentials, usable by Radar's own code and never seen by agents.
-//   - Values go to Radar's own keychain when there is one (macOS: <home>/radar.keychain-db, through /usr/bin/security, a
-//     stable binary for the keychain's per-app access list), else to <home>/vault.env, a 0600 file. A secret can instead be a reference,
+//   - Values go to Radar's own keychain when there is one (macOS: <home>/radar.keychain-db, its password in the login
+//     keychain; through /usr/bin/security, a stable binary for the per-app access list), else to <home>/vault.env, a
+//     0600 file. A secret can instead be a reference,
 //     `op://vault/item/field` or `cmd:<command>`, resolved each time it's used.
 //   - The database keeps only metadata: name, where it lives, the last four characters, when set and last used.
 //   - Values are read only inside Radar's own processes, when needed. Nothing exports them into an agent's
 //     environment, and the policy engine refuses an agent every command that would print one.
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, uptime } from "node:os";
 import { join } from "node:path";
 import type { Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
@@ -86,28 +87,56 @@ const quoteForSecurity = (s: string) => {
   return `"${s}"`;
 };
 
-/** Radar's own keychain, a file in its home that never locks on a timer or on sleep, unlocked by Radar with a random
- *  password kept beside it (0600). The login keychain locks whenever the person's does, and a background read of a
- *  locked keychain raises a password dialog nobody may be there to answer. RADAR_KEYCHAIN names another (tests). */
+/** Radar's own keychain, a file in its home that never locks on a timer or on sleep. The login keychain locks whenever
+ *  the person's does, and a background read of a locked keychain raises a password dialog nobody may be there to
+ *  answer. Its password is random and kept in the login keychain, so a copy of the home (a backup) can't open it.
+ *  RADAR_KEYCHAIN names another keychain for the secrets, RADAR_LOGIN_KEYCHAIN another for its password (tests). */
 export const keychainPath = (home: Home) => process.env.RADAR_KEYCHAIN || join(home.root, "radar.keychain-db");
-export const keychainPassFile = (home: Home) => join(home.root, "keychain.pass");
+const loginKeychain = () => process.env.RADAR_LOGIN_KEYCHAIN || join(homedir(), "Library", "Keychains", "login.keychain-db");
+const passService = (home: Home) => `radar-keychain:${home.root}`;
+/** When Radar last unlocked its keychain, as the boot it was in (seconds since the epoch). It stays unlocked until a
+ *  reboot or logout, so the login keychain is read for its password once per boot, never on every read. */
+export const keychainSessionFile = (home: Home) => join(home.root, "keychain.session");
+const bootedAt = () => nowMs() / 1000 - uptime();
+const sameBoot = (home: Home) => {
+  try {
+    return Math.abs(Number(readFileSync(keychainSessionFile(home), "utf8")) - bootedAt()) < 60;
+  } catch {
+    return false;
+  }
+};
 
-/** Makes Radar's keychain when there's none, and unlocks it (a no-op when it's open). Returns its path. */
+/** Makes Radar's keychain when there's none, and unlocks it once per boot. Returns its path. */
 function openKeychain(home: Home): string {
   const path = keychainPath(home);
-  const pf = keychainPassFile(home);
   const q = quoteForSecurity;
   if (!existsSync(path)) {
     const pw = randomBytes(24).toString("hex");
-    writeFileSync(pf, `${pw}\n`, { mode: 0o600 });
-    chmodSync(pf, 0o600);
+    const kept = run(SECURITY, ["-i"], {
+      input: `add-generic-password -U -s ${q(passService(home))} -a "radar" -T ${SECURITY} -l "Radar's keychain" -w ${q(pw)} ${q(loginKeychain())}\n`,
+      timeoutMs: 120_000,
+    });
+    if (!kept.ok || /error|fail/i.test(kept.stderr))
+      throw new SecretError(
+        `couldn't keep Radar's keychain password in your login keychain: ${kept.stderr.trim().split("\n")[0] ?? "no reason given"}`,
+      );
     const r = run(SECURITY, ["-i"], { input: `create-keychain -p ${q(pw)} ${q(path)}\n`, timeoutMs: 30_000 });
     if (!r.ok || /error|fail/i.test(r.stderr))
       throw new SecretError(`couldn't make Radar's keychain: ${r.stderr.trim().split("\n")[0] ?? "no reason given"}`);
     run(SECURITY, ["set-keychain-settings", path], { timeoutMs: 30_000 }); // no -t, no -l: it never locks by itself
+    writeFileSync(keychainSessionFile(home), `${bootedAt()}\n`);
+    return path;
   }
-  const pw = readFileSync(pf, "utf8").trim();
-  run(SECURITY, ["-i"], { input: `unlock-keychain -p ${q(pw)} ${q(path)}\n`, timeoutMs: 30_000 });
+  if (sameBoot(home)) return path;
+  const pw = run(SECURITY, ["find-generic-password", "-s", passService(home), "-a", "radar", "-w", loginKeychain()], {
+    timeoutMs: 120_000,
+  });
+  if (!pw.ok)
+    throw new SecretError(
+      `Radar's keychain is locked and its password couldn't be read from your login keychain (${pw.stderr.trim().split("\n")[0] || `status ${pw.status}`}); Radar asks again on its next read`,
+    );
+  run(SECURITY, ["-i"], { input: `unlock-keychain -p ${q(pw.stdout.replace(/\n$/, ""))} ${q(path)}\n`, timeoutMs: 30_000 });
+  writeFileSync(keychainSessionFile(home), `${bootedAt()}\n`);
   return path;
 }
 
@@ -139,11 +168,9 @@ function keychainSet(home: Home, name: string, value: string): void {
 
 /** security's exit status for an item that isn't there (errSecItemNotFound). */
 const NOT_FOUND = 44;
-const loginKeychain = () => join(homedir(), "Library", "Keychains", "login.keychain-db");
-
 /** Moves every keychain secret Radar's own keychain doesn't hold yet from the login keychain, where values set before
  *  Radar had its own were kept. Reading the login keychain raises a password dialog when it's locked, so only the
- *  person starts this (`radar secret move`); nothing reads the login keychain on its own. */
+ *  person starts this (`radar secret move`). */
 export function moveFromLogin(c: { home: Home; db: Db }): { moved: string[]; failed: { name: string; why: string }[] } {
   const path = openKeychain(c.home);
   const moved: string[] = [];
@@ -174,6 +201,7 @@ function keychainGet(c: { home: Home; db: Db }, name: string): { value: string |
       value: null,
       why: `${name} isn't in Radar's keychain: if it was set before Radar had its own, run radar secret move once (macOS asks for your login keychain password); else radar secret set ${name}`,
     };
+  rmSync(keychainSessionFile(c.home), { force: true }); // locked since (a logout, "lock all"): the next read unlocks it
   return { value: null, why: `Radar's keychain (${path}) refused ${name}: ${r.stderr.trim().split("\n")[0] ?? "no reason given"}` };
 }
 
