@@ -10,11 +10,14 @@ import { adapter } from "../harness/registry.ts";
 import type { AttendedCtx } from "../lead/attended.ts";
 import { withheld } from "../lib/agent-env.ts";
 import { budgetProblem, diskSpace } from "../lib/hygiene.ts";
-import { moduleStatus } from "../lib/modules.ts";
+import { moduleStatus, point } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { git } from "../pool/git.ts";
 import { health, listRepos, type PoolCtx, reclaimBorrowed, releaseSlot, repairSlot, slotsOf } from "../pool/pool.ts";
 import { prerequisites } from "./onboarding.ts";
+
+/** A module's checks (each a line: whether it's a problem, what it found, how to fix it). */
+export const DOCTOR_CHECKS = point<(c: AttendedCtx) => { bad: boolean; what: string; fix?: string }[]>("doctor-checks");
 
 /** Runs every check, writing each line as it goes (`✓`/`✗` and what it found, then what was fixed); returns how many
  *  problems it found. */
@@ -30,6 +33,18 @@ export function doctor(c: AttendedCtx, fix: boolean, write: (line: string) => vo
     if (p.fix) write(`    fix: ${p.fix}\n`);
   }
   for (const m of moduleStatus().skipped) say(true, `module ${m.id} isn't loaded: ${m.why}`);
+  for (const check of DOCTOR_CHECKS.list()) {
+    let lines: { bad: boolean; what: string; fix?: string }[];
+    try {
+      lines = check(c);
+    } catch (e) {
+      lines = [{ bad: true, what: `a module's check failed: ${(e as Error).message}` }];
+    }
+    for (const l of lines) {
+      say(l.bad, l.what);
+      if (l.fix && l.bad) write(`    fix: ${l.fix}\n`);
+    }
+  }
   const space = diskSpace(c.home.root);
   const budget = budgetProblem(c.home.root, c.cfg.budget, space);
   say(Boolean(budget), budget ?? `${(space.freeBytes / 2 ** 30).toFixed(0)} GiB free`);

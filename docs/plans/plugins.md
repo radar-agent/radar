@@ -1,6 +1,6 @@
 # Plan: plugins and skills, with their requirements
 
-Status: being built in the `plugins` module (`src/plugins/`). Built: 1 (reading and checking, roles that use plugins).
+Status: being built in the `plugins` module (`src/plugins/`). Built: 1 (reading and checking, roles that use plugins), 2 (installing, settings, running, MCP servers and `bin/`).
 
 A skill is instructions an agent follows, and often the scripts, references and assets it uses. Radar's skills today are instructions only (`defaults/skills/`, yours in `~/.radar/skills/`, chosen by name per role and put in the prompt by `src/context/compile.ts`). The skills people actually use do more: a demo-video skill records the product with Playwright, narrates with edge-tts and cuts with ffmpeg; a daily error sweep or an account-health report reads Datadog, Sentry, a CRM and Linear. Each says what it needs in prose or a shell script, and nothing checks it before an agent is halfway through.
 
@@ -138,6 +138,7 @@ Plugins are an extension point of `docs/plans/modules.md`: Radar's built-in skil
 - **Harness abilities** are a `supports.abilities` map on each adapter (`artifacts`, `mcp`, `subagents`, `web`, `images`), each `true` or `"interactive"`. Claude Code's artifacts are `"interactive"`: a headless `-p` run has no Artifact tools, so a skill that needs them is ready for the lead and for interactive workers only. Radar gives no agent the Task tool, so `subagents` is no harness's today.
 - **A role's "tools" were already taken:** `tools:` names harness tools. A role names plugins with `plugins:` (every skill, server and command of each) and single plugin skills in `skills:`; adding a plugin widens a role, as adding an MCP server does.
 - **Python needs uv.** `uv sync` with `UV_PROJECT_ENVIRONMENT` in the data folder is the only install path; without uv the plugin is installable once uv is (with the person's OK).
+- **Step 2 (built).** One source of advice (`advice.ts`): every report of a plugin that isn't ready ends in the same actions, each a command and who runs it (the person, or the person or Radar). `radar plugin run` checks first and stops with them. Node's install copies `package.json` and its lockfile into the data folder and runs there, as Claude Code's docs advise; each install leaves a stamp of what it installed from. A program that's too old is upgraded (`brew upgrade`), not installed. `bin/` reaches agents through shims in `~/.radar/plugins-bin/`, last on `PATH` (a new core point, `AGENT_PATH`), each running `radar plugin run`, so a worker whose role doesn't use the plugin is refused. A local MCP server starts through `radar plugin mcp-serve`, which fills `${user_config.*}` in that process only; a hosted one that needs headers from a setting isn't given yet. Doctor got a point (`DOCTOR_CHECKS`).
 - **Commands (`commands/*.md`) aren't read yet,** and a plugin's hooks are never installed: every agent tool call already goes through Radar's hook.
 - **Recurring jobs** belong in `metadata.radar.jobs` (a skill, a schedule, a brief): reports that run weekly or every weekday are the first plugins people write.
 

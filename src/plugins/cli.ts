@@ -3,6 +3,8 @@ import { UsageError } from "../cli/args.ts";
 import { type Command, defineCommand, runIn } from "../cli/command.ts";
 import type { Section } from "../cli/help.ts";
 import { checkCommand, listCommand, PLUGIN_CONTEXT } from "./cli/check.ts";
+import { configCommand, installCommand } from "./cli/install.ts";
+import { mcpServeCommand, runCommand } from "./cli/run.ts";
 
 /** `radar plugin`: on its own, the list. */
 const plugin = defineCommand({
@@ -16,7 +18,9 @@ const plugin = defineCommand({
   },
 });
 
-export const COMMANDS: Command[] = [plugin, listCommand, checkCommand].map((c) => ({ ...c, group: "plugins" }));
+export const COMMANDS: Command[] = [plugin, listCommand, checkCommand, installCommand, configCommand, runCommand, mcpServeCommand].map(
+  (c) => ({ ...c, group: "plugins" }),
+);
 
 export const HELP: Section = {
   id: "plugins",

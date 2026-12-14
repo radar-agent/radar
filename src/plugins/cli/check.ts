@@ -6,6 +6,7 @@ import { defineCommand } from "../../cli/command.ts";
 import type { Ctx } from "../../cli/context.ts";
 import { out } from "../../cli/output.ts";
 import { UnknownHarness } from "../../harness/registry.ts";
+import { actionLines, nextStep } from "../advice.ts";
 import { checkCtx } from "../context.ts";
 import { findPlugin, readAll } from "../plugins.ts";
 import { checkPlugin, type Finding, type PluginCheck, type Status } from "../requirements.ts";
@@ -49,10 +50,12 @@ export function checkText(c: Ctx, name: string, harness?: string): string {
   if (p.roles.length) lines.push(`Roles: ${p.roles.map((x) => x.name).join(", ")}`);
   if (p.servers.length) lines.push(`MCP servers: ${p.servers.map((x) => x.name).join(", ")}`);
   if (p.bin.length) lines.push(`Commands on an agent's PATH: ${p.bin.join(", ")}`);
+  const todo = actionLines(r);
+  if (todo.length) lines.push("What to do:", ...todo.map((l) => `  ${l}`));
   if (r.steps.length)
     lines.push(
-      "To make it ready, Radar would run:",
-      ...r.steps.map((s) => `  ${s.system ? "[your OK] " : ""}${s.argv.join(" ")}${s.system ? "" : `   (in ${s.cwd})`}`),
+      "radar plugin install runs, in order:",
+      ...r.steps.map((s) => `  ${s.system ? "[--programs] " : ""}${s.argv.join(" ")}${s.system ? "" : `   (in ${s.cwd})`}`),
     );
   return lines.join("\n");
 }
@@ -82,7 +85,7 @@ export const listCommand = defineCommand({
       [
         ...checks.map(
           (x) =>
-            `${MARK[x.status]} ${x.plugin.padEnd(w)}  ${x.status.padEnd(11)}  ${x.skills.length} skill${x.skills.length === 1 ? "" : "s"}  ${x.description}`,
+            `${MARK[x.status]} ${x.plugin.padEnd(w)}  ${x.status.padEnd(11)}  ${x.skills.length} skill${x.skills.length === 1 ? "" : "s"}  ${x.description}${nextStep(x) ? `\n  ${" ".repeat(w)}  → ${nextStep(x)}` : ""}`,
         ),
         ...all.duplicates.map((d) => `✗ ${d.name.padEnd(w)}  passed over: another plugin is called ${d.name} (${d.root})`),
         "",

@@ -2,14 +2,14 @@
 // programs, setup steps, packages, settings, harness abilities, services, other plugins, Radar's version), each saying
 // ready, installable (what's missing Radar can install, each step listed) or unavailable (what's missing and how to get
 // it). A new kind of requirement is a checker added here, not a change to the rest.
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Ability } from "../harness/harness.ts";
 import type { Home } from "../lib/home.ts";
 import { run } from "../lib/run.ts";
 import { RADAR_VERSION } from "../lib/version.ts";
 import { type Needs, needsOf, type Program, type SetupStep } from "./manifest.ts";
-import { dataDir, type Plugin } from "./plugins.ts";
+import { dataDir, type Plugin, type PluginServer } from "./plugins.ts";
 import { satisfies, versionIn } from "./semver.ts";
 
 export type Status = "ready" | "installable" | "unavailable";
@@ -18,7 +18,19 @@ export const worst = (xs: Status[]): Status => xs.reduce<Status>((a, b) => (RANK
 
 /** Something Radar runs to install what's missing. `system`: it installs a program for the whole machine (brew, apt),
  *  so it runs only with the person's OK; everything else writes only into the plugin's data folder. */
-export type Step = { title: string; argv: string[]; cwd: string; env?: Record<string, string>; system?: boolean };
+export type Step = {
+  title: string;
+  argv: string[];
+  cwd: string;
+  env?: Record<string, string>;
+  system?: boolean;
+  /** Files copied into `cwd` before it runs (a package manifest and its lockfile). */
+  copy?: string[];
+  /** Written to `<cwd>/.radar-<kind>-installed` when it succeeds: what it installed from. */
+  stamp?: { kind: string; value: string };
+  /** A path under `cwd` that must exist once it has run (a setup step's `done`). */
+  done?: string;
+};
 
 export type Finding = { kind: string; what: string; status: Status; fix?: string; step?: Step };
 
@@ -54,19 +66,25 @@ export function which(program: string, env: NodeJS.ProcessEnv): string | null {
 }
 
 /** The package managers Radar can install a program with, best first for this platform. */
-const MANAGERS: { id: string; on: NodeJS.Platform[]; argv: (pkg: string) => string[] }[] = [
-  { id: "brew", on: ["darwin", "linux"], argv: (p) => ["brew", "install", p] },
-  { id: "apt", on: ["linux"], argv: (p) => ["sudo", "apt-get", "install", "-y", p] },
-  { id: "dnf", on: ["linux"], argv: (p) => ["sudo", "dnf", "install", "-y", p] },
-  { id: "winget", on: ["win32"], argv: (p) => ["winget", "install", p] },
+const MANAGERS: { id: string; on: NodeJS.Platform[]; argv: (pkg: string) => string[]; upgrade: (pkg: string) => string[] }[] = [
+  { id: "brew", on: ["darwin", "linux"], argv: (p) => ["brew", "install", p], upgrade: (p) => ["brew", "upgrade", p] },
+  {
+    id: "apt",
+    on: ["linux"],
+    argv: (p) => ["sudo", "apt-get", "install", "-y", p],
+    upgrade: (p) => ["sudo", "apt-get", "install", "--only-upgrade", "-y", p],
+  },
+  { id: "dnf", on: ["linux"], argv: (p) => ["sudo", "dnf", "install", "-y", p], upgrade: (p) => ["sudo", "dnf", "upgrade", "-y", p] },
+  { id: "winget", on: ["win32"], argv: (p) => ["winget", "install", p], upgrade: (p) => ["winget", "upgrade", p] },
 ];
 
-/** How `p` installs here: the first package manager it names that this machine has. */
-function installFor(c: CheckCtx, p: Program): { argv: string[]; manager: string } | null {
+/** How `p` installs here (or, when an older one is there, upgrades): the first package manager it names that this
+ *  machine has. */
+function installFor(c: CheckCtx, p: Program, upgrade = false): { argv: string[]; manager: string } | null {
   for (const m of MANAGERS) {
     const pkg = p.install?.[m.id];
     if (!pkg || !m.on.includes(c.platform)) continue;
-    if (which(m.id === "apt" ? "apt-get" : m.id, c.env)) return { argv: m.argv(pkg), manager: m.id };
+    if (which(m.id === "apt" ? "apt-get" : m.id, c.env)) return { argv: upgrade ? m.upgrade(pkg) : m.argv(pkg), manager: m.id };
   }
   return null;
 }
@@ -82,24 +100,30 @@ const howTo = (p: Program) =>
 function program(c: CheckCtx, p: Program, plugin: Plugin): Finding {
   const kind = "program";
   const where = which(p.name, c.env);
-  const fix = installFor(c, p);
-  const missing = (what: string): Finding =>
-    fix
+  const missing = (what: string, upgrade = false): Finding => {
+    const fix = installFor(c, p, upgrade);
+    return fix
       ? {
           kind,
           what,
           status: "installable",
           fix: `${fix.argv.join(" ")} (with your OK)`,
-          step: { title: `install ${p.name} with ${fix.manager}`, argv: fix.argv, cwd: c.home.root, system: true },
+          step: {
+            title: `${upgrade ? "upgrade" : "install"} ${p.name} with ${fix.manager}`,
+            argv: fix.argv,
+            cwd: c.home.root,
+            system: true,
+          },
         }
-      : { kind, what, status: "unavailable", fix: howTo(p) };
+      : { kind, what, status: "unavailable", fix: upgrade ? `upgrade it yourself (${howTo(p)})` : howTo(p) };
+  };
   if (!where) return missing(`${p.name} isn't on PATH`);
   if (p.version && p.versionFrom?.length) {
     const r = run(p.versionFrom[0] as string, p.versionFrom.slice(1), { env: c.env, timeoutMs: 15_000 });
     const v = versionIn(`${r.stdout}\n${r.stderr}`);
     if (!v)
       return { kind, what: `${p.name}: can't read its version from ${p.versionFrom.join(" ")}`, status: "unavailable", fix: howTo(p) };
-    if (!satisfies(v, p.version)) return missing(`${p.name} is ${v.join(".")}, it needs ${p.version}`);
+    if (!satisfies(v, p.version)) return missing(`${p.name} is ${v.join(".")}, it needs ${p.version}`, true);
   }
   if (p.check?.length) {
     const r = run(p.check[0] as string, p.check.slice(1), { env: { ...c.env, ...rootEnv(c.home, plugin) }, timeoutMs: 15_000 });
@@ -115,9 +139,19 @@ export const rootEnv = (home: Home, p: Pick<Plugin, "name" | "root">): Record<st
   CLAUDE_PLUGIN_DATA: dataDir(home, p.name),
 });
 
-/** Fills `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}`, `${user_config.KEY}` and `${VAR}` from `vars`. */
+/** Fills `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}`, `${user_config.KEY}` and `${VAR}` from `vars`. A setting
+ *  that isn't set is empty; any other name Radar doesn't know is left as written. */
 export function expand(text: string, vars: Record<string, string | undefined>): string {
-  return text.replace(/\$\{([\w.]+)\}/g, (all, k: string) => vars[k] ?? all);
+  return text.replace(/\$\{([\w.]+)\}/g, (all, k: string) => vars[k] ?? (k.startsWith("user_config.") ? "" : all));
+}
+
+/** Why a plugin's MCP server can't be given to an agent, or null. */
+export function serverProblem(s: PluginServer): string | null {
+  if (typeof s.def.command === "string") return null;
+  if (typeof s.def.url !== "string") return `${s.local} has neither a command nor a url`;
+  if (s.def.headers && Object.keys(s.def.headers as object).length)
+    return `${s.local} signs in with headers, which Radar doesn't take from a plugin yet`;
+  return null;
 }
 
 const RUNTIMES: Record<string, { argv: string[][]; install: Program["install"] }> = {
@@ -179,6 +213,7 @@ const NEEDS: { kind: string; check: (c: CheckCtx, n: Needs, p: Plugin) => Findin
                 argv: s.run.map((a) => expand(a, vars)),
                 cwd: data,
                 env: Object.fromEntries(Object.entries(s.env ?? {}).map(([k, v]) => [k, expand(v, vars)])),
+                done: s.done,
               },
             };
       }),
@@ -252,7 +287,13 @@ const PLUGIN: { kind: string; check: (c: CheckCtx, p: Plugin) => Finding[] }[] =
           kind: "node",
           what: `its Node packages${lock ? ` (${lock.file})` : ", without a lockfile (versions aren't pinned)"}, into its data folder`,
           status: "installable",
-          step: { title: "install its Node packages", argv: lock ? lock.argv : ["npm", "install", "--ignore-scripts"], cwd: data },
+          step: {
+            title: "install its Node packages",
+            argv: lock ? lock.argv : ["npm", "install", "--ignore-scripts"],
+            cwd: data,
+            copy: [join(p.root, "package.json"), ...(lock ? [join(p.root, lock.file)] : [])],
+            stamp: { kind: "node", value: nodeStamp(p) },
+          },
         },
       ];
     },
@@ -285,6 +326,7 @@ const PLUGIN: { kind: string; check: (c: CheckCtx, p: Plugin) => Finding[] }[] =
             argv: ["uv", "sync", "--project", p.root, ...(locked ? ["--frozen"] : []), "--no-install-project"],
             cwd: data,
             env: { UV_PROJECT_ENVIRONMENT: join(data, ".venv") },
+            stamp: { kind: "python", value: pythonStamp(p) },
           },
         },
       ];
@@ -303,7 +345,7 @@ const PLUGIN: { kind: string; check: (c: CheckCtx, p: Plugin) => Finding[] }[] =
                   kind: "setting",
                   what: `${e.title ?? k} isn't set`,
                   status: "unavailable",
-                  fix: `the person sets it: radar plugin config ${p.name} ${k}${e.sensitive ? " --secret" : "=<value>"}`,
+                  fix: `the person sets it: radar plugin config ${p.name} ${k}${e.sensitive ? " (it asks for the value)" : "=<value>"}`,
                 },
         ),
   },
@@ -320,6 +362,14 @@ const PLUGIN: { kind: string; check: (c: CheckCtx, p: Plugin) => Finding[] }[] =
               status: "unavailable",
               fix: `the person adds it: radar plugin add <its source> ${name}`,
             };
+      }),
+  },
+  {
+    kind: "mcp-server",
+    check: (_c, p) =>
+      p.servers.flatMap((s): Finding[] => {
+        const why = serverProblem(s);
+        return why ? [{ kind: "mcp-server", what: `its MCP server ${why}`, status: "unavailable", fix: "radar mcp add" }] : [];
       }),
   },
   {
@@ -353,6 +403,7 @@ export const pythonStamp = (p: Plugin) => fileText(join(p.root, "pyproject.toml"
 const stampFile = (data: string, kind: string) => join(data, `.radar-${kind}-installed`);
 export const stampOk = (data: string, kind: string, stamp: string) => fileText(stampFile(data, kind)) === hash(stamp);
 export const stampPath = stampFile;
+export const writeStamp = (data: string, kind: string, stamp: string) => writeFileSync(stampFile(data, kind), hash(stamp));
 export function hash(s: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;

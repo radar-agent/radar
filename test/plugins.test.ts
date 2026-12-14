@@ -3,19 +3,27 @@
 // installs or runs anything real.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { roleSkills, skillsSection } from "../src/context/compile.ts";
 import { listSkills, loadSkill } from "../src/context/skills.ts";
 import * as services from "../src/data/tables/services.ts";
 import { listLayered } from "../src/lib/layers.ts";
+import { actionLines } from "../src/plugins/advice.ts";
+import { syncBin } from "../src/plugins/bin.ts";
+import { setSetting, settingValues } from "../src/plugins/config.ts";
 import { checkCtx } from "../src/plugins/context.ts";
+import { setupProblems } from "../src/plugins/health.ts";
+import { installPlugin } from "../src/plugins/install.ts";
 import { readManifest } from "../src/plugins/manifest.ts";
+import { pluginServers } from "../src/plugins/mcp.ts";
 import { findPlugin, pluginsDir, readAll } from "../src/plugins/plugins.ts";
 import { checkPlugin } from "../src/plugins/requirements.ts";
 import { roleNote, roleUse } from "../src/plugins/roles.ts";
+import { pluginEnv, resolveCommand } from "../src/plugins/run.ts";
 import { satisfies } from "../src/plugins/semver.ts";
+import { decide } from "../src/policy/policy.ts";
 import { setRole } from "../src/roles/edit.ts";
 import { loadRole } from "../src/roles/roles.ts";
 import { type World, world } from "./helpers.ts";
@@ -33,13 +41,14 @@ function install(name = "demo-video", from = FIXTURE): string {
   return dest;
 }
 
-/** A folder of fake programs, each a shell script, and a PATH of them and the system's sh and grep only, so nothing on
+/** A folder of fake programs, each a shell script, and a PATH of them and a few of the system's basics (sh, grep, mkdir), so nothing on
  *  this machine (its own python3) is found. */
 function fakePath(programs: Record<string, string>): string {
   const sys = join(w.dir, "sys");
   if (!existsSync(sys)) {
     mkdirSync(sys);
-    for (const p of ["/bin/sh", "/usr/bin/grep"]) symlinkSync(p, join(sys, p.split("/").pop() as string));
+    for (const p of ["/bin/sh", "/usr/bin/grep", "/bin/mkdir", "/bin/chmod", "/usr/bin/dirname", "/bin/cat"])
+      symlinkSync(p, join(sys, p.split("/").pop() as string));
   }
   const dir = join(w.dir, `bin-${Object.keys(programs).join("-")}-${Object.values(programs).join("").length}`);
   mkdirSync(dir, { recursive: true });
@@ -184,6 +193,7 @@ test("check: each requirement is ready, installable (the steps Radar would run) 
   // An old ffmpeg, and one without libx264.
   const old = checkPlugin(ctx(fakePath({ ...ALL, ffmpeg: 'echo "ffmpeg version 6.1"' })), p);
   assert.match(old.findings.find((f) => f.kind === "program")?.what ?? "", /^ffmpeg is 6\.1, it needs >=7$/);
+  assert.deepEqual(old.steps.find((x) => x.system)?.argv, ["brew", "upgrade", "ffmpeg"], "an older one is upgraded, not installed again");
   const no264 = checkPlugin(ctx(fakePath({ ...ALL, ffmpeg: 'if [ "$1" = -version ]; then echo "ffmpeg version 7.1"; fi' })), p);
   const f = no264.findings.find((x) => x.kind === "program");
   assert.equal(f?.status, "unavailable");
@@ -375,7 +385,9 @@ test("radar plugin list and check, from the command line", () => {
   assert.match(check, /^demo-video 1\.2\.0 \(a plugin\): installable$/m);
   assert.match(check, /^ {2}✓ ffmpeg >=7$/m);
   assert.match(check, /^Skill demo-video:demo-video: installable \(needs the person there\)$/m);
-  assert.match(check, /^To make it ready, Radar would run:$/m);
+  assert.match(check, /^What to do:$/m);
+  assert.match(check, /^ {2}you or Radar: radar plugin install demo-video {3}\(into its data folder: its Node packages, /m);
+  assert.match(check, /^radar plugin install runs, in order:$/m);
   assert.match(check, /^Roles: demo-video:narrator$/m);
   assert.match(check, /^ {2}✓ its MCP servers \(tts\)$/m, "Claude Code takes MCP servers");
   assert.match(radar("role", "show", "demo-video:narrator"), /^demo-video:narrator \(worker, from a plugin\)/);
@@ -396,4 +408,200 @@ test("a plugin's role uses its own plugin's skills, and your change to it is you
   assert.match(mine, /^plugins: \[demo-video\]$/m);
   assert.doesNotMatch(mine, /^(name|model):/m);
   assert.equal(loadRole(w.home, "demo-video:narrator").description, "Narrates demos, in our voice.");
+});
+
+/** Fake installers that do what the real ones leave behind, in the folder they run in. */
+const INSTALLERS = {
+  ...ALL,
+  python3: 'if [ "$1" = --version ]; then echo "Python 3.12.1"; else mkdir -p brand && echo "{}" > brand/fonts.json; fi',
+  npm: 'test -f package.json && test -f package-lock.json && mkdir -p node_modules/.bin && echo "$@" > npm-args',
+  npx: 'mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"',
+  uv: 'mkdir -p "$UV_PROJECT_ENVIRONMENT/bin" && echo "$@" > uv-args',
+};
+
+test("install: packages and setup go into the plugin's data folder, each once; a program for the machine waits for the person", () => {
+  install();
+  const { ffmpeg: _, ...noFfmpeg } = INSTALLERS;
+  const env = {
+    PATH: fakePath({
+      ...noFfmpeg,
+      brew: `printf '#!/bin/sh\\n${FFMPEG7.replace(/'/g, "")}\\n' > "$(dirname "$0")/ffmpeg"; chmod +x "$(dirname "$0")/ffmpeg"; echo "$@" > "$(dirname "$0")/brew-args"`,
+    }),
+  };
+  const c = { db: w.db, home: w.home, cfg: w.cfg };
+  assert.throws(() => installPlugin(c, "agent:worker-rd-1", "demo-video", { env }), /the person's or Radar's/);
+  assert.throws(() => installPlugin(c, "agent:lead", "demo-video", { env, programs: true }), /the person's/);
+
+  const r = installPlugin(c, "agent:lead", "demo-video", { env });
+  const data = join(w.home.root, "plugins-data", "demo-video");
+  assert.deepEqual(
+    r.ran.map((x) => [x.step.title, x.ok]),
+    [
+      ["install its Node packages", true],
+      ["install its Python packages", true],
+      ["npx playwright install chromium", true],
+      [`python3 ${join(pluginsDir(w.home), "demo-video", "skills", "demo-video", "scripts", "fetch_brand.py")}`, true],
+    ],
+  );
+  assert.deepEqual(
+    r.skipped.map((s) => s.argv.join(" ")),
+    ["brew install ffmpeg"],
+    "the lead doesn't install programs",
+  );
+  assert.equal(readFileSync(join(data, "npm-args"), "utf8").trim(), "ci --ignore-scripts");
+  assert.ok(
+    existsSync(join(data, ".venv", "bin")) && existsSync(join(data, "ms-playwright")) && existsSync(join(data, "brand", "fonts.json")),
+  );
+  assert.equal(r.after.status, "installable");
+  assert.deepEqual(actionLines(r.after), [
+    "you: radar plugin install demo-video --programs   (runs brew install ffmpeg, for the whole machine)",
+  ]);
+
+  const again = installPlugin(c, "human:me", "demo-video", { env, programs: true });
+  assert.deepEqual(
+    again.ran.map((x) => x.step.argv.join(" ")),
+    ["brew install ffmpeg"],
+    "the rest is done, by its stamps and files",
+  );
+  assert.equal(again.after.status, "ready");
+  assert.deepEqual(actionLines(again.after), []);
+});
+
+test("install: a step that fails stops the rest and says what it printed", () => {
+  install();
+  const env = { PATH: fakePath({ ...INSTALLERS, npm: 'echo "npm ERR! lockfile is out of date" >&2; exit 1' }) };
+  const r = installPlugin({ db: w.db, home: w.home, cfg: w.cfg }, "human:me", "demo-video", { env });
+  assert.deepEqual(
+    r.ran.map((x) => x.ok),
+    [false],
+  );
+  assert.match(r.ran[0]?.output ?? "", /npm ERR! lockfile is out of date/);
+});
+
+test("settings: the person's alone; a sensitive one goes to the vault and reaches only the plugin's process", () => {
+  install();
+  const c = { db: w.db, home: w.home };
+  assert.throws(() => setSetting(c, "agent:lead", "demo-video", "openai_api_key", "x"), /the person's/);
+  assert.throws(() => setSetting(c, "human:me via lead", "demo-video", "openai_api_key", "x"), /the person's/);
+  const p = findPlugin(w.home, "demo-video");
+  assert.ok(p);
+  const before = pluginEnv(c, p, { PATH: "/usr/bin" });
+  assert.equal(before.OPENAI_API_KEY, undefined, "an unset setting leaves its variable unset, not the text of its placeholder");
+  setSetting(c, "human:me", "demo-video", "openai_api_key", "sk-test-123");
+  assert.equal(settingValues(c, "demo-video").openai_api_key, "sk-test-123");
+  const env = pluginEnv(c, p, { PATH: "/usr/bin" });
+  assert.equal(env.OPENAI_API_KEY, "sk-test-123");
+  assert.equal(env.CLAUDE_PLUGIN_OPTION_OPENAI_API_KEY, "sk-test-123");
+  assert.equal(env.DEMO_VIDEO_CACHE, join(w.home.root, "plugins-data", "demo-video"));
+  assert.match(String(env.PATH), new RegExp(`^${join(p.root, "bin")}:.*\\.venv/bin:.*node_modules/\\.bin:/usr/bin$`));
+  const servers = pluginServers({ db: w.db, cfg: w.cfg, home: w.home }, "demo-video:narrator");
+  assert.deepEqual(Object.keys(servers), ["plugin_demo-video_tts"]);
+  assert.doesNotMatch(JSON.stringify(servers), /sk-test-123/, "the key isn't in what a harness is given");
+  assert.deepEqual(pluginServers({ db: w.db, cfg: w.cfg, home: w.home }, "coder"), {}, "a role that doesn't use the plugin gets none");
+});
+
+test("radar plugin run: which command, what it's given, and what's missing first", () => {
+  install();
+  const p = findPlugin(w.home, "demo-video");
+  assert.ok(p);
+  const env = { PATH: "/usr/bin:/bin" };
+  assert.deepEqual(resolveCommand(w.home, p, "demo-video", env), [join(p.root, "bin", "demo-video")]);
+  assert.deepEqual(
+    resolveCommand(w.home, p, "record", env),
+    [join(p.root, "bin", "demo-video"), "record"],
+    "its main command's subcommand",
+  );
+  assert.equal(resolveCommand(w.home, p, "../../etc/passwd", env), null, "nothing outside the plugin");
+
+  const radar = (args: string[], path: string, extra: Record<string, string> = {}) => {
+    try {
+      return {
+        code: 0,
+        out: execFileSync(process.execPath, [join(import.meta.dirname, "../src/cli/main.ts"), ...args], {
+          env: { ...process.env, RADAR_HOME: w.home.root, PATH: path, ...extra },
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        }),
+      };
+    } catch (e) {
+      const x = e as { status: number; stdout: string; stderr: string };
+      return { code: x.status, out: `${x.stdout}${x.stderr}` };
+    }
+  };
+  const { ffmpeg: _, ...noFfmpeg } = INSTALLERS;
+  const missing = radar(
+    ["plugin", "run", "demo-video", "record", "--url", "http://localhost:3000"],
+    fakePath({ ...noFfmpeg, claude: "exit 0" }),
+  );
+  assert.equal(missing.code, 1);
+  assert.match(missing.out, /^demo-video can't run here yet:$/m);
+  assert.match(missing.out, /^ {2}\+ ffmpeg isn't on PATH$/m);
+  assert.match(
+    missing.out,
+    /^ {2}you: radar plugin install demo-video --programs {3}\(runs brew install ffmpeg, for the whole machine, then installs the rest into its data folder\)$/m,
+  );
+
+  const ran = radar(
+    ["plugin", "run", "--anyway", "demo-video", "record", "--url", "http://localhost:3000"],
+    fakePath({ ...INSTALLERS, claude: "exit 0" }),
+  );
+  assert.equal(ran.code, 0, ran.out);
+  assert.match(ran.out, /^demo-video record --url http:\/\/localhost:3000$/m, "the script's flags reach it as typed");
+  assert.match(ran.out, new RegExp(`^data=${join(w.home.root, "plugins-data", "demo-video")}$`, "m"));
+  assert.match(ran.out, /^key=none$/m);
+
+  const worker = radar(["plugin", "run", "--anyway", "demo-video", "record"], fakePath(INSTALLERS), {
+    RADAR_ROLE: "coder",
+    RADAR_TICKET: "rd-1",
+    RADAR_EPOCH: "1",
+  });
+  assert.equal(worker.code, 2);
+  assert.match(worker.out, /the coder role doesn't use the demo-video plugin/);
+});
+
+test("bin/ commands reach every agent's PATH as shims to radar plugin run, after its own programs", () => {
+  install();
+  const dir = syncBin(w.home.root);
+  assert.ok(dir);
+  assert.match(readFileSync(join(dir, "demo-video"), "utf8"), /plugin run 'demo-video' 'demo-video' "\$@"/);
+  writeFileSync(join(dir, "mine"), "#!/bin/sh\necho mine\n");
+  cpSync(join(pluginsDir(w.home), "demo-video"), join(w.dir, "away"), { recursive: true });
+  rmSync(join(pluginsDir(w.home), "demo-video"), { recursive: true });
+  syncBin(w.home.root);
+  assert.ok(!existsSync(join(dir, "demo-video")), "a removed plugin's shim goes");
+  assert.ok(existsSync(join(dir, "mine")), "a file Radar didn't write stays");
+});
+
+test("Needs fixing names a plugin a role uses that isn't ready, with the first thing to do", () => {
+  install();
+  setRole(w.db, w.home, "human:me", "writer", { plugins: ["demo-video"] });
+  const lines = setupProblems({ db: w.db, home: w.home, cfg: w.cfg });
+  assert.equal(lines.length, 1);
+  assert.match(lines[0] ?? "", /^The demo-video plugin \(writer uses it\) is (installable|unavailable) here \(fix: /);
+});
+
+test("policy: adding plugins, their settings and programs for the machine are the person's; listing, checking, installing into the data folder and running are anyone's", () => {
+  const may = (role: string, command: string) =>
+    decide({ tool: "bash", name: "Bash", input: { command }, cwd: w.home.root }, loadRole(w.home, role), w.home).allow;
+  for (const cmd of [
+    "radar plugin add ./demo-video",
+    "radar plugin update demo-video",
+    "radar plugin remove demo-video",
+    "radar plugin config demo-video openai_api_key",
+    "radar plugin config demo-video quality=high",
+    "radar plugin install demo-video --programs",
+    "brew install ffmpeg",
+    "sudo apt-get install -y ffmpeg",
+    "npm install -g playwright",
+  ])
+    assert.equal(may("lead", cmd), false, cmd);
+  for (const cmd of [
+    "radar plugin list",
+    "radar plugin check demo-video",
+    "radar plugin config demo-video",
+    "radar plugin install demo-video",
+  ])
+    assert.equal(may("lead", cmd), true, cmd);
+  assert.equal(may("coder", "radar plugin run demo-video record --url http://localhost:3000"), true);
+  assert.equal(may("coder", "npm install"), true, "a repo's own packages are still the worker's");
 });

@@ -7,7 +7,17 @@ description: Give Radar's agents new skills, roles and tools by adding a plugin 
 
 A plugin is a package of know-how for agents: instructions for a job (a skill), sometimes a kind of agent to do it (a role), and the scripts, programs and tools the job uses. Radar reads the plugins people already write for Claude Code, so one you or your team made for Claude Code works in Radar unchanged, on any AI coding tool Radar runs. Radar also checks what each one needs before an agent starts, so a job doesn't fail halfway because a program is missing.
 
-Say Sam's team has a plugin that turns a screen recording into a narrated demo video. It needs ffmpeg, Python and Node, a browser for recording, and a paid voice only when someone approves it. Sam puts the plugin's folder in `~/.radar/plugins/` and runs `radar plugin check demo-video`. Radar says ffmpeg is missing and that it would install it with Homebrew once Sam says yes, and that the browser and the Python and Node packages go into the plugin's own data folder. Sam gives the writer role the plugin, and from then on Radar can hand "make a demo video of the new export screen" to a writer.
+Say Sam's team has a plugin that turns a screen recording into a narrated demo video. It needs ffmpeg, Python and Node, a browser for recording, and a paid voice only when someone approves it. Sam puts the plugin's folder in `~/.radar/plugins/` and runs `radar plugin check demo-video`. Radar says ffmpeg is missing and gives the one command that installs it and everything else: `radar plugin install demo-video --programs`. Sam runs it, gives the writer role the plugin, and from then on Radar can hand "make a demo video of the new export screen" to a writer.
+
+## Set one up, start to finish
+
+1. Put the plugin's folder in `~/.radar/plugins/`.
+2. Run `radar plugin check <name>`. It ends with **What to do**: each line is a command, and says whether it's yours or Radar can run it.
+3. Run what it says. Usually that's `radar plugin install <name>`, with `--programs` when the plugin needs a program for the whole machine (such as `brew install ffmpeg`), and `radar plugin config <name> <key>` for a key it needs.
+4. Give a role the plugin: `radar role set writer --plugins <name>`.
+5. Run `radar plugin check <name>` again until it says `ready`.
+
+You never have to work out why a plugin doesn't run: every place that can find a problem (`radar plugin check`, `radar plugin run`, `radar doctor`, and Radar itself) names what's missing and the command that fixes it.
 
 ## What a plugin is
 
@@ -38,6 +48,7 @@ radar plugin list
 
 ```
 + demo-video  installable  1 skill  Build a branded product demo video from a screen recording, with narration and captions
+              → you run radar plugin install demo-video --programs
 
 radar plugin check <name> says what each needs and how to get it.
 ```
@@ -68,8 +79,10 @@ Skill demo-video:demo-video: installable (needs the person there)
 Roles: demo-video:narrator
 MCP servers: plugin_demo-video_tts
 Commands on an agent's PATH: demo-video
-To make it ready, Radar would run:
-  [your OK] brew install ffmpeg
+What to do:
+  you: radar plugin install demo-video --programs   (runs brew install ffmpeg, for the whole machine, then installs the rest into its data folder)
+radar plugin install runs, in order:
+  [--programs] brew install ffmpeg
   npm ci --ignore-scripts   (in ~/.radar/plugins-data/demo-video)
   uv sync --project ~/.radar/plugins/demo-video --no-install-project   (in ~/.radar/plugins-data/demo-video)
   npx playwright install chromium   (in ~/.radar/plugins-data/demo-video)
@@ -80,9 +93,84 @@ It also checks each `SKILL.md` against the [Agent Skills](https://agentskills.io
 
 `--harness <name>` checks against one AI coding tool instead of every one installed (`radar plugin check demo-video --harness pi`). `--json` prints the result for a script.
 
+## Install what it needs
+
+`radar plugin install <name>` runs the steps `check` lists, in order, and stops at the first one that fails, showing what it printed:
+
+```
+✓ install its Node packages   (4s)
+✓ install its Python packages   (2s)
+✓ npx playwright install chromium   (31s)
+✓ python3 ~/.radar/plugins/demo-video/skills/demo-video/scripts/fetch_brand.py   (1s)
+Not run: brew install ffmpeg: a program for the whole machine, yours to OK. Run radar plugin install demo-video --programs to install it.
+
+demo-video is installable.
+Still to do:
+  you: radar plugin install demo-video --programs   (runs brew install ffmpeg, for the whole machine)
+```
+
+- **Into its data folder** (`~/.radar/plugins-data/<name>/`): Node packages from its `package.json` and lockfile (`npm ci --ignore-scripts`, or pnpm's with a `pnpm-lock.yaml`), Python packages from its `pyproject.toml` with [uv](https://docs.astral.sh/uv/) (`uv sync`, into `.venv`), then its `setup` steps. You or Radar can run these. Each is done once: Radar notes what it installed from, and installs again only when that changes.
+- **For the whole machine** (`brew install`, `apt-get install`): only with `--programs`, and only you. Radar's agents are refused `brew install` and its like, and `radar plugin install --programs`.
+- **Python packages need uv.** Without it, `check` lists `brew install uv` as a program to install first.
+
+## Its settings
+
+A plugin's settings are its `userConfig`. `radar plugin config <name>` lists them and whether each is set:
+
+```
+- openai_api_key (sensitive, in Radar's vault): OpenAI API key (not set)
+    Only for paid narration (gpt-4o-mini-tts), with the requester's approval
+```
+
+Set a plain one with `radar plugin config demo-video quality=high`. A sensitive one (a key or token) is never typed on the command line, where it would land in your shell history: run `radar plugin config demo-video openai_api_key`, then type it at the hidden prompt, or pipe it in. Radar keeps it in its vault, and gives it only to the plugin's own processes, as `${user_config.openai_api_key}` in its manifest and `CLAUDE_PLUGIN_OPTION_OPENAI_API_KEY`. `--clear` unsets one. Setting a plugin's settings is yours alone.
+
+## Run its commands
+
+Agents run a plugin's commands with `radar plugin run <name> <command> [args…]`. Everything after the command goes to it as typed, flags included:
+
+```bash
+radar plugin run demo-video record --url http://localhost:3000
+```
+
+The command is, first match: a file in its `bin/`; a file in the plugin by its path (`skills/demo-video/scripts/fetch_brand.py`, run with the plugin's Python or Node); a program its packages installed; a subcommand of its main command (`bin/demo-video record`). It runs with the plugin's Python and Node packages first on `PATH`, `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` set (as Claude Code sets them), its `env`, and its settings.
+
+Before it starts, Radar checks the plugin. When something is missing, it stops and says what, and how to fix it, instead of letting the script fail half way:
+
+```
+demo-video can't run here yet:
+  + ffmpeg isn't on PATH
+To fix it:
+  you: radar plugin install demo-video --programs   (runs brew install ffmpeg, for the whole machine, then installs the rest into its data folder)
+(radar plugin check demo-video shows everything it needs; radar plugin run --anyway demo-video … runs it regardless)
+```
+
+A plugin's `bin/` commands are also on every agent's `PATH`, after its own programs, so a skill written for Claude Code that calls `demo-video record` directly works too: each is a small script in `~/.radar/plugins-bin/` that runs `radar plugin run`. A worker can run a plugin's commands only when its role uses the plugin.
+
+A plugin's MCP servers (its `.mcp.json`) go to every role that uses the plugin, on every AI coding tool that takes MCP servers, named `plugin_<plugin>_<server>`. Radar starts a local one itself, with the plugin's settings in that server's environment only, never in the AI coding tool's config.
+
+## When a plugin doesn't work
+
+Start with `radar plugin check <name>`. Its **What to do** list is complete: do each line, then check again. What each message means:
+
+| You see | What it means | What to do |
+|---|---|---|
+| `+ ffmpeg isn't on PATH: brew install ffmpeg (with your OK)` | A program it needs is missing, and Radar knows how to install it here | `radar plugin install <name> --programs` |
+| `✗ ffmpeg isn't on PATH: brew: ffmpeg, apt: ffmpeg` | A program is missing, and no package manager it names is on this machine | Install it yourself, then check again |
+| `ffmpeg is 6.1, it needs >=7: brew upgrade ffmpeg (with your OK)` | The program is there but too old | `radar plugin install <name> --programs` (it upgrades it), or upgrade it yourself |
+| `ffmpeg needs libx264` | The program is there but fails the plugin's own check | The plugin says what's wrong; often a build with an extra feature |
+| `+ its Node packages …` / `+ its Python packages …` | Not installed yet, or its lockfile changed | `radar plugin install <name>` |
+| `its Python packages need uv` | uv isn't installed | `radar plugin install <name> --programs` (installs uv), or install uv yourself |
+| `OpenAI API key isn't set` | A required setting has no value | `radar plugin config <name> <key>` |
+| `linear isn't connected` | A service its skills use isn't connected | `radar connect linear` |
+| `needs artifacts, which Claude Code can't give` | No AI coding tool here can do what it needs, the way Radar runs it | Switch workers to interactive, or let Radar's own session do it |
+| `runs on darwin, linux, not win32` | It doesn't run on this system | Run it on a machine it supports |
+| A step `failed:` with its output | An install step broke | Read its output; fix that, then `radar plugin install <name>` again |
+
+`radar doctor` lists each plugin a role uses that isn't ready, with its first fix, and how much disk plugins take. Radar sees the same list under **Needs fixing**: it runs what it can (`radar plugin install`) and asks you, in your inbox, for the rest, with the exact command.
+
 ## Give a role a plugin
 
-A role uses a plugin by naming it. It then sees every skill the plugin has, and later its MCP servers and commands:
+A role uses a plugin by naming it. It then gets every skill the plugin has, its MCP servers and its commands:
 
 ```bash
 radar role set writer --plugins demo-video
@@ -126,6 +214,7 @@ Version ranges read like npm's and Python's: `>=7`, `>=3.9,<4.0`, `^1.2`, `~1.2.
 |---|---|
 | `~/.radar/plugins/<name>/` | The plugin, as you added it |
 | `~/.radar/plugins-data/<name>/` | What it installs and keeps: its packages, downloads, caches. `${CLAUDE_PLUGIN_DATA}` in its manifest. |
+| `~/.radar/plugins-bin/` | One small script per `bin/` command, on every agent's `PATH` |
 
 Radar never installs a plugin's hooks: every action an agent takes already goes through Radar's own check, and a plugin's hook would run beside it.
 
