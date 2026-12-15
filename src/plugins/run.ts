@@ -12,6 +12,7 @@ import { styleEnv } from "../styles/styles.ts";
 import { settingValues } from "./config.ts";
 import { dataDir, type Plugin } from "./plugins.ts";
 import { expand, rootEnv, which } from "./requirements.ts";
+import { grantedScopes, scopesVar } from "./scopes.ts";
 
 /** `CLAUDE_PLUGIN_OPTION_<KEY>`: how Claude Code hands a setting to a plugin's processes. */
 const optionVar = (key: string) => `CLAUDE_PLUGIN_OPTION_${key.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`;
@@ -59,21 +60,13 @@ export function pluginEnv(
       : {}),
     ...Object.fromEntries(Object.entries(settings).map(([k, v]) => [optionVar(k), v])),
     ...own,
-    // What the services module holds its commands to for this plugin (src/services/script-use.ts).
+    // What the services module holds its commands to for this plugin (src/services/script-use.ts): what the person
+    // approved, and nothing while it asks for more.
     RADAR_HOME: c.home.root,
     RADAR_PLUGIN: p.name,
-    RADAR_PLUGIN_SERVICES: declaredServices(p),
+    RADAR_PLUGIN_SERVICES: scopesVar(grantedScopes(c.db, p)),
     PATH: path,
   };
-}
-
-/** Every service the plugin or one of its skills says it uses, at the most access any asks: `linear:read,slack:write`. */
-export function declaredServices(p: Plugin): string {
-  const r = p.manifest.radar;
-  const all = new Map<string, "read" | "write">();
-  for (const n of [r, ...Object.values(r.skills ?? {})])
-    for (const [id, access] of Object.entries(n.services ?? {})) if (all.get(id) !== "write") all.set(id, access);
-  return [...all].map(([id, access]) => `${id}:${access}`).join(",");
 }
 
 function outputStyle(home: Home): string {

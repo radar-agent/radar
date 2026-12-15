@@ -1,6 +1,6 @@
 // `radar mcp tools <server>` and `radar mcp call <server> <tool> [key=value …]`: a connected MCP server's tools, from a
 // script or a terminal, signed in as Radar signs agents in (src/services/mcp-client.ts). Who may: the person, any; an
-// agent, a server its role is given (changes as the lead only); a plugin's command, the services its manifest names.
+// agent, a server its role is given (changes as the lead only); a plugin's command, what the person approved for it.
 import { bool, flag, need, UsageError } from "../../../cli/args.ts";
 import { defineCommand } from "../../../cli/command.ts";
 import { out } from "../../../cli/output.ts";
@@ -17,10 +17,11 @@ function allowed(c: ServiceCtx, name: string): { s: Service; mayWrite: boolean }
   const s = serviceByMcp(name, c.cfg);
   if (!s?.mcp) throw new UsageError(`no MCP server ${name} (radar mcp list)`);
   const access = mcpAccess(c, s);
-  if (!access) throw new UsageError(`${name} isn't given to your role (${c.role}): ask your lead (today, Radar) for what you need from it`);
-  const refused = pluginRefused(s, "read");
-  if (refused) throw new UsageError(refused);
-  return { s, mayWrite: access === "write" && !pluginRefused(s, "write") };
+  if (!access)
+    throw new UsageError(
+      pluginRefused(s, "read") ?? `${name} isn't given to your role (${c.role}): ask your lead (today, Radar) for what you need from it`,
+    );
+  return { s, mayWrite: access === "write" };
 }
 
 /** A key=value argument: the value as JSON when it reads as JSON (numbers, true, lists), else as text. */

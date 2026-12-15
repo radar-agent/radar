@@ -2,6 +2,7 @@
 // programs, setup steps, packages, settings, harness abilities, services, other plugins, Radar's version), each saying
 // ready, installable (what's missing Radar can install, each step listed) or unavailable (what's missing and how to get
 // it). A new kind of requirement is a checker added here, not a change to the rest.
+
 import { accessSync, constants, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Ability } from "../harness/harness.ts";
@@ -10,6 +11,7 @@ import { run } from "../lib/run.ts";
 import { RADAR_VERSION } from "../lib/version.ts";
 import { type Needs, needsOf, type Program, type SetupStep } from "./manifest.ts";
 import { dataDir, type Plugin, type PluginServer } from "./plugins.ts";
+import { scopeWords } from "./scopes.ts";
 import { satisfies, versionIn } from "./semver.ts";
 
 export type Status = "ready" | "installable" | "unavailable";
@@ -49,6 +51,8 @@ export type CheckCtx = {
   setting: (plugin: string, key: string) => boolean;
   /** Whether a plugin of this name is installed. */
   installed: (name: string) => boolean;
+  /** The services the plugin asks for that the person hasn't approved (src/plugins/scopes.ts). */
+  unapproved: (p: Plugin) => Record<string, "read" | "write">;
 };
 
 /** The first file named `program` on PATH that can be run, or null. */
@@ -260,6 +264,22 @@ const NEEDS: { kind: string; check: (c: CheckCtx, n: Needs, p: Plugin) => Findin
 /** The checkers of a whole plugin: what it installs into its data folder, its settings, the plugins it needs, Radar's
  *  version. */
 const PLUGIN: { kind: string; check: (c: CheckCtx, p: Plugin) => Finding[] }[] = [
+  {
+    kind: "access",
+    check: (c, p) => {
+      const ask = Object.entries(c.unapproved(p));
+      if (!ask.length) return [];
+      const words = ask.map(([id, a]) => scopeWords(id, a)).join(", ");
+      return [
+        {
+          kind: "access",
+          what: `asks to ${words}, which you haven't approved`,
+          status: "unavailable",
+          fix: `the person approves what it may use: radar plugin approve ${p.name}`,
+        },
+      ];
+    },
+  },
   {
     kind: "radar",
     check: (_c, p) => {

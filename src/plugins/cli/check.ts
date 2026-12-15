@@ -12,6 +12,7 @@ import { checkCtx } from "../context.ts";
 import { draftDir } from "../drafts.ts";
 import { findPlugin, type Plugin, readAll, readPlugin } from "../plugins.ts";
 import { checkPlugin, type Finding, type PluginCheck, type Status } from "../requirements.ts";
+import { approval, requestedScopes, scopeWords, unapproved } from "../scopes.ts";
 
 export const PLUGIN_CONTEXT = { proc: "cli", console: "warn" } as const;
 
@@ -57,6 +58,14 @@ export function checkText(c: Ctx, name: string, harness?: string, draft = false)
     if (own) lines.push(...s.findings.map((f) => `  ${findingLine(f)}`));
     if (s.compatibility) lines.push(`  Its own words on what it needs (not checked): ${s.compatibility}`);
   }
+  const asks = Object.entries(requestedScopes(p));
+  if (asks.length && !draft) {
+    const ok = approval(c.db, p.name);
+    const pending = Object.keys(unapproved(c.db, p)).length > 0;
+    lines.push(
+      `Access: ${asks.map(([id, x]) => scopeWords(id, x)).join(", ")} (${pending ? `not approved: radar plugin approve ${p.name}` : `approved by ${ok?.by.replace(/^human:/, "") ?? "you"}`})`,
+    );
+  } else if (asks.length) lines.push(`Access it will ask for: ${asks.map(([id, x]) => scopeWords(id, x)).join(", ")}`);
   if (p.roles.length) lines.push(`Roles: ${p.roles.map((x) => x.name).join(", ")}`);
   if (p.servers.length) lines.push(`MCP servers: ${p.servers.map((x) => x.name).join(", ")}`);
   if (p.bin.length) {

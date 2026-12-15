@@ -23,6 +23,7 @@ import { Empty, Markdown, PageHeader, Skeleton } from "@/components/ui/misc";
 import { Switch } from "@/components/ui/switch";
 import {
   api,
+  type PluginAccess,
   type PluginAction,
   type PluginDetail,
   type PluginPage,
@@ -106,6 +107,56 @@ function OnOff({ p, person }: { p: Pick<PluginSummary, "name" | "displayName" | 
       aria-label={p.enabled ? `Switch ${p.displayName} off` : `Switch ${p.displayName} on`}
       title={p.enabled ? "On: its skills, roles, pages and jobs are used" : "Off: nothing of it is used until it's on again"}
     />
+  );
+}
+
+/** What it asks to use of the person's services: approved like an app's permissions, and asked again when it asks for more. */
+function Access({ plugin, access, person }: { plugin: string; access: PluginAccess; person: boolean }) {
+  const act = useAction(
+    (what: "approve" | "revoke") => api(`/api/plugins/${plugin}/${what}`, { method: "POST" }),
+    (_r, what) => (what === "approve" ? "Approved" : "Taken back"),
+  );
+  return (
+    <Section title="Access" className={access.pending ? "border-warning" : undefined}>
+      <p className="mb-2 text-sm text-muted-foreground">
+        {access.pending
+          ? access.approved
+            ? "It asks for more than you approved. It won't run until you approve again."
+            : "It asks to use these of your connected services. It won't run until you approve."
+          : "Its commands may use these, whichever role runs them, and nothing else of your services."}
+      </p>
+      <ul className="flex flex-col gap-1 text-sm">
+        {access.asks.map((a) => (
+          <li key={a.service} className="flex items-center gap-2">
+            <span aria-hidden>{access.pending && a.fresh ? "•" : "✓"}</span>
+            <span className="first-letter:uppercase">{a.words}</span>
+            {access.pending && a.fresh && access.approved ? (
+              <Badge variant="outline" className="text-xs">
+                new
+              </Badge>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {access.pending ? (
+          <Button size="sm" disabled={!person || act.isPending} onClick={() => act.mutate("approve")}>
+            Approve
+          </Button>
+        ) : null}
+        {access.approved ? (
+          <Button size="sm" variant="ghost" disabled={!person || act.isPending} onClick={() => act.mutate("revoke")}>
+            Take back
+          </Button>
+        ) : null}
+        {!person ? <span className="text-xs text-muted-foreground">Only the person approves.</span> : null}
+        {access.approved && !access.pending ? (
+          <span className="text-xs text-muted-foreground">
+            Approved by {access.approved.by}, {agoText(access.approved.at)}
+          </span>
+        ) : null}
+      </div>
+    </Section>
   );
 }
 
@@ -453,6 +504,8 @@ export function PluginPageView({ name }: { name: string }) {
         </p>
       ) : null}
 
+      {p.access.pending ? <Access plugin={p.name} access={p.access} person={p.person} /> : null}
+
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-4">
           {p.pages.length ? (
@@ -501,6 +554,7 @@ export function PluginPageView({ name }: { name: string }) {
         </div>
 
         <div className="flex flex-col gap-4">
+          {p.access.asks.length && !p.access.pending ? <Access plugin={p.name} access={p.access} person={p.person} /> : null}
           <Section title={p.check.status === "ready" ? "Ready here" : "To make it ready"}>
             {p.actions.length ? (
               <Actions actions={p.actions} />

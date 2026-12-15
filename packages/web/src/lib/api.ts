@@ -813,5 +813,13 @@ export type PluginDetail = Omit<PluginSummary, "jobs"> & {
   }[];
   runs: string[];
   history: PluginRun[];
+  access: PluginAccess;
   person: boolean;
+};
+
+/** What a plugin asks to use of the person's connected services, and whether they approved it. */
+export type PluginAccess = {
+  asks: { service: string; access: "read" | "write"; words: string; fresh: boolean }[];
+  pending: boolean;
+  approved: { by: string; at: number } | null;
 };

@@ -9,6 +9,7 @@ import { compile } from "../src/context/compile.ts";
 import { APP_DEFAULTS } from "../src/lib/home.ts";
 import { dataDir, pluginsDir, readPlugin, setBuiltInDir } from "../src/plugins/plugins.ts";
 import { pluginEnv } from "../src/plugins/run.ts";
+import { approveScopes } from "../src/plugins/scopes.ts";
 import { styleFiles, styleSection } from "../src/styles/styles.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -68,7 +69,7 @@ test("a plugin's script gets the style's CSS, guide and kit as RADAR_STYLE_*", (
   assert.match(env.RADAR_STYLE_KIT ?? "", /acme\/kit$/);
 });
 
-test("a plugin's command is told which services its manifest names, at the most access any skill asks", () => {
+test("a plugin's command is told the services the person approved for it, and reaches the Radar that ran it", () => {
   const root = join(pluginsDir(w.home), "health");
   mkdirSync(join(root, ".claude-plugin"), { recursive: true });
   writeFileSync(
@@ -82,6 +83,8 @@ test("a plugin's command is told which services its manifest names, at the most 
   writeFileSync(join(root, "skills", "post", "SKILL.md"), "---\nname: post\ndescription: Posts.\n---\nGo.\n");
   const p = readPlugin(w.home, root);
   assert.ok(p);
+  assert.equal(pluginEnv(w, p, { PATH: "/usr/bin" }).RADAR_PLUGIN_SERVICES, "", "nothing until the person approves");
+  approveScopes(w, "human:me", p);
   const env = pluginEnv(w, p, { PATH: "/usr/bin" });
   assert.equal(env.RADAR_PLUGIN, "health");
   assert.equal(env.RADAR_PLUGIN_SERVICES, "intercom:read,slack:write");

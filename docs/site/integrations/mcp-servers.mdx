@@ -192,7 +192,7 @@ Who may call what:
 
 - **You**: any tool on any server you connected.
 - **An agent**: only a server its role gets. Radar itself may change things where **agents may** allows it; other roles only read.
-- **A plugin's command** (run by `radar plugin run`): only the servers and services its manifest names in `metadata.radar.services`, and only to read unless it says `"write"`. This holds a plugin to what it says it does. It isn't a sandbox: a plugin's code runs as whoever runs it.
+- **A plugin's command** (run by `radar plugin run`): the servers and services you [approved](/docs/using-radar/plugins#approve-what-it-may-use) for it from its manifest's `metadata.radar.services`, only to read unless it says `"write"`, whichever role runs it. This holds a plugin to what it says it does. It isn't a sandbox: a plugin's code runs as whoever runs it.
 
 A call that changes something is recorded like an agent's. A server that signs in through the AI coding tool itself (`--auth oauth` without Radar's sign-in) can't be called from a script.
 

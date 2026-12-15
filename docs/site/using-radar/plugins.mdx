@@ -13,7 +13,7 @@ Say Sam's team has a plugin that turns a screen recording into a narrated demo v
 
 1. Add it: `radar plugin add <folder | git URL | marketplace> [<plugin>]`, or put its folder in `~/.radar/plugins/`.
 2. Run `radar plugin check <name>`. It ends with **What to do**: each line is a command, and says whether it's yours or Radar can run it.
-3. Run what it says. Usually that's `radar plugin install <name>`, with `--programs` when the plugin needs a program for the whole machine (such as `brew install ffmpeg`), and `radar plugin config <name> <key>` for a key it needs.
+3. Run what it says. Usually that's `radar plugin install <name>`, with `--programs` when the plugin needs a program for the whole machine (such as `brew install ffmpeg`), and `radar plugin config <name> <key>` for a key it needs. When it uses your services, `install` shows which and asks you to [approve](#approve-what-it-may-use) them.
 4. Give a role the plugin: `radar role set writer --plugins <name>`.
 5. Run `radar plugin check <name>` again until it says `ready`.
 
@@ -208,6 +208,29 @@ Still to do:
 - **For the whole machine** (`brew install`, `apt-get install`): only with `--programs`, and only you. Radar's agents are refused `brew install` and its like, and `radar plugin install --programs`.
 - **Python packages need uv.** Without it, `check` lists `brew install uv` as a program to install first.
 
+## Approve what it may use
+
+A plugin that reads your Linear issues or posts to Slack asks first, the way an app asks for permissions when you install it. You approve once, and its commands can then use those services for whichever agent runs them, including a worker that couldn't reach them on its own. If an update asks for more, it stops until you approve again.
+
+For example, a dev digest plugin asks to read Linear and Intercom and to post to Slack. `radar plugin install dev-digest` shows that list and asks before it installs anything. Once you say yes, the weekday job that writes the digest can read the day's issues, though the worker that runs it has no Linear access of its own. The post still waits for your OK in the inbox.
+
+How it works:
+
+- **What it asks for** is the `services` its manifest names, its own and its skills', each `read` or `write`. `radar plugin check <name>` lists them on its `Access` line, and the plugin's page in the web UI shows them in an **Access** panel with an **Approve** button.
+- **Until you approve**, the plugin isn't ready: `radar plugin check` lists `you: radar plugin approve <name>`, its jobs don't run, and its commands get none of your services.
+- **Once you approve**, a command started by `radar plugin run` may use exactly those services, at that access, whichever role runs it (`radar <service> <verb>`, `radar mcp call`). It can use no other service, even when the role running it could. A message it sends follows your grants for that service (`radar services`), as Radar's own do.
+- **When it asks for more** (a new service, or `write` where you approved `read`), its commands get none of your services until you approve again. Asking for less needs nothing.
+
+The commands:
+
+| Command | What it does |
+|---|---|
+| `radar plugin approve <name>` | Shows what it asks for, and what's new since you last approved |
+| `radar plugin approve <name> --yes` | Approves all of it |
+| `radar plugin revoke <name>` | Takes it back. Radar can do this too, when a plugin misbehaves |
+
+Only you approve. Radar's agents are refused `radar plugin approve`, and so is Radar when it relays what you said in chat. An agent can't pass itself off as a plugin either: a command that sets `RADAR_PLUGIN` or `RADAR_PLUGIN_SERVICES` is refused. Approval holds a plugin to what it says it does. It isn't a sandbox: a plugin's code runs as whoever runs it, so add only plugins you trust.
+
 ## Its settings
 
 A plugin's settings are its `userConfig`. `radar plugin config <name>` lists them and whether each is set:
@@ -317,7 +340,7 @@ A plugin can ask for work on a schedule, in `metadata.radar.jobs`. A job does on
 
 `radar plugin jobs` lists each job, its schedule, when it's next due, and the task it last filed or the run it last started. A job's schedule starts counting when Radar first reads it, so adding a plugin never files a backlog of past runs. When a job falls due while its last task is still open or its last run is still going, or while it can't run here, Radar skips that run, records why, and lists the plugin under **Needs fixing** with its fix.
 
-A command Radar runs on its own runs with Radar's permissions: it may use what the plugin's manifest names in `services`, and a message it sends to people waits for your OK, as Radar's own would. `radar plugin runs [<name>]` lists the recent background runs and how each ended; `radar plugin runs --log <run>` shows one's output. Each run's output is kept in the plugin's data folder, under `.runs/`.
+A command Radar runs on its own runs with Radar's permissions: it may use the services you [approved](#approve-what-it-may-use) for the plugin, and a message it sends to people waits for your OK, as Radar's own would. `radar plugin runs [<name>]` lists the recent background runs and how each ended; `radar plugin runs --log <run>` shows one's output. Each run's output is kept in the plugin's data folder, under `.runs/`.
 
 ## Pages of its own
 
@@ -349,7 +372,7 @@ Radar uses the fields Claude Code's `plugin.json` already has, with their meanin
 | `setup` | Steps run once into its data folder, each with a file that says it's done | `{ "run": ["npx", "playwright", "install", "chromium"], "done": "ms-playwright" }` |
 | `env` | Variables its scripts read, from Radar's paths and its settings | `{ "DEMO_VIDEO_CACHE": "${CLAUDE_PLUGIN_DATA}" }` |
 | `harness` | What the AI coding tool must be able to do: `artifacts`, `mcp`, `subagents`, `web`, `images` | `["artifacts"]` |
-| `services` | Services and MCP servers Radar connects to, and the access needed. Its commands may use only these (`radar mcp call`, `radar <service> <verb>`), and only to read unless it says `write` | `{ "linear": "read", "intercom": "read" }` |
+| `services` | Services and MCP servers Radar connects to, and the access needed. You [approve](#approve-what-it-may-use) these; its commands may then use only these (`radar mcp call`, `radar <service> <verb>`), and only to read unless it says `write` | `{ "linear": "read", "intercom": "read" }` |
 | `attended` | It needs you there; unattended runs skip it | `true` |
 | `outputs` | What it makes, best first | `["artifact", "file"]` |
 | `skills.<name>` | Any of the above for one skill only | `{ "demo-video": { "programs": [ … ] } }` |

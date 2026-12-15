@@ -53,4 +53,13 @@ export const PLUGINS_MIGRATIONS: string[] = [
   );
   CREATE INDEX plugin_runs_by_plugin ON plugin_runs (plugin, started_at);
   `,
+  // 4: the access the person approved for each plugin: what its commands may use of each connected service.
+  `
+  CREATE TABLE plugin_grants (
+    plugin       TEXT PRIMARY KEY,
+    scopes       TEXT NOT NULL,             -- JSON: service id -> read | write, as the plugin asked when approved
+    granted_by   TEXT NOT NULL,
+    granted_at   INTEGER NOT NULL
+  );
+  `,
 ];

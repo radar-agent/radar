@@ -16,6 +16,7 @@ import { MIME, PAGE_CSP, PAGE_PREFIX, pageFile, pageViews } from "./pages.ts";
 import { dataDir, findPlugin, inside, type Plugin, readAll } from "./plugins.ts";
 import { checkPlugin } from "./requirements.ts";
 import { commandWords, RunError, recentRuns, startRun, stillRunning } from "./runs.ts";
+import { approval, approveScopes, requestedScopes, revokeScopes, ScopeError, scopeWords, unapproved } from "./scopes.ts";
 import { runsWhat, SourceError, setEnabled } from "./sources.ts";
 
 const NAME = "([a-z0-9][a-z0-9._-]*)";
@@ -93,7 +94,24 @@ function detail(r: RouteRequest, p: Plugin) {
       })),
     runs: runsWhat(p),
     history: recentRuns(r.c.db, p.name, 10),
+    access: accessOf(r, p),
     person: isPerson(r.actor),
+  };
+}
+
+/** What the plugin asks to use of the person's services, what's new since they approved, and who approved it. */
+function accessOf(r: RouteRequest, p: Plugin) {
+  const fresh = unapproved(r.c.db, p);
+  const ok = approval(r.c.db, p.name);
+  return {
+    asks: Object.entries(requestedScopes(p)).map(([service, access]) => ({
+      service,
+      access,
+      words: scopeWords(service, access),
+      fresh: service in fresh,
+    })),
+    pending: Object.keys(fresh).length > 0,
+    approved: ok ? { by: ok.by.replace(/^human:/, ""), at: ok.at } : null,
   };
 }
 
@@ -101,7 +119,8 @@ const mine = <T>(f: () => T): T => {
   try {
     return f();
   } catch (e) {
-    if (e instanceof SourceError || e instanceof ConfigError) throw new HttpError(e.message.includes("person's") ? 403 : 400, e.message);
+    if (e instanceof SourceError || e instanceof ConfigError || e instanceof ScopeError)
+      throw new HttpError(e.message.includes("person's") ? 403 : 400, e.message);
     throw e;
   }
 };
@@ -123,6 +142,16 @@ export const ROUTES: UiRoute[] = [
     handle: (r) => {
       const p = pluginOf(r);
       mine(() => setEnabled(r.c, r.actor, p.name, r.params[1] === "on"));
+      return detail(r, pluginOf(r));
+    },
+  },
+  {
+    method: "POST",
+    path: new RegExp(`/api/plugins/${NAME}/(approve|revoke)`),
+    handle: (r) => {
+      const p = pluginOf(r);
+      if (r.params[1] === "approve") mine(() => approveScopes(r.c, r.actor, p));
+      else mine(() => revokeScopes(r.c, r.actor, p.name));
       return detail(r, pluginOf(r));
     },
   },

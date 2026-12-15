@@ -15,6 +15,7 @@ import { secretName } from "./config.ts";
 import * as settings from "./data/plugin-settings.ts";
 import * as sources from "./data/plugin-sources.ts";
 import { dataDir, findPlugin, offFile, originsFile, type Plugin, pluginsDir, pluginsOff, readPlugin } from "./plugins.ts";
+import { forgetScopes } from "./scopes.ts";
 
 export class SourceError extends Error {
   override name = "SourceError";
@@ -412,6 +413,7 @@ export function removePlugin(c: { db: Db; home: Home }, actor: Actor, name: stri
     if (getMeta(c.db, secretName(name, k))) deleteSecret(c, String(actor), secretName(name, k));
   }
   sources.remove(c.db, name);
+  forgetScopes(c.db, name);
   recordOrigin(c.home, name, false);
   event(c.db, actor, "plugin_removed", null, { plugin: name, trash: trashed });
   return trashed;

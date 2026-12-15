@@ -2,6 +2,7 @@
 import { UsageError } from "../cli/args.ts";
 import { type Command, defineCommand, runIn } from "../cli/command.ts";
 import type { Section } from "../cli/help.ts";
+import { approveCommand, revokeCommand } from "./cli/access.ts";
 import { checkCommand, listCommand, PLUGIN_CONTEXT } from "./cli/check.ts";
 import { draftCommand, releaseCommand } from "./cli/drafts.ts";
 import { configCommand, installCommand } from "./cli/install.ts";
@@ -28,6 +29,8 @@ export const COMMANDS: Command[] = [
   checkCommand,
   addCommand,
   installCommand,
+  approveCommand,
+  revokeCommand,
   configCommand,
   runCommand,
   updateCommand,

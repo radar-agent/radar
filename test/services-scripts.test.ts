@@ -80,17 +80,20 @@ test("a script lists a connected server's tools and calls one, in a session, as 
   await assert.rejects(mcpCall(ctx(), "wiki", "create_page", {}, false), /changes things, and this may only read/);
 });
 
-test("who may: the person anything; the lead a server it's given; another role nothing; a plugin what it names", () => {
+test("who may: the person anything; the lead a server it's given; another role nothing; a plugin what the person approved", () => {
   const s = serviceByMcp("wiki", loadConfig(w.home)) as Service;
   assert.equal(mcpAccess(ctx(), s), "write");
   assert.equal(mcpAccess(ctx("lead"), s), "write");
   assert.equal(mcpAccess(ctx("coder"), s), null);
 
   assert.equal(pluginRefused(s, "read", {}), null, "not a plugin's command");
-  assert.match(pluginRefused(s, "read", { RADAR_PLUGIN: "report", RADAR_PLUGIN_SERVICES: "" }) ?? "", /doesn't say it uses wiki/);
+  assert.match(
+    pluginRefused(s, "read", { RADAR_PLUGIN: "report", RADAR_PLUGIN_SERVICES: "" }) ?? "",
+    /hasn't been given wiki.*radar plugin approve report/,
+  );
   const reads = { RADAR_PLUGIN: "report", RADAR_PLUGIN_SERVICES: "intercom:read,wiki:read" };
   assert.equal(pluginRefused(s, "read", reads), null);
-  assert.match(pluginRefused(s, "write", reads) ?? "", /only reads wiki/);
+  assert.match(pluginRefused(s, "write", reads) ?? "", /may only read wiki/);
   assert.equal(pluginRefused(s, "write", { ...reads, RADAR_PLUGIN_SERVICES: "wiki:write" }), null);
 });
 

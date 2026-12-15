@@ -8,7 +8,7 @@
 import { event } from "../data/db.ts";
 import { unwrapProse } from "../lib/prose.ts";
 import { hold } from "./outbox.ts";
-import { pluginRefused } from "./script-use.ts";
+import { pluginRefused, pluginUse } from "./script-use.ts";
 import { type Action, type ActionArgs, grantOf, isConnected, roleGrants, type Service, type ServiceCtx, ServiceError } from "./service.ts";
 
 /** Why `role` may not run the action, or null when it may. A null role is the person. `granted`: the services the
@@ -26,7 +26,8 @@ export async function runAction(c: ServiceCtx, s: Service, verb: string, a: Acti
     throw new ServiceError(
       `${s.name} has no action ${verb}${s.actions?.length ? ` (it has: ${s.actions.map((x) => x.verb).join(", ")})` : ""}`,
     );
-  const refused = actionRefused(s, act, c.role, roleGrants(c.home, c.role).services) ?? pluginRefused(s, act.access);
+  // In a plugin's command, the access the person approved for the plugin decides, not the role running it.
+  const refused = pluginUse() ? pluginRefused(s, act.access) : actionRefused(s, act, c.role, roleGrants(c.home, c.role).services);
   if (refused) throw new ServiceError(refused);
   const json = a.flags.has("json");
   if (json && !act.run) throw new ServiceError(`radar ${s.id} ${verb} has no --json: it sends, and says where it went`);

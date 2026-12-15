@@ -36,7 +36,8 @@ export function actions(pc: PluginCheck): Action[] {
     if (f.status !== "unavailable" || seen.has(f.what)) continue;
     seen.add(f.what);
     const fix = f.fix ?? "";
-    const person = /^the person /.test(fix) || ["setting", "service", "plugin", "platform", "program", "runtime"].includes(f.kind);
+    const person =
+      /^the person /.test(fix) || ["setting", "service", "plugin", "platform", "program", "runtime", "access"].includes(f.kind);
     out.push({
       who: person ? "you" : "you or Radar",
       do: fix.replace(/^the person [a-z ]+?: /, "") || "no fix Radar knows of",
