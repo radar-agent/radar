@@ -770,6 +770,7 @@ const config: Resource = {
     },
     selfVoice: { type: "string", access: "rw", doc: "the voice Radar speaks in as itself (default radar)" },
     uiStyle: { type: "string", access: "rw", doc: "the style the web UI wears (radar style list)" },
+    outputStyle: { type: "string", access: "rw", doc: "the style everything made for people to read wears (radar style list)" },
     uiPort: { type: "int", access: "rw", doc: "port for radar ui (127.0.0.1 only)" },
     hubPort: { type: "int", access: "rw", doc: "port radar hub listens on for worker machines (HTTPS, every interface)" },
     hubUrl: {

@@ -81,6 +81,8 @@ export type Config = {
   /** The web UI: which style (design tokens) it wears, and the port `radar ui` listens on (127.0.0.1 only). */
   uiStyle: string;
   uiPort: number;
+  /** The style anything made for people to read wears (pages, reports, charts, slides): a style's name (src/styles/). */
+  outputStyle: string;
   /** Where worker machines reach this one (`radar hub`, src/node/hub.ts): the port it listens on (TLS, every
    *  interface), and the URL a join code carries ("" = this machine's first network address). */
   hubPort: number;
@@ -214,6 +216,7 @@ export const DEFAULT_CONFIG: Config = {
   selfVoice: "radar",
   uiStyle: "radar",
   uiPort: 7420,
+  outputStyle: "radar",
   hubPort: 7421,
   hubUrl: "",
   nodeLogDays: 14,
@@ -382,6 +385,7 @@ function validate(c: Config, where: string): Config {
   if (c.heartbeatMs * 2 > c.leaseMs) throw new ConfigError(`${where}: leaseMs must be at least twice heartbeatMs`);
   if (typeof c.selfVoice !== "string") throw new ConfigError(`${where}: selfVoice is a voice name ("" for none)`);
   if (typeof c.uiStyle !== "string" || !c.uiStyle) throw new ConfigError(`${where}: uiStyle is a style name`);
+  if (typeof c.outputStyle !== "string" || !c.outputStyle) throw new ConfigError(`${where}: outputStyle is a style name`);
   if (!Number.isInteger(c.uiPort) || c.uiPort < 0 || c.uiPort > 65535)
     throw new ConfigError(`${where}: uiPort is a port number (0 = any free port)`);
   if (!Number.isInteger(c.hubPort) || c.hubPort < 0 || c.hubPort > 65535) throw new ConfigError(`${where}: hubPort is a port number`);

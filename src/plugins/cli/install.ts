@@ -3,19 +3,31 @@ import { bool, need, UsageError } from "../../cli/args.ts";
 import { defineCommand } from "../../cli/command.ts";
 import { out } from "../../cli/output.ts";
 import { readValue } from "../../cli/prompt.ts";
+import { isPerson } from "../../lib/actor.ts";
 import { actionLines } from "../advice.ts";
 import { ConfigError, describeSettings, setSetting } from "../config.ts";
 import { InstallError, installPlugin } from "../install.ts";
 import { findPlugin } from "../plugins.ts";
+import { approveScopes, unapproved } from "../scopes.ts";
+import { accessLines } from "./access.ts";
 import { PLUGIN_CONTEXT } from "./check.ts";
 
 export const installCommand = defineCommand({
   name: "plugin install",
-  help: "radar plugin install <name> [--programs]   install what it's missing into its data folder; --programs (yours alone) also the programs radar plugin check lists for the whole machine (brew install …)",
+  help: "radar plugin install <name> [--programs]   install what it's missing into its data folder; asks you first to approve what it would use of your services; --programs (yours alone) also the programs radar plugin check lists for the whole machine (brew install …)",
   flags: ["programs"],
   context: PLUGIN_CONTEXT,
   run: (c, a) => {
     const name = need(a.pos[0], "a plugin (radar plugin list)");
+    const p = findPlugin(c.home, name);
+    // What it may use of the person's services is asked first, as an app asks before it installs.
+    if (p && isPerson(String(c.actor)) && process.stdin.isTTY && Object.keys(unapproved(c.db, p)).length) {
+      process.stderr.write(`${accessLines(c.db, p).join("\n")}\n`);
+      if (/^y(es)?$/i.test(readValue("Approve? (y/N)", false).trim())) {
+        approveScopes(c, c.actor, p);
+        process.stderr.write("Approved.\n\n");
+      } else process.stderr.write(`Not approved: ${name} can't run until you do (radar plugin approve ${name}).\n\n`);
+    }
     let r: ReturnType<typeof installPlugin>;
     try {
       r = installPlugin(c, c.actor, name, { programs: bool(a, "programs") });

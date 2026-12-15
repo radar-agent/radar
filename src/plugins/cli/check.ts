@@ -7,10 +7,12 @@ import type { Ctx } from "../../cli/context.ts";
 import { out } from "../../cli/output.ts";
 import { UnknownHarness } from "../../harness/registry.ts";
 import { actionLines, nextStep } from "../advice.ts";
+import { binOwners } from "../bin.ts";
 import { checkCtx } from "../context.ts";
 import { draftDir } from "../drafts.ts";
 import { findPlugin, type Plugin, readAll, readPlugin } from "../plugins.ts";
 import { checkPlugin, type Finding, type PluginCheck, type Status } from "../requirements.ts";
+import { approval, requestedScopes, scopeWords, unapproved } from "../scopes.ts";
 
 export const PLUGIN_CONTEXT = { proc: "cli", console: "warn" } as const;
 
@@ -56,9 +58,27 @@ export function checkText(c: Ctx, name: string, harness?: string, draft = false)
     if (own) lines.push(...s.findings.map((f) => `  ${findingLine(f)}`));
     if (s.compatibility) lines.push(`  Its own words on what it needs (not checked): ${s.compatibility}`);
   }
+  const asks = Object.entries(requestedScopes(p));
+  if (asks.length && !draft) {
+    const ok = approval(c.db, p.name);
+    const pending = Object.keys(unapproved(c.db, p)).length > 0;
+    lines.push(
+      `Access: ${asks.map(([id, x]) => scopeWords(id, x)).join(", ")} (${pending ? `not approved: radar plugin approve ${p.name}` : `approved by ${ok?.by.replace(/^human:/, "") ?? "you"}`})`,
+    );
+  } else if (asks.length) lines.push(`Access it will ask for: ${asks.map(([id, x]) => scopeWords(id, x)).join(", ")}`);
   if (p.roles.length) lines.push(`Roles: ${p.roles.map((x) => x.name).join(", ")}`);
   if (p.servers.length) lines.push(`MCP servers: ${p.servers.map((x) => x.name).join(", ")}`);
-  if (p.bin.length) lines.push(`Commands on an agent's PATH: ${p.bin.join(", ")}`);
+  if (p.bin.length) {
+    lines.push(`Commands on an agent's PATH: ${p.bin.join(", ")}`);
+    const owners = binOwners(c.home.root);
+    for (const cmd of p.bin) {
+      const owner = owners.get(cmd);
+      if (owner && owner !== p.name)
+        lines.push(
+          `  ! ${cmd} is also ${owner}'s, and agents' PATH has ${owner}'s: radar plugin run ${p.name} ${cmd} still runs this one. A command named after the plugin (bin/${p.name}, with ${cmd} as its subcommand) never clashes.`,
+        );
+    }
+  }
   const todo = actionLines(r);
   if (todo.length) lines.push("What to do:", ...todo.map((l) => `  ${l}`));
   if (r.steps.length)
@@ -78,15 +98,22 @@ export const listCommand = defineCommand({
   run: (c, a) => {
     const all = readAll(c.home);
     const ctx = where(c, flag(a, "harness"));
-    const checks: (PluginCheck & { kind: string; version: string | null; description: string; origin: string; overrides: boolean })[] =
-      all.plugins.map((p) => ({
-        ...checkPlugin(ctx, p),
-        kind: p.kind,
-        version: p.version,
-        description: p.description,
-        origin: p.origin,
-        overrides: p.overrides,
-      }));
+    const checks: (PluginCheck & {
+      kind: string;
+      version: string | null;
+      description: string;
+      origin: string;
+      overrides: boolean;
+      enabled: boolean;
+    })[] = all.plugins.map((p) => ({
+      ...checkPlugin(ctx, p),
+      kind: p.kind,
+      version: p.version,
+      description: p.description,
+      origin: p.origin,
+      overrides: p.overrides,
+      enabled: p.enabled,
+    }));
     if (bool(a, "json")) return out(JSON.stringify(checks, null, 2));
     if (!checks.length && !all.duplicates.length)
       return out(
@@ -99,7 +126,7 @@ export const listCommand = defineCommand({
       [
         ...checks.map(
           (x) =>
-            `${MARK[x.status]} ${x.plugin.padEnd(w)}  ${tag(x).padEnd(o)}  ${x.status.padEnd(11)}  ${x.skills.length} skill${x.skills.length === 1 ? "" : "s"}  ${x.description}${nextStep(x) ? `\n  ${" ".repeat(w)}  → ${nextStep(x)}` : ""}`,
+            `${x.enabled ? MARK[x.status] : "○"} ${x.plugin.padEnd(w)}  ${tag(x).padEnd(o)}  ${(x.enabled ? x.status : "off").padEnd(11)}  ${x.skills.length} skill${x.skills.length === 1 ? "" : "s"}  ${x.description}${x.enabled && nextStep(x) ? `\n  ${" ".repeat(w)}  → ${nextStep(x)}` : ""}`,
         ),
         ...(checks.some((x) => x.overrides) ? ["", "* in place of the built-in plugin of its name"] : []),
         ...all.duplicates.map((d) => `✗ ${d.name.padEnd(w)}  passed over: another plugin is called ${d.name} (${d.root})`),

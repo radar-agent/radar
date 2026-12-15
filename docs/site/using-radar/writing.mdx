@@ -76,7 +76,30 @@ A draft from `radar write` never sends itself. What happens next depends on wher
 
 The writer role itself only reads: it has no tools that reach outside your machine.
 
-To turn Markdown or a draft into a styled page or a slide deck, `radar render <file.md|draft:id> --as doc|slides` writes an HTML file under `~/.radar/documents/` in Radar's style (`radar style list`).
+To turn Markdown or a draft into a styled page or a slide deck, `radar render <file.md|draft:id> --as doc|slides` writes an HTML file under `~/.radar/documents/` in the style below.
+
+## The look of what Radar makes
+
+Everything Radar and its plugins make for people to look at (a page, a report, a chart, slides) can share one look: your company's colours, type and layout, instead of each agent picking its own. You choose the style once, and every agent is told to use it.
+
+A style has up to three parts, in `~/.radar/styles/`:
+
+| Part | Where | What it holds |
+|---|---|---|
+| Tokens | `<name>.tokens.json` | Colours, type and spacing as [design tokens](https://www.designtokens.org/) (with a `dark` group for dark mode). Required. |
+| Guide | `<name>/guide.md` | How things made in it look and read: layout, charts, tone. Agents read it before they design anything. |
+| Kit | `<name>/kit/` | Files pasted into a page as they are, never retyped: a stylesheet, a light and dark switch. |
+
+```bash
+radar style list                                  # every style, and which one is in use where
+radar style show acme                             # where its tokens, guide and kit are
+radar style css acme                              # its tokens as CSS variables
+radar patch config config --outputStyle acme      # what Radar makes wears acme
+```
+
+**Style of what Radar makes** ([`outputStyle`](/docs/reference/config#outputstyle), `radar` until you change it) is the one in use; **Theme** ([`uiStyle`](/docs/reference/config#uistyle)) is the web UI's own and can differ. Each agent's instructions name the style, its guide and its kit. A plugin's commands get them as `RADAR_STYLE` (its name), `RADAR_STYLE_CSS` (a file of its tokens as CSS variables), `RADAR_STYLE_GUIDE` and `RADAR_STYLE_KIT` (when it has them), so a script that builds a page can inline them ([plugins](/docs/using-radar/plugins#run-its-commands)).
+
+Radar doesn't check that an agent followed the guide: it's instructions, read by the agent, not a rule enforced on every page.
 
 ## Make it yours
 

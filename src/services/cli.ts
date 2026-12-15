@@ -5,6 +5,7 @@ import type { Section } from "../cli/help.ts";
 import { serviceCommands } from "./cli/actions.ts";
 import connect from "./cli/connect.ts";
 import mcpAdd from "./cli/mcp/add.ts";
+import { mcpCallCommand, mcpToolsCommand } from "./cli/mcp/call.ts";
 import mcpList from "./cli/mcp/list.ts";
 import mcpLogin from "./cli/mcp/login.ts";
 import mcpLogout from "./cli/mcp/logout.ts";
@@ -30,6 +31,8 @@ export const COMMANDS: Command[] = [
   mcpLogin,
   mcpLogout,
   mcpRemove,
+  mcpToolsCommand,
+  mcpCallCommand,
   mcpAuth,
   mcpProxy,
   mcpRun,
@@ -60,6 +63,8 @@ export const HELP: Section = {
     "mcp login",
     "mcp logout",
     "mcp remove",
+    "mcp tools",
+    "mcp call",
     "services set#3",
     "services set#4",
     "outbox",

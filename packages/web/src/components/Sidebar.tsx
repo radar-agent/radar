@@ -18,6 +18,7 @@ import {
   MoonIcon,
   PenLineIcon,
   PlugIcon,
+  PuzzleIcon,
   ScaleIcon,
   SearchIcon,
   SlidersHorizontalIcon,
@@ -62,6 +63,13 @@ export const NAV: { id: string; href: string; label: string; icon: LucideIcon; h
   },
   { id: "git-hosts", href: "#/git-hosts", label: "Git hosts", icon: GitBranchIcon, hint: "Where your repos' pull requests live" },
   { id: "services", href: "#/services", label: "Services", icon: PlugIcon, hint: "What Radar reads from, and when" },
+  {
+    id: "plugins",
+    href: "#/plugins",
+    label: "Plugins",
+    icon: PuzzleIcon,
+    hint: "What plugins add: skills, roles, pages and jobs; on or off, and ready or not",
+  },
   { id: "insights", href: "#/insights", label: "Insights", icon: ChartColumnIcon, hint: "Where the agents' tokens and time go" },
   { id: "activity", href: "#/activity", label: "Activity", icon: ActivityIcon, hint: "How the work is going, and the log" },
   {

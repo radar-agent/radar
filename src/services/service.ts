@@ -64,7 +64,8 @@ export type Action = {
   help: string | string[];
   /** read: only looks; write: changes something in the service (recorded as a service_call event). */
   access: "read" | "write";
-  run?: (c: ServiceCtx, a: ActionArgs) => Promise<string>;
+  /** What it prints; a read may also return its `data`, which `--json` prints instead, for scripts. */
+  run?: (c: ServiceCtx, a: ActionArgs) => Promise<string | { text: string; data: unknown }>;
   send?: Send;
 };
 

@@ -2,12 +2,14 @@
 import { UsageError } from "../cli/args.ts";
 import { type Command, defineCommand, runIn } from "../cli/command.ts";
 import type { Section } from "../cli/help.ts";
+import { approveCommand, revokeCommand } from "./cli/access.ts";
 import { checkCommand, listCommand, PLUGIN_CONTEXT } from "./cli/check.ts";
 import { draftCommand, releaseCommand } from "./cli/drafts.ts";
 import { configCommand, installCommand } from "./cli/install.ts";
 import { jobsCommand } from "./cli/jobs.ts";
-import { mcpServeCommand, runCommand } from "./cli/run.ts";
-import { addCommand, removeCommand, updateCommand } from "./cli/sources.ts";
+import { mcpServeCommand, runCommand, runJobCommand } from "./cli/run.ts";
+import { refreshCommand, runsCommand } from "./cli/runs.ts";
+import { addCommand, offCommand, onCommand, removeCommand, updateCommand } from "./cli/sources.ts";
 
 /** `radar plugin`: on its own, the list. */
 const plugin = defineCommand({
@@ -27,14 +29,21 @@ export const COMMANDS: Command[] = [
   checkCommand,
   addCommand,
   installCommand,
+  approveCommand,
+  revokeCommand,
   configCommand,
   runCommand,
   updateCommand,
   removeCommand,
+  onCommand,
+  offCommand,
   jobsCommand,
   draftCommand,
   releaseCommand,
   mcpServeCommand,
+  runJobCommand,
+  runsCommand,
+  refreshCommand,
 ].map((c) => ({ ...c, group: "plugins" }));
 
 export const HELP: Section = {

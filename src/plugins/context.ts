@@ -9,6 +9,7 @@ import type { Home } from "../lib/home.ts";
 import { settingIsSet } from "./config.ts";
 import { listPlugins } from "./plugins.ts";
 import type { CheckCtx } from "./requirements.ts";
+import { unapproved } from "./scopes.ts";
 
 export type Where = {
   /** Check against this harness only (`--harness`); otherwise every installed one. */
@@ -44,5 +45,6 @@ export function checkCtx(c: { db: Db; home: Home; cfg: Config }, w: Where = {}):
     service: (id) => serviceAccess(c.db, id),
     setting: (plugin, key) => settingIsSet(c, plugin, key),
     installed: (name) => listPlugins(c.home).some((p) => p.name === name),
+    unapproved: (p) => unapproved(c.db, p),
   };
 }

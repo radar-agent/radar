@@ -176,6 +176,7 @@ import streamRm from "./stream/rm.ts";
 import streamSet from "./stream/set.ts";
 import stream from "./stream.ts";
 import styleCss from "./style/css.ts";
+import styleShow from "./style/show.ts";
 import style from "./style.ts";
 import telemetrySink from "./telemetry-sink.ts";
 import tell from "./tell.ts";
@@ -385,6 +386,7 @@ export const COMMANDS: Command[] = [
   streamSet,
   style,
   styleCss,
+  styleShow,
   telemetrySink,
   tell,
   trace,

@@ -718,3 +718,108 @@ export type FlowStage = {
   numbers: FlowNumbers[];
 };
 export type Flow = { days: number; ends: Record<string, string>; stages: FlowStage[]; workflows: FlowWorkflow[] };
+
+/** A plugin as the Plugins page shows it (src/plugins/web.ts). */
+export type PluginStatus = "ready" | "installable" | "unavailable";
+export type PluginPage = {
+  name: string;
+  title: string;
+  description?: string;
+  refresh?: string;
+  url: string;
+  builtAt: number | null;
+  refreshing: boolean;
+  problem: string | null;
+};
+/** A command Radar ran for a plugin in the background: a job's, or a page's refresh. */
+export type PluginRun = {
+  id: string;
+  plugin: string;
+  job: string | null;
+  words: string[];
+  started_at: number;
+  ended_at: number | null;
+  exit_code: number | null;
+  status: "running" | "ok" | "failed" | "lost";
+  tail: string;
+};
+export type PluginAction = { who: "you" | "you or Radar"; do: string; why: string };
+export type PluginSummary = {
+  name: string;
+  displayName: string;
+  tagline: string;
+  description: string;
+  version: string | null;
+  author: { name: string; url: string | null } | null;
+  license: string | null;
+  keywords: string[];
+  category: string;
+  color: string | null;
+  icon: string | null;
+  screenshots: string[];
+  useFor: string[];
+  examples: string[];
+  links: { label: string; url: string }[];
+  privacy: string | null;
+  hasReadme: boolean;
+  origin: "built-in" | "added" | "made by Radar" | "yours" | "this repo's";
+  overrides: boolean;
+  enabled: boolean;
+  kind: "plugin" | "skill";
+  status: PluginStatus;
+  next: PluginAction | null;
+  skills: { name: string; description: string }[];
+  roles: string[];
+  servers: string[];
+  commands: string[];
+  jobs: string[];
+  pages: PluginPage[];
+  usedBy: string[];
+  source: { kind: string; source: string; ref: string | null; sha: string | null; updatedAt: number } | null;
+  problems: { level: "error" | "warning"; where: string; says: string }[];
+};
+export type PluginsView = { plugins: PluginSummary[]; duplicates: { name: string; root: string }[]; person: boolean };
+export type PluginFinding = { kind: string; what: string; status: PluginStatus; fix?: string };
+export type PluginDetail = Omit<PluginSummary, "jobs"> & {
+  readme: string | null;
+  readmeHtml: string | null;
+  root: string;
+  data: string;
+  check: {
+    status: PluginStatus;
+    findings: PluginFinding[];
+    skills: { name: string; status: PluginStatus; findings: PluginFinding[]; attended: boolean; compatibility: string | null }[];
+  };
+  actions: PluginAction[];
+  settings: {
+    key: string;
+    title: string;
+    description: string;
+    type: string;
+    required: boolean;
+    sensitive: boolean;
+    set: boolean;
+    value: string | null;
+  }[];
+  jobs: {
+    name: string;
+    skill: string | null;
+    brief: string | null;
+    run: string[] | null;
+    every: string | null;
+    next: number | null;
+    problem: string | null;
+    lastTicket: string | null;
+  }[];
+  runs: string[];
+  history: PluginRun[];
+  access: PluginAccess;
+  person: boolean;
+};
+
+/** What a plugin asks to use of the person's connected services, and whether they approved it. */
+export type PluginAccess = {
+  asks: { service: string; access: "read" | "write"; words: string; fresh: boolean }[];
+  pending: boolean;
+  approved: { by: string; at: number } | null;
+};
