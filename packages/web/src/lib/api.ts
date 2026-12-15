@@ -541,8 +541,10 @@ export type RoleInfo = {
   body: string;
   /** A script role's commands, run instead of an agent; null for an agent's role. */
   script: string[] | null;
-  layer: "app" | "home" | "project";
+  layer: "app" | "module" | "plugin" | "home" | "project";
   builtIn: boolean;
+  /** Where the copy in use came from (src/lib/layers.ts, Origin). */
+  origin: "built-in" | "yours" | "added" | "made by Radar" | "this repo's";
   path: string;
 };
 export type RoleChange = { seq: number; at: number; actor: string; role: string; what: string };

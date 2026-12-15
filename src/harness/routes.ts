@@ -16,6 +16,7 @@ import type { Db } from "../data/db.ts";
 import type { Config, HarnessName, Tier } from "../lib/config.ts";
 import { parseRoute, type Route, RouteError, SCRIPT_ROUTE_TEXT, validateRoutes } from "../lib/config-sections.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../lib/effort.ts";
+import type { Home } from "../lib/home.ts";
 import { point } from "../lib/modules.ts";
 import { modelFor } from "./harness.ts";
 import { adapter, harnessLabel } from "./registry.ts";
@@ -65,6 +66,8 @@ export function routesFor(
 export type RouteQuestion = {
   db: Db;
   cfg: Config;
+  /** Radar's home, for an advisor that reads files there (the plugins module: a ticket's skills). */
+  home?: Home;
   role: string;
   ticket: { id: string; title: string; labels: string[]; repo: string | null };
   routes: Route[];

@@ -156,6 +156,8 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "workflows",
       // Radar's commands as typed tools for agents (a module: its files are module.ts and cli.ts, in the top layer)
       "tools",
+      // plugins in Claude Code's format and what each needs (a module: a layer of skills and roles, its commands)
+      "plugins",
       "onboarding",
     ],
   },

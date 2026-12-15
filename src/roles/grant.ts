@@ -8,7 +8,7 @@ import { loadRole } from "./roles.ts";
 
 /** What the change adds, in words: "use bash and write; change files (read-only off); use linear's tools". */
 export function grantWords(home: Home, role: string, p: RolePatch): string[] {
-  let cur: { tools: string[]; mcp: string[]; services: string[] } = { tools: [], mcp: [], services: [] };
+  let cur: { tools: string[]; mcp: string[]; services: string[]; plugins: string[] } = { tools: [], mcp: [], services: [], plugins: [] };
   try {
     cur = loadRole(home, role);
   } catch {}
@@ -20,6 +20,7 @@ export function grantWords(home: Home, role: string, p: RolePatch): string[] {
   if (p.commits === true) out.push("commit its work");
   if (p.mcp) out.push(`use ${and(added(cur.mcp, p.mcp))}'s tools (MCP)`);
   if (p.services) out.push(`read from ${and(added(cur.services, p.services))}`);
+  if (p.plugins) out.push(`use the ${and(added(cur.plugins, p.plugins))} plugin's skills, tools and commands`);
   return out;
 }
 

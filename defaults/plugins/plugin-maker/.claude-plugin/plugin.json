@@ -1,0 +1,6 @@
+{
+  "name": "plugin-maker",
+  "version": "1.0.0",
+  "description": "Making plugins of Radar's own: a tool the person will want again, drafted, tested and handed back for release; and packaging an existing skill as a plugin.",
+  "metadata": { "radar": {} }
+}

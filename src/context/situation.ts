@@ -32,7 +32,7 @@ import { listRepos } from "../pool/repos.ts";
 import { prFollowThrough } from "../prs/closeout.ts";
 import { listPrs, PR_STAGES, prStage, prStatus, STAGE_WORDS, shepherdOffNote } from "../prs/prs.ts";
 import { briefLesson } from "../review/learn.ts";
-import { listRoleInfo } from "../roles/edit.ts";
+import { listRoleInfo, originTag, withMakers } from "../roles/edit.ts";
 import { autonomyLine, autonomyOf, holdOf, holdText } from "../tasks/autonomy.ts";
 import { streamStates } from "../tasks/drive.ts";
 import { roleShown } from "../tasks/stage-roles.ts";
@@ -50,6 +50,15 @@ type Beat = { pid: number; startedAt: number; at: number };
 
 /** The conductor calls this every tick, so anyone can tell whether it's running without looking for processes
  * (it runs inside Herdr, where `pgrep` from another tab can miss it). */
+/** A role's origin as the lead reads it: what's "yours" in a list the person reads is the person's here, and what
+ *  Radar made, the lead's own. */
+const leadsWords = (tag: string) =>
+  tag
+    .replace(/^yours\b/, "the person's")
+    .replace("made by Radar", "made by you")
+    .replace("a plugin Radar made", "a plugin you made")
+    .replace("a plugin you added", "a plugin the person added");
+
 export function writeHeartbeat(home: Home, startedAt: number): void {
   writeFileSync(beatPath(home), JSON.stringify({ pid: process.pid, startedAt, at: nowMs() } satisfies Beat));
 }
@@ -406,9 +415,9 @@ export function situation(
   }
 
   // Roles the lead may give tickets: what each is and what it's for, so a ticket gets the right one (src/roles/).
-  const workers = listRoleInfo(c.home).filter((r) => r.kind === "worker");
+  const workers = withMakers(c.db, listRoleInfo(c.home)).filter((r) => r.kind === "worker");
   lines.push(
-    `- Roles for tickets (\`--role <name>\` on radar new or patch; none: coder with a repo, researcher without; \`radar role show <name>\`):${workers.map((r) => `\n  - ${r.name}${r.layer === "app" ? "" : " (the person's)"}: ${r.description}`).join("")}`,
+    `- Roles for tickets (\`--role <name>\` on radar new or patch; none: coder with a repo, researcher without; \`radar role show <name>\`):${workers.map((r) => `\n  - ${r.name}${r.origin === "built-in" && r.layer !== "plugin" ? "" : ` (${leadsWords(originTag(r))})`}: ${r.description}`).join("")}`,
   );
 
   // Repos.

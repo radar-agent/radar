@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { TOOLS, type Tool } from "../harness/harness.ts";
 import type { Tier } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
-import { frontmatter, listLayered, readLayered } from "../lib/layers.ts";
+import { frontmatter, listLayered, resolveFile } from "../lib/layers.ts";
 
 export const ROLE_KINDS = ["worker", "system"] as const;
 export type RoleKind = (typeof ROLE_KINDS)[number];
@@ -24,6 +24,9 @@ export type Role = {
   domains: string[];
   /** Skills the role can see (names); [] for none, ["*"] for all. */
   skills: string[];
+  /** Plugins it uses, by name: every skill (`<plugin>:<skill>`), MCP server and `bin/` command each one has, beside the
+   *  skills and servers it names one by one. */
+  plugins: string[];
   /** MCP servers it gets the tools of, by name (a connected service's or one from `radar mcp add`), beside the roles
    *  each server names itself. */
   mcp: string[];
@@ -58,6 +61,34 @@ export class RoleError extends Error {
 const list = (v: unknown): string[] =>
   Array.isArray(v) ? v.map(String) : typeof v === "string" && v ? v.split(",").map((s) => s.trim()) : [];
 
+/** Claude Code's tool names, as a plugin's agents (`agents/*.md`) list them, in Radar's (case aside). */
+const CLAUDE_TOOLS: Record<string, Tool> = {
+  multiedit: "edit",
+  notebookedit: "edit",
+  glob: "find",
+  ls: "read",
+  websearch: "web",
+  webfetch: "web",
+  artifact: "artifacts",
+};
+/** A role from a plugin that lists no tools: the read-only research tools, never more than its author named. */
+const PLUGIN_ROLE_TOOLS: Tool[] = ["read", "grep", "find", "web"];
+
+/** A role's tools from its frontmatter. In a plugin's role, Claude Code's names are read as Radar's and a tool Radar
+ *  doesn't give (Task, an MCP tool) is passed over; anywhere else an unknown tool is an error. */
+function toolsOf(name: string, v: unknown, fromPlugin: boolean): Tool[] {
+  if (fromPlugin && (v === undefined || v === "")) return PLUGIN_ROLE_TOOLS;
+  const out: Tool[] = [];
+  for (const raw of list(v)) {
+    const k = raw.trim().toLowerCase();
+    const t = (TOOLS as readonly string[]).includes(k) ? (k as Tool) : fromPlugin ? CLAUDE_TOOLS[k] : undefined;
+    if (t) {
+      if (!out.includes(t)) out.push(t);
+    } else if (!fromPlugin) throw new RoleError(`role ${name}: unknown tool ${raw} (${TOOLS.join(", ")})`);
+  }
+  return out;
+}
+
 /** The role's description. A `use_for` line is read as the rest of the description, and the next edit of the role
  * writes them as one (src/roles/edit.ts). */
 export const describe = (data: Record<string, unknown>): string =>
@@ -72,19 +103,21 @@ export const variantPath = (home: Home, id: string) => join(home.roles, "variant
 /** A role as written, or a version of it (`variant`: a whole role file under variants/ naming this role), which a run
  *  is started as when an advisor chose one (an experiment's challenger). A version keeps the role's name. */
 export function loadRole(home: Home, name: string, variant?: string | null): Role {
+  const at = variant ? null : resolveFile(home, "roles", `${name}.md`);
   const text = variant
     ? existsSync(variantPath(home, variant))
       ? readFileSync(variantPath(home, variant), "utf8")
       : null
-    : readLayered(home, "roles", `${name}.md`);
+    : at
+      ? readFileSync(at.path, "utf8")
+      : null;
   if (text === null)
     throw new RoleError(
       variant ? `no version ${variant} of role ${name}` : `no role ${name} (defaults/roles/${name}.md or ${home.roles}/${name}.md)`,
     );
   const { data, body } = frontmatter(text);
   if (variant && String(data.role ?? "") !== name) throw new RoleError(`version ${variant} is of role ${String(data.role)}, not ${name}`);
-  const tools = list(data.tools) as Tool[];
-  for (const t of tools) if (!TOOLS.includes(t)) throw new RoleError(`role ${name}: unknown tool ${t} (${TOOLS.join(", ")})`);
+  const tools = toolsOf(name, data.tools, at?.layer === "plugin");
   const tier = String(data.tier ?? "frontier");
   if (tier !== "frontier" && tier !== "small") throw new RoleError(`role ${name}: tier is frontier or small`);
   const kind = String(data.kind ?? "worker");
@@ -99,6 +132,8 @@ export function loadRole(home: Home, name: string, variant?: string | null): Rol
     tier,
     domains: list(data.domains),
     skills: list(data.skills),
+    // A plugin's role uses its own plugin's skills and tools unless it says otherwise.
+    plugins: data.plugins === undefined && at?.layer === "plugin" ? [name.slice(0, name.indexOf(":"))] : list(data.plugins),
     mcp: list(data.mcp),
     services: list(data.services),
     readOnly: String(data.read_only ?? "false") === "true",

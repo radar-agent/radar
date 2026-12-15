@@ -1,7 +1,8 @@
 // How to run this radar from a shell: this node and this checkout's entry point, so tabs and hooks never pick up a
 // different install.
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { APP_ROOT, type Home } from "./home.ts";
+import { point } from "./modules.ts";
 
 export const BIN = join(APP_ROOT, "bin", "radar.js");
 export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -19,8 +20,13 @@ export const hookCommand = (event: string, harness: string): string => {
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-/** Writes <home>/bin/radar, a shim for this radar, and returns PATH with it first: every agent Radar starts (in a
- * tab or headless) can run `radar …` whether Radar was installed with npm or runs from a checkout. */
+/** Folders a module adds to the end of every agent's PATH, given Radar's home folder (the plugins module: its plugins'
+ *  `bin/` commands). Last, so none of them shadows a program the agent already has. */
+export const AGENT_PATH = point<(homeRoot: string) => string | null>("agent-path");
+
+/** Writes <home>/bin/radar, a shim for this radar, and returns PATH with it first and AGENT_PATH's folders last: every
+ * agent Radar starts (in a tab or headless) can run `radar …` whether Radar was installed with npm or runs from a
+ * checkout. */
 export function pathWithRadar(homeRoot: string, path = process.env.PATH ?? "/usr/bin:/bin"): string {
   const dir = join(homeRoot, "bin");
   const shim = join(dir, "radar");
@@ -29,7 +35,13 @@ export function pathWithRadar(homeRoot: string, path = process.env.PATH ?? "/usr
     mkdirSync(dir, { recursive: true });
     writeFileSync(shim, body, { mode: 0o755 });
   }
-  return `${dir}:${path}`;
+  const extra: string[] = [];
+  for (const f of AGENT_PATH.list())
+    try {
+      const d = f(homeRoot);
+      if (d && !path.split(delimiter).includes(d)) extra.push(d);
+    } catch {}
+  return [dir, path, ...extra].join(delimiter);
 }
 
 /** Environment every tab Radar opens gets on top of Herdr's: its home, and the shim first on PATH. */

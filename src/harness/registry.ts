@@ -7,7 +7,7 @@ import { claudeAdapter } from "./claude/index.ts";
 import { codexAdapter } from "./codex/index.ts";
 import type { DataUse } from "./data-use.ts";
 import { grokAdapter } from "./grok/index.ts";
-import type { Harness, HarnessAdapter, ModelInfo } from "./harness.ts";
+import type { Ability, Harness, HarnessAdapter, ModelInfo } from "./harness.ts";
 import { type Discovery, discoveryCache } from "./offers.ts";
 import { piAdapter } from "./pi/index.ts";
 import type { Route } from "./routes.ts";
@@ -29,6 +29,15 @@ export function adapter(name: string): HarnessAdapter {
 export const harnessNames = () => ADAPTERS.map((a) => a.name);
 /** What people call a harness: Claude Code, pi, Codex (its name, for one Radar doesn't know). */
 export const harnessLabel = (name: string) => adapterOf(name)?.label ?? name;
+/** Whether a run on `harness` has `ability` (a skill's need): `interactive` when the run is the harness's own terminal UI
+ *  (the lead's tab, workerMode interactive). */
+export function hasAbility(harness: string, ability: Ability, o: { interactive?: boolean } = {}): boolean {
+  const a = adapterOf(harness);
+  if (!a) return false;
+  if (ability === "mcp") return a.supports.mcp;
+  const v = a.supports.abilities[ability];
+  return v === true || (v === "interactive" && Boolean(o.interactive));
+}
 /** Whether a harness is known and installed. */
 export const installed = (name: string) => adapterOf(name)?.available() ?? false;
 export const makeHarness = (cfg: Config, name: string): Harness => adapter(name).create(cfg);

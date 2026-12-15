@@ -128,6 +128,8 @@ radar skill set triage-bugs --append-body "Label anything from the support inbox
 
 You and Radar write skills; workers don't, since every role that lists a skill follows it.
 
+Skills also come in [plugins](/docs/using-radar/plugins), named after the plugin they came from (`demo-video:demo-video`). A role takes every skill of a plugin by naming the plugin: `radar role set writer --plugins demo-video`.
+
 Skills are defined once and given to roles by name, so one skill can serve several roles and a role can have none:
 
 ```sh
@@ -144,7 +146,7 @@ Radar's own role works this way: its operating guide is a short map, and it load
 Every `radar skill <name>` is recorded, on every harness. `radar skill stats` shows, for each skill, how often it was loaded and by which roles, against how often each role started (`lead 3/12`: loaded in 3 of its 12 sessions). A skill that's never loaded is either not needed or not described well enough to be found: its `description` is what an agent decides by, so say there when to use it.
 
 ```sh
-radar skill list              # every skill, and when to load it
+radar skill list              # every skill, where it came from (built-in, yours, made by Radar), and when to load it
 radar skill stats --since 30d
 ```
 

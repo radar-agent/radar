@@ -13,6 +13,8 @@ import * as machines from "../data/tables/machines.ts";
 import * as repos from "../data/tables/repos.ts";
 import { adapterOf, harnessLabel } from "../harness/registry.ts";
 import { accountOf, type Route } from "../harness/routes.ts";
+import type { Home } from "../lib/home.ts";
+import { point } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { type Step, type StepName, validateSteps } from "../pool/steps.ts";
 
@@ -269,6 +271,20 @@ export function runningOn(db: Db): Map<string, number> {
  *  machine: its own max_workers (empty: as many as maxWorkers), on top of this one's, not out of them. */
 export function machineCap(m: Pick<Machine, "kind" | "max_workers">, maxWorkers: number): number {
   return m.kind === "node" ? (m.max_workers ?? maxWorkers) : Math.min(m.max_workers ?? maxWorkers, maxWorkers);
+}
+
+/** Rules modules add on where a ticket may run: why `m` can't take it, or null. `home`: Radar's home on the hub. */
+export const PLACEMENT_RULES = point<(home: Home, t: { labels: string[]; role?: string | null }, m: Machine) => string | null>("placement");
+
+/** Why the placement rules keep `t` off `m`, or null. A rule that throws is passed over. */
+export function placementRuledOut(home: Home, t: { labels: string[]; role?: string | null }, m: Machine): string | null {
+  for (const r of PLACEMENT_RULES.list()) {
+    try {
+      const why = r(home, t, m);
+      if (why) return why;
+    } catch {}
+  }
+  return null;
 }
 
 /** Where a ticket can run now: an enabled machine that's online, with room and every label the ticket needs. The

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "tts": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/demo-video",
+      "args": ["tts-server"],
+      "env": { "OPENAI_API_KEY": "${user_config.openai_api_key}" }
+    }
+  }
+}

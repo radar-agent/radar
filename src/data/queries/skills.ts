@@ -22,3 +22,14 @@ export function roleStarts(db: Db, since: number): { role: string; starts: numbe
      FROM run_context WHERE section = 'skills' AND role IS NOT NULL AND at >= ? GROUP BY role`,
   ).all(since) as { role: string; starts: number }[];
 }
+
+/** Who last created each skill (`skill_changed` with `created`): the actor that wrote its first version. */
+export function skillCreators(db: Db): { skill: string; actor: string }[] {
+  return stmt(
+    db,
+    `SELECT json_extract(payload, '$.skill') AS skill, actor FROM events
+     WHERE kind = 'skill_changed' AND json_extract(payload, '$.created') = 1
+       AND seq = (SELECT MAX(e2.seq) FROM events e2 WHERE e2.kind = 'skill_changed' AND json_extract(e2.payload, '$.created') = 1
+                  AND json_extract(e2.payload, '$.skill') = json_extract(events.payload, '$.skill'))`,
+  ).all() as { skill: string; actor: string }[];
+}

@@ -407,6 +407,8 @@ export const claudeAdapter: HarnessAdapter = {
     background: true,
     mcp: true,
     reply: true,
+    // claude.ai Artifacts reach only an interactive session signed in to claude.ai; Radar gives no agent the Task tool.
+    abilities: { artifacts: "interactive", web: true, images: true },
   },
   notes: [],
   // Claude Code's Edit and Write tools ask for permission under .claude/ whatever the allow rules or a hook say, and a

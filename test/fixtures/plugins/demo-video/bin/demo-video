@@ -1,0 +1,7 @@
+#!/bin/sh
+# A stand-in for the plugin's command: prints what it was given and where its folders are.
+echo "demo-video $*"
+echo "root=$CLAUDE_PLUGIN_ROOT"
+echo "data=$CLAUDE_PLUGIN_DATA"
+echo "cache=$DEMO_VIDEO_CACHE"
+echo "key=${OPENAI_API_KEY:-none}"

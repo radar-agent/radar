@@ -1,0 +1,7 @@
+{
+  "name": "demo-video",
+  "private": true,
+  "dependencies": {
+    "playwright": "1.48.0"
+  }
+}

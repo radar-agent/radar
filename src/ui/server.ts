@@ -45,7 +45,7 @@ import { PrError, setShepherd, shepherdDefault, watchedNeedingWork } from "../pr
 import { markdown } from "../render/markdown.ts";
 import { type Ctx, operations, perform, RESOURCES, type Record_, ResourceError } from "../resources/registry.ts";
 import { loopMetrics } from "../review/learn.ts";
-import { createRole, listRoleInfo, type RolePatch, removeRole, restoreRole, roleHistory, setRole } from "../roles/edit.ts";
+import { createRole, listRoleInfo, type RolePatch, removeRole, restoreRole, roleHistory, setRole, withMakers } from "../roles/edit.ts";
 import { RoleError } from "../roles/roles.ts";
 import { GROUPS, SETTINGS } from "../settings/catalog.ts";
 import { listStyles, loadTokens, toCss, toThemeCss } from "../styles/tokens.ts";
@@ -612,7 +612,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       // Roles (src/roles/): every one, with what you may set; creating, changing and taking a change back.
       if (path === "/api/roles" && req.method === "GET")
         return json(res, 200, {
-          roles: listRoleInfo(c.home),
+          roles: withMakers(c.db, listRoleInfo(c.home)),
           tools: TOOLS,
           skills: listLayered(c.home, "skills", { dirs: true }).map((x) => x.name),
           history: roleHistory(c.db).slice(0, 50),
