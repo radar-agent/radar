@@ -19,6 +19,7 @@ import { Machines } from "./pages/Machines";
 import { Meetings } from "./pages/Meetings";
 import { Memory, NotePage } from "./pages/Memory";
 import { Models } from "./pages/Models";
+import { PluginFrame, PluginPageView, Plugins } from "./pages/Plugins";
 import { Prs } from "./pages/Prs";
 import { RecordForm, RecordList, RecordPage, Records } from "./pages/Records";
 import { Repos } from "./pages/Repos";
@@ -47,6 +48,12 @@ function page(r: Route): { node: ReactNode; nav: string; wide?: boolean } {
       return a ? { node: <StreamPage name={a} />, nav: `stream:${a}`, wide: true } : { node: <Streams />, nav: "streams", wide: true };
     case "ticket":
       return { node: <TicketPage id={a ?? ""} />, nav: "board" };
+    case "plugins":
+      return rest[0] === "pages" && rest[1] && a
+        ? { node: <PluginFrame name={decodeURIComponent(a)} page={decodeURIComponent(rest[1])} />, nav: "plugins", wide: true }
+        : a
+          ? { node: <PluginPageView name={decodeURIComponent(a)} />, nav: "plugins", wide: true }
+          : { node: <Plugins />, nav: "plugins", wide: true };
     case "services":
       return { node: <Services />, nav: "services" };
     case "meetings":

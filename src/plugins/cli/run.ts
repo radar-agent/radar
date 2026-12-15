@@ -85,6 +85,7 @@ export const runCommand = defineCommand({
     const command = need(words[1], `one of ${name}'s commands (radar plugin check ${name} lists them)`);
     const p = findPlugin(c.home, name);
     if (!p) throw new UsageError(`no plugin ${name} (radar plugin list)`);
+    if (!p.enabled) throw new UsageError(`${name} is switched off (radar plugin on ${name})`);
     mayUse(c, p);
     if (!anyway) {
       const b = blockers(c, p);

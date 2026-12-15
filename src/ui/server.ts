@@ -6,7 +6,7 @@
 // then kept in an HttpOnly, SameSite=Strict cookie); the Host header must be this machine (stops DNS rebinding); and
 // anything that changes data must come from this page's own origin (stops cross-site requests).
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
@@ -57,7 +57,7 @@ import { InsightScopeError, insights, parseInsightScope, topRuns } from "../usag
 import { BY, type By, usageReport } from "../usage/report.ts";
 import { fleet, SINCE, workerView } from "./fleet.ts";
 import { homeSummary } from "./home.ts";
-import { findRoute, HttpError } from "./routes.ts";
+import { findRoute, HttpError, RawResponse, type RouteRequest } from "./routes.ts";
 import { parseScope, ScopeError, streamList, streamPage, workGraph } from "./work.ts";
 
 const STATIC = join(APP_ROOT, "ui");
@@ -192,12 +192,27 @@ const json = (res: ServerResponse, status: number, data: unknown) => {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(JSON.stringify(data));
 };
+/** A module route's answer: JSON, or a RawResponse as it is. */
+const answer = (res: ServerResponse, data: unknown) => {
+  if (!(data instanceof RawResponse)) return json(res, 200, data);
+  res.writeHead(200, { "content-type": data.type, "cache-control": "no-store", "x-content-type-options": "nosniff", ...data.headers });
+  res.end(data.body);
+};
 
 export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => void }> {
   const token = o.token ?? process.env.RADAR_UI_TOKEN ?? uiToken(c.home.root);
   const host = o.host ?? "127.0.0.1";
   const tokenBuf = Buffer.from(token);
   const ok = (t: string | undefined) => !!t && t.length === token.length && timingSafeEqual(Buffer.from(t), tokenBuf);
+  const sign = (what: string) => createHmac("sha256", tokenBuf).update(what).digest("hex").slice(0, 32);
+  const routeReq = (req: IncomingMessage, actor: string, params: string[], query: Record<string, string>): RouteRequest => ({
+    c,
+    actor,
+    params,
+    query,
+    body: (limit) => body(req, limit),
+    sign,
+  });
   const cookieToken = (req: IncomingMessage) => /(?:^|;\s*)radar_ui=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
   // The style the page wears: the pinned one, else the uiStyle setting as it is now. One that's gone or broken falls
   // back to radar's own, so a bad setting never leaves the page unstyled.
@@ -239,6 +254,10 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         res.writeHead(303, { "set-cookie": `radar_ui=${token}; HttpOnly; SameSite=Strict; Path=/`, location: "/" });
         return res.end();
       }
+      // Routes whose links carry their own proof (src/ui/routes.ts), for pages that have no session.
+      const openRoute = findRoute(req.method ?? "GET", url.pathname, true);
+      if (openRoute)
+        return answer(res, await openRoute.route.handle(routeReq(req, "", openRoute.params, Object.fromEntries(url.searchParams))));
       if (!ok(cookieToken(req))) {
         res.writeHead(401, { "content-type": "text/plain" });
         return res.end("Open Radar's UI with the link `radar ui` printed (it carries a one-time token).");
@@ -338,12 +357,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       if (path === "/api/home") return json(res, 200, homeSummary(c));
       // Routes modules add (src/ui/routes.ts).
       const added = findRoute(req.method ?? "GET", path);
-      if (added)
-        return json(
-          res,
-          200,
-          await added.route.handle({ c, actor: uc.actor, params: added.params, query: q, body: (limit) => body(req, limit) }),
-        );
+      if (added) return answer(res, await added.route.handle(routeReq(req, uc.actor, added.params, q)));
       // Talking to Radar (src/lead/chat.ts): where its tab stands and the messages sent from here; its conversation;
       // a message for it (typed into its tab when it's at rest, else queued); taking a queued one back.
       if (path === "/api/lead" && req.method === "GET") {

@@ -19,6 +19,11 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 - Every place that finds a plugin isn't ready says what to do, in the same words, each line saying who runs it: `radar plugin check` and `list`, `radar plugin run`, `radar plugin install`, `radar role show`, `radar doctor` (with the disk plugins take), and Radar's "Needs fixing", which it acts on: it installs what it can and asks you for the rest, with the command.
 - A role names the plugins it uses (`radar role new|set --plugins a,b`, `plugins:` in its file) and sees every skill they have; `radar role show` says whether each is ready. Adding a plugin to a role widens it, so Radar's request waits for your yes, as for an MCP server. A plugin's roles (`agents/*.md`) are roles: Claude Code's tool names are read as Radar's, and one Radar doesn't give is passed over.
 
+- A **Plugins** page in the web UI: every plugin as a card with its icon, what it does, whether it's on and ready here, and the first thing to do when it isn't; each opens to its README, what makes it ready and who does each step, its settings (keys go into Radar's vault), what it adds, which roles use it, and what it runs and where it came from.
+- Plugins can show pages of their own in the web UI (`metadata.radar.pages`): a dashboard or report the plugin builds, with everything beside it. A page runs sandboxed, so it can't use your Radar session.
+- Plugins can describe themselves for a listing under `metadata.radar` (`displayName`, `tagline`, `icon`, `color`, `category`, `useFor`, `examples`, `screenshots`, `links`, `privacy`), on top of Claude Code's own fields and Codex's `interface` block. One without an icon gets one drawn in Radar's style.
+- `radar plugin off <name>` switches a plugin off without removing it (its skills, roles, MCP servers, commands, pages and jobs aren't used); `radar plugin on <name>` switches it back on, which is yours alone.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

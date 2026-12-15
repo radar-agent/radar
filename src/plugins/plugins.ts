@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, sep } from "node:path";
 import { APP_DEFAULTS, type Home } from "../lib/home.ts";
 import { type FoundLayer, frontmatter, type Origin } from "../lib/layers.ts";
-import { type Manifest, type Problem, readManifest, skillProblems } from "./manifest.ts";
+import { CATEGORIES, IMAGE_TYPES, type Manifest, type Problem, readManifest, skillProblems } from "./manifest.ts";
 
 /** Where your plugins are: added, dropped in, or made by Radar. */
 export const pluginsDir = (home: Home) => join(home.root, "plugins");
@@ -25,6 +25,16 @@ function recordedOrigins(home: Home): Record<string, Origin> {
     return JSON.parse(readFileSync(originsFile(home), "utf8")) as Record<string, Origin>;
   } catch {
     return {};
+  }
+}
+/** Which plugins are switched off: kept beside your plugins, so a built-in one can be off too. */
+export const offFile = (home: Home) => join(pluginsDir(home), ".off.json");
+export function pluginsOff(home: Home): Set<string> {
+  try {
+    const v = JSON.parse(readFileSync(offFile(home), "utf8")) as unknown;
+    return new Set(Array.isArray(v) ? v.map(String) : []);
+  } catch {
+    return new Set();
   }
 }
 /** Where each plugin keeps what it installs and makes: `${CLAUDE_PLUGIN_DATA}`. */
@@ -54,6 +64,9 @@ export type Plugin = {
   origin: Origin;
   /** One of yours named as a built-in one, which it replaces. */
   overrides: boolean;
+  /** Switched on. One that's off stays where it is, but nothing of it is used: its skills, roles, MCP servers,
+   *  commands and jobs are left out until it's on again. */
+  enabled: boolean;
   kind: "plugin" | "skill";
   format: "claude" | "codex" | null;
   manifest: Manifest;
@@ -82,9 +95,25 @@ const isDir = (p: string) => existsSync(p) && statSync(p).isDirectory();
 const list = (v: string | string[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 
 /** A path a manifest gives, inside the plugin, or null for one that leaves it. */
-function inside(root: string, rel: string): string | null {
+export function inside(root: string, rel: string): string | null {
   const p = normalize(join(root, rel));
   return p === root || p.startsWith(root + sep) ? p : null;
+}
+
+/** What's wrong with how it lists itself: a picture it names that isn't there, or a category Radar doesn't sort by. */
+function listingProblems(root: string, m: Manifest, where: string): Problem[] {
+  const out: Problem[] = [];
+  const r = m.radar;
+  for (const [key, rel] of [["icon", r.icon], ...(r.screenshots ?? []).map((s) => ["screenshots", s] as const)] as const) {
+    if (!rel) continue;
+    const at = inside(root, rel);
+    if (!at || !existsSync(at)) out.push({ level: "warning", where, says: `metadata.radar.${key}: ${rel} isn't in the plugin` });
+    else if (!IMAGE_TYPES.some((t) => rel.toLowerCase().endsWith(t)))
+      out.push({ level: "warning", where, says: `metadata.radar.${key}: ${rel} isn't a picture (${IMAGE_TYPES.join(", ")})` });
+  }
+  if (r.category && !(CATEGORIES as readonly string[]).includes(r.category))
+    out.push({ level: "warning", where, says: `metadata.radar.category: ${r.category} isn't one of ${CATEGORIES.join(", ")}` });
+  return out;
 }
 
 /** Reads the plugin in `root`, or null for a folder that's neither a plugin nor a skill. */
@@ -147,6 +176,7 @@ export function readPlugin(home: Home, root: string, origin: Origin = "added"): 
   }
 
   const servers = bare ? [] : mcpServers(root, name, manifest, problems, where);
+  problems.push(...listingProblems(root, manifest, where));
   const binDir = join(root, "bin");
   const bin = isDir(binDir) ? readdirSync(binDir).filter((n) => !n.startsWith(".") && !isDir(join(binDir, n))) : [];
   const commands: string[] = [];
@@ -167,6 +197,7 @@ export function readPlugin(home: Home, root: string, origin: Origin = "added"): 
     root,
     origin,
     overrides: false,
+    enabled: true,
     kind: bare ? "skill" : "plugin",
     format: found?.format ?? null,
     manifest,
@@ -207,16 +238,19 @@ function mcpServers(root: string, plugin: string, m: Manifest, problems: Problem
   });
 }
 
-/** Every plugin, by name: yours, then the built-in ones yours don't override. A folder that isn't one is passed over;
- *  a second plugin of yours with a name already taken is passed over too, and said (`duplicates`). */
+/** The plugins in use: every one that's switched on. */
 export function listPlugins(home: Home): Plugin[] {
-  return readAll(home).plugins;
+  return readAll(home).plugins.filter((p) => p.enabled);
 }
+
+/** Every plugin, on or off, by name: yours, then the built-in ones yours don't override. A folder that isn't one is
+ *  passed over; a second plugin of yours with a name already taken is passed over too, and said (`duplicates`). */
 
 export function readAll(home: Home): { plugins: Plugin[]; duplicates: { name: string; root: string }[] } {
   const plugins: Plugin[] = [];
   const duplicates: { name: string; root: string }[] = [];
   const origins = recordedOrigins(home);
+  const off = pluginsOff(home);
   const folders = (dir: string) =>
     isDir(dir)
       ? readdirSync(dir)
@@ -238,10 +272,12 @@ export function readAll(home: Home): { plugins: Plugin[]; duplicates: { name: st
     if (mine) mine.overrides = true;
     else if (!plugins.some((x) => x.name === p.name)) plugins.push(p);
   }
+  for (const p of plugins) p.enabled = !off.has(p.name);
   return { plugins, duplicates };
 }
 
-export const findPlugin = (home: Home, name: string): Plugin | null => listPlugins(home).find((p) => p.name === name) ?? null;
+/** A plugin by name, on or off. */
+export const findPlugin = (home: Home, name: string): Plugin | null => readAll(home).plugins.find((p) => p.name === name) ?? null;
 
 /** The layers installed plugins add (src/lib/layers.ts): each plugin's skills and roles under its name, one layer per
  *  folder they're in (`skills/`, and any other its manifest names). A plugin of one is its skill, under its own name. */
@@ -277,7 +313,7 @@ function signature(home: Home): string {
       return 0;
     }
   };
-  const parts: string[] = [String(at(originsFile(home)))];
+  const parts: string[] = [String(at(originsFile(home))), String(at(offFile(home)))];
   for (const dir of [pluginsDir(home), builtInDir()]) {
     if (!isDir(dir)) continue;
     parts.push(dir, String(at(dir)));

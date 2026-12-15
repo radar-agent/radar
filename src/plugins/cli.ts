@@ -7,7 +7,7 @@ import { draftCommand, releaseCommand } from "./cli/drafts.ts";
 import { configCommand, installCommand } from "./cli/install.ts";
 import { jobsCommand } from "./cli/jobs.ts";
 import { mcpServeCommand, runCommand } from "./cli/run.ts";
-import { addCommand, removeCommand, updateCommand } from "./cli/sources.ts";
+import { addCommand, offCommand, onCommand, removeCommand, updateCommand } from "./cli/sources.ts";
 
 /** `radar plugin`: on its own, the list. */
 const plugin = defineCommand({
@@ -31,6 +31,8 @@ export const COMMANDS: Command[] = [
   runCommand,
   updateCommand,
   removeCommand,
+  onCommand,
+  offCommand,
   jobsCommand,
   draftCommand,
   releaseCommand,

@@ -14,7 +14,7 @@ import { deleteSecret, getMeta } from "../secrets/vault.ts";
 import { secretName } from "./config.ts";
 import * as settings from "./data/plugin-settings.ts";
 import * as sources from "./data/plugin-sources.ts";
-import { dataDir, findPlugin, originsFile, type Plugin, pluginsDir, readPlugin } from "./plugins.ts";
+import { dataDir, findPlugin, offFile, originsFile, type Plugin, pluginsDir, pluginsOff, readPlugin } from "./plugins.ts";
 
 export class SourceError extends Error {
   override name = "SourceError";
@@ -216,10 +216,10 @@ function personOnly(actor: Actor, what: string): void {
 
 /** A plugin Radar drafted itself is the person's or the lead's to put in use: the person said yes to it in chat, and
  *  its code is Radar's own. A worker drafts; it never releases. */
-function personOrLead(actor: Actor, what: string): void {
+function personOrLead(actor: Actor, what: string, instead = "say in your handoff that the draft is ready"): void {
   const a = String(actor);
   if (!(isPerson(a) || a === "agent:lead" || a.endsWith(" via lead")))
-    throw new SourceError(`${what} is your lead's (today, Radar) or the person's: say in your handoff that the draft is ready`);
+    throw new SourceError(`${what} is your lead's (today, Radar) or the person's: ${instead}`);
 }
 
 /** Records which of the person's plugins Radar made (src/plugins/plugins.ts reads it). */
@@ -415,4 +415,20 @@ export function removePlugin(c: { db: Db; home: Home }, actor: Actor, name: stri
   recordOrigin(c.home, name, false);
   event(c.db, actor, "plugin_removed", null, { plugin: name, trash: trashed });
   return trashed;
+}
+
+/** Switches a plugin on or off (src/plugins/plugins.ts reads it). Off only narrows what agents can do, so the lead may
+ *  switch one off; switching one on is the person's, as adding one is. Returns whether anything changed. */
+export function setEnabled(c: { db: Db; home: Home }, actor: Actor, name: string, on: boolean): boolean {
+  if (on) personOnly(actor, "switching a plugin on");
+  else personOrLead(actor, "switching a plugin off", "tell your lead what's wrong with it");
+  if (!findPlugin(c.home, name)) throw new SourceError(`no plugin ${name} (radar plugin list)`);
+  const off = pluginsOff(c.home);
+  if (off.has(name) === !on) return false;
+  if (on) off.delete(name);
+  else off.add(name);
+  mkdirSync(pluginsDir(c.home), { recursive: true });
+  writeFileSync(offFile(c.home), `${JSON.stringify([...off].sort(), null, 2)}\n`);
+  event(c.db, actor, on ? "plugin_on" : "plugin_off", null, { plugin: name });
+  return true;
 }

@@ -133,6 +133,23 @@ Nothing changed yet. Apply it: radar plugin update demo-video --yes
 
 `radar plugin remove <name>` moves the plugin and its data folder to Radar's trash, and forgets its settings and the secrets among them. `radar trash empty` frees the space.
 
+## Switch one off
+
+Switch a plugin off to stop using it without removing it: when it misbehaves, or while you try another. An off plugin stays where it is with its settings and data, but none of it is used: agents don't get its skills, roles, MCP servers or commands, its jobs don't run, and its pages don't show.
+
+```bash
+radar plugin off queue-chart
+radar plugin on queue-chart
+```
+
+`radar plugin list` marks it `off`. Radar may switch a plugin off when one breaks its work, and tells you why; only you switch one back on. A built-in plugin can be switched off too.
+
+## The Plugins page
+
+Open **Plugins** in the web UI to see every plugin as a card: its icon, name and what it does, whether it's on, and whether it's ready here. A plugin that isn't ready shows the first thing to do about it. Its own pages are linked at the top.
+
+Open a card for the rest: what it's for and what to ask Radar, its README, what makes it ready and who does each step, its settings (a key typed here goes straight into Radar's vault), the skills, roles and jobs it adds, which roles use it, and what it runs and where it came from. The switch at the top turns it on and off.
+
 ## Check what it needs
 
 `radar plugin check <name>` reads the plugin's manifest and each skill, then checks every requirement on this machine:
@@ -295,6 +312,24 @@ A plugin can ask for work on a schedule, in `metadata.radar.jobs`. When one is d
 
 `radar plugin jobs` lists each job, its schedule, when it's next due and the task it last filed. A job's schedule starts counting when Radar first reads it, so adding a plugin never files a backlog of past runs. When a job falls due while its last task is still open, or while its skill can't run here, Radar skips that run, records why, and lists the plugin under **Needs fixing** with its fix.
 
+## Pages of its own
+
+A plugin can show pages in Radar's web UI: a dashboard it builds, a report, a chart. Each is an HTML file in the plugin's folder or its data folder, served with everything beside it (styles, scripts, pictures, other pages it links to):
+
+```json
+"metadata": {
+  "radar": {
+    "pages": [
+      { "name": "queue", "title": "PR queue", "description": "Merged, closed and open, by week", "file": "${CLAUDE_PLUGIN_DATA}/site/index.html", "refresh": "build" }
+    ]
+  }
+}
+```
+
+`refresh` names the plugin command that builds the page again (`radar plugin run queue-chart build`). Until the file is there, the Plugins page says the page isn't built yet and how to build it.
+
+A page opens inside Radar, under **Plugins**, or in a tab of its own. It runs its own scripts and may load others from the web, but it runs sandboxed: it can't use your Radar session, so it can't read Radar's records or change anything. What it shows is what the plugin wrote into its files.
+
 ## What a plugin can say it needs
 
 Radar uses the fields Claude Code's `plugin.json` already has, with their meaning: `userConfig` (settings, `sensitive` ones kept in Radar's vault), `dependencies` (other plugins), `engines` (`"radar": ">=0.5.0"` beside `"claude-code"`), `network.hosts` and `version`. What none of the formats covers goes in `metadata.radar`, which Claude Code ignores:
@@ -317,6 +352,26 @@ A `harness` ability is checked against what each AI coding tool can do, as Radar
 
 Version ranges read like npm's and Python's: `>=7`, `>=3.9,<4.0`, `^1.2`, `~1.2.3`, `~=3.9`, `7.x`.
 
+## How it shows on the Plugins page
+
+The Plugins page and `radar plugin check` read a plugin's listing from Claude Code's own fields (`description`, `version`, `author`, `homepage`, `repository`, `license`, `keywords`), then from Codex's `interface` block, then from these, under `metadata.radar`:
+
+| `metadata.radar` | What it says | Example |
+|---|---|---|
+| `displayName` | Its name as people read it | `"PR Queue Chart"` |
+| `tagline` | One line for its card | `"Your open pull requests, week by week."` |
+| `icon` | A picture in the plugin (SVG, PNG, JPEG, WebP or GIF); `icon.svg` or `icon.png` at its root is found without saying | `"assets/icon.svg"` |
+| `color` | Its accent colour | `"#21cc76"` |
+| `category` | One of `reports`, `dashboards`, `writing`, `integrations`, `development`, `operations`, `other` | `"dashboards"` |
+| `useFor` | What it's for, a line each | `["Seeing whether the review queue is shrinking"]` |
+| `examples` | What to ask Radar, or commands to run | `["Make this week's PR queue chart"]` |
+| `screenshots` | Pictures in the plugin | `["assets/queue.png"]` |
+| `links` | More places to read about it | `{ "docs": "https://example.com/docs", "issues": "https://example.com/issues" }` |
+| `privacy` | What it reads and what it sends where | `"Reads pull requests with gh. Sends nothing."` |
+| `pages` | Its pages in the web UI ([above](#pages-of-its-own)) | |
+
+Its README is the "How to use it" section. A plugin without an icon gets one drawn from its category and colour. `radar plugin check` warns about an icon or screenshot that isn't in the plugin, and a category not in the list.
+
 ## Where things go
 
 | Path | What's there |
@@ -324,6 +379,7 @@ Version ranges read like npm's and Python's: `>=7`, `>=3.9,<4.0`, `^1.2`, `~1.2.
 | `~/.radar/plugins/<name>/` | The plugin, as you added it |
 | `~/.radar/plugins-data/<name>/` | What it installs and keeps: its packages, downloads, caches. `${CLAUDE_PLUGIN_DATA}` in its manifest. |
 | `~/.radar/plugins-bin/` | One small script per `bin/` command, on every agent's `PATH` |
+| `~/.radar/plugins/.off.json` | Which plugins are switched off |
 
 Radar never installs a plugin's hooks: every action an agent takes already goes through Radar's own check, and a plugin's hook would run beside it.
 

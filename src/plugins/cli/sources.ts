@@ -16,6 +16,7 @@ import {
   removePlugin,
   runsWhat,
   SourceError,
+  setEnabled,
   stage,
   stageUpdate,
   unchanged,
@@ -124,3 +125,33 @@ export const removeCommand = defineCommand({
     );
   },
 });
+
+const switchCommand = (on: boolean) =>
+  defineCommand({
+    name: on ? "plugin on" : "plugin off",
+    aliases: [on ? "plugin enable" : "plugin disable"],
+    help: on
+      ? "radar plugin on <name>   switch a plugin back on: its skills, roles, MCP servers, commands and jobs are used again (yours alone)"
+      : "radar plugin off <name>   switch a plugin off without removing it: nothing of it is used until it's on again (yours, or your lead's)",
+    context: PLUGIN_CONTEXT,
+    run: (c, a) => {
+      const name = need(a.pos[0], "a plugin (radar plugin list)");
+      const changed = usage(() => setEnabled(c, c.actor, name, on));
+      if (!changed) return out(`${name} is already ${on ? "on" : "off"}.`);
+      const roles = usedBy(c.home).get(name) ?? [];
+      return out(
+        on
+          ? `${name} is on.`
+          : [
+              `${name} is off: its skills, roles, MCP servers, commands and jobs aren't used until radar plugin on ${name}.`,
+              ...(roles.length
+                ? [
+                    `${roles.join(", ")} name${roles.length === 1 ? "s" : ""} it, and run${roles.length === 1 ? "s" : ""} without it meanwhile.`,
+                  ]
+                : []),
+            ].join("\n"),
+      );
+    },
+  });
+export const onCommand = switchCommand(true);
+export const offCommand = switchCommand(false);

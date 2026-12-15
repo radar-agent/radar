@@ -78,15 +78,22 @@ export const listCommand = defineCommand({
   run: (c, a) => {
     const all = readAll(c.home);
     const ctx = where(c, flag(a, "harness"));
-    const checks: (PluginCheck & { kind: string; version: string | null; description: string; origin: string; overrides: boolean })[] =
-      all.plugins.map((p) => ({
-        ...checkPlugin(ctx, p),
-        kind: p.kind,
-        version: p.version,
-        description: p.description,
-        origin: p.origin,
-        overrides: p.overrides,
-      }));
+    const checks: (PluginCheck & {
+      kind: string;
+      version: string | null;
+      description: string;
+      origin: string;
+      overrides: boolean;
+      enabled: boolean;
+    })[] = all.plugins.map((p) => ({
+      ...checkPlugin(ctx, p),
+      kind: p.kind,
+      version: p.version,
+      description: p.description,
+      origin: p.origin,
+      overrides: p.overrides,
+      enabled: p.enabled,
+    }));
     if (bool(a, "json")) return out(JSON.stringify(checks, null, 2));
     if (!checks.length && !all.duplicates.length)
       return out(
@@ -99,7 +106,7 @@ export const listCommand = defineCommand({
       [
         ...checks.map(
           (x) =>
-            `${MARK[x.status]} ${x.plugin.padEnd(w)}  ${tag(x).padEnd(o)}  ${x.status.padEnd(11)}  ${x.skills.length} skill${x.skills.length === 1 ? "" : "s"}  ${x.description}${nextStep(x) ? `\n  ${" ".repeat(w)}  → ${nextStep(x)}` : ""}`,
+            `${x.enabled ? MARK[x.status] : "○"} ${x.plugin.padEnd(w)}  ${tag(x).padEnd(o)}  ${(x.enabled ? x.status : "off").padEnd(11)}  ${x.skills.length} skill${x.skills.length === 1 ? "" : "s"}  ${x.description}${x.enabled && nextStep(x) ? `\n  ${" ".repeat(w)}  → ${nextStep(x)}` : ""}`,
         ),
         ...(checks.some((x) => x.overrides) ? ["", "* in place of the built-in plugin of its name"] : []),
         ...all.duplicates.map((d) => `✗ ${d.name.padEnd(w)}  passed over: another plugin is called ${d.name} (${d.root})`),

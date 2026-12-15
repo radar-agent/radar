@@ -718,3 +718,84 @@ export type FlowStage = {
   numbers: FlowNumbers[];
 };
 export type Flow = { days: number; ends: Record<string, string>; stages: FlowStage[]; workflows: FlowWorkflow[] };
+
+/** A plugin as the Plugins page shows it (src/plugins/web.ts). */
+export type PluginStatus = "ready" | "installable" | "unavailable";
+export type PluginPage = {
+  name: string;
+  title: string;
+  description?: string;
+  refresh?: string;
+  url: string;
+  builtAt: number | null;
+  problem: string | null;
+};
+export type PluginAction = { who: "you" | "you or Radar"; do: string; why: string };
+export type PluginSummary = {
+  name: string;
+  displayName: string;
+  tagline: string;
+  description: string;
+  version: string | null;
+  author: { name: string; url: string | null } | null;
+  license: string | null;
+  keywords: string[];
+  category: string;
+  color: string | null;
+  icon: string | null;
+  screenshots: string[];
+  useFor: string[];
+  examples: string[];
+  links: { label: string; url: string }[];
+  privacy: string | null;
+  hasReadme: boolean;
+  origin: "built-in" | "added" | "made by Radar" | "yours" | "this repo's";
+  overrides: boolean;
+  enabled: boolean;
+  kind: "plugin" | "skill";
+  status: PluginStatus;
+  next: PluginAction | null;
+  skills: { name: string; description: string }[];
+  roles: string[];
+  servers: string[];
+  commands: string[];
+  jobs: string[];
+  pages: PluginPage[];
+  usedBy: string[];
+  source: { kind: string; source: string; ref: string | null; sha: string | null; updatedAt: number } | null;
+  problems: { level: "error" | "warning"; where: string; says: string }[];
+};
+export type PluginsView = { plugins: PluginSummary[]; duplicates: { name: string; root: string }[]; person: boolean };
+export type PluginFinding = { kind: string; what: string; status: PluginStatus; fix?: string };
+export type PluginDetail = Omit<PluginSummary, "jobs"> & {
+  readme: string | null;
+  readmeHtml: string | null;
+  root: string;
+  data: string;
+  check: {
+    status: PluginStatus;
+    findings: PluginFinding[];
+    skills: { name: string; status: PluginStatus; findings: PluginFinding[]; attended: boolean; compatibility: string | null }[];
+  };
+  actions: PluginAction[];
+  settings: {
+    key: string;
+    title: string;
+    description: string;
+    type: string;
+    required: boolean;
+    sensitive: boolean;
+    set: boolean;
+    value: string | null;
+  }[];
+  jobs: {
+    name: string;
+    skill: string | null;
+    brief: string;
+    every: string | null;
+    next: number | null;
+    problem: string | null;
+    lastTicket: string | null;
+  }[];
+  runs: string[];
+};

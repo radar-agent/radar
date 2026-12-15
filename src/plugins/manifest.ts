@@ -56,9 +56,9 @@ const NeedsFields = {
 export const Needs = Type.Object(NeedsFields);
 export type Needs = Static<typeof Needs>;
 
-/** A report that files itself: a ticket for `skill`, with `brief`, when it's due. `every` is a duration (`7d`, `12h`);
- *  `at` a time of day, optionally a weekday (`fri 15:00`, `09:30`); `cron` the five fields (`10 17 * * 1-5`). Times are
- *  this machine's local time. */
+/** A report that files itself: a ticket for `skill`, with `brief`, when it's due. `every` is a duration (`7d`, `12h`),
+ *  `day`, `weekday`, `week` or a day's name (`friday`); `at` a time of day (`15:00`); `cron` the five fields
+ *  (`10 17 * * 1-5`). Times are in Radar's time zone (src/plugins/schedule.ts). */
 export const Job = Type.Object({
   name: Str,
   skill: Str,
@@ -73,10 +73,50 @@ export const Job = Type.Object({
 });
 export type Job = Static<typeof Job>;
 
+/** A page a plugin shows in Radar's web UI: `file` is its HTML, in the plugin or its data folder
+ *  (`${CLAUDE_PLUGIN_DATA}/site/index.html`), and what's beside it is served with it. `refresh` is one of its commands
+ *  that builds the page again. */
+export const Page = Type.Object({
+  name: Type.String({ pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" }),
+  title: Str,
+  file: Str,
+  description: Type.Optional(Str),
+  refresh: Type.Optional(Str),
+});
+export type Page = Static<typeof Page>;
+
+/** What a plugin is, for browsing: one of these in `metadata.radar.category`. */
+export const CATEGORIES = ["reports", "dashboards", "writing", "integrations", "development", "operations", "other"] as const;
+export const IMAGE_TYPES = [".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif"];
+
+/** How a plugin presents itself in a listing (the Plugins page, a marketplace): what Claude Code's fields don't say. */
+const ListingFields = {
+  displayName: Type.Optional(Str),
+  /** One line: what it does, for a card. `description` is the longer account. */
+  tagline: Type.Optional(Str),
+  /** A file in the plugin (SVG or PNG); `icon.svg` at its root is found without saying. */
+  icon: Type.Optional(Str),
+  /** Its accent, as CSS (`#21cc76`). */
+  color: Type.Optional(Str),
+  category: Type.Optional(Str),
+  /** What it's for, a line each. */
+  useFor: Type.Optional(StrList),
+  /** What to ask Radar, or commands to run, to use it. */
+  examples: Type.Optional(StrList),
+  /** Files in the plugin (images). */
+  screenshots: Type.Optional(StrList),
+  /** More places to read about it: `{ "docs": "https://…", "issues": "https://…" }`. */
+  links: Type.Optional(Type.Record(Str, Str)),
+  /** In words: what it reads, what it sends and where. */
+  privacy: Type.Optional(Str),
+};
+
 export const RadarMeta = Type.Object({
   ...NeedsFields,
+  ...ListingFields,
   skills: Type.Optional(Type.Record(Str, Needs)),
   jobs: Type.Optional(Type.Array(Job)),
+  pages: Type.Optional(Type.Array(Page)),
 });
 export type RadarMeta = Static<typeof RadarMeta>;
 
