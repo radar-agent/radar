@@ -1,10 +1,12 @@
 // What a plugin's own processes run with (`radar plugin run`, its install steps, its MCP servers): its folders, its
 // Python and Node packages first on PATH, its `metadata.radar.env`, and its settings, sensitive ones read from the vault
-// into that process alone. And which command `radar plugin run <plugin> <command>` means.
+// into that process alone, and the style what it makes wears (RADAR_STYLE_*, src/styles/styles.ts). And which command `radar plugin run <plugin> <command>` means.
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join, normalize, sep } from "node:path";
 import type { Db } from "../data/db.ts";
+import { loadConfig } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
+import { styleEnv } from "../styles/styles.ts";
 import { settingValues } from "./config.ts";
 import { dataDir, type Plugin } from "./plugins.ts";
 import { expand, rootEnv, which } from "./requirements.ts";
@@ -45,6 +47,7 @@ export function pluginEnv(
   );
   return {
     ...env,
+    ...styleEnv(c.home, outputStyle(c.home)),
     ...rootEnv(c.home, p),
     ...(existsSync(venv) ? { VIRTUAL_ENV: venv } : {}),
     ...(existsSync(modules) ? { NODE_PATH: modules } : {}),
@@ -52,6 +55,14 @@ export function pluginEnv(
     ...own,
     PATH: path,
   };
+}
+
+function outputStyle(home: Home): string {
+  try {
+    return loadConfig(home).outputStyle;
+  } catch {
+    return "radar";
+  }
 }
 
 const isFile = (p: string) => existsSync(p) && statSync(p).isFile();

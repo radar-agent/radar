@@ -17,7 +17,7 @@ export default defineCommand({
     const md = d ? readFileSync(d.path, "utf8") : readInput(target);
     const as = (flag(a, "as") ?? "doc") as "doc" | "slides";
     if (as !== "doc" && as !== "slides") throw new UsageError("--as doc|slides");
-    const r = render(c.home, md, { style: flag(a, "style") ?? d?.style ?? "radar", as });
+    const r = render(c.home, md, { style: flag(a, "style") ?? d?.style ?? c.cfg.outputStyle, as });
     const dest =
       flag(a, "out") ??
       join(

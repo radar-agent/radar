@@ -826,6 +826,19 @@ export const SETTINGS: Setting[] = [
     choices: [{ value: "radar", label: "radar", detail: "built in" }],
     asks: ["change the look", "change the theme", "use my style", "colours"],
   },
+  {
+    key: "outputStyle",
+    scope: "config",
+    group: "you",
+    label: "Style of what Radar makes",
+    kind: "choice",
+    summary: "The look of everything Radar and its plugins make for people to read: pages, reports, charts, slides, documents.",
+    detail:
+      "Agents are told to use its colours and type, read its guide and paste in its kit; plugins' scripts get its files (RADAR_STYLE_CSS, RADAR_STYLE_GUIDE, RADAR_STYLE_KIT). A style is ~/.radar/styles/<name>.tokens.json, with an optional folder <name>/ beside it holding guide.md and kit/ (radar style show <name>).",
+    // Installed styles are added when the UI asks (src/ui/server.ts styleChoices).
+    choices: [{ value: "radar", label: "radar", detail: "built in" }],
+    asks: ["use my company's style", "brand the reports", "make the charts look like ours", "output style"],
+  },
 
   // ------------------------------------------------------------------------------------------------- per repo
   {

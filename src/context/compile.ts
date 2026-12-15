@@ -33,6 +33,7 @@ import { getNote, listBeliefs } from "../memory/notes.ts";
 import { markApplied, rulesInScope } from "../memory/rules.ts";
 import { search } from "../memory/search.ts";
 import { loadRole, type Role } from "../roles/roles.ts";
+import { styleSection } from "../styles/styles.ts";
 import { contextPath } from "../tasks/context.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { TRANSITIONS } from "../tasks/tickets.ts";
@@ -268,6 +269,7 @@ export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: Com
     { name: "rules", text: ruleText },
     { name: "skills", text: skillsSection(c.home, role) },
     { name: "skill-notes", text: skillNotes(c, role) },
+    { name: "style", text: styleSection(c.home, c.cfg?.outputStyle ?? "radar") },
     { name: "operating", text: persona ? operatingSection(c.home) : "" },
     {
       name: "state",

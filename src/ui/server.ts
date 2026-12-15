@@ -305,7 +305,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       if (path === "/api/settings")
         return json(res, 200, {
           groups: GROUPS,
-          settings: SETTINGS.map((s) => (s.key === "uiStyle" ? { ...s, choices: styleChoices(c.home) } : s)),
+          settings: SETTINGS.map((s) => (s.key === "uiStyle" || s.key === "outputStyle" ? { ...s, choices: styleChoices(c.home) } : s)),
           defaults: DEFAULT_CONFIG,
         });
       // The usage ledger, grouped: what `radar usage --by` prints (src/usage/report.ts).
