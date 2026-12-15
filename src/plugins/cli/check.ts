@@ -7,6 +7,7 @@ import type { Ctx } from "../../cli/context.ts";
 import { out } from "../../cli/output.ts";
 import { UnknownHarness } from "../../harness/registry.ts";
 import { actionLines, nextStep } from "../advice.ts";
+import { binOwners } from "../bin.ts";
 import { checkCtx } from "../context.ts";
 import { draftDir } from "../drafts.ts";
 import { findPlugin, type Plugin, readAll, readPlugin } from "../plugins.ts";
@@ -58,7 +59,17 @@ export function checkText(c: Ctx, name: string, harness?: string, draft = false)
   }
   if (p.roles.length) lines.push(`Roles: ${p.roles.map((x) => x.name).join(", ")}`);
   if (p.servers.length) lines.push(`MCP servers: ${p.servers.map((x) => x.name).join(", ")}`);
-  if (p.bin.length) lines.push(`Commands on an agent's PATH: ${p.bin.join(", ")}`);
+  if (p.bin.length) {
+    lines.push(`Commands on an agent's PATH: ${p.bin.join(", ")}`);
+    const owners = binOwners(c.home.root);
+    for (const cmd of p.bin) {
+      const owner = owners.get(cmd);
+      if (owner && owner !== p.name)
+        lines.push(
+          `  ! ${cmd} is also ${owner}'s, and agents' PATH has ${owner}'s: radar plugin run ${p.name} ${cmd} still runs this one. A command named after the plugin (bin/${p.name}, with ${cmd} as its subcommand) never clashes.`,
+        );
+    }
+  }
   const todo = actionLines(r);
   if (todo.length) lines.push("What to do:", ...todo.map((l) => `  ${l}`));
   if (r.steps.length)

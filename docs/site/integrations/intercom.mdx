@@ -90,7 +90,7 @@ radar intercom conversation 1234567
 radar intercom customer 64f0c2…
 ```
 
-`search` finds conversations whose text has the words, newest first (`--state open|closed`, `--since <date>`). `conversations --since <date> [--until <date>] [--state open|closed]` counts every conversation created in a period; with `--json` it lists them for a report (state, when each was opened, first answered and closed, tags, team, its custom attributes, and its first line with contact details masked), up to 5,000 at a time. `search` takes `--json` too. `conversation <id|link>` prints one as text, who said what and when. `customer <id>` shows a customer by their Intercom id: their companies and plans, when they joined and were last seen, and their latest conversations. Other workers can't reach Intercom: Radar puts what they need in their brief.
+`search` finds conversations whose text has the words, newest first (`--state open|closed`, `--since <date>`). `conversations --since <date> [--until <date>] [--state open|closed]` counts every conversation created in a period; with `--json` it lists them for a report (state, when each was opened, first answered and closed, tags, team, the company it's tied to when Intercom has one, its custom attributes, and its first line with contact details masked), up to 5,000 at a time. `search` takes `--json` too. `conversation <id|link>` prints one as text, who said what and when. `customer <id>` shows a customer by their Intercom id: their companies and plans, when they joined and were last seen, and their latest conversations (`--json` for a script). Other workers can't reach Intercom: Radar puts what they need in their brief.
 
 ## Reply and leave notes
 

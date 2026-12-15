@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import type { Db } from "../data/db.ts";
 import { loadConfig } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
+import { pathWithRadar } from "../lib/self.ts";
 import { styleEnv } from "../styles/styles.ts";
 import { settingValues } from "./config.ts";
 import { dataDir, type Plugin } from "./plugins.ts";
@@ -40,9 +41,8 @@ export function pluginEnv(
   const vars = pluginVars(c.home, p, settings, env);
   const venv = join(data, ".venv");
   const modules = join(data, "node_modules");
-  const path = [join(p.root, "bin"), join(venv, "bin"), join(modules, ".bin"), ...(env.PATH ?? "").split(delimiter).filter(Boolean)].join(
-    delimiter,
-  );
+  // Radar's own shim comes right after the plugin's folders, so the plugin's `radar …` is the Radar that ran it.
+  const path = [join(p.root, "bin"), join(venv, "bin"), join(modules, ".bin"), pathWithRadar(c.home.root, env.PATH)].join(delimiter);
   // A variable whose value is only an unset setting is left out, so a script sees it unset rather than empty.
   const own = Object.fromEntries(
     Object.entries(p.manifest.radar.env ?? {})
@@ -60,6 +60,7 @@ export function pluginEnv(
     ...Object.fromEntries(Object.entries(settings).map(([k, v]) => [optionVar(k), v])),
     ...own,
     // What the services module holds its commands to for this plugin (src/services/script-use.ts).
+    RADAR_HOME: c.home.root,
     RADAR_PLUGIN: p.name,
     RADAR_PLUGIN_SERVICES: declaredServices(p),
     PATH: path,

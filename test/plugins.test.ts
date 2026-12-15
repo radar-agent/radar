@@ -7,12 +7,15 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symli
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import type { Ctx } from "../src/cli/context.ts";
 import { roleSkills, skillsSection } from "../src/context/compile.ts";
 import { listSkills, loadSkill } from "../src/context/skills.ts";
 import * as services from "../src/data/tables/services.ts";
 import { listLayered } from "../src/lib/layers.ts";
+import { consoleLogger } from "../src/lib/log.ts";
 import { actionLines } from "../src/plugins/advice.ts";
-import { syncBin } from "../src/plugins/bin.ts";
+import { binOwners, syncBin } from "../src/plugins/bin.ts";
+import { checkText } from "../src/plugins/cli/check.ts";
 import { setSetting, settingValues } from "../src/plugins/config.ts";
 import { checkCtx } from "../src/plugins/context.ts";
 import { setupProblems } from "../src/plugins/health.ts";
@@ -508,7 +511,10 @@ test("settings: the person's alone; a sensitive one goes to the vault and reache
   assert.equal(env.OPENAI_API_KEY, "sk-test-123");
   assert.equal(env.CLAUDE_PLUGIN_OPTION_OPENAI_API_KEY, "sk-test-123");
   assert.equal(env.DEMO_VIDEO_CACHE, join(w.home.root, "plugins-data", "demo-video"));
-  assert.match(String(env.PATH), new RegExp(`^${join(p.root, "bin")}:.*\\.venv/bin:.*node_modules/\\.bin:/usr/bin$`));
+  assert.match(
+    String(env.PATH),
+    new RegExp(`^${join(p.root, "bin")}:.*\\.venv/bin:.*node_modules/\\.bin:${join(w.home.root, "bin")}:/usr/bin:`),
+  );
   const servers = pluginServers({ db: w.db, cfg: w.cfg, home: w.home }, "demo-video:narrator");
   assert.deepEqual(Object.keys(servers), ["plugin_demo-video_tts"]);
   assert.doesNotMatch(JSON.stringify(servers), /sk-test-123/, "the key isn't in what a harness is given");
@@ -585,6 +591,23 @@ test("bin/ commands reach every agent's PATH as shims to radar plugin run, after
   syncBin(w.home.root);
   assert.ok(!existsSync(join(dir, "demo-video")), "a removed plugin's shim goes");
   assert.ok(existsSync(join(dir, "mine")), "a file Radar didn't write stays");
+});
+
+test("two plugins with the same command: the first has the shim, and the other's check says so and how to avoid it", () => {
+  for (const name of ["alpha", "beta"]) {
+    const root = join(pluginsDir(w.home), name);
+    mkdirSync(join(root, ".claude-plugin"), { recursive: true });
+    writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name }));
+    mkdirSync(join(root, "bin"), { recursive: true });
+    writeFileSync(join(root, "bin", "build"), "#!/bin/sh\necho built\n", { mode: 0o755 });
+  }
+  assert.equal(binOwners(w.home.root).get("build"), "alpha");
+  const c = { db: w.db, home: w.home, cfg: w.cfg, log: consoleLogger("t", "off"), actor: "human:me" } as unknown as Ctx;
+  assert.doesNotMatch(checkText(c, "alpha"), /is also/);
+  assert.match(
+    checkText(c, "beta"),
+    /build is also alpha's, and agents' PATH has alpha's: radar plugin run beta build still runs this one/,
+  );
 });
 
 test("Needs fixing names a plugin a role uses that isn't ready, with the first thing to do", () => {

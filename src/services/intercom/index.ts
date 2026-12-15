@@ -37,6 +37,7 @@ type Listed = Conversation & {
   admin_assignee_id?: number | string | null;
   tags?: { tags?: { name: string }[] };
   custom_attributes?: Record<string, unknown>;
+  company?: { id?: string; company_id?: string; name?: string } | null;
   statistics?: { first_admin_reply_at?: number | null; last_close_at?: number | null; count_reopens?: number } | null;
 };
 
@@ -57,6 +58,7 @@ function brief(x: Listed, app: string | undefined) {
     assignee: x.admin_assignee_id === null || x.admin_assignee_id === undefined ? null : String(x.admin_assignee_id),
     tags: (x.tags?.tags ?? []).map((t) => t.name),
     attributes: x.custom_attributes ?? {},
+    company: x.company ? { id: x.company.id ?? null, company_id: x.company.company_id ?? null, name: x.company.name ?? null } : null,
     title: x.title ? oneLine(customerText(x.title), 200) : null,
     summary: oneLine(customerText(x.source?.body), 200),
   };
@@ -205,13 +207,14 @@ export const intercomService: Service = {
     {
       verb: "customer",
       access: "read",
-      help: "radar intercom customer <id>   a customer by their Intercom id: their companies, when they joined and were last seen, their conversations",
+      help: "radar intercom customer <id> [--json]   a customer by their Intercom id: their companies, when they joined and were last seen, their conversations",
       async run(c, a) {
         const id = a.pos[0]?.trim();
         if (!id) throw new ServiceError("radar intercom customer <their Intercom id>");
         type Contact = { id: string; role?: string; created_at?: number; last_seen_at?: number | null; location?: { country?: string } };
+        type Company = { id?: string; company_id?: string; name?: string; plan?: { name?: string } };
         const ct = await intercom<Contact>(c, `/contacts/${id}`);
-        const cos = await intercom<{ data?: { name?: string; plan?: { name?: string } }[] }>(c, `/contacts/${id}/companies`).catch(() => ({
+        const cos = await intercom<{ data?: Company[] }>(c, `/contacts/${id}/companies`).catch(() => ({
           data: [],
         }));
         const convs = await intercom<{ conversations?: Conversation[]; total_count?: number }>(c, "/conversations/search", {
@@ -222,7 +225,23 @@ export const intercomService: Service = {
           },
         });
         const app = intercomState(c.db).app;
-        return [
+        const at = (n: number | null | undefined) => (n ? Temporal.Instant.fromEpochMilliseconds(n * 1000).toString() : null);
+        const data = {
+          id: ct.id,
+          role: ct.role ?? "user",
+          country: ct.location?.country ?? null,
+          companies: (cos.data ?? []).map((x) => ({
+            id: x.id ?? null,
+            company_id: x.company_id ?? null,
+            name: x.name ?? null,
+            plan: x.plan?.name ?? null,
+          })),
+          joined_at: at(ct.created_at),
+          last_seen_at: at(ct.last_seen_at),
+          conversations: convs.total_count ?? 0,
+          latest: (convs.conversations ?? []).map((x) => brief(x, app)),
+        };
+        const text = [
           `customer ${ct.id} (${ct.role ?? "user"})${ct.location?.country ? `, ${ct.location.country}` : ""}`,
           `companies: ${(cos.data ?? []).map((x) => `${x.name}${x.plan?.name ? ` (${x.plan.name})` : ""}`).join(", ") || "none"}`,
           `joined ${ct.created_at ? day(ct.created_at) : "?"}, last seen ${ct.last_seen_at ? day(ct.last_seen_at) : "never"}`,
@@ -232,6 +251,7 @@ export const intercomService: Service = {
               `  ${x.id}  ${x.state ?? ""}  ${day(x.updated_at)}  ${oneLine(x.title || customerText(x.source?.body), 80)}  ${convLink(app, x.id)}`,
           ),
         ].join("\n");
+        return { text, data };
       },
     },
     {

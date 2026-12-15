@@ -85,6 +85,10 @@ test("a plugin's command is told which services its manifest names, at the most 
   const env = pluginEnv(w, p, { PATH: "/usr/bin" });
   assert.equal(env.RADAR_PLUGIN, "health");
   assert.equal(env.RADAR_PLUGIN_SERVICES, "intercom:read,slack:write");
+  assert.equal(env.RADAR_HOME, w.home.root, "its radar commands reach the Radar that ran it");
+  const dirs = String(env.PATH).split(":");
+  assert.ok(dirs.indexOf(join(w.home.root, "bin")) < dirs.indexOf("/usr/bin"), "this Radar's shim before any other radar");
+  assert.ok(existsSync(join(w.home.root, "bin", "radar")));
 });
 
 test("a plugin's ES module imports a package from its data folder, as require would", () => {
