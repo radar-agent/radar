@@ -37,4 +37,20 @@ export const PLUGINS_MIGRATIONS: string[] = [
     PRIMARY KEY (plugin, job)
   );
   `,
+  // 3: runs of plugins' commands Radar starts in the background: a job's, or a page's refresh.
+  `
+  CREATE TABLE plugin_runs (
+    id           TEXT PRIMARY KEY,
+    plugin       TEXT NOT NULL,
+    job          TEXT,                      -- the job it ran for, or null (a page's refresh, one run by hand)
+    command      TEXT NOT NULL,             -- what ran, as JSON: the words after radar plugin run <plugin>
+    started_by   TEXT NOT NULL,
+    started_at   INTEGER NOT NULL,
+    pid          INTEGER,                   -- the process recording it, while it runs
+    ended_at     INTEGER,
+    exit_code    INTEGER,                   -- null while it runs, or when it ended without saying (lost)
+    log          TEXT NOT NULL              -- its output, in the plugin's data folder
+  );
+  CREATE INDEX plugin_runs_by_plugin ON plugin_runs (plugin, started_at);
+  `,
 ];

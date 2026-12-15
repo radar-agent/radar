@@ -56,13 +56,15 @@ const NeedsFields = {
 export const Needs = Type.Object(NeedsFields);
 export type Needs = Static<typeof Needs>;
 
-/** A report that files itself: a ticket for `skill`, with `brief`, when it's due. `every` is a duration (`7d`, `12h`),
+/** Work on a schedule: a ticket for `skill`, with `brief`, for an agent; or `run`, one of the plugin's commands (as for
+ *  `radar plugin run <plugin> …`), run by Radar itself with no agent. Due when `every` is a duration (`7d`, `12h`),
  *  `day`, `weekday`, `week` or a day's name (`friday`); `at` a time of day (`15:00`); `cron` the five fields
  *  (`10 17 * * 1-5`). Times are in Radar's time zone (src/plugins/schedule.ts). */
 export const Job = Type.Object({
   name: Str,
-  skill: Str,
-  brief: Str,
+  skill: Type.Optional(Str),
+  brief: Type.Optional(Str),
+  run: Type.Optional(Type.Union([Str, Type.Array(Str, { minItems: 1 })])),
   title: Type.Optional(Str),
   every: Type.Optional(Str),
   at: Type.Optional(Str),

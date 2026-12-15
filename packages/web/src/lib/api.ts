@@ -728,7 +728,20 @@ export type PluginPage = {
   refresh?: string;
   url: string;
   builtAt: number | null;
+  refreshing: boolean;
   problem: string | null;
+};
+/** A command Radar ran for a plugin in the background: a job's, or a page's refresh. */
+export type PluginRun = {
+  id: string;
+  plugin: string;
+  job: string | null;
+  words: string[];
+  started_at: number;
+  ended_at: number | null;
+  exit_code: number | null;
+  status: "running" | "ok" | "failed" | "lost";
+  tail: string;
 };
 export type PluginAction = { who: "you" | "you or Radar"; do: string; why: string };
 export type PluginSummary = {
@@ -791,11 +804,14 @@ export type PluginDetail = Omit<PluginSummary, "jobs"> & {
   jobs: {
     name: string;
     skill: string | null;
-    brief: string;
+    brief: string | null;
+    run: string[] | null;
     every: string | null;
     next: number | null;
     problem: string | null;
     lastTicket: string | null;
   }[];
   runs: string[];
+  history: PluginRun[];
+  person: boolean;
 };

@@ -6,7 +6,8 @@ import { checkCommand, listCommand, PLUGIN_CONTEXT } from "./cli/check.ts";
 import { draftCommand, releaseCommand } from "./cli/drafts.ts";
 import { configCommand, installCommand } from "./cli/install.ts";
 import { jobsCommand } from "./cli/jobs.ts";
-import { mcpServeCommand, runCommand } from "./cli/run.ts";
+import { mcpServeCommand, runCommand, runJobCommand } from "./cli/run.ts";
+import { refreshCommand, runsCommand } from "./cli/runs.ts";
 import { addCommand, offCommand, onCommand, removeCommand, updateCommand } from "./cli/sources.ts";
 
 /** `radar plugin`: on its own, the list. */
@@ -37,6 +38,9 @@ export const COMMANDS: Command[] = [
   draftCommand,
   releaseCommand,
   mcpServeCommand,
+  runJobCommand,
+  runsCommand,
+  refreshCommand,
 ].map((c) => ({ ...c, group: "plugins" }));
 
 export const HELP: Section = {

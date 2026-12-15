@@ -9,10 +9,12 @@ import type { Ctx } from "../../cli/context.ts";
 import { actionLines } from "../advice.ts";
 import { settingValues } from "../config.ts";
 import { checkCtx } from "../context.ts";
+import * as runsTable from "../data/plugin-runs.ts";
 import { pluginsOf } from "../mcp.ts";
 import { findPlugin, type Plugin } from "../plugins.ts";
 import { checkPlugin, expand, type Finding } from "../requirements.ts";
 import { pluginEnv, pluginVars, resolveCommand } from "../run.ts";
+import { finishRun } from "../runs.ts";
 
 /** The words after `run`, as typed: Radar's parser would take the script's own flags as Radar's. */
 function rawWords(): string[] {
@@ -101,6 +103,32 @@ export const runCommand = defineCommand({
         `${name} has no command ${command}${p.bin.length ? ` (its commands: ${p.bin.join(", ")})` : ""}; a script runs by its path in the plugin (radar plugin run ${name} skills/<skill>/scripts/<file>)`,
       );
     return await spawnInherit([...argv, ...words.slice(2)], env, `${name} ${command}`);
+  },
+});
+
+/** `radar plugin run-job <id>`: one background run (src/plugins/runs.ts), started detached with its log as its output. */
+export const runJobCommand = defineCommand({
+  name: "plugin run-job",
+  hidden: true,
+  context: { proc: "plugin-job", console: "off" },
+  run: async (c, a) => {
+    const r = runsTable.get(c.db, a.pos[0] ?? "");
+    if (!r) throw new UsageError("radar plugin run-job <run id>: a run Radar started");
+    const words = JSON.parse(r.command) as string[];
+    const done = (exit: number, why?: string) => {
+      if (why) process.stdout.write(`${why}\n`);
+      finishRun(c.db, r.id, exit);
+      return exit;
+    };
+    const p = findPlugin(c.home, r.plugin);
+    if (!p?.enabled) return done(1, `${r.plugin} isn't there, or is switched off`);
+    const b = blockers(c, p);
+    if (b) return done(1, b.lines.join("\n"));
+    const env = pluginEnv(c, p);
+    const argv = resolveCommand(c.home, p, words[0] as string, env);
+    if (!argv) return done(127, `${r.plugin} has no command ${words[0]}`);
+    process.stdout.write(`$ radar plugin run ${r.plugin} ${words.join(" ")}   (${Temporal.Now.instant().toString().slice(0, 19)}Z)\n`);
+    return done(await spawnInherit([...argv, ...words.slice(1)], env, `${r.plugin} ${words[0]}`));
   },
 });
 

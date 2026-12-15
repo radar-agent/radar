@@ -9,6 +9,7 @@ import type { Home } from "../lib/home.ts";
 import type { Page } from "./manifest.ts";
 import { dataDir, findPlugin, type Plugin } from "./plugins.ts";
 import { expand, rootEnv } from "./requirements.ts";
+import { commandWords } from "./runs.ts";
 
 export const PAGE_PREFIX = "/plugin-pages/";
 
@@ -51,13 +52,20 @@ export function pageFolder(home: Home, p: Plugin, page: Page): { dir: string; in
 export type PageView = Page & {
   /** Where the UI shows it, signed for this server. */
   url: string;
+  /** Whether its refresh is running now. */
+  refreshing: boolean;
   /** When its file last changed, or null when it hasn't been built yet. */
   builtAt: number | null;
   /** Why it can't be shown, or null. */
   problem: string | null;
 };
 
-export function pageViews(home: Home, p: Plugin, sign: (what: string) => string): PageView[] {
+export function pageViews(
+  home: Home,
+  p: Plugin,
+  sign: (what: string) => string,
+  refreshing: (words: string[]) => boolean = () => false,
+): PageView[] {
   return (p.manifest.radar.pages ?? []).map((page) => {
     const f = pageFolder(home, p, page);
     const file = f ? join(f.dir, f.index) : null;
@@ -66,11 +74,12 @@ export function pageViews(home: Home, p: Plugin, sign: (what: string) => string)
       ...page,
       url: `${PAGE_PREFIX}${sign(`${p.name}/${page.name}`)}/${p.name}/${page.name}/`,
       builtAt: built === null ? null : Math.round(built),
+      refreshing: page.refresh ? refreshing(commandWords(page.refresh)) : false,
       problem: !f
         ? `its file ${page.file} is outside the plugin and its data folder`
         : built === null
           ? page.refresh
-            ? `not built yet (radar plugin run ${p.name} ${page.refresh})`
+            ? `not built yet (radar plugin refresh ${p.name} ${page.name})`
             : `not built yet: ${page.file} isn't there`
           : null,
     };

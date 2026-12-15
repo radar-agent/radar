@@ -3,7 +3,7 @@
 // plugin stays on this machine, and plugins' recurring jobs file tickets on schedule.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { compile } from "../src/context/compile.ts";
@@ -11,8 +11,9 @@ import { eventsOfKinds } from "../src/data/queries/invariants.ts";
 import { setClock } from "../src/lib/time.ts";
 import type { Machine } from "../src/machines/machines.ts";
 import { listJobs, runDueJobs } from "../src/plugins/jobs.ts";
-import { pluginsDir } from "../src/plugins/plugins.ts";
+import { dataDir, findPlugin, type Plugin, pluginsDir } from "../src/plugins/plugins.ts";
 import { adviseRoutes, placement, skillNotes } from "../src/plugins/ready.ts";
+import { recentRuns, startRun } from "../src/plugins/runs.ts";
 import { nextDue, scheduleProblem } from "../src/plugins/schedule.ts";
 import { createTicket, getTicket, setStatus } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
@@ -106,6 +107,56 @@ test("a job whose schedule or skill doesn't read is listed with why, and files n
   const jobs = listJobs({ db: w.db, home: w.home });
   assert.match(jobs.find((j) => j.job.name === "bad-time")?.problem ?? "", /isn't a duration/);
   assert.match(jobs.find((j) => j.job.name === "no-skill")?.problem ?? "", /no skill nowhere \(its plugin has /);
+});
+
+test("a job that runs a command needs no agent: it runs in the background, logs, and says how it ended", async () => {
+  reports([{ name: "build", run: "build --fast", every: "day", at: "06:00" }]);
+  const bin = join(pluginsDir(w.home), "reports", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "build"),
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell script's own ${…}
+    '#!/bin/sh\necho "building $1 for $RADAR_PLUGIN as ${RADAR_ROLE:-nobody}"\nmkdir -p "$CLAUDE_PLUGIN_DATA/site" && echo ok > "$CLAUDE_PLUGIN_DATA/site/index.html"\n',
+    { mode: 0o755 },
+  );
+  const c = { db: w.db, home: w.home, cfg: w.cfg };
+  const now = Temporal.Now.instant().epochMilliseconds;
+  setClock(now - 2 * 86_400_000);
+  runDueJobs(c);
+  assert.equal(listJobs(c)[0]?.problem, null);
+  setClock(now);
+  assert.deepEqual(runDueJobs(c), [], "files no ticket");
+  setClock(null);
+  const started = eventsOfKinds(w.db, ["plugin_run_started"]);
+  assert.equal(started.length, 1);
+  const id = String(started[0]?.p.run);
+  let r = recentRuns(w.db, "reports")[0];
+  for (let i = 0; i < 100 && r?.status === "running"; i++) {
+    await new Promise((d) => setTimeout(d, 100));
+    r = recentRuns(w.db, "reports")[0];
+  }
+  assert.equal(r?.id, id);
+  assert.equal(r?.status, "ok", r?.tail);
+  assert.match(r?.tail ?? "", /building --fast for reports as lead/);
+  assert.ok(existsSync(join(dataDir(w.home, "reports"), "site", "index.html")), "with the plugin's own folders");
+  assert.equal(eventsOfKinds(w.db, ["plugin_run_ended"]).length, 1);
+
+  const busy = startRun(c, "human:me", findPlugin(w.home, "reports") as Plugin, ["build"]);
+  assert.throws(() => startRun(c, "human:me", findPlugin(w.home, "reports") as Plugin, ["build"]), /still running/);
+  for (let i = 0; i < 100 && recentRuns(w.db, "reports")[0]?.status === "running"; i++) await new Promise((d) => setTimeout(d, 100));
+  assert.equal(recentRuns(w.db, "reports")[0]?.id, busy.id);
+});
+
+test("a job says a skill or a command, not both and not neither; a skill's needs a brief", () => {
+  reports([
+    { name: "both", skill: "dep-report", run: "x", every: "day", brief: "x" },
+    { name: "neither", every: "day" },
+    { name: "no-brief", skill: "dep-report", every: "day" },
+  ]);
+  const p = (n: string) => listJobs({ db: w.db, home: w.home }).find((j) => j.job.name === n)?.problem ?? "";
+  assert.match(p("both"), /not both/);
+  assert.match(p("neither"), /a skill \(with a brief\) or a command/);
+  assert.match(p("no-brief"), /needs a brief/);
 });
 
 test("a ticket's skills join its run's prompt; a skill that isn't ready says what to do, one that needs the person says so", () => {

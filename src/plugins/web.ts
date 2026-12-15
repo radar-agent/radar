@@ -15,6 +15,7 @@ import { isImage, listing } from "./listing.ts";
 import { MIME, PAGE_CSP, PAGE_PREFIX, pageFile, pageViews } from "./pages.ts";
 import { dataDir, findPlugin, inside, type Plugin, readAll } from "./plugins.ts";
 import { checkPlugin } from "./requirements.ts";
+import { commandWords, RunError, recentRuns, startRun, stillRunning } from "./runs.ts";
 import { runsWhat, SourceError, setEnabled } from "./sources.ts";
 
 const NAME = "([a-z0-9][a-z0-9._-]*)";
@@ -49,7 +50,7 @@ function summary(r: RouteRequest, p: Plugin, by: Map<string, string[]>) {
     servers: p.servers.map((s) => s.local),
     commands: p.bin,
     jobs: (p.manifest.radar.jobs ?? []).map((j) => j.name),
-    pages: p.enabled ? pageViews(r.c.home, p, r.sign) : [],
+    pages: p.enabled ? pageViews(r.c.home, p, r.sign, (words) => !!stillRunning(r.c.db, p.name, null, words)) : [],
     usedBy: by.get(p.name) ?? [],
     source: src ? { kind: src.kind, source: src.source, ref: src.ref, sha: src.sha, updatedAt: src.updated_at } : null,
     problems: p.problems,
@@ -87,9 +88,12 @@ function detail(r: RouteRequest, p: Plugin) {
         every: j.job.every ?? j.job.at ?? j.job.cron ?? null,
         next: j.next,
         problem: j.problem,
+        run: j.run,
         lastTicket: j.row?.last_ticket ?? null,
       })),
     runs: runsWhat(p),
+    history: recentRuns(r.c.db, p.name, 10),
+    person: isPerson(r.actor),
   };
 }
 
@@ -120,6 +124,23 @@ export const ROUTES: UiRoute[] = [
       const p = pluginOf(r);
       mine(() => setEnabled(r.c, r.actor, p.name, r.params[1] === "on"));
       return detail(r, pluginOf(r));
+    },
+  },
+  {
+    method: "POST",
+    path: new RegExp(`/api/plugins/${NAME}/pages/([a-z0-9-]+)/refresh`),
+    handle: (r) => {
+      if (!isPerson(r.actor)) throw new HttpError(403, "building a plugin's page from the web UI is the person's");
+      const p = pluginOf(r);
+      const page = (p.manifest.radar.pages ?? []).find((x) => x.name === r.params[1]);
+      if (!page?.refresh) throw new HttpError(404, `${p.name} has no page ${r.params[1]} with a refresh`);
+      try {
+        startRun(r.c, r.actor, p, commandWords(page.refresh));
+      } catch (e) {
+        if (e instanceof RunError) throw new HttpError(409, e.message);
+        throw e;
+      }
+      return detail(r, p);
     },
   },
   {

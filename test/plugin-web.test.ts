@@ -62,7 +62,7 @@ test("the list shows each plugin's listing and state; off and on are the person'
     assert.equal(p.category, "dashboards");
     assert.equal(p.enabled, true);
     assert.equal(p.icon, "/api/plugins/queue-chart/file/icon.svg");
-    assert.match(p.pages[0].problem, /not built yet \(radar plugin run queue-chart build\)/);
+    assert.match(p.pages[0].problem, /not built yet \(radar plugin refresh queue-chart chart\)/);
 
     const icon = await fetch(`${base}${p.icon}`, { headers: { cookie } });
     assert.equal(icon.headers.get("content-type"), "image/svg+xml");
@@ -100,5 +100,35 @@ test("a plugin's page is served by its signed link alone, sandboxed, and nothing
     assert.equal((await fetch(`${base}${forged}`)).status, 404);
     await fetch(`${base}/api/plugins/queue-chart/off`, { method: "POST", headers: { cookie, origin: base } });
     assert.equal((await fetch(`${base}${page.url}`)).status, 404, "a plugin that's off shows no page");
+  });
+});
+
+test("the person builds a page again from the UI: it runs in the background, once at a time", async () => {
+  const bin = join(pluginsDir(w.home), "queue-chart", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "build"),
+    '#!/bin/sh\nsleep 0.5\nmkdir -p "$CLAUDE_PLUGIN_DATA/site" && echo "<p>chart</p>" > "$CLAUDE_PLUGIN_DATA/site/index.html"\necho built\n',
+    { mode: 0o755 },
+  );
+  await ui(async (base, cookie) => {
+    const post = () => fetch(`${base}/api/plugins/queue-chart/pages/chart/refresh`, { method: "POST", headers: { cookie, origin: base } });
+    const first = await post();
+    assert.equal(first.status, 200);
+    assert.equal(((await first.json()) as any).pages[0].refreshing, true);
+    assert.equal((await post()).status, 409, "not twice at once");
+    let d: any;
+    for (let i = 0; i < 100; i++) {
+      d = await (await fetch(`${base}/api/plugins/queue-chart`, { headers: { cookie } })).json();
+      if (!d.pages[0].refreshing) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal(d.pages[0].problem, null);
+    assert.equal(d.history[0].status, "ok");
+    assert.match(d.history[0].tail, /built/);
+    assert.equal(
+      (await fetch(`${base}/api/plugins/queue-chart/pages/nope/refresh`, { method: "POST", headers: { cookie, origin: base } })).status,
+      404,
+    );
   });
 });

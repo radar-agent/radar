@@ -1,5 +1,7 @@
 // Plugins (src/plugins/, `radar plugin`): what each adds to Radar (skills, roles, pages, jobs), whether it's on and
 // ready here, what it needs and who does what about it, and its own pages, shown in a sandboxed frame.
+
+import { useQueryClient } from "@tanstack/react-query";
 import {
   BookOpenTextIcon,
   CableIcon,
@@ -10,9 +12,10 @@ import {
   type LucideIcon,
   PenLineIcon,
   PuzzleIcon,
+  RefreshCwIcon,
   ServerCogIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +26,7 @@ import {
   type PluginAction,
   type PluginDetail,
   type PluginPage,
+  type PluginRun,
   type PluginStatus,
   type PluginSummary,
   type PluginsView,
@@ -306,7 +310,7 @@ function Setting({ plugin, s }: { plugin: string; s: PluginDetail["settings"][nu
   );
 }
 
-function PageList({ plugin, pages }: { plugin: string; pages: PluginPage[] }) {
+function PageList({ plugin, pages, person }: { plugin: string; pages: PluginPage[]; person: boolean }) {
   return (
     <ul className="flex flex-col gap-2">
       {pages.map((x) => (
@@ -320,17 +324,65 @@ function PageList({ plugin, pages }: { plugin: string; pages: PluginPage[] }) {
           )}
           {x.description ? <span className="text-muted-foreground">{x.description}</span> : null}
           <span className="ml-auto text-xs text-muted-foreground">
-            {x.problem ?? `built ${agoText(x.builtAt)}`}
-            {x.refresh ? (
-              <>
-                {" "}
-                · rebuild:{" "}
-                <code>
-                  radar plugin run {plugin} {x.refresh}
-                </code>
-              </>
-            ) : null}
+            {x.refreshing ? "building…" : (x.problem ?? `built ${agoText(x.builtAt)}`)}
           </span>
+          {x.refresh && person ? <RefreshPage plugin={plugin} page={x} /> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Builds a page again (its refresh command, run in the background), and watches until it's done. */
+function RefreshPage({ plugin, page }: { plugin: string; page: PluginPage }) {
+  const qc = useQueryClient();
+  const go = useAction(() => api(`/api/plugins/${plugin}/pages/${page.name}/refresh`, { method: "POST" }), `Building ${page.title}…`);
+  useEffect(() => {
+    if (!page.refreshing) return;
+    const t = setInterval(() => qc.invalidateQueries({ queryKey: [`/api/plugins/${plugin}`] }), 3000);
+    return () => clearInterval(t);
+  }, [page.refreshing, plugin, qc]);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={go.isPending || page.refreshing}
+      onClick={() => go.mutate()}
+      title={`radar plugin refresh ${plugin} ${page.name}`}
+    >
+      <RefreshCwIcon className={cn(page.refreshing && "animate-spin")} /> {page.refreshing ? "Building" : "Refresh"}
+    </Button>
+  );
+}
+
+const RUN_MARK: Record<PluginRun["status"], string> = { running: "…", ok: "✓", failed: "✗", lost: "?" };
+
+/** Commands Radar ran for the plugin in the background, newest first; a failed one opens to the end of its log. */
+function RunList({ runs }: { runs: PluginRun[] }) {
+  return (
+    <ul className="flex flex-col gap-1.5 text-sm">
+      {runs.map((r) => (
+        <li key={r.id}>
+          <details>
+            <summary className="flex cursor-pointer flex-wrap items-center gap-2">
+              <span
+                className={cn(
+                  "w-3 text-center",
+                  r.status === "failed" || r.status === "lost" ? "text-destructive" : "text-muted-foreground",
+                )}
+              >
+                {RUN_MARK[r.status]}
+              </span>
+              <code>{r.job ?? r.words.join(" ")}</code>
+              <span className="text-xs text-muted-foreground">
+                {r.status === "running" ? "running" : r.status}
+                {r.exit_code ? ` (exit ${r.exit_code})` : ""} · {agoText(r.started_at)}
+              </span>
+            </summary>
+            <pre className="mt-1 max-h-64 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap">
+              {r.tail || "Nothing written."}
+            </pre>
+          </details>
         </li>
       ))}
     </ul>
@@ -391,7 +443,7 @@ export function PluginPageView({ name }: { name: string }) {
         </div>
         <div className="flex items-center gap-2 text-sm">
           {p.enabled ? "On" : "Off"}
-          <OnOff p={p} person />
+          <OnOff p={p} person={p.person} />
         </div>
       </div>
 
@@ -405,7 +457,12 @@ export function PluginPageView({ name }: { name: string }) {
         <div className="flex min-w-0 flex-col gap-4">
           {p.pages.length ? (
             <Section title="Pages">
-              <PageList plugin={p.name} pages={p.pages} />
+              <PageList plugin={p.name} pages={p.pages} person={p.person} />
+            </Section>
+          ) : null}
+          {p.history.length ? (
+            <Section title="Recent runs">
+              <RunList runs={p.history} />
             </Section>
           ) : null}
           {p.useFor.length || p.examples.length ? (
@@ -501,6 +558,9 @@ export function PluginPageView({ name }: { name: string }) {
                   {p.jobs.map((j) => (
                     <dd key={j.name}>
                       <code>{j.name}</code> {j.every ? <span className="text-muted-foreground">· {j.every}</span> : null}
+                      <div className="text-xs text-muted-foreground">
+                        {j.run ? `runs ${j.run.join(" ")}, no agent` : `a task for ${j.skill}`}
+                      </div>
                       {j.problem ? <div className="text-xs text-destructive">{j.problem}</div> : null}
                     </dd>
                   ))}
@@ -597,17 +657,15 @@ export function PluginFrame({ name, page }: { name: string; page: string }) {
         </a>
         <span className="text-muted-foreground">/</span>
         <span className="font-medium">{x.title}</span>
-        <span className="text-xs text-muted-foreground">built {agoText(x.builtAt)}</span>
-        <a
-          href={x.url}
-          target="_blank"
-          rel="noreferrer"
-          className="ml-auto inline-flex items-center gap-1 text-xs text-primary hover:underline"
-        >
+        <span className="text-xs text-muted-foreground">{x.refreshing ? "building…" : `built ${agoText(x.builtAt)}`}</span>
+        <span className="ml-auto" />
+        {x.refresh && p.person ? <RefreshPage plugin={p.name} page={x} /> : null}
+        <a href={x.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
           Open in a tab <ExternalLinkIcon className="size-3" />
         </a>
       </div>
       <iframe
+        key={x.builtAt}
         title={x.title}
         src={x.url}
         sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals"
