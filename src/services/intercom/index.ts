@@ -27,6 +27,41 @@ const oneLine = (s: string, n = 120) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
+/** The most conversations `conversations` lists in one go. */
+const MAX_LISTED = 5000;
+
+type Listed = Conversation & {
+  open?: boolean;
+  priority?: string;
+  team_assignee_id?: string | null;
+  admin_assignee_id?: number | string | null;
+  tags?: { tags?: { name: string }[] };
+  custom_attributes?: Record<string, unknown>;
+  statistics?: { first_admin_reply_at?: number | null; last_close_at?: number | null; count_reopens?: number } | null;
+};
+
+/** A conversation as a script reads it: no contact details, the customer's words masked and cut to a line. */
+function brief(x: Listed, app: string | undefined) {
+  const at = (n: number | null | undefined) => (n ? Temporal.Instant.fromEpochMilliseconds(n * 1000).toString() : null);
+  return {
+    id: x.id,
+    link: convLink(app, x.id),
+    state: x.state ?? null,
+    created_at: at(x.created_at),
+    updated_at: at(x.updated_at),
+    first_reply_at: at(x.statistics?.first_admin_reply_at),
+    closed_at: at(x.statistics?.last_close_at),
+    reopens: x.statistics?.count_reopens ?? 0,
+    priority: x.priority ?? null,
+    team: x.team_assignee_id ?? null,
+    assignee: x.admin_assignee_id === null || x.admin_assignee_id === undefined ? null : String(x.admin_assignee_id),
+    tags: (x.tags?.tags ?? []).map((t) => t.name),
+    attributes: x.custom_attributes ?? {},
+    title: x.title ? oneLine(customerText(x.title), 200) : null,
+    summary: oneLine(customerText(x.source?.body), 200),
+  };
+}
+
 async function conversation(c: Parameters<NonNullable<Service["check"]>>[0], ref: string | undefined): Promise<Conversation> {
   const id = convId(ref ?? "");
   if (!id) throw new ServiceError("give a conversation's id or its link");
@@ -110,8 +145,47 @@ export const intercomService: Service = {
           (x) =>
             `${x.id}  ${x.state ?? ""}  ${day(x.updated_at)}  ${oneLine(x.title || customerText(x.source?.body))}\n    ${convLink(app, x.id)}`,
         );
-        if (!rows.length) return `No conversation mentions “${words}”.`;
-        return [`${r.total_count ?? rows.length} conversation(s); the latest ${rows.length}:`, ...rows].join("\n");
+        const data = (r.conversations ?? []).map((x) => brief(x, app));
+        if (!rows.length) return { text: `No conversation mentions “${words}”.`, data };
+        return { text: [`${r.total_count ?? rows.length} conversation(s); the latest ${rows.length}:`, ...rows].join("\n"), data };
+      },
+    },
+    {
+      verb: "conversations",
+      access: "read",
+      help: "radar intercom conversations --since <date> [--until <date>] [--state open|closed] [--json]   every conversation created in a period, for reports: state, times, tags, team, its custom attributes (contact details masked)",
+      async run(c, a) {
+        const since = flagOf(a, "since");
+        if (!since) throw new ServiceError("radar intercom conversations --since <date> (2026-11-01)");
+        const secs = (d: string) => Math.floor(Temporal.PlainDate.from(d).toZonedDateTime("UTC").epochMilliseconds / 1000);
+        const and: Record<string, unknown>[] = [{ field: "created_at", operator: ">", value: secs(since) }];
+        const until = flagOf(a, "until");
+        if (until) and.push({ field: "created_at", operator: "<", value: secs(until) });
+        const state = flagOf(a, "state");
+        if (state) and.push({ field: "state", operator: "=", value: state });
+        const app = intercomState(c.db).app;
+        const all: ReturnType<typeof brief>[] = [];
+        let after: string | undefined;
+        do {
+          const r = await intercom<{ conversations?: Conversation[]; pages?: { next?: { starting_after?: string } } }>(
+            c,
+            "/conversations/search",
+            {
+              body: {
+                query: { operator: "AND", value: and },
+                sort: { field: "created_at", order: "ascending" },
+                pagination: { per_page: 150, ...(after ? { starting_after: after } : {}) },
+              },
+            },
+          );
+          all.push(...(r.conversations ?? []).map((x) => brief(x, app)));
+          after = r.pages?.next?.starting_after;
+        } while (after && all.length < MAX_LISTED);
+        const open = all.filter((x) => x.state === "open").length;
+        return {
+          text: `${all.length} conversation(s) created since ${since}${until ? ` until ${until}` : ""}${all.length >= MAX_LISTED ? ` (the first ${MAX_LISTED})` : ""}: ${open} open. --json lists them.`,
+          data: all,
+        };
       },
     },
     {

@@ -8,6 +8,7 @@
 import { event } from "../data/db.ts";
 import { unwrapProse } from "../lib/prose.ts";
 import { hold } from "./outbox.ts";
+import { pluginRefused } from "./script-use.ts";
 import { type Action, type ActionArgs, grantOf, isConnected, roleGrants, type Service, type ServiceCtx, ServiceError } from "./service.ts";
 
 /** Why `role` may not run the action, or null when it may. A null role is the person. `granted`: the services the
@@ -25,8 +26,10 @@ export async function runAction(c: ServiceCtx, s: Service, verb: string, a: Acti
     throw new ServiceError(
       `${s.name} has no action ${verb}${s.actions?.length ? ` (it has: ${s.actions.map((x) => x.verb).join(", ")})` : ""}`,
     );
-  const refused = actionRefused(s, act, c.role, roleGrants(c.home, c.role).services);
+  const refused = actionRefused(s, act, c.role, roleGrants(c.home, c.role).services) ?? pluginRefused(s, act.access);
   if (refused) throw new ServiceError(refused);
+  const json = a.flags.has("json");
+  if (json && !act.run) throw new ServiceError(`radar ${s.id} ${verb} has no --json: it sends, and says where it went`);
   if (!isConnected(c.db, s)) throw new ServiceError(`${s.name} isn't connected: ${s.connect}`);
   const ticket = process.env.RADAR_TICKET ?? null;
   if (act.send) {
@@ -45,7 +48,10 @@ export async function runAction(c: ServiceCtx, s: Service, verb: string, a: Acti
     return `Sent ${o.target}: ${where}`;
   }
   if (!act.run) throw new ServiceError(`${s.name} ${verb} does nothing`);
-  const out = await act.run(c, a);
-  if (act.access === "write") event(c.db, c.actor, "service_call", ticket, { service: s.id, action: verb, result: out.slice(0, 500) });
-  return out;
+  const got = await act.run(c, a);
+  const text = typeof got === "string" ? got : got.text;
+  if (act.access === "write") event(c.db, c.actor, "service_call", ticket, { service: s.id, action: verb, result: text.slice(0, 500) });
+  if (!json) return text;
+  if (typeof got === "string") throw new ServiceError(`radar ${s.id} ${verb} has no --json yet: it prints text`);
+  return JSON.stringify(got.data, null, 2);
 }

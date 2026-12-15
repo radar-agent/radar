@@ -53,8 +53,20 @@ export function pluginEnv(
     ...(existsSync(modules) ? { NODE_PATH: modules } : {}),
     ...Object.fromEntries(Object.entries(settings).map(([k, v]) => [optionVar(k), v])),
     ...own,
+    // What the services module holds its commands to for this plugin (src/services/script-use.ts).
+    RADAR_PLUGIN: p.name,
+    RADAR_PLUGIN_SERVICES: declaredServices(p),
     PATH: path,
   };
+}
+
+/** Every service the plugin or one of its skills says it uses, at the most access any asks: `linear:read,slack:write`. */
+export function declaredServices(p: Plugin): string {
+  const r = p.manifest.radar;
+  const all = new Map<string, "read" | "write">();
+  for (const n of [r, ...Object.values(r.skills ?? {})])
+    for (const [id, access] of Object.entries(n.services ?? {})) if (all.get(id) !== "write") all.set(id, access);
+  return [...all].map(([id, access]) => `${id}:${access}`).join(",");
 }
 
 function outputStyle(home: Home): string {

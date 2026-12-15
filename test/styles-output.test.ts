@@ -66,3 +66,22 @@ test("a plugin's script gets the style's CSS, guide and kit as RADAR_STYLE_*", (
   assert.match(env.RADAR_STYLE_GUIDE ?? "", /acme\/guide\.md$/);
   assert.match(env.RADAR_STYLE_KIT ?? "", /acme\/kit$/);
 });
+
+test("a plugin's command is told which services its manifest names, at the most access any skill asks", () => {
+  const root = join(pluginsDir(w.home), "health");
+  mkdirSync(join(root, ".claude-plugin"), { recursive: true });
+  writeFileSync(
+    join(root, ".claude-plugin", "plugin.json"),
+    JSON.stringify({
+      name: "health",
+      metadata: { radar: { services: { intercom: "read" }, skills: { post: { services: { slack: "write", intercom: "read" } } } } },
+    }),
+  );
+  mkdirSync(join(root, "skills", "post"), { recursive: true });
+  writeFileSync(join(root, "skills", "post", "SKILL.md"), "---\nname: post\ndescription: Posts.\n---\nGo.\n");
+  const p = readPlugin(w.home, root);
+  assert.ok(p);
+  const env = pluginEnv(w, p, { PATH: "/usr/bin" });
+  assert.equal(env.RADAR_PLUGIN, "health");
+  assert.equal(env.RADAR_PLUGIN_SERVICES, "intercom:read,slack:write");
+});

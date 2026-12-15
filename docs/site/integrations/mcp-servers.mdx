@@ -176,6 +176,26 @@ The tools are `done`, `note`, `search`, `new`, `ask`, `finding` and `pr show`, c
 - **How it starts:** the harness starts `radar tools serve` with the agent's role, task and Radar's home in its environment. You never run it.
 - **Without it:** nothing changes for the agents but speed. They type the same commands.
 
+## Use a server from a script
+
+A plugin's script, or you in a terminal, can call a connected server's tools through Radar's own sign-in, so a script needs no token of its own:
+
+```bash
+radar mcp tools linear                                   # its tools, and which only read
+radar mcp call linear list_issues team=ENG limit=50 --json
+radar mcp call linear list_customers --args '{"first": 100}' --json
+```
+
+Each `key=value` is one argument: a value that reads as JSON (a number, `true`, a list) is passed as JSON, anything else as text. `--json` prints what the tool returned as data (its structured result, or its text read as JSON), for a script to read.
+
+Who may call what:
+
+- **You**: any tool on any server you connected.
+- **An agent**: only a server its role gets. Radar itself may change things where **agents may** allows it; other roles only read.
+- **A plugin's command** (run by `radar plugin run`): only the servers and services its manifest names in `metadata.radar.services`, and only to read unless it says `"write"`. This holds a plugin to what it says it does. It isn't a sandbox: a plugin's code runs as whoever runs it.
+
+A call that changes something is recorded like an agent's. A server that signs in through the AI coding tool itself (`--auth oauth` without Radar's sign-in) can't be called from a script.
+
 ## How tokens stay out of reach
 
 - A hosted server's token never sits in a config file, an argument or the agent's environment. Claude Code runs `radar mcp-auth <name>` for the header when it connects. Codex and pi start `radar mcp-proxy <name>`, a small local relay that reads the token from the vault and adds it to every request it passes on. Agents can't run either command themselves.
