@@ -6,6 +6,8 @@ import { spawn } from "node:child_process";
 import { need, UsageError } from "../../cli/args.ts";
 import { defineCommand } from "../../cli/command.ts";
 import type { Ctx } from "../../cli/context.ts";
+import { ticketSkills } from "../../context/compile.ts";
+import { getTicket } from "../../tasks/tickets.ts";
 import { actionLines } from "../advice.ts";
 import { settingValues } from "../config.ts";
 import { checkCtx } from "../context.ts";
@@ -27,6 +29,9 @@ function rawWords(): string[] {
 function mayUse(c: Ctx, p: Plugin): void {
   const role = process.env.RADAR_ROLE;
   if (!role || role === "lead" || !c.actor.startsWith("agent:")) return;
+  // A task that names one of the plugin's skills (a plugin's job files such a task) uses the plugin, whatever its role.
+  const ticket = process.env.RADAR_TICKET ? getTicket(c.db, process.env.RADAR_TICKET) : null;
+  if (ticketSkills(ticket).some((s) => s.startsWith(`${p.name}:`))) return;
   if (!pluginsOf(c.home, role).some((x) => x.name === p.name))
     throw new UsageError(
       `the ${role} role doesn't use the ${p.name} plugin: say in your handoff that the work needs it (radar role set ${role} --plugins …)`,

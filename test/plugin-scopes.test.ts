@@ -2,6 +2,7 @@
 // person alone, asked again when it asks for more; and what its commands may then do whichever role runs them
 // (src/services/script-use.ts, actions.ts).
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -18,6 +19,7 @@ import { loadRole } from "../src/roles/roles.ts";
 import { runAction } from "../src/services/actions.ts";
 import { mcpAccess, pluginRefused } from "../src/services/script-use.ts";
 import type { Service, ServiceCtx } from "../src/services/service.ts";
+import { createTicket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
 let w: World;
@@ -144,4 +146,26 @@ test("policy: an agent can't run as a plugin, or approve one", () => {
   assert.equal(may("lead", "radar plugin approve report"), false);
   assert.equal(may("lead", "radar plugin revoke report"), true);
   assert.equal(may("lead", "radar plugin run report pack"), true);
+});
+
+test("a worker on a task that names one of the plugin's skills may run its commands, whatever its role", () => {
+  const p = report({});
+  mkdirSync(join(p.root, "bin"), { recursive: true });
+  writeFileSync(join(p.root, "bin", "report"), "#!/bin/sh\necho ran\n", { mode: 0o755 });
+  const radar = (extra: Record<string, string>) => {
+    try {
+      return execFileSync(process.execPath, [join(import.meta.dirname, "../src/cli/main.ts"), "plugin", "run", "report", "report"], {
+        env: { ...process.env, RADAR_HOME: w.home.root, RADAR_ROLE: "researcher", ...extra },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (e) {
+      const x = e as { stdout: string; stderr: string };
+      return `${x.stdout}${x.stderr}`;
+    }
+  };
+  const other = createTicket(w.db, "human:me", { title: "Something else" });
+  const job = createTicket(w.db, "human:me", { title: "The weekly report", labels: ["skill:report:weekly"] });
+  assert.match(radar({ RADAR_TICKET: other.id }), /the researcher role doesn't use the report plugin/);
+  assert.equal(radar({ RADAR_TICKET: job.id }).trim(), "ran");
 });
