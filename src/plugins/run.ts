@@ -2,7 +2,8 @@
 // Python and Node packages first on PATH, its `metadata.radar.env`, and its settings, sensitive ones read from the vault
 // into that process alone, and the style what it makes wears (RADAR_STYLE_*, src/styles/styles.ts). And which command `radar plugin run <plugin> <command>` means.
 import { existsSync, statSync } from "node:fs";
-import { delimiter, join, normalize, sep } from "node:path";
+import { delimiter, extname, join, normalize, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Db } from "../data/db.ts";
 import { loadConfig } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -25,6 +26,9 @@ export function pluginVars(home: Home, p: Plugin, settings: Record<string, strin
 
 /** The environment a plugin's process gets on top of `env`. `settings: false` leaves its settings out (an install
  *  step, which needs none). */
+/** The hook that lets a plugin's ES modules import its packages (node-packages.ts; .js in a built install). */
+const NODE_PACKAGES = join(import.meta.dirname, `node-packages${extname(import.meta.filename)}`);
+
 export function pluginEnv(
   c: { db: Db; home: Home },
   p: Plugin,
@@ -50,7 +54,9 @@ export function pluginEnv(
     ...styleEnv(c.home, outputStyle(c.home)),
     ...rootEnv(c.home, p),
     ...(existsSync(venv) ? { VIRTUAL_ENV: venv } : {}),
-    ...(existsSync(modules) ? { NODE_PATH: modules } : {}),
+    ...(existsSync(modules)
+      ? { NODE_PATH: modules, NODE_OPTIONS: [env.NODE_OPTIONS, `--import=${pathToFileURL(NODE_PACKAGES).href}`].filter(Boolean).join(" ") }
+      : {}),
     ...Object.fromEntries(Object.entries(settings).map(([k, v]) => [optionVar(k), v])),
     ...own,
     // What the services module holds its commands to for this plugin (src/services/script-use.ts).

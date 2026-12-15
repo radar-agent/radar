@@ -1,12 +1,13 @@
 // The style what Radar makes wears (outputStyle): a style's guide and kit beside its tokens, every agent told to use
 // them, and plugins' scripts handed their paths.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { compile } from "../src/context/compile.ts";
 import { APP_DEFAULTS } from "../src/lib/home.ts";
-import { pluginsDir, readPlugin, setBuiltInDir } from "../src/plugins/plugins.ts";
+import { dataDir, pluginsDir, readPlugin, setBuiltInDir } from "../src/plugins/plugins.ts";
 import { pluginEnv } from "../src/plugins/run.ts";
 import { styleFiles, styleSection } from "../src/styles/styles.ts";
 import { type World, world } from "./helpers.ts";
@@ -84,4 +85,31 @@ test("a plugin's command is told which services its manifest names, at the most 
   const env = pluginEnv(w, p, { PATH: "/usr/bin" });
   assert.equal(env.RADAR_PLUGIN, "health");
   assert.equal(env.RADAR_PLUGIN_SERVICES, "intercom:read,slack:write");
+});
+
+test("a plugin's ES module imports a package from its data folder, as require would", () => {
+  const root = join(pluginsDir(w.home), "esm");
+  mkdirSync(join(root, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "esm" }));
+  mkdirSync(join(root, "bin"), { recursive: true });
+  writeFileSync(
+    join(root, "bin", "go.mjs"),
+    'import { hello } from "greet";\nimport { join } from "node:path";\nconsole.log(hello(join("a", "b")));\n',
+  );
+  const pkg = join(dataDir(w.home, "esm"), "node_modules", "greet");
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "greet", type: "module", exports: "./index.js" }));
+  writeFileSync(join(pkg, "index.js"), "export const hello = (s) => 'hello ' + s;\n");
+  const p = readPlugin(w.home, root);
+  assert.ok(p);
+  const env = pluginEnv(w, p, { PATH: process.env.PATH });
+  assert.equal(execFileSync(process.execPath, [join(root, "bin", "go.mjs")], { env, encoding: "utf8" }).trim(), "hello a/b");
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, ["-e", 'import("nothing-here").catch((e) => { console.error(e.code); process.exit(3) })'], {
+        env,
+        stdio: "pipe",
+      }),
+    /status 3|Command failed/,
+  );
 });
