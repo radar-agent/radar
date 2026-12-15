@@ -3,8 +3,9 @@
 // installs or runs anything real.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { roleSkills, skillsSection } from "../src/context/compile.ts";
 import { listSkills, loadSkill } from "../src/context/skills.ts";
@@ -29,6 +30,12 @@ import { loadRole } from "../src/roles/roles.ts";
 import { type World, world } from "./helpers.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "plugins", "demo-video");
+
+// A check reads which harnesses are installed here (on PATH). This file's always has Claude Code, wherever it runs, so
+// what a plugin needs of a harness reads the same on a machine without one (CI).
+const harnessBin = mkdtempSync(join(tmpdir(), "radar-test-harness-"));
+writeFileSync(join(harnessBin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+process.env.PATH = `${harnessBin}${delimiter}${process.env.PATH ?? ""}`;
 
 let w: World;
 // Radar's built-in plugins are left out here, so each test sees only the plugins it puts in (test/plugin-origins.test.ts
