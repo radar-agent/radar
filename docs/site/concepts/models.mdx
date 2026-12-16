@@ -20,7 +20,7 @@ Every agent run (a worker on a ticket, a reviewer, Radar itself) runs on a **con
 | **Model** | The model itself | `opus`; `deepseek/deepseek-v4-pro` on OpenRouter; `qwen3-coder:30b` on your server |
 | **Effort** | How hard it thinks, where the model has levels | `low` to `max`; pi also has `off` and `minimal`; Grok Build has `low`, `medium` and `high` |
 
-So `claude/subscription/opus@high`, `pi/openrouter/deepseek/deepseek-v4-pro`, `pi/ollama/qwen3-coder:30b`. Without an effort, a run uses its ticket's, moved to the nearest level the model has. `claude` or `pi` alone means that harness's default model.
+So `claude/subscription/opus@high`, `pi/openrouter/deepseek/deepseek-v4-pro`, `pi/ollama/qwen3-coder:30b`. Without an effort, a run uses its ticket's, moved to the nearest level the model has, or, when Radar [chooses by fit](/docs/automation/task-profiles#let-radar-choose-the-model), the level it chose. A role can pin one level for all its runs. `claude` or `pi` alone means that harness's default model.
 
 ## Who decides what
 
@@ -28,7 +28,7 @@ So `claude/subscription/opus@high`, `pi/openrouter/deepseek/deepseek-v4-pro`, `p
 |---|---|
 | **You** | What **may** be used: every harness, connection, model and effort level can be switched off, and hosted catalogs start off until you pick models. What each connection may spend. Keys and servers. Whether models that may train on your code run at all |
 | **You or Radar** | What each role runs on, as a list, best first; a ticket's own configuration |
-| **The conductor** (plain code) | What runs now: the first in the list that's switched on, installed, not held and not over a cap |
+| **The conductor** (plain code) | What runs now: the first in the list that's switched on, installed, not held and not over a cap. With [choosing by fit](/docs/automation/task-profiles#let-radar-choose-the-model) on (yours to turn on), it first orders the list for each task by its profile, your floors and the expected cost |
 
 Radar chooses only among what you've switched on, with each configuration's cost, speed and review record in front of it (`radar models brief`). It can never switch anything on: the policy engine refuses those commands to every agent, Radar included.
 

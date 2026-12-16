@@ -2,9 +2,14 @@
 // adds a kind (an images module's `visual`) or a facet without naming the module that scores work with them.
 import { point } from "../lib/modules.ts";
 
+/** What a kind's work needs of a configuration at all, whatever its ability: that it calls tools, takes these input
+ *  modalities (`text`, `image`), or has a context window of at least this many tokens. */
+export type WorkNeeds = { tools?: boolean; input?: string[]; context?: number };
+
 /** A kind of work: the ability it draws on. `anchors`: work of this kind at points of the 1–100 difficulty scale, what
- *  a scorer places a task against. `alpha`: the difficulty of its work with every facet at its easiest (default 10). */
-export type WorkKind = { id: string; doc: string; anchors: [number, string][]; alpha?: number };
+ *  a scorer places a task against. `alpha`: the difficulty of its work with every facet at its easiest (default 10).
+ *  `needs`: what its work needs of a configuration (none when left out). */
+export type WorkKind = { id: string; doc: string; anchors: [number, string][]; alpha?: number; needs?: WorkNeeds };
 
 /** A facet of difficulty, scored 0 to 5. `inverse`: a high score makes the work easier (a check that says it's done).
  *  `usual`: what a task that wasn't scored on it counts as. */

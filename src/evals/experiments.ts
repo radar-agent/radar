@@ -286,23 +286,33 @@ export const chance = { draw: Math.random };
  *  can: the run would start on another configuration and test nothing. */
 export function adviseRoutes(db: Db, q: RouteQuestion, rng: () => number = () => chance.draw()): RouteAdvice | null {
   if (isPinned(db, q.role) || levelFor(db, q.role) === 0) return null;
-  const applied = adviseApplied(db, q);
+  // Experiments and applied changes are about the role's list as written. When an advisor before this one already
+  // ordered the list (choosing by measured ability), that order stands: an applied change doesn't move it, and a
+  // challenger it dropped isn't tried.
+  const listed = q.listed ?? q.routes;
+  const ordered = listed.map(routeText).join("\n") !== q.routes.map(routeText).join("\n");
+  const asListed = { ...q, routes: listed };
+  const wrote = adviseApplied(db, asListed);
+  const applied = ordered ? null : wrote;
   if (q.ticket.labels.includes(NO_EXPERIMENT)) return applied;
   const type = workType(q);
   // A version of the role on trial takes the role's work: no configuration test starts beside it.
   const trial = roleTrial(db, q.role);
   if (trial) return adviseTrial(db, q, trial, applied, rng);
-  const incumbent = applied ? routeText(applied.routes[0] as (typeof applied.routes)[number]) : q.routes[0] ? routeText(q.routes[0]) : null;
+  const incumbent = wrote ? routeText(wrote.routes[0] as (typeof wrote.routes)[number]) : listed[0] ? routeText(listed[0]) : null;
   if (!incumbent) return applied;
-  const e = tx(db, () => experimentFor(db, q, type, incumbent));
+  const e = tx(db, () => experimentFor(db, asListed, type, incumbent));
   if (!e) return applied;
   const challengers = routeList(e.challenger);
+  // A challenger the role lists that an advisor before this one dropped (fit judged it below the floor) isn't tried.
+  const kept = new Set(q.routes.map(routeText));
+  const dropped = challengers.some((r) => listed.some((l) => routeText(l) === routeText(r)) && !kept.has(routeText(r)));
   const ready = challengers.find((r) => !q.blocked?.(r));
-  if (!ready || !challengerTakes(db, e, q.ticket.id, routeText(ready), rng)) return applied;
-  const listed = new Set(challengers.map(routeText));
+  if (dropped || !ready || !challengerTakes(db, e, q.ticket.id, routeText(ready), rng)) return applied;
+  const named = new Set(challengers.map(routeText));
   const base = applied?.routes ?? q.routes;
   return {
-    routes: [...challengers, ...base.filter((r) => !listed.has(routeText(r)))],
+    routes: [...challengers, ...base.filter((r) => !named.has(routeText(r)))],
     note: `${e.id}: testing ${e.challenger} against ${e.incumbent} on ${q.role}'s ${e.task_type === ANY_TYPE ? "" : `${type} `}work`,
     tag: { experiment: e.id, arm: "challenger" },
     p: challengerShare(db, e),

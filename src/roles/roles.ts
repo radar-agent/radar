@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS, type Tool } from "../harness/harness.ts";
 import type { Tier } from "../lib/config.ts";
+import { EFFORT_LEVELS, type EffortLevel } from "../lib/effort.ts";
 import type { Home } from "../lib/home.ts";
 import { frontmatter, listLayered, resolveFile } from "../lib/layers.ts";
 
@@ -20,6 +21,9 @@ export type Role = {
   kind: RoleKind;
   tools: Tool[];
   tier: Tier;
+  /** The effort every run of the role thinks at, whatever its configurations, the ticket's risk or an advisor say; null
+   *  when the role leaves it to them. */
+  effort: EffortLevel | null;
   /** Rule domains that apply (code, comms, docs, process…). */
   domains: string[];
   /** Skills the role can see (names); [] for none, ["*"] for all. */
@@ -120,6 +124,9 @@ export function loadRole(home: Home, name: string, variant?: string | null): Rol
   const tools = toolsOf(name, data.tools, at?.layer === "plugin");
   const tier = String(data.tier ?? "frontier");
   if (tier !== "frontier" && tier !== "small") throw new RoleError(`role ${name}: tier is frontier or small`);
+  const effort = data.effort === undefined || data.effort === null || data.effort === "" ? null : String(data.effort);
+  if (effort !== null && !EFFORT_LEVELS.includes(effort as EffortLevel))
+    throw new RoleError(`role ${name}: effort is one of ${EFFORT_LEVELS.join(", ")}`);
   const kind = String(data.kind ?? "worker");
   if (!ROLE_KINDS.includes(kind as RoleKind)) throw new RoleError(`role ${name}: kind is ${ROLE_KINDS.join(" or ")}`);
   const script = String(data.script ?? "false") === "true" ? scriptLines(body) : null;
@@ -130,6 +137,7 @@ export function loadRole(home: Home, name: string, variant?: string | null): Rol
     kind: kind as RoleKind,
     tools,
     tier,
+    effort: effort as EffortLevel | null,
     domains: list(data.domains),
     skills: list(data.skills),
     // A plugin's role uses its own plugin's skills and tools unless it says otherwise.

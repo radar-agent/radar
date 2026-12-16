@@ -12,7 +12,7 @@ The person decides what may be used: harnesses, connections, models and effort l
 
 - Read `radar models brief` first: every configuration you may use, its price, its record here (runs, cost and time per run, how often its code passed review first time), the person's notes, and the models only a worker machine has (a ticket on one runs there).
 - Match the work: a frontier model at high effort for a hard or risky change; something cheap and fast for research, small fixes and reviews of small diffs. Say which you chose and why when you file.
-- Per ticket: `radar new … --model claude/subscription/opus@high`, or `radar patch ticket <id> --model …`.
+- Per ticket, only when the work needs that model in particular (the person asked for it, or only it has what the work needs): `radar new … --model claude/subscription/opus@high`, or `radar patch ticket <id> --model …`. A ticket that names its model skips everything that chooses among its role's list for it.
 - Per role: `radar models route <role>` shows a role's list and what it starts on now; `radar models route <role> <configuration>...` sets it, best first. Work falls through to the next one when a connection hits a usage limit or a cap, so keep each list two or three deep across different connections.
 
 ## Privacy

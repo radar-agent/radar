@@ -538,13 +538,13 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
           ...(picked.role.workflow ? { workflow: picked.role.workflow } : {}),
           ...(picked.role.advice.tag ? { tag: picked.role.advice.tag } : {}),
         });
-      if (picked.advice)
+      for (const a of (picked.steps ?? []).filter((s) => s.changed || s.tag || s.variant))
         event(c.db, actor, "route_advised", t.id, {
-          by: picked.advice.by,
-          note: picked.advice.note,
+          by: a.by,
+          note: a.note,
           route: routeText(picked.route),
-          ...(picked.advice.tag ? { tag: picked.advice.tag } : {}),
-          ...(picked.advice.variant ? { variant: picked.advice.variant } : {}),
+          ...(a.tag ? { tag: a.tag } : {}),
+          ...(a.variant ? { variant: a.variant } : {}),
         });
       // Every routing decision, with what it chose among and the chance it had (docs/plans/matching.md).
       if (picked.choice) event(c.db, actor, "route_chosen", t.id, picked.choice);
@@ -573,7 +573,17 @@ export function harnessInstalled(c: Pick<ConductorCtx, "cfg" | "available">, h: 
 /** What a run starts on: its configuration and connection, the advisor that chose the configuration, the decision
  *  behind it (null for a script role, which starts no agent), and the role, stage and workflow it runs as
  *  (src/tasks/stage-roles.ts). */
-export type Picked = { route: Route; account: string; advice?: RouteAdvised | null; choice?: RouteChoice | null; role?: RoleChoice };
+export type Picked = {
+  route: Route;
+  account: string;
+  advice?: RouteAdvised | null;
+  /** Every route advisor that answered, in the chain's order. */
+  steps?: RouteAdvised[];
+  choice?: RouteChoice | null;
+  role?: RoleChoice;
+};
+/** The version of its role a run starts as: the last advisor's that gave one. */
+const variantOf = (p: Picked | undefined) => p?.steps?.findLast((s) => s.variant)?.variant ?? null;
 
 /** The role and route a ticket's worker runs on. The role: chosen for the stage it runs (its own role, its workflow's,
  *  the stage's), which an advisor may replace for an experiment. The route: its own model if it names one, else its
@@ -591,7 +601,8 @@ export function routeForTicket(
   const choice = chooseRole(c, { ticket: t, advise: true });
   const role = choice.role;
   // A script role starts no agent: no model to pick, and no hold, switch or cap that applies to one.
-  if (isScript(c.home, role)) return { route: SCRIPT_ROUTE, account: accountOf(SCRIPT_ROUTE), advice: null, choice: null, role: choice };
+  if (isScript(c.home, role))
+    return { route: SCRIPT_ROUTE, account: accountOf(SCRIPT_ROUTE), advice: null, steps: [], choice: null, role: choice };
   const p = routeForWork(
     c.cfg,
     c.home,
@@ -604,7 +615,7 @@ export function routeForTicket(
       advise: { db: c.db, cfg: c.cfg, home: c.home, role, ticket: t },
     },
   );
-  return p.route ? { route: p.route, account: p.account, advice: p.advice, choice: p.choice, role: choice } : p;
+  return p.route ? { route: p.route, account: p.account, advice: p.advice, steps: p.steps, choice: p.choice, role: choice } : p;
 }
 
 /** Whether `role` is a script role (src/roles/roles.ts); a role that doesn't load isn't. */
@@ -724,7 +735,7 @@ async function startOne(
         route: picked ? routeText(picked.route) : null,
         account: picked?.account ?? null,
         machine: LOCAL,
-        variant: picked?.advice?.variant ?? null,
+        variant: variantOf(picked),
         ...ranAs(picked?.role),
       });
       tickets.patch(c.db, t.id, { last_machine: LOCAL });
@@ -775,7 +786,7 @@ function startOnNode(
       route: routeText(picked.route),
       account: picked.account,
       machine,
-      variant: picked.advice?.variant ?? null,
+      variant: variantOf(picked),
       ...ranAs(picked.role),
     });
     tickets.patch(c.db, t.id, { last_machine: machine });

@@ -26,11 +26,14 @@ import * as priorsTable from "./data/fit-priors.ts";
 import * as profiles from "./data/fit-profiles.ts";
 import * as reference from "./data/fit-reference.ts";
 import * as sources from "./data/fit-sources.ts";
-import { prefer } from "./ips.ts";
+import { choicesOf } from "./data/work.ts";
+import { asFitLogged, prefer } from "./ips.ts";
+import { fitLogOf } from "./log.ts";
 import { gradeDue, LABEL, WEIGHTS } from "./outcome.ts";
 import { FitError, minutesText, parseFacets, parseMinutes, profileLine, type Scoring, score } from "./profile.ts";
 import { driftText, freeze, rescore } from "./reference.ts";
 import { fitReport, fitReportText } from "./report.ts";
+import { CHECKS, floors, MODES, routingMode, STAKES, setFloor, setRouting } from "./settings.ts";
 
 /** Runs `f`, turning what the module refuses into a usage error the person reads. */
 const usage = <T>(f: () => T): T => {
@@ -336,7 +339,7 @@ const refreshCmd = defineCommand({
 const compare = defineCommand({
   name: "fit compare",
   group: "models",
-  help: "radar fit compare [--prefer <configuration>] [--since 90d]   judge choosing by the fit (or always preferring one configuration) against the logged choices, without running it",
+  help: "radar fit compare [--prefer <configuration>] [--since 90d]   judge choosing by the fit (or always preferring one configuration) against the logged choices, and fit's own choices (shadow or on) against what ran, without running them",
   context: { proc: "cli" },
   flags: ["prefer", "since", "json"],
   run: (c, a) => {
@@ -347,17 +350,145 @@ const compare = defineCommand({
     const logged = loggedDecisions(c.db, since);
     const policy = want ? prefer(want) : byFit(fit?.abilities ?? []);
     const e = snips(logged, policy);
-    if (bool(a, "json")) return out(JSON.stringify({ policy: want ? `prefer ${want}` : "fit", ...e }, null, 2));
+    // Fit's own choices, as its advisor logged them: judged on the decisions it gave chances at.
+    const withFit = logged.filter((d) => d.fit);
+    const s = snips(withFit, asFitLogged);
+    const pickOf = (d: (typeof withFit)[number]) => Object.entries(d.fit ?? {}).sort((x, y) => y[1] - x[1])[0]?.[0];
+    const differ = withFit.filter((d) => pickOf(d) !== d.route);
+    const shadow = { ...s, differ: differ.length, differPassed: differ.filter((d) => d.pass).length };
+    if (bool(a, "json")) return out(JSON.stringify({ policy: want ? `prefer ${want}` : "fit", ...e, shadow }, null, 2));
     const pct = (n: number | null) => (n === null ? "-" : `${Math.round(100 * n)}%`);
+    const lines = [
+      `${e.decisions} logged decision(s) with a graded outcome${e.unknown ? ` (${e.unknown} more whose chance isn't known, left out)` : ""}: ${pct(e.logged)} passed as chosen.`,
+      `${want ? `Always preferring ${want}` : "Choosing by the fit"}: ${pct(e.estimate)} estimated, from ${e.matched} decision(s) it would have made as logged (effective sample ${e.ess.toFixed(1)}).`,
+      e.ess < 30
+        ? "Too few to trust: choices were mostly fixed lists, so only decisions the other way would have made the same way count. Experiments (radar improve) give them a chance below 1."
+        : "Self-normalised inverse-propensity estimate; it counts only what the logged choices could show.",
+      "",
+    ];
+    if (!s.decisions)
+      lines.push(
+        "Fit's own choices (shadow vs logged): none logged yet with a graded outcome. While routing is shadow or on (radar fit routing), every profiled ticket's decision records what fit would have chosen.",
+      );
+    else
+      lines.push(
+        `Fit's own choices (shadow vs logged), on the ${s.decisions} decision(s) it logged: what ran passed ${pct(s.logged)}; fit's way, ${pct(s.estimate)} estimated (effective sample ${s.ess.toFixed(1)}). It would have run something else in ${differ.length}; of those, what ran passed ${differ.length ? pct(shadow.differPassed / differ.length) : "-"}.`,
+        s.ess < 30
+          ? "Too few to trust yet: every configuration that clears its floor keeps a share of fit's choice, so the sample grows with each decision logged."
+          : "Turning routing on (radar fit routing on) would choose this way.",
+      );
+    return out(lines.join("\n"));
+  },
+});
+
+const routing = defineCommand({
+  name: "fit routing",
+  group: "models",
+  help: "radar fit routing [off|shadow|on]   whether fit chooses each run's configuration (on), only logs what it would have (shadow), or neither (off), with the floors; the person's to set",
+  context: { proc: "cli" },
+  flags: ["json"],
+  run: (c, a) => {
+    const want = a.pos[0];
+    if (want) usage(() => setRouting(c.db, c.actor, want));
+    const mode = routingMode(c.db);
+    const f = floors(c.db);
+    if (bool(a, "json")) return out(JSON.stringify({ routing: mode, floors: f }, null, 2));
+    const said = {
+      off: "off: fit gives no advice, and every role runs its list as written",
+      shadow:
+        "shadow: each run starts as its role's list says, and its routing decision records what fit would have chosen (radar fit why, radar fit compare)",
+      on: "on: fit chooses among each role's configurations for every profiled ticket, by floor and expected cost",
+    }[mode];
     return out(
       [
-        `${e.decisions} logged decision(s) with a graded outcome${e.unknown ? ` (${e.unknown} more whose chance isn't known, left out)` : ""}: ${pct(e.logged)} passed as chosen.`,
-        `${want ? `Always preferring ${want}` : "Choosing by the fit"}: ${pct(e.estimate)} estimated, from ${e.matched} decision(s) it would have made as logged (effective sample ${e.ess.toFixed(1)}).`,
-        e.ess < 30
-          ? "Too few to trust: choices were mostly fixed lists, so only decisions the other way would have made the same way count. Experiments (radar improve) give them a chance below 1."
-          : "Self-normalised inverse-propensity estimate; it counts only what the logged choices could show.",
+        `Routing by fit is ${said}.`,
+        "Floors (the chance of success a configuration needs at its cautious end, p20, to take the work):",
+        "             strong check  weak check",
+        ...STAKES.map((s) => `  ${s.padEnd(9)}  ${String(f[s].strong).padStart(12)}  ${String(f[s].weak).padStart(10)}`),
+        `A check is strong when the ticket's checkability is 3 or more (a test or a typed reply proves it). The person sets these: radar fit routing ${MODES.join("|")}, radar fit floor <${STAKES.join("|")}> <${CHECKS.join("|")}> <0.5-0.99>.`,
       ].join("\n"),
     );
+  },
+});
+
+const floor = defineCommand({
+  name: "fit floor",
+  group: "models",
+  help: "radar fit floor <standard|full> <strong|weak> <0.5-0.99>   the chance of success a configuration needs (at p20) for work of these stakes and this check; the person's to set",
+  context: { proc: "cli" },
+  flags: ["json"],
+  run: (c, a) => {
+    const [stakes, check, value] = a.pos;
+    if (!stakes || !check || value === undefined) throw new UsageError("radar fit floor <standard|full> <strong|weak> <0.5-0.99>");
+    const f = usage(() => setFloor(c.db, c.actor, stakes, check, Number(value)));
+    if (bool(a, "json")) return out(JSON.stringify(f, null, 2));
+    return out(`The floor for ${stakes}-risk work with a ${check} check is now ${Number(value)}. radar fit routing shows every floor.`);
+  },
+});
+
+const why = defineCommand({
+  name: "fit why",
+  group: "models",
+  help: "radar fit why <ticket>          why each of a ticket's runs started on its configuration: every candidate's fit and p20, the floor, expected costs, the runner-up, the pick's chance, and what shadow would have done differently",
+  context: { proc: "cli" },
+  flags: ["json"],
+  run: (c, a) => {
+    const id = a.pos[0];
+    if (!id) throw new UsageError("radar fit why <ticket>");
+    if (!getTicket(c.db, id)) throw new UsageError(`no ticket ${id}`);
+    const all = choicesOf(c.db, id);
+    if (bool(a, "json"))
+      return out(
+        JSON.stringify(
+          all.map((x) => ({ at: x.at, ...x.choice })),
+          null,
+          2,
+        ),
+      );
+    if (!all.length) return out(`${id} hasn't started a run yet: no routing decision to explain.`);
+    const lines: string[] = [];
+    for (const [i, { at, choice }] of all.entries()) {
+      if (i) lines.push("");
+      lines.push(
+        `Run ${i + 1}, ${local(at)}: ${choice.route} (its chance of being chosen: ${choice.p === null ? "not known" : choice.p}).`,
+      );
+      for (const s of choice.advisors ?? [])
+        if (s.by !== "fit") lines.push(`  ${s.by}${s.changed ? "" : " (changed nothing)"}: ${s.note ?? ""}`);
+      const log = fitLogOf(choice);
+      if (!log) {
+        lines.push(
+          "  Fit gave no opinion: routing was off, the ticket had no profile, or no fit covered its kind. It ran as its role's list says.",
+        );
+        continue;
+      }
+      lines.push(
+        `  Fit (${log.mode}): ${log.kind}, difficulty ${log.difficulty}${log.size !== null ? `, size ${log.size}` : ""}; ${log.stakes} risk, ${log.check} check, so the floor is ${log.floor}. A miss costs $${log.failureCost.toFixed(2)} (${log.failureFrom === "recorded" ? "what failed work of this kind cost" : "the default: three runs of the dearest"}).`,
+        `    ${"configuration".padEnd(44)}  fit   p20   cleared  run $   expected $  share`,
+        ...log.candidates.map(
+          (x) =>
+            `    ${x.route.padEnd(44)}  ${x.fit.toFixed(2)}  ${x.p20.toFixed(2)}  ${(x.cleared ? "yes" : "no").padEnd(7)}  ${x.cost.toFixed(2).padStart(5)}${x.costFrom === "runs" ? " " : x.costFrom === "price" ? "*" : "?"}  ${x.expected.toFixed(2).padStart(10)}  ${x.share.toFixed(2)}`,
+        ),
+        ...(log.needs ?? []).map((n) => `    ${n.route}: left out, ${n.why}`),
+        ...(log.unjudged?.length ? [`    No ability at ${log.kind} for ${log.unjudged.join(", ")}: no opinion on them.`] : []),
+        "    (run $ marked * is from its model's price; ? isn't known, so it counts as the middle of the others)",
+        log.noFit
+          ? `  Nothing cleared the floor: ${log.pick} was likeliest${log.runnerUp ? `, then ${log.runnerUp}` : ""}. The work needs reducing (research, a plan) or splitting.`
+          : `  Fit's pick: ${log.pick} (chance ${log.p}); runner-up ${log.runnerUp ?? "none"}.`,
+      );
+      if (log.mode === "shadow")
+        lines.push(
+          log.pick === choice.route
+            ? `  In shadow, the role's list chose ${choice.route}, which fit would have picked too.`
+            : `  In shadow, the role's list chose ${choice.route}; fit would have run ${log.pick}.`,
+        );
+      else
+        lines.push(
+          log.listed && log.listed !== choice.route
+            ? `  In shadow, ${log.listed} would have run: the first of the role's list that could start.`
+            : "  In shadow, the same configuration would have run.",
+        );
+    }
+    return out(lines.join("\n"));
   },
 });
 
@@ -373,4 +504,7 @@ export const FIT_COMMANDS: Command[] = [
   priorsCmd,
   refreshCmd,
   compare,
+  routing,
+  floor,
+  why,
 ];

@@ -1,10 +1,12 @@
-// Fit: matching work to the configurations that can do it (docs/plans/matching.md). Its first two steps: recording
+// Fit: matching work to the configurations that can do it (docs/plans/matching.md). Its first three steps: recording
 // each ticket's profile (its kind of work, the facets of its difficulty, its size; `radar new … --kind --facets
 // --size`, rescored with `radar fit score` and by a plan that lands), the graded outcome of its work once it ends, the
-// reference set the scale is held to, and `radar fit report`; and learning each configuration's ability per kind and
+// reference set the scale is held to, and `radar fit report`; learning each configuration's ability per kind and
 // horizon from those outcomes, with public priors (Epoch AI) and model facts (OpenRouter, models.dev) read daily,
-// refit daily (`radar fit abilities`, `radar fit compare`). It changes no routing. Without this module tickets carry
-// no profile, nothing is graded or learned, and its tables stay, unread.
+// refit daily (`radar fit abilities`, `radar fit compare`); and choosing a run's configuration among its role's by
+// needs, the person's floors and expected cost (route.ts), in shadow until the person turns it on (`radar fit
+// routing`, `radar fit why`). Without this module tickets carry no profile, nothing is graded, learned or chosen by
+// fit, every role runs its list as written, and its tables stay, unread.
 import { INVARIANT_RULES } from "../audit/invariant.ts";
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
@@ -12,9 +14,11 @@ import { GLANCE, OPERATING, TICKET_NOTES } from "../context/briefing.ts";
 import type { Db } from "../data/db.ts";
 import { MODULE_SCHEMA } from "../data/schema.ts";
 import { ABILITY_PRIORS, MODEL_FACTS } from "../harness/priors.ts";
+import { ROUTE_ADVISORS } from "../harness/routes.ts";
 import { NEWS } from "../lead/wake.ts";
 import type { Module } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
+import { BASH_RULES } from "../policy/policy.ts";
 import { RESOURCE_FIELDS, ResourceError } from "../resources/registry.ts";
 import { DIFFICULTY_FACETS, WORK_KINDS } from "../tasks/rubric.ts";
 import { fitDue, refit, refreshSources, sourcesDue } from "./abilities.ts";
@@ -23,8 +27,11 @@ import * as profiles from "./data/fit-profiles.ts";
 import { plansDone } from "./data/work.ts";
 import { FIT_INVARIANTS } from "./invariants.ts";
 import { FACETS, KINDS } from "./kinds.ts";
+import { fitLogOf } from "./log.ts";
 import { gradeDue } from "./outcome.ts";
 import { checkScoring, FitError, profileLine, rescoreFromPlan, score } from "./profile.ts";
+import { adviseFit } from "./route.ts";
+import { PERSON_ONLY } from "./settings.ts";
 import { EPOCH } from "./sources/epoch.ts";
 import { MODELS_DEV } from "./sources/models-dev.ts";
 import { OPENROUTER } from "./sources/openrouter.ts";
@@ -47,7 +54,7 @@ const refused = <T>(f: () => T): T => {
 
 export default {
   id: "fit",
-  doc: "each ticket's kind, difficulty and size, and how its work went: the record matching work to configurations learns from",
+  doc: "each ticket's kind, difficulty and size, how its work went, what each configuration can do, and choosing among a role's configurations by it",
   register() {
     MODULE_SCHEMA.add(new URL("./data/migrations/", import.meta.url));
     INVARIANT_RULES.add(...FIT_INVARIANTS);
@@ -119,18 +126,40 @@ export default {
       },
     });
     MODULE_COMMANDS.add(...FIT_COMMANDS);
+    // First in the chain: it filters and orders a role's list by fit; other advisors (an experiment's challenger) act
+    // on what it let through.
+    ROUTE_ADVISORS.add({ id: "fit", order: 10, advise: adviseFit });
+    NEWS.add({
+      kind: "route_chosen",
+      quiet: true,
+      text: (p, e) => {
+        const log = fitLogOf(p as { advisors?: { by: string; log?: Record<string, unknown> }[] });
+        if (log?.mode !== "on" || !log.noFit) return null;
+        const best = log.candidates.find((c) => c.route === log.pick);
+        return `${e.ticket ?? "a ticket"} started on ${String(p.route)} though no configuration its role may use clears the ${log.floor} floor for its ${log.kind} work at difficulty ${log.difficulty}${log.size !== null ? `, size ${log.size}` : ""} (the likeliest, ${log.pick}, has ${best?.p20 ?? "?"} at its cautious end). Reduce it before it runs again (a research ticket for what's open, a plan with files and a test) or split it by size; radar fit why ${e.ticket ?? "<ticket>"} has the numbers`;
+      },
+    });
+    // How Radar chooses configurations by fit, and its floors, are the person's: an agent lowering a floor would decide
+    // how much risk its own work runs. src/fit/settings.ts refuses an agent's actor too.
+    BASH_RULES.add({
+      test: /\bradar(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+fit(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+(routing\s+(off|shadow|on)\b|floor\b)/,
+      reason: `${PERSON_ONLY}. Tell them what you'd change and why (they run radar fit routing off|shadow|on, radar fit floor …)`,
+    });
     TICKET_NOTES.add((db, ticket) => {
       const p = profiles.latest(db, ticket);
       return p ? profileLine(p) : null;
     });
     GLANCE.add(
-      "- *Profiles of work*: `radar new … --kind code|research|writing|review|planning --facets coupling=n,openness=n,novelty=n,checkability=n,movement=n --size 45m` (every ticket you file: `radar fit kinds` gives each kind's anchors and what each facet asks, 0 to 5), `radar fit score <id> …` (again, when what it is turns out different), `radar fit show <id>`, `radar fit report` (how work went by kind, difficulty and size), `radar fit abilities [--kind k]` (each configuration's ceiling and horizon, learned), `radar fit compare` (choosing by them, judged on logged choices).",
+      "- *Profiles of work*: `radar new … --kind code|research|writing|review|planning --facets coupling=n,openness=n,novelty=n,checkability=n,movement=n --size 45m` (every ticket you file: `radar fit kinds` gives each kind's anchors and what each facet asks, 0 to 5), `radar fit score <id> …` (again, when what it is turns out different), `radar fit show <id>`, `radar fit report` (how work went by kind, difficulty and size), `radar fit abilities [--kind k]` (each configuration's ceiling and horizon, learned), `radar fit why <id>` (why a run started on its configuration, and what fit would have chosen), `radar fit compare` (choosing by them, judged on logged choices), `radar fit routing` (whether fit chooses, and the floors: the person's).",
     );
     OPERATING.add(
       "**Profile every ticket you file.** Give its kind (`--kind`), the facets of its difficulty (`--facets`, each 0 to 5: coupling, how many parts it touches; openness, how much is still to decide; novelty, whether there's a pattern to copy; checkability, whether a test proves it, high is easier; movement, whether the target shifts) and an expert's time for it (`--size 45m`). Score the work, not the model: a profile never names a configuration, and stakes go in `--risk`, not in difficulty. A brief with `Files:`, `Lines:` and a test is low on openness and high on checkability by construction. When a plan lands, Radar lowers the ticket's openness itself; when the work turns out different from what you scored, `radar fit score <id>` again (the old profile is kept). Radar grades how each ticket's work went once it ends, and `radar fit report` says how well the profiles predicted it.",
     );
     OPERATING.add(
-      "**What each configuration can do.** `radar fit abilities [--kind code]` gives every configuration's ceiling (the difficulty it does 80% of the time) and horizon (the size it does 80% of the time) per kind, learned daily from how its work went and started from public benchmarks, each with its uncertainty and where it came from (\"prior: Epoch AI; 34 runs here\"). Lean on the p20 column, the cautious end: thin evidence shows as a wide ±. It's advisory: nothing picks a configuration by it yet. Read it when you set or suggest a role's list (`radar models route`) or a cheaper configuration for low-stakes work; a ticket whose profile is above every ceiling on its role's list is work to plan or split first. `radar fit compare` estimates how choosing by it would have done on the choices already logged.",
+      "**What each configuration can do.** `radar fit abilities [--kind code]` gives every configuration's ceiling (the difficulty it does 80% of the time) and horizon (the size it does 80% of the time) per kind, learned daily from how its work went and started from public benchmarks, each with its uncertainty and where it came from (\"prior: Epoch AI; 34 runs here\"). Lean on the p20 column, the cautious end: thin evidence shows as a wide ±. Read it when you set or suggest a role's list (`radar models route`); a ticket whose profile is above every ceiling on its role's list is work to plan or split first.",
+    );
+    OPERATING.add(
+      "**You never pick a model; fit does.** For a ticket with a profile, Radar chooses among its role's configurations itself: it drops one the work can't use, then one whose chance of success at its cautious end (p20) is below the person's floor for the ticket's risk and checkability, then picks the cheapest expected run, cost plus the chance of a miss times what a miss costs, with a little chance left to every one that cleared so choices can be compared. Your levers are the profile (`--kind`, `--facets`, `--size`), the risk, and the role's list; don't put `--model` on a ticket unless the person asked for that model, since a ticket that names one is never chosen for. `radar fit routing` says whether it's on, in shadow (it only records what it would have picked) or off, and the floors; all three are the person's. `radar fit why <ticket>` explains a run: every candidate's fit and p20, the floor, each one's run cost and expected cost, the pick, its runner-up and its chance, and what would have run in shadow. When nothing clears the floor the work still runs on the likeliest, marked no-fit, and you hear of it: reduce it (research what's open, a plan with files and a test) or split it by size before it runs again. `radar fit compare` says, from logged choices, whether fit's way would have done better than what ran.",
     );
   },
 } satisfies Module;

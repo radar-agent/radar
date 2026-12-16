@@ -62,7 +62,8 @@ export default {
         return level === 2 ? { on: true, now } : { on: false, now, next: "the person sets radar improve level apply" };
       },
     });
-    ROUTE_ADVISORS.add({ id: "evals", advise: (q) => adviseRoutes(q.db, q) });
+    // After an advisor that chooses by ability, so its challengers come from what that one let through.
+    ROUTE_ADVISORS.add({ id: "evals", order: 50, advise: (q) => adviseRoutes(q.db, q) });
     ROLE_ADVISORS.add({
       id: "evals",
       advise: (q) => adviseStage(q.db, q, (e, ticket) => stageTakes(q.db, e, ticket), Boolean(q.ticket?.labels.includes(NO_EXPERIMENT))),

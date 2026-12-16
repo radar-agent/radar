@@ -44,7 +44,8 @@ export default {
     CONDUCTOR_JOBS.add({ name: "plugin-jobs", run: (c) => conductorJob(c) });
     SKILL_NOTES.add(skillNotes);
     PLACEMENT_RULES.add(placement);
-    ROUTE_ADVISORS.add({ id: "plugins", advise: (q) => (q.home ? adviseRoutes(q.home, q) : null) });
+    // Last in the chain: what a ticket's skills need of a harness reorders whatever came before.
+    ROUTE_ADVISORS.add({ id: "plugins", order: 90, advise: (q) => (q.home ? adviseRoutes(q.home, q) : null) });
     DOCTOR_CHECKS.add(doctorChecks);
     MCP_SOURCES.add(pluginServers);
     AGENT_PATH.add(syncBin);

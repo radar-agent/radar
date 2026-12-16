@@ -62,7 +62,8 @@ export function routesFor(
   return { routes: [legacyRoute(cfg, tier, available)], from: `harness ${cfg.harness}` };
 }
 
-/** What an advisor is asked: a role's configurations for a run, best first, and the ticket it's for. */
+/** What an advisor is asked: a role's configurations for a run, best first, as the advisors before it in the chain left
+ *  them, and the ticket it's for. */
 export type RouteQuestion = {
   db: Db;
   cfg: Config;
@@ -76,6 +77,12 @@ export type RouteQuestion = {
   /** Why a configuration can't start this run now (a layer switched off, its harness missing, its connection held),
    *  or null: the same check the pick makes, so an advisor can pass over what wouldn't run. */
   blocked?: (r: Route) => string | null;
+  /** The list as it reached the chain, before any advisor: the role's own (set by `advise`). */
+  listed?: Route[];
+  /** What the advisors before this one estimated of each configuration's chance of doing the work. */
+  estimates?: Record<string, number>;
+  /** The chance so far that the list came out as it did: 1 when nothing was drawn, null when a draw can't say. */
+  p?: number | null;
 };
 /** An advisor's answer: the configurations to try instead, best first, and why, in a line. `tag`: what the advisor
  *  needs to find this run again (an experiment's arm), kept on the run's `route_advised` event. */
@@ -90,40 +97,67 @@ export type RouteAdvice = {
   p?: number | null;
   /** The advisor's estimate of each configuration's chance of doing the work, by configuration, where it has one. */
   estimates?: Record<string, number>;
+  /** What the advisor keeps on the run's routing decision (`route_chosen`) to explain itself later. */
+  log?: Record<string, unknown>;
 };
-/** Modules that suggest which configuration a run tries first (src/lib/modules.ts): to try a challenger on some work,
- *  or to apply what measuring found. An advisor only reorders or adds: what it suggests still runs only if every layer
- *  is switched on and its connection isn't held, and a ticket that names its own model is never advised. The first
- *  advisor with an answer decides. */
-export const ROUTE_ADVISORS = point<{ id: string; advise: (q: RouteQuestion) => RouteAdvice | null }>("route-advisors");
+/** Modules that suggest which configuration a run tries first (src/lib/modules.ts): to choose by measured ability, to
+ *  try a challenger on some work, or to apply what measuring found. They run as a chain, lowest `order` first (100 when
+ *  left out): each is given the list the one before left and may filter, reorder or add to it; an answer that adds
+ *  back one an advisor before it dropped is passed over whole. What the chain leaves still runs only if every layer is switched on and its connection
+ *  isn't held, and a ticket that names its own model is never advised. */
+export const ROUTE_ADVISORS = point<{ id: string; order?: number; advise: (q: RouteQuestion) => RouteAdvice | null }>("route-advisors");
 
-/** The routes to try for a run: the first advisor's, with which one and why, else the ones given. An advisor that
- *  throws is passed over. */
-/** Which advisor chose a run's configuration, why, and its tag. */
-export type RouteAdvised = Omit<RouteAdvice, "routes"> & { by: string };
+/** An advisor's step in the chain: what it said, and whether it `changed` the list. */
+export type RouteAdvised = Omit<RouteAdvice, "routes"> & { by: string; changed: boolean };
 
-export function advise(q: RouteQuestion): { routes: Route[]; advice: RouteAdvised | null } {
-  for (const a of ROUTE_ADVISORS.list()) {
+/** The routes to try for a run, after every advisor in turn (an advisor that throws or answers nothing is passed over):
+ *  each step that answered; `advice`, the last that acted on the run (changed the list, or tagged it or gave a version
+ *  of its role); the chance of the list, the product of what each step drew; and every estimate given. */
+export function advise(q: RouteQuestion): {
+  routes: Route[];
+  advice: RouteAdvised | null;
+  steps: RouteAdvised[];
+  p: number | null;
+  estimates: Record<string, number>;
+} {
+  const chain = ROUTE_ADVISORS.list()
+    .map((a, i) => ({ a, i }))
+    .sort((x, y) => (x.a.order ?? 100) - (y.a.order ?? 100) || x.i - y.i)
+    .map((x) => x.a);
+  let routes = q.routes;
+  let p: number | null = 1;
+  let estimates: Record<string, number> = { ...(q.estimates ?? {}) };
+  const dropped = new Set<string>();
+  const steps: RouteAdvised[] = [];
+  for (const a of chain) {
     let got: RouteAdvice | null = null;
     try {
-      got = a.advise(q);
+      got = a.advise({ ...q, listed: q.routes, routes, estimates, p });
     } catch {
       continue;
     }
-    if (got?.routes.length) {
-      const { routes, ...rest } = got;
-      return { routes, advice: { by: a.id, ...rest } };
-    }
+    const next = got?.routes ?? [];
+    if (!got || !next.length || next.some((r) => dropped.has(routeText(r)))) continue;
+    const kept = new Set(next.map(routeText));
+    for (const r of routes) if (!kept.has(routeText(r))) dropped.add(routeText(r));
+    const { routes: _, ...rest } = got;
+    const changed = next.map(routeText).join("\n") !== routes.map(routeText).join("\n");
+    steps.push({ by: a.id, ...rest, changed });
+    if (got.p !== undefined) p = p === null || got.p === null ? null : p * got.p;
+    if (got.estimates) estimates = { ...estimates, ...got.estimates };
+    routes = next;
   }
-  return { routes: q.routes, advice: null };
+  const advice = steps.findLast((s) => s.changed || s.tag || s.variant) ?? null;
+  return { routes, advice, steps, p, estimates };
 }
 
 export type Picked = { route: Route; account: string; index: number; skipped: { route: string; why: string }[] };
 
 /** A routing decision as the event log keeps it (`route_chosen`, one per run started): every configuration it
  *  considered, in order, each with the estimate an advisor gave it and why it was passed over; the one picked; and the
- *  probability it had of being picked (1 when nothing was drawn at random, null when an advisor drew but can't say).
- *  What off-policy estimates of another way of choosing are computed from (docs/plans/matching.md). */
+ *  probability it had of being picked (1 when nothing was drawn at random, null when an advisor drew but can't say: the
+ *  product of each advisor's draw, as if independent). What off-policy estimates of another way of choosing are
+ *  computed from (docs/plans/matching.md). */
 export type RouteChoice = {
   role: string;
   stage: string | null;
@@ -132,16 +166,25 @@ export type RouteChoice = {
   candidates: { route: string; estimate?: number; skipped?: string }[];
   route: string;
   p: number | null;
-  /** The advisor that ordered the list, if one did. */
+  /** The last advisor that acted on the run, if one did. */
   by: string | null;
+  /** Every advisor that answered, in the chain's order, with what it keeps to explain itself; absent when none did. */
+  advisors?: {
+    by: string;
+    note: string;
+    changed: boolean;
+    p?: number | null;
+    tag?: Record<string, unknown>;
+    log?: Record<string, unknown>;
+  }[];
 };
 
-/** The decision behind a pick from `routes` (in the order tried), with the advice that ordered them. */
+/** The decision behind a pick from `routes` (in the order tried), with the advisors' chain that ordered them. */
 export function routeChoice(
   o: { role: string; stage?: string | null; from: string },
   routes: Route[],
   picked: { route: Route; skipped: { route: string; why: string }[] },
-  advice: RouteAdvised | null,
+  chain: Pick<ReturnType<typeof advise>, "advice" | "steps" | "p" | "estimates"> | null,
 ): RouteChoice {
   const why = new Map(picked.skipped.map((s) => [s.route, s.why]));
   return {
@@ -150,13 +193,38 @@ export function routeChoice(
     from: o.from,
     candidates: routes.map((r) => {
       const text = routeText(r);
-      const estimate = advice?.estimates?.[text];
+      const estimate = chain?.estimates[text];
       const skipped = why.get(text);
       return { route: text, ...(estimate !== undefined ? { estimate } : {}), ...(skipped ? { skipped } : {}) };
     }),
     route: routeText(picked.route),
-    p: advice ? (advice.p === undefined ? 1 : advice.p) : 1,
-    by: advice?.by ?? null,
+    p: chain ? chain.p : 1,
+    by: chain?.advice?.by ?? null,
+    ...(chain?.steps.length
+      ? {
+          advisors: chain.steps.map((s) => ({
+            by: s.by,
+            note: s.note,
+            changed: s.changed,
+            ...(s.p !== undefined ? { p: s.p } : {}),
+            ...(s.tag ? { tag: s.tag } : {}),
+            ...(s.log ? { log: s.log } : {}),
+          })),
+        }
+      : {}),
+  };
+}
+
+/** Why a configuration can't run now (its harness not installed, a layer switched off, its connection or its model
+ *  there held, over a cap), or null when it can. */
+export function routeBlocker(o: {
+  available: (h: HarnessName) => boolean;
+  held: (account: string, route: Route) => string | null;
+  blocked?: (r: Route) => string | null;
+}): (r: Route) => string | null {
+  return (route) => {
+    if (!o.available(route.harness)) return `${harnessLabel(route.harness)} isn't installed`;
+    return o.blocked?.(route) || o.held(accountOf(route), route) || null;
   };
 }
 
@@ -172,23 +240,14 @@ export function pickRoute(
   },
 ): Picked | { route: null; skipped: { route: string; why: string }[] } {
   const skipped: { route: string; why: string }[] = [];
+  const whyNot = routeBlocker(o);
   for (const [index, route] of routes.entries()) {
-    if (!o.available(route.harness)) {
-      skipped.push({ route: routeText(route), why: `${harnessLabel(route.harness)} isn't installed` });
-      continue;
-    }
-    const off = o.blocked?.(route) ?? null;
-    if (off) {
-      skipped.push({ route: routeText(route), why: off });
-      continue;
-    }
-    const account = accountOf(route);
-    const why = o.held(account, route);
+    const why = whyNot(route);
     if (why) {
       skipped.push({ route: routeText(route), why });
       continue;
     }
-    return { route, account, index, skipped };
+    return { route, account: accountOf(route), index, skipped };
   }
   return { route: null, skipped };
 }
