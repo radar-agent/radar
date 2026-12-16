@@ -5,7 +5,7 @@
 import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
 import { ABILITIES } from "../harness/harness.ts";
-import { scheduleProblem } from "./schedule.ts";
+import { scheduleProblem } from "../lib/schedule.ts";
 import { validRange } from "./semver.ts";
 
 export type Problem = { level: "error" | "warning"; where: string; says: string };
@@ -59,7 +59,7 @@ export type Needs = Static<typeof Needs>;
 /** Work on a schedule: a ticket for `skill`, with `brief`, for an agent; or `run`, one of the plugin's commands (as for
  *  `radar plugin run <plugin> …`), run by Radar itself with no agent. Due when `every` is a duration (`7d`, `12h`),
  *  `day`, `weekday`, `week` or a day's name (`friday`); `at` a time of day (`15:00`); `cron` the five fields
- *  (`10 17 * * 1-5`). Times are in Radar's time zone (src/plugins/schedule.ts). */
+ *  (`10 17 * * 1-5`). Times are in Radar's time zone (src/lib/schedule.ts). */
 export const Job = Type.Object({
   name: Str,
   skill: Type.Optional(Str),

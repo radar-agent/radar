@@ -71,7 +71,7 @@ export default {
         { conclusion: "FAILURE", at: "2026-12-02T10:00:20Z" },
       ]),
     );
-    // A failure past the first 50 checks listed still counts (GitHub's overall state is all there is for it).
+    // A failure past the first 100 checks listed still counts (GitHub's overall state is all there is for it).
     sim.pr(123, fromGitHub(123, "FAILURE", [{ conclusion: "SUCCESS", at: "2026-12-02T10:00:00Z" }], true));
 
     assert.deepEqual(sim.sync().queued.sort(), ["acme/app#122", "acme/app#123"], "only real failures queue a round");

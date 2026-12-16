@@ -31,7 +31,7 @@ import * as jobRuns from "../data/tables/job-runs.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
-import { type Forge, ForgeError, fails, fingerprint, type PrRef, type PrSnap, prKey, type Thread } from "../forge/forge.ts";
+import { type Check, type Forge, ForgeError, fails, fingerprint, type PrRef, type PrSnap, prKey, type Thread } from "../forge/forge.ts";
 import { forgeRepo } from "../forge/hosts.ts";
 import { attachMedia, mediaProblem } from "../forge/media.ts";
 import { checkedSince, pushLeaks } from "../forge/outbound.ts";
@@ -155,7 +155,7 @@ const counts = (c: { trusted?: boolean }) => c.trusted !== false;
 /** A thread's latest comment that counts: what its key follows, so a stranger's reply doesn't bring it back. */
 export const lastCounted = (t: Thread) => t.comments.filter(counts).at(-1);
 
-/** The forge says a check fails that isn't among those the read lists (past the first 50): only the overall state
+/** The forge says a check fails that isn't among those the read lists (past the first 100): only the overall state
  *  shows it, and that counts a cancelled run as a failure, so it's read only when no listed check fails. */
 const beyondListed = (p: PrSnap & { rollup?: string | null; moreChecks?: boolean }): boolean =>
   !p.checks.some((c) => c.state === "fail") && !!p.moreChecks && ["FAILURE", "ERROR"].includes(p.rollup ?? "");
@@ -189,7 +189,7 @@ export function workItems(p: PrSnap & { rollup?: string | null; moreChecks?: boo
       key: `check:*:${p.headSha}`,
       fp: "check:*",
       kind: "check",
-      text: `A check is failing (one beyond the first 50 listed): ${p.url}/checks`,
+      text: `A check is failing (one beyond the first 100 listed): ${p.url}/checks`,
     });
   for (const t of p.threads) {
     // Only what people with standing in the repo wrote becomes work (ThreadComment.trusted): a thread an outside
@@ -231,9 +231,35 @@ export function workItems(p: PrSnap & { rollup?: string | null; moreChecks?: boo
   return items;
 }
 
+/** What an approved PR with nothing failing waits on when the forge still won't merge it. */
+export const BLOCKED_BY_HOST = "approved, but the git host blocks merging it: a required check hasn't reported, or a branch rule isn't met";
+
 /** Whether the forge is still working out if a PR merges (GitHub resets every open PR to UNKNOWN after a push to the
  *  base), or didn't say: no news about the PR either way. */
 const mergeUnknown = (p: PrSnap) => !p.mergeable || p.mergeable === "UNKNOWN";
+
+type Read = PrSnap & { rollup?: string | null; moreChecks?: boolean };
+/** Whether a check can hold up the merge. Where the base requires some checks, only those do; where it requires none, or
+ *  the forge doesn't say, every check does. */
+const holdsMerge = (p: PrSnap) => {
+  const requires = p.checks.some((c) => c.required);
+  return (c: Check) => !requires || c.required === true;
+};
+const conflicts = (p: PrSnap) => p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY" || p.mergeState === "BEHIND";
+/** A check that holds up the merge fails. GitHub's UNSTABLE says none of the required ones does, listed or not. */
+const mergeFailing = (p: Read): boolean =>
+  p.checks.some((c) => fails(c) && holdsMerge(p)(c)) ||
+  (beyondListed(p) && !(p.mergeState === "UNSTABLE" && p.checks.some((c) => c.required)));
+/** Mergeable, with every check that holds up the merge passed. */
+const mergeGreen = (p: Read): boolean =>
+  p.mergeable === "MERGEABLE" && !conflicts(p) && !mergeFailing(p) && !p.checks.some((c) => c.state === "pending" && holdsMerge(p)(c));
+
+/** Whether the forge would merge it now: approved, no conflict, every required check passed, and no branch rule in the
+ *  way. An open review thread doesn't stop it, unless a branch rule says so. */
+export const canMerge = (p: Read): boolean => !p.isDraft && p.reviewDecision === "APPROVED" && mergeGreen(p) && p.mergeState !== "BLOCKED";
+
+/** Failing checks that don't hold up the merge, by name. */
+export const optionalFailing = (p: PrSnap): string[] => p.checks.filter((c) => fails(c) && !holdsMerge(p)(c)).map((c) => c.name);
 
 /** What a PR with nothing to fix is waiting on, in a few words. While mergeability is unknown, a PR that was settled on
  *  the same head (`before`) stays as it was. */
@@ -242,39 +268,47 @@ function waitingOn(p: PrSnap, before?: PrStatus | null): { settled: boolean; wai
   if (p.isDraft) return { settled: false, waiting: "a draft" };
   if (pending) return { settled: false, waiting: "checks still running" };
   if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha) return { settled: true, waiting: before.waiting };
+  // A conflict reaches here only once it's out of rounds, as a failing check does below.
+  if (conflicts(p))
+    return {
+      settled: false,
+      waiting: `${p.mergeState === "BEHIND" ? "behind" : "conflicts with"} ${p.baseRef}: needs a rebase, left to you`,
+    };
   if (p.mergeable !== "MERGEABLE") return { settled: false, waiting: "the git host is still working out mergeability" };
   // A failing check reaches here only once it's out of rounds (skipped, escalated, or of a kind not worked): the PR
   // isn't green, and says what's left.
   const failing = p.checks.filter(fails).map((c) => c.name);
+  if (failing.length && canMerge(p))
+    return { settled: true, waiting: `approved and can merge: failing ${failing.join(", ")}, not required` };
   if (failing.length || beyondListed(p))
-    return { settled: true, waiting: `failing ${failing.length ? failing.join(", ") : "a check past the first 50"}, left to you` };
+    return { settled: true, waiting: `failing ${failing.length ? failing.join(", ") : "a check past the first 100"}, left to you` };
+  if (p.reviewDecision === "APPROVED" && p.mergeState === "BLOCKED") return { settled: false, waiting: BLOCKED_BY_HOST };
   if (p.reviewDecision === "APPROVED") return { settled: true, waiting: "approved and green: ready for you to merge" };
   if (p.reviewDecision === "CHANGES_REQUESTED") return { settled: false, waiting: "changes requested" };
   return { settled: true, waiting: "green and mergeable: waiting for a review" };
 }
 
 /** Where a PR stands on its way to merging, for sorting PRs (the PRs page's tabs), checked in this order:
- *  - ready: approved, every check passed, mergeable, and no open feedback: it can go into the merge queue;
- *  - approved_blocked: approved, but a check fails, it conflicts, or it's behind a base it must be up to date with;
+ *  - ready: the forge would merge it (canMerge), and no open feedback: it can go into the merge queue;
+ *  - approved_blocked: approved, but a required check fails, it conflicts, it's behind a base it must be up to date
+ *    with, or (nothing else open) the forge blocks it for a rule of its own;
  *  - feedback: changes requested, or an unresolved review thread (a bot's too) from someone with standing in the repo;
- *  - needs_review: green, mergeable, nothing open, and no approval yet: it needs a reviewer;
- *  - other: the rest (failing or conflicting without an approval, a draft, checks still running). */
+ *  - needs_review: required checks passed, mergeable, nothing open, and no approval yet: it needs a reviewer;
+ *  - other: the rest (failing or conflicting without an approval, a draft, checks still running, mergeability unknown). */
 export const PR_STAGES = ["ready", "approved_blocked", "feedback", "needs_review", "other"] as const;
 export type PrStage = (typeof PR_STAGES)[number];
 /** Each stage in a few words, for the CLI and the lead's briefing. */
 export const STAGE_WORDS: Record<PrStage, string> = {
   ready: "ready to merge",
-  approved_blocked: "approved but blocked (failing check or conflict)",
+  approved_blocked: "approved but blocked (required check, conflict or branch rule)",
   feedback: "waiting on feedback (changes requested or open threads)",
-  needs_review: "green, needing a reviewer",
+  needs_review: "required checks passed, needing a reviewer",
   other: "not ready for review: failing without approval, a draft, or checks running",
 };
 
-export function prStage(p: PrSnap & { rollup?: string | null; moreChecks?: boolean }): PrStage {
+export function prStage(p: Read): PrStage {
   if (p.isDraft) return "other";
-  const conflict = p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY" || p.mergeState === "BEHIND";
-  const failing = p.checks.some(fails) || beyondListed(p);
-  const green = !conflict && !failing && p.mergeable === "MERGEABLE" && !p.checks.some((c) => c.state === "pending");
+  const green = mergeGreen(p);
   // Each reviewer's latest verdict (a later comment-only review doesn't take back a request for changes).
   const verdict = new Map<string, string>();
   for (const r of p.reviews)
@@ -284,10 +318,39 @@ export function prStage(p: PrSnap & { rollup?: string | null; moreChecks?: boole
     [...verdict.values()].includes("CHANGES_REQUESTED") ||
     p.threads.some((t) => !t.isResolved && !t.isOutdated && !!t.comments[0] && counts(t.comments[0]));
   const approved = p.reviewDecision === "APPROVED";
-  if (approved && green && !feedback) return "ready";
-  if (approved && (failing || conflict)) return "approved_blocked";
+  if (canMerge(p) && !feedback) return "ready";
+  if (approved && (mergeFailing(p) || conflicts(p))) return "approved_blocked";
   if (feedback) return "feedback";
-  return green ? "needs_review" : "other";
+  if (!green) return "other";
+  return approved ? "approved_blocked" : "needs_review";
+}
+
+/** The states a PR is in by its latest read, as its work type declares them (src/prs/work-types.ts): merged or closed,
+ *  else open with what holds it and where it stands. Several hold at once: a PR can conflict and have open threads.
+ *  Findings set aside (skipped, escalated, already done) aren't threads or requested changes here. */
+export function prStates(row: Pick<PrRow, "state" | "status">): string[] {
+  if (row.state === "MERGED") return ["merged"];
+  if (row.state === "CLOSED") return ["closed"];
+  const s = prStatus(row as PrRow);
+  if (!s) return ["open"];
+  const p = s.snap as Read;
+  const open = [...s.items, ...(s.unworked ?? [])];
+  const out = ["open"];
+  if (p.isDraft) out.push("draft");
+  if (p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY") out.push("conflict");
+  else if (p.mergeState === "BEHIND") out.push("behind");
+  if (mergeFailing(p)) out.push("failing");
+  if (optionalFailing(p).length) out.push("failing-optional");
+  if (p.checks.some((c) => c.state === "pending")) out.push("checks-running");
+  if (open.some((i) => i.kind === "thread")) out.push("threads");
+  if (open.some((i) => i.kind === "review")) out.push("changes-requested");
+  if (p.reviewDecision === "APPROVED") out.push("approved");
+  if (canMerge(p)) out.push("can-merge");
+  if (p.reviewDecision === "APPROVED" && p.mergeState === "BLOCKED" && mergeGreen(p)) out.push("blocked");
+  const stage = prStage(p);
+  if (stage !== "other") out.push(stage.replace("_", "-"));
+  if (s.settled) out.push("settled");
+  return out;
 }
 
 function brief(p: PrSnap, items: Item[], round: number): string {
@@ -759,6 +822,15 @@ function reviewRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, repo: Rep
   tickets.patch(c.db, t.id, { branch: `${repo.branch_prefix}review-${snap.number}`, base: snap.headRef });
   prItems.insertOnce(c.db, row.key, key, nowMs());
   report.reviews.push(row.key);
+}
+
+/** When the PR follower last read the git hosts, and why its latest try failed, if it did (then every PR shown is as old
+ *  as `at`). */
+export function lastPoll(db: Db): { at: number | null; failed: { at: number; why: string } | null } {
+  const last = (status: string) => jobRuns.find(db, { job: "pr-poll", status }, { order: [["at", "desc"]] });
+  const ok = last("ok");
+  const bad = last("error");
+  return { at: ok?.at ?? null, failed: bad && bad.at > (ok?.at ?? 0) ? { at: bad.at, why: bad.note ?? "" } : null };
 }
 
 /** Runs syncPrs on its own schedule from the conductor's loop, backing off when GitHub's budget runs low. */

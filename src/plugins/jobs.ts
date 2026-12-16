@@ -7,6 +7,7 @@ import { listSkills } from "../context/skills.ts";
 import { type Db, event } from "../data/db.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
+import { nextDue, scheduleProblem } from "../lib/schedule.ts";
 import { nowMs } from "../lib/time.ts";
 import { createTicket, getTicket } from "../tasks/tickets.ts";
 import * as jobsTable from "./data/plugin-jobs.ts";
@@ -14,7 +15,6 @@ import { allChecks } from "./health.ts";
 import type { Job } from "./manifest.ts";
 import { listPlugins, type Plugin } from "./plugins.ts";
 import { commandWords, startRun, stillRunning } from "./runs.ts";
-import { nextDue, scheduleProblem } from "./schedule.ts";
 
 /** The label on every ticket a job files: `job:<plugin>/<job>`. */
 export const jobLabel = (plugin: string, job: string) => `job:${plugin}/${job}`;

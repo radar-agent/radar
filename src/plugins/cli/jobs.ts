@@ -3,10 +3,10 @@
 import { bool } from "../../cli/args.ts";
 import { defineCommand } from "../../cli/command.ts";
 import { out } from "../../cli/output.ts";
+import { scheduleWords } from "../../lib/schedule.ts";
 import { local } from "../../lib/time.ts";
 import { listJobs } from "../jobs.ts";
 import { recentRuns } from "../runs.ts";
-import { scheduleWords } from "../schedule.ts";
 import { PLUGIN_CONTEXT } from "./check.ts";
 
 export const jobsCommand = defineCommand({

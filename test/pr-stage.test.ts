@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PrSnap, Thread } from "../src/forge/forge.ts";
-import { prStage } from "../src/prs/prs.ts";
+import { canMerge, optionalFailing, prStage } from "../src/prs/prs.ts";
 import { snap } from "./fakes.ts";
 
 const pr = (o: Partial<PrSnap>) => snap(1, o);
@@ -63,5 +63,47 @@ test("everything else: failing or conflicting without approval, a draft, checks 
   assert.equal(prStage(pr({ isDraft: true, reviewDecision: "APPROVED" })), "other");
   assert.equal(prStage(pr({ checks: [{ name: "test", state: "pending", url: null }] })), "other");
   assert.equal(prStage(pr({ mergeable: "UNKNOWN", mergeState: "UNKNOWN" })), "other");
-  assert.equal(prStage({ ...pr({ checks: [] }), rollup: "FAILURE", moreChecks: true }), "other", "a failure past the first 50 checks");
+  assert.equal(prStage({ ...pr({ checks: [] }), rollup: "FAILURE", moreChecks: true }), "other", "a failure past the first 100 checks");
+});
+
+test("a red or running check its base doesn't require doesn't hold up the merge; a required one does", () => {
+  const check = (name: string, state: "pass" | "fail" | "pending", required?: boolean) => ({
+    name,
+    state,
+    url: null,
+    ...(required === undefined ? {} : { required }),
+  });
+  const approved = { reviewDecision: "APPROVED", mergeState: "UNSTABLE" };
+  const optional = pr({
+    ...approved,
+    checks: [check("ci", "pass", true), check("preview", "fail", false), check("bench", "pending", false)],
+  });
+  assert.equal(prStage(optional), "ready");
+  assert.deepEqual(optionalFailing(optional), ["preview"]);
+  assert.equal(prStage({ ...optional, reviewDecision: "REVIEW_REQUIRED", mergeState: "BLOCKED" }), "needs_review");
+  assert.equal(prStage({ ...optional, rollup: "FAILURE", moreChecks: true, checks: [check("ci", "pass", true)] }), "ready");
+  assert.equal(prStage(pr({ ...approved, mergeState: "BLOCKED", checks: [check("ci", "fail", true)] })), "approved_blocked");
+  assert.equal(prStage(pr({ ...approved, mergeState: "BLOCKED", checks: [check("ci", "pending", true)] })), "other");
+  // A base that requires no check: GitHub would merge it red, and Radar doesn't call that ready.
+  assert.equal(prStage(pr({ ...approved, checks: [check("ci", "fail", false)] })), "approved_blocked");
+  assert.deepEqual(optionalFailing(pr({ ...approved, checks: [check("ci", "fail", false)] })), []);
+});
+
+test("approved and green, but the forge blocks the merge (a required check that never reported): blocked, not ready", () => {
+  const blocked = pr({ reviewDecision: "APPROVED", mergeState: "BLOCKED" });
+  assert.equal(prStage(blocked), "approved_blocked");
+  assert.equal(canMerge(blocked), false);
+  assert.equal(prStage({ ...blocked, threads: [thread()] }), "feedback", "the open thread may be what blocks it");
+});
+
+test("an approved PR with an open thread is feedback, and the forge would still merge it", () => {
+  const open = pr({ reviewDecision: "APPROVED", threads: [thread()] });
+  assert.equal(prStage(open), "feedback");
+  assert.equal(canMerge(open), true);
+  assert.equal(
+    canMerge(pr({ reviewDecision: "APPROVED", mergeable: "UNKNOWN", mergeState: "UNKNOWN" })),
+    false,
+    "after a push to the base",
+  );
+  assert.equal(canMerge(pr({ reviewDecision: "APPROVED", mergeable: "CONFLICTING", mergeState: "DIRTY" })), false);
 });

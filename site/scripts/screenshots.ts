@@ -166,6 +166,27 @@ const SHOTS: Shot[] = [
     steps: [{ wait: 1500 }],
   },
   {
+    name: "flows",
+    shows: "The Flow page's flows: report-to-fix drawn as its steps and the states between them, and its runs",
+    route: "/flow",
+    waitFor: ".react-flow__node",
+    steps: [{ wait: 1200 }, { scroll: 'section[aria-label="Flows"]' }, { wait: 1500 }],
+    crop: { selectors: ['section[aria-label="Flows"]'], pad: 12 },
+  },
+  {
+    name: "flows-compose",
+    shows: "The flow ship-feature: a build, then its docs flow and a phone check at once, then a question for the person",
+    route: "/flow",
+    waitFor: ".react-flow__node",
+    steps: [
+      { wait: 1200 },
+      { scroll: 'section[aria-label="Flows"]' },
+      { click: 'section[aria-label="Flows"] button:has-text("ship-feature")' },
+      { wait: 1500 },
+    ],
+    crop: { selectors: ['section[aria-label="Flows"]'], pad: 12 },
+  },
+  {
     name: "flow-rules",
     shows: "Editing a stage's rules on the Flow page: PR rounds in the checkout workflow, a rule per failing check",
     route: "/flow?stream=checkout",

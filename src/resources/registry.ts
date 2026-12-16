@@ -35,7 +35,19 @@ import { index as indexSearch, unindex } from "../memory/search.ts";
 import { deleteSlot, type PoolCtx, PoolError, removeRepo, repairSlot, slotsOf, updateRepo } from "../pool/pool.ts";
 import { addRepo, findRepo, LAND_BY, LANDS, listRepos, PUSH_ON, type Repo, remotesOf, TRUNK_PUSH } from "../pool/repos.ts";
 import { heldWaiting, prHold } from "../prs/hold.ts";
-import { getPr, listPrs, PR_STAGES, PrError, type PrRow, prStage, prStatus, setShepherd, setShepherdOn } from "../prs/prs.ts";
+import {
+  canMerge,
+  getPr,
+  listPrs,
+  optionalFailing,
+  PR_STAGES,
+  PrError,
+  type PrRow,
+  prStage,
+  prStatus,
+  setShepherd,
+  setShepherdOn,
+} from "../prs/prs.ts";
 import { autonomyOf, holdText, LEVELS, leadQueueBlocked, queueHeld, setAutonomy } from "../tasks/autonomy.ts";
 import { contextPath, readContext, writeContext } from "../tasks/context.ts";
 import { FINISH_TO, type FinishTo, handBackClaimed } from "../tasks/finish.ts";
@@ -104,6 +116,8 @@ export type Resource = {
   fields: Record<string, Field>;
   /** Columns a table view shows. */
   columns: string[];
+  /** Long fields the web UI's lists leave out (a whole document per row); reading one record has them. */
+  heavy?: string[];
   /** Filters `list` understands (name -> doc). */
   filters: Record<string, string>;
   list(c: Ctx, filter: Record<string, string>): Record_[];
@@ -235,6 +249,7 @@ const ticket: Resource = {
   doc: "A unit of work. Blocked and ready are derived from relations; claims are leases the conductor manages.",
   id: "rd-xxxxxx",
   columns: ["id", "priority", "status", "repo", "title"],
+  heavy: ["brief", "handoff", "context"],
   filters: { status: "comma-separated statuses", repo: "repo name", ready: "true: only tickets ready to start" },
   fields: {
     id: { type: "string", access: "ro", doc: "assigned on create" },
@@ -975,6 +990,14 @@ const config: Resource = {
 
 // ------------------------------------------------------------------------------------------------------------- prs
 
+/** The repo's home page on its git host: the PR's URL up to owner/name, whichever host it is. Null when the URL isn't
+ *  known yet or doesn't name the repo. */
+const repoHome = (r: Pick<PrRow, "owner" | "name" | "url">): string | null => {
+  const slug = `/${r.owner}/${r.name}`;
+  const at = r.url.toLowerCase().indexOf(`${slug}/`.toLowerCase());
+  return at < 0 ? null : r.url.slice(0, at + slug.length);
+};
+
 const prView = (c: Pick<Ctx, "db" | "cfg">, r: PrRow) => {
   const s = prStatus(r);
   const hold = prHold(c.db, c.cfg, r);
@@ -984,6 +1007,7 @@ const prView = (c: Pick<Ctx, "db" | "cfg">, r: PrRow) => {
     number: r.number,
     kind: r.kind,
     repo: r.repo,
+    repo_url: repoHome(r),
     ticket: r.ticket,
     title: s?.snap.title ?? r.title,
     url: r.url,
@@ -995,6 +1019,8 @@ const prView = (c: Pick<Ctx, "db" | "cfg">, r: PrRow) => {
     to_fix: s?.items.length ?? 0,
     unworked: s?.unworked?.length ?? 0,
     stage: s ? prStage(s.snap) : "other",
+    can_merge: s ? canMerge(s.snap) : false,
+    optional_failing: s ? optionalFailing(s.snap) : [],
     review_requested: s?.asked ?? false,
     head_ref: r.head_ref,
     base_ref: r.base_ref,
@@ -1018,6 +1044,7 @@ const pr: Resource = {
     repo: "repo name",
     stage: PR_STAGES.join(", "),
     review_requested: "true: only PRs asking for your review now",
+    can_merge: "true: only PRs the git host would merge now",
   },
   why: { create: "Radar follows its own PRs by itself; hand it another with radar pr adopt", delete: "radar pr drop stops following one" },
   fields: {
@@ -1039,7 +1066,9 @@ const pr: Resource = {
       values: ["ours", "review"],
       doc: "ours: Radar shepherds it to merge; review: your review was requested",
     },
+    number: { type: "int", access: "ro", doc: "its number on the git host" },
     repo: { type: "ref", ref: "repo", access: "ro", nullable: true, doc: "" },
+    repo_url: { type: "string", access: "ro", virtual: true, nullable: true, doc: "the repo's home page on its git host" },
     ticket: { type: "ref", ref: "ticket", access: "ro", nullable: true, doc: "the ticket its rounds or review run on" },
     title: { type: "string", access: "ro", doc: "" },
     url: { type: "string", access: "ro", doc: "" },
@@ -1069,8 +1098,15 @@ const pr: Resource = {
       access: "ro",
       virtual: true,
       values: [...PR_STAGES],
-      doc: "where it stands, as of Radar's last read: ready (approved, green, mergeable, nothing open), approved_blocked (approved, but a failing check or a conflict), feedback (changes requested or an unresolved review thread), needs_review (green and mergeable, nothing open, no approval yet), other (the rest: failing or conflicting without an approval, a draft, checks still running)",
+      doc: "where it stands, as of Radar's last read: ready (approved, required checks passed, mergeable, nothing open), approved_blocked (approved, but a required check fails, it conflicts, or a branch rule blocks it), feedback (changes requested or an unresolved review thread), needs_review (required checks passed and mergeable, nothing open, no approval yet), other (the rest: failing or conflicting without an approval, a draft, checks still running)",
     },
+    can_merge: {
+      type: "bool",
+      access: "ro",
+      virtual: true,
+      doc: "the git host would merge it now, as of Radar's last read: approved, required checks passed, no conflict, no branch rule in the way. A review thread may still be open",
+    },
+    optional_failing: { type: "list", access: "ro", virtual: true, doc: "failing checks its base doesn't require" },
     review_requested: {
       type: "bool",
       access: "ro",
@@ -1089,6 +1125,7 @@ const pr: Resource = {
           (!f.repo || r.repo === f.repo) &&
           (!f.stage || prView(c, r).stage === f.stage) &&
           (f.review_requested === undefined || prView(c, r).review_requested === /^(true|1|on)$/i.test(f.review_requested)) &&
+          (f.can_merge === undefined || prView(c, r).can_merge === /^(true|1|on)$/i.test(f.can_merge)) &&
           (f.shepherd === undefined || Boolean(r.shepherd) === /^(true|1|on)$/i.test(f.shepherd)),
       )
       .map((r) => prView(c, r));

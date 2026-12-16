@@ -36,21 +36,25 @@ export {
   type ThreadComment,
 } from "../forge.ts";
 
-// The light fragment every poll reads, and the full one only PRs that changed get. Mergeability is in neither: it is
-// slow for GitHub to compute, so it's read for the followed PRs alone (`mergeQuery`, in batches).
+// The light fragment every poll reads, and the full one only PRs that changed get. The light one counts checks by state
+// and open threads, because neither a check finishing nor a thread being resolved has to move the PR's overall state or
+// its updatedAt. Mergeability is in neither: it is slow for GitHub to compute, so it's read for the followed PRs alone
+// (`mergeQuery`, in batches).
 const LIGHT = `fragment L on PullRequest {
   id number url title state isDraft updatedAt author { login }
   headRefName headRefOid headRepositoryOwner { login } baseRefName reviewDecision
   repository { name owner { login } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state
+    counts: contexts(first: 1) { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }
+  openThreads: reviewThreads(first: 100) { nodes { isResolved isOutdated } }
   reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } } } }
 }`;
 const PR = `fragment PR on PullRequest {
   ...L
   changedFiles body
-  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) { pageInfo { hasNextPage } nodes {
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
     __typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt } } } } } } }
-  reviewThreads(first: 50) { nodes { id isResolved isOutdated path line comments(last: 6) { nodes { id author { __typename login } authorAssociation body url createdAt } } } }
+  reviewThreads(first: 100) { nodes { id isResolved isOutdated path line comments(last: 6) { nodes { id author { __typename login } authorAssociation body url createdAt } } } }
   reviews(last: 10) { nodes { id author { __typename login } authorAssociation state body submittedAt commit { oid } } }
 }
 ${LIGHT}`;
@@ -91,7 +95,14 @@ export const trackedQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "L")}\n}\
 
 export const mergeQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "M")}\n}\nfragment M on PullRequest { mergeable mergeStateStatus }`;
 
-export const detailQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "PR")}\n}\n${PR}`;
+/** The full read. Whether a check is required depends on the PR it's asked about, so each PR asks with its own number. */
+export const detailQuery = (prs: PrRef[]) => {
+  const required = (n: number) =>
+    `commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { ... on CheckRun { isRequired(pullRequestNumber: ${n}) } ... on StatusContext { isRequired(pullRequestNumber: ${n}) } } } } } } }`;
+  const pr = (t: PrRef, i: number) =>
+    `t${i}: repository(owner: ${str(t.owner)}, name: ${str(t.name)}) { pullRequest(number: ${t.number}) { ...PR ${required(t.number)} } }`;
+  return `query {\n  ${prs.map(pr).join("\n  ")}\n}\n${PR}`;
+};
 
 /** GitHub didn't answer in time: its gateway's 502 or 504, a body cut off, or its own "timeout" error. Asking for less
  *  helps. */
@@ -149,18 +160,34 @@ export function checksOf(contexts: Node[]): Check[] {
     const had = newest.get(name(n));
     if (!had || started(n) >= started(had)) newest.set(name(n), n);
   }
-  return [...newest.values()].map((n) => ({ name: name(n), state: checkState(n), url: n.detailsUrl ?? n.targetUrl ?? null }));
+  return [...newest.values()].map((n) => ({
+    name: name(n),
+    state: checkState(n),
+    url: n.detailsUrl ?? n.targetUrl ?? null,
+    ...(typeof n.isRequired === "boolean" ? { required: n.isRequired } : {}),
+  }));
+}
+
+/** How many checks are in each state, and how many threads are open, as one string: what the fingerprint compares. */
+function countsOf(n: Node): string {
+  const c = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.counts;
+  const checks = [...(c?.checkRunCountsByState ?? []), ...(c?.statusContextCountsByState ?? [])]
+    .filter((x: Node) => x.count)
+    .map((x: Node) => `${x.state}:${x.count}`);
+  const open = (n.openThreads?.nodes ?? []).filter((t: Node) => !t.isResolved && !t.isOutdated).length;
+  return [...checks, `threads:${open}`].join(",");
 }
 
 /** Whether a comment's author has standing in the repo: its owner, a member or collaborator, or an app installed on it. */
 export const trustedAuthor = (c: Node) =>
   c.author?.__typename === "Bot" || ["OWNER", "MEMBER", "COLLABORATOR"].includes(c.authorAssociation);
 
-export function toSnap(n: Node): PrSnap & { rollup: string | null; moreChecks: boolean } {
+export function toSnap(n: Node): PrSnap & { rollup: string | null; moreChecks: boolean; counts: string } {
   const rollup = n.commits?.nodes?.[0]?.commit?.statusCheckRollup;
   const contexts: Node[] = rollup?.contexts?.nodes ?? [];
   return {
     rollup: rollup?.state ?? null,
+    counts: countsOf(n),
     moreChecks: rollup?.contexts?.pageInfo?.hasNextPage === true,
     owner: n.repository.owner.login,
     name: n.repository.name,

@@ -38,6 +38,7 @@ export const draft: Resource = {
   doc: "Something Radar wrote for you. Edit it, then finish it: your changes are how Radar learns.",
   id: "dr-xxxxxx",
   columns: ["id", "status", "voice", "kind", "brief"],
+  heavy: ["text"],
   filters: { status: "draft|final|discarded", voice: "voice name" },
   fields: {
     id: { type: "string", access: "ro", doc: "" },
@@ -79,6 +80,7 @@ export const edit: Resource = {
   doc: "Something an agent produced and what you turned it into. Paste one in to teach Radar; the sleep pass learns from them.",
   id: "ed-xxxxxx",
   columns: ["id", "domain", "scope", "context", "processed_at"],
+  heavy: ["before", "after"],
   filters: { scope: "global, repo:x, voice:x…", unprocessed: "true: not yet mined by the sleep pass" },
   why: { patch: "an edit is a record of what happened; delete it and record another" },
   fields: {

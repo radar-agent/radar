@@ -53,7 +53,7 @@ const cell = (f: Field | undefined, v: unknown) =>
 
 export function RecordList({ res, params }: { res: string; params: URLSearchParams }) {
   const s = useSchema();
-  const rows = useApi<Rec[]>(`${R(res)}?${params}`);
+  const rows = useApi<Rec[]>(`${R(res)}?${new URLSearchParams([...params, ["table", "1"]])}`);
   const r = s.data?.find((x) => x.name === res || x.plural === res);
   if (!r || rows.isLoading) return <Skeleton className="h-[50vh]" />;
   return (
