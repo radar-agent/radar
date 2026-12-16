@@ -1,12 +1,13 @@
 // Meetings in, commitments out. One pipeline, whichever way a meeting arrives (a file, the drop folder, the web UI):
 //   1. ingest: the file is read (any format in read.ts), stored as a source and indexed. Its content's hash makes a
-//      second copy a no-op. Fast, no model.
+//      second copy a no-op, and a changed file a new source. Fast, no model.
 //   2. extract: one JSON-only agent run (the ingester role) reads the numbered text and returns commitments,
 //      decisions, what was learned and open questions, each citing a line. Radar keeps only items whose line exists,
 //      quotes that line as the evidence, and writes the records itself: commitments, journal decisions, and beliefs
-//      on notes (basis "reported": someone said it). The source records what came out of it.
+//      on notes (basis "reported": someone said it). The source records what came out of it. One reader at a time
+//      reads a source, and what it found is recorded once (claims.ts).
 // Nothing here runs inside the conductor's loop: the drop folder is emptied by an `ingest` tab the conductor opens.
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type Static, Type } from "typebox";
 import { personSection } from "../context/compile.ts";
@@ -25,6 +26,7 @@ import { createEntry } from "../memory/journal.ts";
 import { addBelief, createNote, getNote } from "../memory/notes.ts";
 import { addSource, getSource, type Source, sourceText } from "../memory/sources.ts";
 import { chooseRole } from "../tasks/stage-roles.ts";
+import { claim, held, markRead, newReader, release } from "./claims.ts";
 import { contentHash, IngestError, readFile, readText } from "./read.ts";
 import { INGEST_STAGE } from "./stages.ts";
 
@@ -76,32 +78,52 @@ export function ingest(
   const read = input.path ? readFile(input.path) : readText(input.text ?? "", input.name ?? "pasted.txt");
   if (read.text.length < 40) throw new IngestError(`${input.path ? basename(input.path) : "that text"} has almost no text in it`);
   const hash = contentHash(read.text);
-  const same = sources.find(c.db, { hash });
-  if (same) return { source: getSource(c.db, same.id) as Source, duplicate: true };
   const date = input.date ?? read.date;
   if (date) parseWhen(date, "date"); // junk dates fail here, not later
-  const source = addSource(c.db, c.home, c.actor, {
-    kind: input.kind ?? "meeting",
-    title: input.title ?? read.title ?? `Meeting ${date ?? local(nowMs(), "date")}`,
-    text: read.text,
-    hash,
-    meta: { format: read.format, ...(input.path ? { file: basename(input.path) } : {}), ...(date ? { date } : {}), ...input.meta },
+  // Looked up and stored in one transaction: two passes storing the same file at once get one source.
+  const stored = tx(c.db, () => {
+    const same = sources.find(c.db, { hash });
+    if (same) return { source: getSource(c.db, same.id) as Source, duplicate: true };
+    const source = addSource(c.db, c.home, c.actor, {
+      kind: input.kind ?? "meeting",
+      title: input.title ?? read.title ?? `Meeting ${date ?? local(nowMs(), "date")}`,
+      text: read.text,
+      hash,
+      meta: { format: read.format, ...(input.path ? { file: basename(input.path) } : {}), ...(date ? { date } : {}), ...input.meta },
+    });
+    return { source, duplicate: false };
   });
-  c.log.info("ingest.stored", `${source.id}: ${source.title} (${read.format}, ${read.text.split("\n").length} lines)`);
-  return { source, duplicate: false };
+  if (!stored.duplicate)
+    c.log.info("ingest.stored", `${stored.source.id}: ${stored.source.title} (${read.format}, ${read.text.split("\n").length} lines)`);
+  return stored;
 }
 
 const MAX_CHARS = 400_000;
 
 /** Runs the extraction pass on a source and records what it found. Throws (and notes the error on the source) when
- * the model's answer can't be used; nothing is written in that case, so retrying is safe. */
+ * the model's answer can't be used; nothing is written in that case, so retrying is safe. Throws, running nothing,
+ * when the source was read already or another pass is reading it. */
 export function extract(c: IngestCtx, id: string): ExtractReport {
   const src = getSource(c.db, id);
   if (!src) throw new IngestError(`no source ${id}`);
-  if (src.extracted_at)
+  const reader = newReader();
+  if (!claim(c.db, reader, [id]).length) {
+    const read = getSource(c.db, id)?.extracted_at;
     throw new IngestError(
-      `${id} was already read (${local(src.extracted_at)}); its commitments are in radar get commitments --source ${id}`,
+      read
+        ? `${id} was already read (${local(read)}); its commitments are in radar get commitments --source ${id}`
+        : `${id} is being read by another pass; what it finds shows in radar get commitments --source ${id}`,
     );
+  }
+  try {
+    return readClaimed(c, src);
+  } finally {
+    release(c.db, reader, [id]);
+  }
+}
+
+function readClaimed(c: IngestCtx, src: Source): ExtractReport {
+  const id = src.id;
   const text = sourceText(src);
   if (!text) throw new IngestError(`${id} has no text to read`);
   const lines = text.split("\n");
@@ -162,6 +184,7 @@ export function record(c: IngestCtx, src: Source, lines: string[], x: Extracted,
   };
   const questions: { text: string; line: number; quote: string }[] = [];
   tx(c.db, () => {
+    if (!markRead(c.db, src.id)) throw new IngestError(`${src.id} was read by another pass meanwhile; nothing recorded twice`);
     for (const k of x.commitments ?? []) {
       const q = quote(k.line);
       if (!q || !k.text?.trim() || !k.owner?.trim()) {
@@ -230,7 +253,7 @@ export function record(c: IngestCtx, src: Source, lines: string[], x: Extracted,
       open_questions: questions,
       extracted: { ...report },
     };
-    sources.patch(c.db, src.id, { title, meta, extracted_at: nowMs(), extract_error: null });
+    sources.patch(c.db, src.id, { title, meta, extract_error: null });
     event(c.db, c.actor, "meeting_read", null, {
       source: src.id,
       title,
@@ -246,9 +269,14 @@ export function record(c: IngestCtx, src: Source, lines: string[], x: Extracted,
   return report;
 }
 
-/** Meetings stored but not read yet (and not failed). */
-export const unread = (db: Db) =>
-  sources.list(db, { kind: "meeting", extracted_at: null, extract_error: null }, { order: [["created_at", "asc"]] }).map((r) => r.id);
+/** Meetings stored but not read yet (and not failed), leaving out those a pass is reading now. */
+export function unread(db: Db): string[] {
+  const reading = held(db);
+  return sources
+    .list(db, { kind: "meeting", extracted_at: null, extract_error: null }, { order: [["created_at", "asc"]] })
+    .map((r) => r.id)
+    .filter((id) => !reading.has(id));
+}
 
 export function summarize(r: ExtractReport): string {
   const parts = [
@@ -271,8 +299,8 @@ export function dropsReady(home: Home, now = nowMs()): string[] {
     .filter((n) => !n.startsWith(".") && !/\.(crdownload|part|download|tmp)$/i.test(n))
     .map((n) => join(dir, n))
     .filter((p) => {
-      const s = statSync(p);
-      return s.isFile() && now - s.mtimeMs > 10_000;
+      const s = statSync(p, { throwIfNoEntry: false }); // gone: another pass took it
+      return !!s?.isFile() && now - s.mtimeMs > 10_000;
     });
 }
 
@@ -290,8 +318,9 @@ export function takeDrops(c: IngestCtx): { stored: string[]; duplicates: string[
     try {
       const r = ingest(c, { path: p });
       (r.duplicate ? out.duplicates : out.stored).push(r.source.id);
-      unlinkSync(p); // its text now lives in sources/: one copy, not two
+      rmSync(p, { force: true }); // its text now lives in sources/: one copy, not two
     } catch (e) {
+      if (!existsSync(p)) continue; // another pass took it
       out.failed.push({ file: name, why: (e as Error).message });
       c.log.warn("ingest.drop_failed", `${name}: ${(e as Error).message}`);
       event(c.db, c.actor, "ingest_failed", null, { file: name, why: (e as Error).message.slice(0, 300) });

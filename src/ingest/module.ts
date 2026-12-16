@@ -2,10 +2,12 @@
 // learned) and the inbound one (messages from services, news for the lead or triaged), the conductor's ingest tab that
 // reads them, `radar ingest`, the web UI's file drop, and the lead's line on meetings read.
 
+import { INVARIANT_RULES } from "../audit/invariant.ts";
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { HELP_SECTIONS } from "../cli/help.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
 import { BRIEFING } from "../context/briefing.ts";
+import { MODULE_SCHEMA } from "../data/schema.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as sources from "../data/tables/sources.ts";
 import { JOB_TABS } from "../herdr/session.ts";
@@ -15,8 +17,10 @@ import { PIPELINES } from "../pipelines/pipelines.ts";
 import { STAGES } from "../tasks/stages.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { COMMANDS, HELP } from "./cli.ts";
+import { INGEST_MIGRATIONS } from "./data/schema.ts";
 import { inbound, readyToTriage } from "./inbound.ts";
 import { dropsReady, ingest, unread } from "./ingest.ts";
+import { INGEST_INVARIANTS } from "./invariants.ts";
 import { INGEST_STAGES } from "./stages.ts";
 import { ROUTES } from "./web.ts";
 
@@ -27,6 +31,8 @@ export default {
   id: "ingest",
   doc: "meetings and messages in: what they promise, decide and teach, read in a tab of its own",
   register() {
+    MODULE_SCHEMA.add(INGEST_MIGRATIONS);
+    INVARIANT_RULES.add(...INGEST_INVARIANTS);
     STAGES.add(...INGEST_STAGES);
     PIPELINES.add((c) => {
       const ic = (actor: string) => ({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor });

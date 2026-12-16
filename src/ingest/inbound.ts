@@ -23,6 +23,7 @@ import { addSource, getSource, type Source, sourceText } from "../memory/sources
 import type { Inbound } from "../pipelines/pipelines.ts";
 import { chooseRole } from "../tasks/stage-roles.ts";
 import { createTicket } from "../tasks/tickets.ts";
+import { claim, held, markRead, newReader, release } from "./claims.ts";
 import type { IngestCtx } from "./ingest.ts";
 import { INGEST_STAGE } from "./stages.ts";
 
@@ -77,11 +78,14 @@ export function inbound(c: IngestCtx, m: Inbound): { duplicate: boolean; source:
   });
 }
 
-/** Stored messages and conversations the triage pass hasn't read, oldest first. */
-export const untriaged = (db: Db): string[] =>
-  KINDS.flatMap((kind) => sources.list(db, { kind, extracted_at: null, extract_error: null }, { order: [["created_at", "asc"]] }))
+/** Stored messages and conversations the triage pass hasn't read, oldest first, leaving out those a pass is reading. */
+export function untriaged(db: Db): string[] {
+  const reading = held(db);
+  return KINDS.flatMap((kind) => sources.list(db, { kind, extracted_at: null, extract_error: null }, { order: [["created_at", "asc"]] }))
     .sort((a, b) => a.created_at - b.created_at)
-    .map((r) => r.id);
+    .map((r) => r.id)
+    .filter((id) => !reading.has(id));
+}
 
 const isPrivate = (s: Source | null) => (s?.meta as Record<string, unknown> | undefined)?.private === true;
 
@@ -118,12 +122,32 @@ export type Triaged = Static<typeof TRIAGED>;
 export type TriageReport = { read: number; proposals: string[]; commitments: number; problems: number; dropped: number; usd: number };
 
 /** Reads up to a batch of untriaged messages in one run of the triager, and records what it found. A batch is all
- *  private or none of it, so what must stay out of training goes only where it does. */
+ *  private or none of it, so what must stay out of training goes only where it does. Messages another pass is reading
+ *  are left out of it (src/ingest/claims.ts); null when none is left. */
 export function triage(c: IngestCtx, ids: string[] = untriaged(c.db)): TriageReport | null {
   const all = ids.map((id) => getSource(c.db, id)).filter((s): s is Source => !!s);
   const priv = isPrivate(all[0] ?? null);
-  const batch = all.filter((s) => isPrivate(s) === priv).slice(0, BATCH);
+  const reader = newReader();
+  const got = new Set(
+    claim(
+      c.db,
+      reader,
+      all
+        .filter((s) => isPrivate(s) === priv)
+        .slice(0, BATCH)
+        .map((s) => s.id),
+    ),
+  );
+  const batch = all.filter((s) => got.has(s.id));
   if (!batch.length) return null;
+  try {
+    return triageClaimed(c, batch, priv);
+  } finally {
+    release(c.db, reader, [...got]);
+  }
+}
+
+function triageClaimed(c: IngestCtx, batch: Source[], priv: boolean): TriageReport {
   const input = batch
     .map((s, i) => {
       const m = s.meta as Record<string, unknown>;
@@ -153,7 +177,8 @@ export function triage(c: IngestCtx, ids: string[] = untriaged(c.db)): TriageRep
 }
 
 /** Writes what a triage pass found: proposals for requests and problems, commitments for promises. An item whose quote
- *  isn't in its message is dropped. Separate from `triage` so tests (and other passes) can use it. */
+ *  isn't in its message is dropped, and so is one whose message another pass recorded first. Separate from `triage` so
+ *  tests (and other passes) can use it. */
 export function recordTriage(c: IngestCtx, batch: Source[], x: Triaged, usd = 0): TriageReport {
   const report: TriageReport = { read: batch.length, proposals: [], commitments: 0, problems: 0, dropped: 0, usd };
   const okDate = (d: unknown): string | null => {
@@ -167,8 +192,11 @@ export function recordTriage(c: IngestCtx, batch: Source[], x: Triaged, usd = 0)
   };
   const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
   tx(c.db, () => {
+    const mine = new Set(batch.filter((s) => markRead(c.db, s.id)).map((s) => s.id));
+    report.read = mine.size;
     for (const it of x.items ?? []) {
       const src = batch[(it.n ?? 0) - 1];
+      if (src && !mine.has(src.id)) continue;
       const text = src ? (sourceText(src) ?? "") : "";
       const q = it.quote?.trim();
       if (!src || it.kind === "nothing" || !it.kind) continue;
@@ -215,7 +243,6 @@ export function recordTriage(c: IngestCtx, batch: Source[], x: Triaged, usd = 0)
         if (problem) report.problems++;
       }
     }
-    for (const s of batch) sources.patch(c.db, s.id, { extracted_at: nowMs() });
   });
   if (report.proposals.length || report.commitments)
     event(c.db, c.actor, "messages_triaged", null, {
