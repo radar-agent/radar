@@ -1,5 +1,6 @@
 // The flows module's own tables (MODULE_SCHEMA, src/data/schema.ts): every version of every flow, each run of one, each
 // step a run took, the flows the person locked, and where each trigger has read to. Each migration runs once, in order.
+// The list is frozen: a new migration is a file of its own in data/migrations/ (src/data/migrations/README.md).
 
 export const FLOWS_MIGRATIONS: string[] = [
   // 1: flows' versions, their runs and the steps each run took.

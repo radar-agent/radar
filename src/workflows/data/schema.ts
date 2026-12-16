@@ -1,5 +1,6 @@
 // The workflows module's own tables (MODULE_SCHEMA, src/data/schema.ts): each workflow as it is now, and every version
-// it has been, so any change can be read back and put back. Each migration runs once, in order.
+// it has been, so any change can be read back and put back. Each migration runs once, in order. The list is frozen: a
+// new migration is a file of its own in data/migrations/ (src/data/migrations/README.md).
 
 export const WORKFLOWS_MIGRATIONS: string[] = [
   // 1: workflows and their versions.

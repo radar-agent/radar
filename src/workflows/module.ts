@@ -21,7 +21,7 @@ export default {
   id: "workflows",
   doc: "which role runs each stage of the work, per stream and repo, with every version kept and the flow's numbers",
   register() {
-    MODULE_SCHEMA.add(WORKFLOWS_MIGRATIONS);
+    MODULE_SCHEMA.add(WORKFLOWS_MIGRATIONS, new URL("./data/migrations/", import.meta.url));
     STAGE_ROLES.add({ id: "workflows", bind: bindStage });
     MODULE_COMMANDS.add(...WORKFLOW_COMMANDS);
     UI_ROUTES.add(flowRoute, setRoute, lockRoute);

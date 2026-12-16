@@ -25,7 +25,7 @@ export default {
   id: "flows",
   doc: "work in steps that follow each other by state: each step a ticket or another flow, every version kept",
   register() {
-    MODULE_SCHEMA.add(FLOWS_MIGRATIONS);
+    MODULE_SCHEMA.add(FLOWS_MIGRATIONS, new URL("./data/migrations/", import.meta.url));
     MODULE_COMMANDS.add(...FLOW_COMMANDS);
     UI_ROUTES.add(...FLOW_ROUTES);
     INVARIANT_RULES.add(...FLOWS_INVARIANTS);

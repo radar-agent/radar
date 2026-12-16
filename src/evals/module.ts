@@ -44,7 +44,7 @@ export default {
   id: "evals",
   doc: "how each configuration does on real work, and the changes Radar makes to how roles run, inside your limits",
   register() {
-    MODULE_SCHEMA.add(EVALS_MIGRATIONS);
+    MODULE_SCHEMA.add(EVALS_MIGRATIONS, new URL("./data/migrations/", import.meta.url));
     DEFAULT_DIRS.add(join(dirname(fileURLToPath(import.meta.url)), "defaults"));
     ROLE_NOTES.add((c, role) => historyLine(c.db, role));
     INVARIANT_RULES.add(...EVALS_INVARIANTS);

@@ -1,5 +1,6 @@
 // The evals module's own tables (MODULE_SCHEMA, src/data/schema.ts): the person's controls on what Radar may change
-// about itself, the experiments it runs and the improvements they led to. Each migration runs once, in order.
+// about itself, the experiments it runs and the improvements they led to. Each migration runs once, in order. The list
+// is frozen: a new migration is a file of its own in data/migrations/ (src/data/migrations/README.md).
 
 export const EVALS_MIGRATIONS: string[] = [
   // 1: controls, experiments, improvements.
