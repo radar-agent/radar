@@ -148,3 +148,14 @@ export const choicesOf = (db: Db, ticket: string): { at: number; choice: LoggedC
       payload: string;
     }[]
   ).map((r) => ({ at: r.at, choice: JSON.parse(r.payload) as LoggedChoice }));
+
+/** Tokens the tickets' runs spent, all told (input, output, cache reads and writes), from the usage log. */
+export const tokensOf = (db: Db, tickets: string[]): number =>
+  tickets.length
+    ? (
+        stmt(
+          db,
+          "SELECT COALESCE(SUM(input + output + cache_read + cache_write), 0) AS n FROM usage WHERE ticket IN (SELECT value FROM json_each(?))",
+        ).get(JSON.stringify(tickets)) as { n: number }
+      ).n
+    : 0;

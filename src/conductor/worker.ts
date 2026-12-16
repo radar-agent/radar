@@ -70,7 +70,7 @@ import { doneInReply, handBackFromReply } from "./handback.ts";
 import { askSetup } from "./person-asks.ts";
 import { runScript } from "./script.ts";
 import { silence } from "./silence.ts";
-import { CHECK_TRIES, checkChange, escalate, routeOfRun, specOf } from "./small.ts";
+import { CHECK_TRIES, checkChange, escalate, movesUp, routeOfRun, specOf } from "./small.ts";
 import type { Beat, RunEnd, WorkerApi } from "./worker-api.ts";
 
 export type { WorkerCtx };
@@ -351,14 +351,17 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
   };
   // Code checks first, before any model reads the change (src/conductor/small.ts): the commits are on the ticket's
   // branch, and a planned change stays inside its plan. A miss goes straight back; a small model's second miss, or
-  // one blocked review below, moves the ticket to a frontier model.
+  // one blocked review below, moves the ticket to a frontier model, as does other work that moves up (MOVE_UP) on its
+  // second failure.
   const ran = routeOfRun(c.db, id, epoch);
   const small = ran ? isSmall(c.cfg, ran) : false;
+  const up = ran ? movesUp(c, id, ran) : false;
   const problems = checkChange(cwd, t, workBase(cwd, repo, t), specOf(c.db, id));
   if (problems.length) {
     event(c.db, "radar", "check_failed", id, { epoch, problems });
     const misses = eventCount(c.db, "check_failed", id);
-    const moved = small && ran && misses >= CHECK_TRIES ? escalate(c.db, id, ran, `its change failed Radar's checks ${misses} times`) : "";
+    const moved =
+      up && ran && misses >= CHECK_TRIES ? escalate(c.db, id, ran, `its change failed Radar's checks ${misses} times`, { small }) : "";
     process.stdout.write(
       `\x1b[33m! the change failed Radar's checks: back to the worker\x1b[0m\n${problems.map((p) => `  - ${p}`).join("\n")}\n`,
     );
@@ -421,8 +424,13 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
       handoff: `${handoff}\n\n## Not reviewed: ${r.why}\nNothing was pushed or landed. Once a code-reviewer can run, \`radar status ${id} todo\` hands it back through review again; or check the change yourself.`,
     });
   else if (r.status === "blocked") {
-    // One blocked review is a small model's last: the round goes to a frontier model (src/conductor/small.ts).
-    const moved = small && ran ? escalate(c.db, id, ran, `its change was blocked in review (round ${r.round})`) : "";
+    // One blocked review is a small model's last: the round goes to a frontier model (src/conductor/small.ts). Other
+    // work that moves up does on its second failure, checks and blocked reviews counted together.
+    const failures = eventCount(c.db, "check_failed", id) + r.round;
+    const moved =
+      ran && (small || (up && failures >= CHECK_TRIES))
+        ? escalate(c.db, id, ran, `its change was blocked in review (round ${r.round})`, { small })
+        : "";
     finish(c, actor, id, epoch, "todo", { handoff: [handoff, roundBrief(r, id), moved].filter(Boolean).join("\n\n"), handedBack: true });
   } else if (r.status === "secret")
     finish(c, actor, id, epoch, "todo", {

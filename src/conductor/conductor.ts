@@ -36,10 +36,10 @@ import {
   type Scope,
   scopeText,
 } from "../harness/holds.ts";
-import { isSmall, routeForWork } from "../harness/pick.ts";
+import { routeForWork } from "../harness/pick.ts";
 import type { Fetch } from "../harness/priors.ts";
 import { adapter, harnessLabel, installed as harnessOnPath } from "../harness/registry.ts";
-import { accountOf, isScriptRoute, type Route, type RouteAdvised, type RouteChoice, routeText, SCRIPT_ROUTE } from "../harness/routes.ts";
+import { accountOf, type Route, type RouteAdvised, type RouteChoice, routeText, SCRIPT_ROUTE } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
 import { openingsAwaitingCheckout, retryPrOpenings } from "../inbox/inbox.ts";
@@ -92,7 +92,7 @@ import { foldLead } from "../usage/lead.ts";
 import { clockTick } from "./clock.ts";
 import { runJobs } from "./jobs.ts";
 import { askLogin, settlePersonAsks } from "./person-asks.ts";
-import { escalate, filePlan, needsPlan, planRefused } from "./small.ts";
+import { prepareFirst } from "./small.ts";
 
 /** label: a short id (the ticket); title: what it's doing, shown on its pane; group: share a tab with others of the
  * group ("workers"), each in a pane, instead of a tab of its own; owner: what must end before the pane may close. */
@@ -406,6 +406,8 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     }
   };
   for (const t of streams.order(ready)) {
+    // Preparing work earlier in this pass may have moved this ticket (parked or cancelled what it filed).
+    if (tickets.get(c.db, t.id)?.status !== "todo") continue;
     if (room <= 0) {
       report.waiting.push(t.id);
       continue;
@@ -498,23 +500,12 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
       waits(t, why.join("; ") || "no machine");
       continue;
     }
-    // Code on a small model is planned first, by a frontier model (src/conductor/small.ts); a plan that says the work
-    // isn't for a small model moves it off them.
-    if (!isScriptRoute(chosen.picked.route) && isSmall(c.cfg, chosen.picked.route) && t.repo) {
-      const refused = planRefused(c.db, t.id);
-      if (refused) {
-        escalate(c.db, t.id, routeText(chosen.picked.route), `its planner said it isn't work for a small model (${refused})`);
-        continue;
-      }
-      if (needsPlan(c, t)) {
-        const plan = filePlan(c.db, t);
-        c.log.info(
-          "conductor.plan",
-          `${t.id} would run on a small model (${routeText(chosen.picked.route)}): planning it first in ${plan}`,
-          { task: t.id },
-        );
-        continue;
-      }
+    // Work held back and prepared first (src/conductor/small.ts): a module's (the fit module's research, plan or split
+    // for work nothing clears), or code bound for a small model, planned by a frontier model first.
+    const held = prepareFirst(c, t, { route: chosen.picked.route, choice: chosen.picked.choice ?? null });
+    if (held) {
+      c.log.info("conductor.prepare", `${t.id}: ${held}`, { task: t.id });
+      continue;
     }
     // Work tied to a PR starts only while the PR is open: one read of its state (a failed read starts it anyway).
     // Gone, it goes to the lead instead, and no attempt is spent.
