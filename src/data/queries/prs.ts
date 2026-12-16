@@ -35,17 +35,35 @@ export const openStepBack = (db: Db, pr: string): string | null =>
     ).get(`%"pr:${pr}"%`) as { id: string } | undefined
   )?.id ?? null;
 
-/** When the PR's step-back window starts: its last step-back, or the decision on (or cancelling of) one; 0 if never. */
+/** When the PR's step-back window starts: its last step-back, the decision on (or cancelling of) one, or the last time
+ *  it waited only on people or the merge queue (`pr_waiting`); 0 if never. */
 export const stepBackSince = (db: Db, pr: string): number =>
   (
     stmt(
       db,
-      `SELECT MAX(COALESCE((SELECT MAX(at) FROM events WHERE kind = 'pr_stepback' AND json_extract(payload, '$.pr') = ?), 0),
+      `SELECT MAX(COALESCE((SELECT MAX(at) FROM events WHERE kind IN ('pr_stepback', 'pr_waiting') AND json_extract(payload, '$.pr') = ?), 0),
                 COALESCE((SELECT MAX(e.at) FROM events e JOIN tickets t ON t.id = e.ticket
                           WHERE t.stage = 'stepback' AND t.labels LIKE ?
                             AND (e.kind = 'proposal_decided' OR (e.kind IN ('status', 'released') AND json_extract(e.payload, '$.to') = 'cancelled'))), 0)) AS at`,
     ).get(pr, `%"pr:${pr}"%`) as { at: number }
   ).at;
+
+/** Whether the PR's wait in this state (`pr_waiting`'s `key`) is already recorded. */
+export const waitingNoted = (db: Db, pr: string, key: string): boolean =>
+  stmt(
+    db,
+    "SELECT 1 FROM events WHERE kind = 'pr_waiting' AND json_extract(payload, '$.pr') = ? AND json_extract(payload, '$.key') = ? LIMIT 1",
+  ).get(pr, key) !== undefined;
+
+/** Whether `reviewer`'s review `review` on the PR was re-requested already, or tried and refused (`pr_rerequested`,
+ *  `pr_rerequest_failed`, each listing its `requests`). */
+export const rerequestedFor = (db: Db, pr: string, reviewer: string, review: string): boolean =>
+  stmt(
+    db,
+    `SELECT 1 FROM events e WHERE e.kind IN ('pr_rerequested', 'pr_rerequest_failed') AND json_extract(e.payload, '$.pr') = ?
+       AND EXISTS (SELECT 1 FROM json_each(e.payload, '$.requests') j
+                   WHERE json_extract(j.value, '$.reviewer') = ? AND json_extract(j.value, '$.review') = ?) LIMIT 1`,
+  ).get(pr, reviewer, review) !== undefined;
 
 /** Rounds the follower ran on a PR since `since` (a round queued by hand, `hand`, isn't counted). */
 export const followerRoundsSince = (db: Db, pr: string, since: number): number =>

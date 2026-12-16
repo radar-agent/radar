@@ -3,11 +3,17 @@ import { Type } from "typebox";
 import { fails, parsePrRef, prKey } from "../../../forge/forge.ts";
 import { local } from "../../../lib/time.ts";
 import { heldWaiting, prHold } from "../../../prs/hold.ts";
-import { canMerge, getPr, optionalFailing, PrError, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
+import { canMerge, getPr, optionalFailing, PrError, type PrStatus, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
 import { bool, flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
 import { PR_CONTEXT, scoped } from "./shared.ts";
+
+/** Who a PR waits on to review again, each with whether Radar re-requested it. */
+const rereviewWords = (s: PrStatus) =>
+  (s.rereview ?? []).map((r) => `${r.reviewer} (${r.requested ? "re-requested" : "not re-requested: radar pr rerequest"})`).join(", ");
+/** The named state a settled PR waits in. */
+const awaitsWords = (s: PrStatus) => (s.awaits?.on === "merge-queue" ? "the merge queue" : `a re-review from ${rereviewWords(s)}`);
 
 export default defineCommand({
   name: "pr show",
@@ -43,6 +49,8 @@ export default defineCommand({
               : `${hold.line} (new work only: rounds on this PR still run)`,
           ]
         : []),
+      ...(s.awaits ? [`settled, waiting only on ${awaitsWords(s)}`] : []),
+      ...(s.rereview?.length && !s.awaits ? [`changes addressed, waiting on a re-review from ${rereviewWords(s)}`] : []),
       `stage: ${prStage(p)} (${STAGE_WORDS[prStage(p)]})${canMerge(p) ? "; the git host would merge it now" : ""}${s.asked ? "; your review is requested" : ""}`,
       "",
       // A check the repo leaves red fails on purpose: counted apart, so "failing" agrees with what the PR waits on.

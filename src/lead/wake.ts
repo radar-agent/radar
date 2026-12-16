@@ -293,6 +293,22 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
       });
     } else if (r.kind === "pr_review_drafted") {
       items.push({ seq: r.seq, at: r.at, text: `a review of ${p.pr} is drafted and waiting for the person to post (${p.ask})` });
+    } else if (r.kind === "pr_rerequested" || r.kind === "pr_rerequest_failed") {
+      const who = ((p.requests as { reviewer: string }[] | undefined) ?? []).map((x) => x.reviewer);
+      const whose = who.map((x) => `${x}'s`).join(" and ");
+      // The lead's own re-request isn't news to it.
+      if (r.kind === "pr_rerequested" && !p.by)
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `Radar re-requested ${whose} review on ${p.pr}: everything they asked to change is addressed${p.url ? ` (${p.url})` : ""}`,
+        });
+      else if (r.kind === "pr_rerequest_failed")
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `Radar couldn't re-request ${whose} review on ${p.pr}: ${first(String(p.why ?? ""), 200)}. Ask them on the PR, or retry: radar pr rerequest ${p.pr}`,
+        });
     } else if (r.kind === "pr_reviewed") {
       items.push({ seq: r.seq, at: r.at, text: `Radar's review of ${p.pr} is posted: ${p.url}` });
     } else if (r.kind === "rule_departed" && !byPersonOrLead) {

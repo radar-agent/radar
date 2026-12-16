@@ -26,12 +26,13 @@ import {
   parkedStepBacks,
   queuedForPr,
   ticketSummary,
+  waitingNoted,
 } from "../data/queries/prs.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
-import { type Check, type Forge, ForgeError, fails, fingerprint, type PrRef, type PrSnap, prKey, type Thread } from "../forge/forge.ts";
+import { type Check, type Forge, ForgeError, fails, fingerprint, type PrRef, type PrSnap, prKey } from "../forge/forge.ts";
 import { forgeRepo } from "../forge/hosts.ts";
 import { attachMedia, mediaProblem } from "../forge/media.ts";
 import { checkedSince, pushLeaks } from "../forge/outbound.ts";
@@ -53,37 +54,42 @@ import { STAGE } from "../tasks/stages.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { createTicket, getTicket, patchTicket, pushableBranch, setStatus } from "../tasks/tickets.ts";
 import { closeOutAll, closeOutPr, closeUnfollowedHandBack, followBaseBuilds } from "./closeout.ts";
+import {
+  type Actionable,
+  type Awaits,
+  actionable,
+  beyondListed,
+  clip,
+  counts,
+  type Item,
+  isBot,
+  lastCounted,
+  type Read,
+  triggerOf,
+  triggersOf,
+  verdicts,
+} from "./findings.ts";
+import { rerequestAddressed } from "./rerequest.ts";
 import { PrError, type ReviewDraft, reviewWithMedia, stageReview } from "./review-draft.ts";
 import { roundsRun } from "./rounds.ts";
+import { ledgerOf, needPowers, nodeOf, ownPr, type PrRow, type PrStatus, prStatus, rereadAfterWrite } from "./row.ts";
 import { stepBack } from "./stepback.ts";
 import { askToClose, closesAnswered, noteSuperseded, openCloseAsk, SUPERSEDED_BY } from "./superseded.ts";
 
+export {
+  type Actionable,
+  type Awaits,
+  actionable,
+  type Item,
+  isBot,
+  lastCounted,
+  type ReviewWait,
+  triggerOf,
+  triggersOf,
+  workItems,
+} from "./findings.ts";
 export { PrError, postDraft, type ReviewDraft } from "./review-draft.ts";
-
-export type PrRow = prs.PrRow;
-export type Item = { key: string; kind: "conflict" | "behind" | "check" | "thread" | "review"; text: string; fp?: string };
-/** `items`: what a round would work on. `unworked`: open findings of kinds that don't start rounds on the PR (its
- *  shepherd triggers), shown and never worked. `asked`: the forge listed it as asking for the person's review at the
- *  last read (a request to them by name; GitHub drops it once they review). Absent on older stored reads. */
-export type PrStatus = {
-  snap: PrSnap;
-  items: Item[];
-  unworked?: Item[];
-  settled: boolean;
-  waiting: string;
-  readAt: number;
-  asked?: boolean;
-};
-
-/** The shepherd trigger (prShepherdOn) a finding's kind belongs to. */
-export const triggerOf = (kind: Item["kind"]): ShepherdTrigger =>
-  kind === "check" ? "checks" : kind === "thread" || kind === "review" ? "reviews" : "conflicts";
-/** What starts a round on the PR: its own list, or the prShepherdOn setting. */
-export const triggersOf = (row: Pick<PrRow, "shepherd_on">, cfg: Pick<Config, "prShepherdOn">): ShepherdTrigger[] =>
-  row.shepherd_on ? (JSON.parse(row.shepherd_on) as ShepherdTrigger[]) : cfg.prShepherdOn;
-/** Dispositions that take a finding out of rounds: decided not to change, sent to the person, or found already done
- *  by a round (until the lead rejects that). */
-const SET_ASIDE = ["skipped", "escalated", "already-done"];
+export { needPowers, ownPr, type PrRow, type PrStatus, prStatus, rereadAfterWrite } from "./row.ts";
 
 export const getPr = (db: Db, key: string): PrRow | null => prs.get(db, key) ?? null;
 export const listPrs = (db: Db, o: { open?: boolean } = {}): PrRow[] =>
@@ -93,10 +99,6 @@ export const listPrs = (db: Db, o: { open?: boolean } = {}): PrRow[] =>
       ["number", "desc"],
     ],
   });
-export const prStatus = (r: PrRow): PrStatus | null => {
-  const s = JSON.parse(r.status) as Partial<PrStatus>;
-  return s.snap ? (s as PrStatus) : null;
-};
 /** Whether Radar's new PRs start shepherded, and who (an actor) switched it to that and when; null when no change is
  *  recorded. */
 export function shepherdDefault(db: Db, cfg: Pick<Config, "prShepherd">): { on: boolean; at: number | null; by: string | null } {
@@ -133,104 +135,6 @@ export function shepherdOffNote(
 
 const ref = (r: { owner: string; name: string; number: number }): PrRef => ({ owner: r.owner, name: r.name, number: r.number });
 
-const BOTS = /\[bot\]$|^(coderabbitai|cursor|github-actions|codecov|sonarcloud|copilot-pull-request-reviewer)$/i;
-export const isBot = (login: string) => BOTS.test(login);
-
-// ------------------------------------------------------------------------------------------------- what needs work
-/** A comment's text without the hidden HTML review bots wrap around it (CodeRabbit's markers, folded details). */
-const plain = (s: string) =>
-  s
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<details>[\s\S]*?<\/details>/gi, "")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-const clip = (s: string, n: number) => {
-  const t = plain(s);
-  return (t.length > n ? `${t.slice(0, n - 1)}…` : t).replace(/\s+\n/g, "\n").trim();
-};
-
-/** Whether a comment or review may become work: not one the forge says came from an outside account. */
-const counts = (c: { trusted?: boolean }) => c.trusted !== false;
-/** A thread's latest comment that counts: what its key follows, so a stranger's reply doesn't bring it back. */
-export const lastCounted = (t: Thread) => t.comments.filter(counts).at(-1);
-
-/** The forge says a check fails that isn't among those the read lists (past the first 100): only the overall state
- *  shows it, and that counts a cancelled run as a failure, so it's read only when no listed check fails. */
-const beyondListed = (p: PrSnap & { rollup?: string | null; moreChecks?: boolean }): boolean =>
-  !p.checks.some((c) => c.state === "fail") && !!p.moreChecks && ["FAILURE", "ERROR"].includes(p.rollup ?? "");
-
-/** Everything on a PR that needs a worker, each with a stable key (a new commit or a new comment makes a new key). */
-export function workItems(p: PrSnap & { rollup?: string | null; moreChecks?: boolean }, viewer: string): Item[] {
-  const items: Item[] = [];
-  if (p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY")
-    items.push({
-      key: `conflict:${p.headSha}`,
-      fp: "conflict",
-      kind: "conflict",
-      text: `Merge conflict with ${p.baseRef}: rebase onto ${p.baseRef} (never merge it in) and resolve.`,
-    });
-  else if (p.mergeState === "BEHIND")
-    items.push({
-      key: `behind:${p.headSha}`,
-      fp: "behind",
-      kind: "behind",
-      text: `Behind ${p.baseRef}, which must be up to date to merge: rebase onto it.`,
-    });
-  for (const c of p.checks.filter(fails))
-    items.push({
-      key: `check:${c.name}:${p.headSha}`,
-      fp: `check:${c.name}`,
-      kind: "check",
-      text: `Check failing: ${c.name}${c.url ? ` (${c.url})` : ""}`,
-    });
-  if (beyondListed(p))
-    items.push({
-      key: `check:*:${p.headSha}`,
-      fp: "check:*",
-      kind: "check",
-      text: `A check is failing (one beyond the first 100 listed): ${p.url}/checks`,
-    });
-  for (const t of p.threads) {
-    // Only what people with standing in the repo wrote becomes work (ThreadComment.trusted): a thread an outside
-    // account opened is left alone, and an outside reply doesn't bring a thread back or reach the brief.
-    const opener = t.comments[0];
-    const last = lastCounted(t);
-    if (t.isResolved || t.isOutdated || !opener || !counts(opener) || !last || last.author === viewer) continue;
-    // Answered, and only bots spoke since (a review bot re-running its analysis on the reply): not work until a person
-    // follows up.
-    const ours = t.comments.findLastIndex((x) => x.author === viewer);
-    if (
-      ours > 0 &&
-      t.comments
-        .slice(ours + 1)
-        .filter(counts)
-        .every((x) => isBot(x.author))
-    )
-      continue;
-    const where = t.path ? `${t.path}${t.line ? `:${t.line}` : ""}` : "the PR";
-    const convo = last !== opener ? ` (latest from ${last.author}: ${clip(last.body, 400)})` : "";
-    // The thread (by id) is the finding: a new comment on it after a round is that finding coming back.
-    items.push({
-      key: `thread:${t.id}:${last.id}`,
-      fp: `thread:${t.id}`,
-      kind: "thread",
-      text: `Review thread ${t.id} at ${where}, from ${opener.author}${isBot(opener.author) ? " (a bot)" : ""}: ${clip(opener.body, 700)}${convo}`,
-    });
-  }
-  const latest = new Map<string, (typeof p.reviews)[number]>();
-  for (const r of p.reviews) if (r.author !== viewer && counts(r)) latest.set(r.author, r);
-  for (const r of latest.values())
-    if (r.state === "CHANGES_REQUESTED" && r.body.trim())
-      items.push({
-        key: `review:${r.id}`,
-        fp: `review:${r.author}`,
-        kind: "review",
-        text: `${r.author} requested changes: ${clip(r.body, 900)}`,
-      });
-  return items;
-}
-
 /** What an approved PR with nothing failing waits on when the forge still won't merge it. */
 export const BLOCKED_BY_HOST = "approved, but the git host blocks merging it: a required check hasn't reported, or a branch rule isn't met";
 
@@ -238,7 +142,6 @@ export const BLOCKED_BY_HOST = "approved, but the git host blocks merging it: a 
  *  base), or didn't say: no news about the PR either way. */
 const mergeUnknown = (p: PrSnap) => !p.mergeable || p.mergeable === "UNKNOWN";
 
-type Read = PrSnap & { rollup?: string | null; moreChecks?: boolean };
 /** Whether a check can hold up the merge. Where the base requires some checks, only those do; where it requires none, or
  *  the forge doesn't say, every check does. */
 const holdsMerge = (p: PrSnap) => {
@@ -261,13 +164,24 @@ export const canMerge = (p: Read): boolean => !p.isDraft && p.reviewDecision ===
 /** Failing checks that don't hold up the merge, by name. */
 export const optionalFailing = (p: PrSnap): string[] => p.checks.filter((c) => fails(c) && !holdsMerge(p)(c)).map((c) => c.name);
 
-/** What a PR with nothing to fix is waiting on, in a few words. While mergeability is unknown, a PR that was settled on
- *  the same head (`before`) stays as it was. */
-function waitingOn(p: PrSnap, before?: PrStatus | null): { settled: boolean; waiting: string } {
+/** A list of names in words: "alice", "alice and bob", "alice, bob and carol". */
+const names = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+
+/** What a PR with nothing to fix is waiting on, in a few words, and the named state when it waits only on people's
+ *  re-review or on the merge queue (`awaits`). While mergeability is unknown, a PR that was settled on the same head
+ *  (`before`) stays as it was. `a`: what's actionable on it (the reviewers who requested changes, and where each stands). */
+function waitingOn(
+  p: Read,
+  before?: PrStatus | null,
+  a?: Pick<Actionable, "reviews" | "awaits">,
+): { settled: boolean; waiting: string; awaits?: Awaits } {
   const pending = p.checks.some((c) => c.state === "pending");
   if (p.isDraft) return { settled: false, waiting: "a draft" };
+  // The queue runs its own checks and merges it: nothing here may touch it.
+  if (p.queued) return { settled: true, waiting: "in the merge queue", awaits: { on: "merge-queue" } };
   if (pending) return { settled: false, waiting: "checks still running" };
-  if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha) return { settled: true, waiting: before.waiting };
+  if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha)
+    return { settled: true, waiting: before.waiting, ...(before.awaits ? { awaits: before.awaits } : {}) };
   // A conflict reaches here only once it's out of rounds, as a failing check does below.
   if (conflicts(p))
     return {
@@ -284,7 +198,14 @@ function waitingOn(p: PrSnap, before?: PrStatus | null): { settled: boolean; wai
     return { settled: true, waiting: `failing ${failing.length ? failing.join(", ") : "a check past the first 100"}, left to you` };
   if (p.reviewDecision === "APPROVED" && p.mergeState === "BLOCKED") return { settled: false, waiting: BLOCKED_BY_HOST };
   if (p.reviewDecision === "APPROVED") return { settled: true, waiting: "approved and green: ready for you to merge" };
-  if (p.reviewDecision === "CHANGES_REQUESTED") return { settled: false, waiting: "changes requested" };
+  const asked = a?.reviews ?? [];
+  if (asked.length && asked.every((w) => w.addressed)) {
+    // A bot re-reviews by itself on a push, so waiting on one isn't waiting on a person: never settled.
+    const waiting = `changes addressed: waiting on ${names(asked.map((w) => (w.bot ? `${w.reviewer} (a bot)` : w.reviewer)))} to review again`;
+    if (asked.some((w) => w.bot)) return { settled: false, waiting };
+    return { settled: true, waiting, ...(a?.awaits?.on === "rereview" ? { awaits: a.awaits } : {}) };
+  }
+  if (asked.length || p.reviewDecision === "CHANGES_REQUESTED") return { settled: false, waiting: "changes requested" };
   return { settled: true, waiting: "green and mergeable: waiting for a review" };
 }
 
@@ -309,13 +230,9 @@ export const STAGE_WORDS: Record<PrStage, string> = {
 export function prStage(p: Read): PrStage {
   if (p.isDraft) return "other";
   const green = mergeGreen(p);
-  // Each reviewer's latest verdict (a later comment-only review doesn't take back a request for changes).
-  const verdict = new Map<string, string>();
-  for (const r of p.reviews)
-    if (counts(r) && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state)) verdict.set(r.author, r.state);
   const feedback =
     p.reviewDecision === "CHANGES_REQUESTED" ||
-    [...verdict.values()].includes("CHANGES_REQUESTED") ||
+    [...verdicts(p).values()].some((r) => r.state === "CHANGES_REQUESTED") ||
     p.threads.some((t) => !t.isResolved && !t.isOutdated && !!t.comments[0] && counts(t.comments[0]));
   const approved = p.reviewDecision === "APPROVED";
   if (canMerge(p) && !feedback) return "ready";
@@ -349,6 +266,8 @@ export function prStates(row: Pick<PrRow, "state" | "status">): string[] {
   if (p.reviewDecision === "APPROVED" && p.mergeState === "BLOCKED" && mergeGreen(p)) out.push("blocked");
   const stage = prStage(p);
   if (stage !== "other") out.push(stage.replace("_", "-"));
+  if (s.awaits?.on === "rereview") out.push("awaiting-rereview");
+  if (s.awaits?.on === "merge-queue" || p.queued) out.push("merge-queue");
   if (s.settled) out.push("settled");
   return out;
 }
@@ -411,8 +330,7 @@ const upsert = (
   return { changed: getPr(db, prKey(p))?.fingerprint !== fp };
 };
 
-const handled = (db: Db, pr: string) =>
-  new Map((prItems.list(db, { pr }) as Pick<prItems.PrItemRow, "item" | "rounds" | "disposition">[]).map((r) => [r.item, r]));
+const handled = ledgerOf;
 
 /** Reads GitHub once (plus one batched full read for PRs that changed) and brings tickets in line with it. */
 export function syncPrs(c: PrCtx): SyncReport {
@@ -516,30 +434,30 @@ function leftRed<T extends PrSnap>(snap: T, repo: Repo): T {
   return { ...snap, checks: snap.checks.map((x) => (x.state === "fail" && ignoresCheck(repo, x.name) ? { ...x, ignored: true } : x)) };
 }
 
-function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer: string, repo: Repo, report: SyncReport) {
+function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: string, repo: Repo, report: SyncReport) {
   const done = handled(c.db, row.key);
-  const all = workItems(snap, viewer);
+  // Findings of kinds that don't start rounds on this PR are shown, and nothing is spent on them.
+  const a = actionable(snap, viewer, done, triggersOf(row, c.cfg));
+  const { unworked } = a;
+  const worked = a.items;
   const items: Item[] = [];
-  const open = all.filter((i) => !SET_ASIDE.includes(done.get(i.key)?.disposition ?? ""));
   if (!row.shepherd) {
     // Not followed: read and shown, nothing spent and nothing said. No round, no step-back, no ask, and no news to the
     // lead (not even that it's ready to merge).
-    const { settled, waiting } = waitingOn(snap, prStatus(row));
+    const open = [...worked, ...unworked];
+    const { settled, waiting } = waitingOn(snap, prStatus(row), a);
     const status: PrStatus = {
       snap,
       items: open,
       settled: settled && !open.length,
       waiting: `not followed: ${open.length ? `${open.length} thing(s) to fix` : waiting}`,
       readAt: nowMs(),
+      viewer,
     };
     prs.patch(c.db, row.key, { status: JSON.stringify(status) });
     return;
   }
-  if (snap.changedFiles === 0) return emptyPr(c, actor, row, snap, all);
-  // Findings of kinds that don't start rounds on this PR are shown, and nothing is spent on them.
-  const on = triggersOf(row, c.cfg);
-  const unworked = open.filter((i) => !on.includes(triggerOf(i.kind)));
-  const worked = open.filter((i) => on.includes(triggerOf(i.kind)));
+  if (snap.changedFiles === 0) return emptyPr(c, actor, row, snap, a.all);
   const t0 = row.ticket ? getTicket(c.db, row.ticket) : null;
   // Waiting on a decision: the person's on closing it (superseded, or nothing beyond its base), or the lead's on its
   // last round's case (already-done, propose). No round, step-back or escalation until it's made; new findings wait
@@ -556,6 +474,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
         ? `waiting on you: close it? (${closeAsk})`
         : `waiting on the lead's decision on ${proposal?.id}'s ${proposal?.outcome}`,
       readAt: nowMs(),
+      viewer,
     };
     prs.patch(c.db, row.key, { status: JSON.stringify(status) });
     return;
@@ -571,15 +490,24 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
   }
   if (over.length) escalate(c, actor, row, snap, over, report);
   const before = prStatus(row);
-  const { settled, waiting } = waitingOn(snap, before);
-  // Not converging: no more rounds of the same; a read-only step back decides what to do instead.
+  const { settled, waiting, awaits } = waitingOn(snap, before, a);
+  // Not converging: no more rounds of the same; a read-only step back decides what to do instead. Only what a round
+  // can act on counts: a PR waiting on a person's re-review or the merge queue has nothing here.
   const back = items.length ? stepBack(c.db, actor, row, snap, items, repo) : null;
+  // A round the follower queued that no worker has run has nothing left to work on: back to the backlog.
+  if (!items.length && t0?.status === "todo" && lastRoundQueuedBy(c.db, t0.id) === null && prItems.pendingItems(c.db, row.key).length) {
+    prItems.unpendExcept(c.db, row.key, []);
+    setStatus(c.db, actor, t0.id, "backlog", { reason: `${row.key} has nothing left for a round to work on` });
+  }
+  // Reviewers whose requested changes are all addressed are asked to look again, once nothing is left for a round.
+  const rereview = rerequestAddressed(c, actor, row, snap, a, { act: !items.length && !back });
   const left = [...new Set(unworked.map((i) => triggerOf(i.kind)))];
+  const calm = settled && !items.length && !unworked.length;
   const status: PrStatus = {
     snap,
     items,
     unworked,
-    settled: settled && !items.length && !unworked.length,
+    settled: calm,
     waiting: back
       ? `stepping back (${back})`
       : items.length
@@ -588,16 +516,15 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, viewer:
           ? `${unworked.length} thing(s) left to you: rounds here don't start on ${left.join(" or ")}`
           : waiting,
     readAt: nowMs(),
+    viewer,
+    ...(calm && awaits ? { awaits } : {}),
+    ...(rereview.length ? { rereview } : {}),
   };
   prs.patch(c.db, row.key, { status: JSON.stringify(status) });
   if (back) return;
   if (!items.length) {
-    // A round the follower queued that no worker has run has nothing left to work on: back to the backlog.
-    if (t0?.status === "todo" && lastRoundQueuedBy(c.db, t0.id) === null && prItems.pendingItems(c.db, row.key).length) {
-      prItems.unpendExcept(c.db, row.key, []);
-      setStatus(c.db, actor, t0.id, "backlog", { reason: `${row.key} has nothing left for a round to work on` });
-    }
     if (status.settled) announceSettled(c, actor, row, before, snap, waiting, report);
+    if (status.awaits) noteWaiting(c.db, actor, row, snap, status.awaits, a);
     return;
   }
   // Queue a round, unless one is already queued or running (it'll pick up the rest next time), on this ticket or on
@@ -722,6 +649,27 @@ function announceSettled(c: PrCtx, actor: Actor, row: PrRow, before: PrStatus | 
   if (last && last.head === snap.headSha && last.waiting === waiting) return;
   event(c.db, actor, "pr_settled", row.ticket, { pr: row.key, url: snap.url, waiting, head: snap.headSha });
   report.settled.push(row.key);
+}
+
+/** Records that the PR waits only on people's re-review or on the merge queue (`pr_waiting`), once per state: per set of
+ *  reviews waited on, or per head in the queue. Rounds before it don't count toward a step-back (stepBackSince). */
+function noteWaiting(db: Db, actor: Actor, row: PrRow, snap: PrSnap, awaits: Awaits, a: Pick<Actionable, "reviews">): void {
+  const reviews = Object.fromEntries(a.reviews.map((w) => [w.reviewer, w.review.id]));
+  const key =
+    awaits.on === "merge-queue"
+      ? `merge-queue:${snap.headSha}`
+      : `rereview:${Object.entries(reviews)
+          .sort()
+          .map(([r, id]) => `${r}=${id}`)
+          .join(",")}`;
+  if (waitingNoted(db, row.key, key)) return;
+  event(db, actor, "pr_waiting", row.ticket, {
+    pr: row.key,
+    on: awaits.on,
+    key,
+    head: snap.headSha,
+    ...(awaits.on === "rereview" ? { reviews } : {}),
+  });
 }
 
 const ROUND_OPEN = "<!-- radar:round -->";
@@ -897,13 +845,6 @@ export function scopedPr(db: Db, o: { ticket?: string | null; pr?: string | null
     throw new PrError(`${o.ticket} isn't being worked on (it's ${t?.status}); nothing may act on its PR now`);
   if (row.state !== "OPEN") throw new PrError(`${row.key} is ${row.state.toLowerCase()}; nothing more goes to it`);
   return row;
-}
-
-export function needPowers(cfg: Config, want: "push" | "reply"): void {
-  if (cfg.prPowers === "none" || (want === "reply" && cfg.prPowers === "push"))
-    throw new PrError(
-      `Radar isn't allowed to ${want === "push" ? "push to" : "reply on"} PRs (prPowers is ${cfg.prPowers}): describe it in your handoff and the person will do it`,
-    );
 }
 
 /** What a ticket's own work is counted past, as `git rev-list --not` arguments: everything on the remote, and its base
@@ -1143,11 +1084,6 @@ export function createPr(
   return { key: prKey(ref), url: pr.url, created: !gh.open };
 }
 
-const nodeOf = (row: PrRow) => {
-  if (!row.node_id) throw new PrError(`${row.key}: Radar hasn't read it yet (radar pr sync)`);
-  return row.node_id;
-};
-
 /** Opens a ticket's PR from its draft, onto the branch it's stacked on. When that branch is another ticket's work not
  *  yet on GitHub, that ticket's PR opens first (and so on down the stack), so each PR shows only its own commits. */
 export function openTicketPr(
@@ -1193,15 +1129,6 @@ export function openTicketPr(
     ...(base && onRemote(base) ? { base } : {}),
   });
   return { ...r, below };
-}
-
-/** Changing a PR (pushing, editing, replying, resolving, rerunning, closing) is only for PRs Radar works on: its own and
- * ones handed to it. A PR it was asked to review isn't one: the reviewer says everything in its review. */
-export function ownPr(row: PrRow): void {
-  if (row.kind !== "ours")
-    throw new PrError(
-      `${row.key} is someone else's PR under review: put it in your review (radar pr review), or the person can hand it to Radar with radar pr takeover`,
-    );
 }
 
 /** Closes a PR without merging, saying why on it first. Only the person's setting allows it (prPowers push-reply). */
@@ -1292,13 +1219,6 @@ const threadOf = (row: PrRow, id: string) => {
 };
 export const dispose = (db: Db, pr: string, item: string, disposition: string, note?: string) =>
   prItems.dispose(db, pr, item, disposition, note ?? null, nowMs());
-
-/** After Radar writes to a PR (a reply, a resolved thread, a comment, a review), its next read is a full one: the forge
- *  doesn't always move what the cheap read compares (resolving a thread leaves GitHub's updatedAt alone), and the
- *  stage and waiting text must show the write. */
-export function rereadAfterWrite(db: Db, key: string): void {
-  prs.patch(db, key, { fingerprint: null });
-}
 
 export function replyThread(
   c: { db: Db; cfg: Config; gh: Forge },

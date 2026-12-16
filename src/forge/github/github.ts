@@ -93,7 +93,12 @@ ${LIGHT}`;
 /** The light read of PRs Radar follows that the searches didn't return (closed, merged, or not the person's). */
 export const trackedQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "L")}\n}\n${LIGHT}`;
 
-export const mergeQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "M")}\n}\nfragment M on PullRequest { mergeable mergeStateStatus }`;
+/** Mergeability, and whether each PR is in its base's merge queue (`queue`: off for a GitHub Enterprise server too old
+ *  to have the field). */
+export const mergeQuery = (prs: PrRef[], queue = true) =>
+  `query {\n  ${alias(prs, "M")}\n}\nfragment M on PullRequest { mergeable mergeStateStatus${queue ? " isInMergeQueue" : ""} }`;
+/** A server without merge queues refuses the field by name. */
+const NO_QUEUE_FIELD = /isInMergeQueue/;
 
 /** The full read. Whether a check is required depends on the PR it's asked about, so each PR asks with its own number. */
 export const detailQuery = (prs: PrRef[]) => {
@@ -374,12 +379,25 @@ export class GhCli implements Forge {
     return Array.from({ length: n }, (_, i) => d[`t${i}`]?.pullRequest).filter((x): x is Node => !!x);
   }
 
-  mergeability(prs: PrRef[]): Map<string, { mergeable: string; mergeState: string }> {
+  /** Whether this server knows merge queues: until a query is refused for the field, it's asked. */
+  private queues = true;
+  mergeability(prs: PrRef[]): Map<string, { mergeable: string; mergeState: string; queued?: boolean }> {
+    const ask = (chunk: PrRef[]): Node => {
+      try {
+        return this.graphql(mergeQuery(chunk, this.queues));
+      } catch (e) {
+        if (!this.queues || !(e instanceof GitHubError) || !NO_QUEUE_FIELD.test(e.message)) throw e;
+        this.queues = false;
+        return this.graphql(mergeQuery(chunk, false));
+      }
+    };
     const read = inBatches(prs, MERGE_BATCH, (chunk) => {
-      const d = this.graphql(mergeQuery(chunk));
+      const d = ask(chunk);
       return chunk.flatMap((r, j) => {
         const n = d[`t${j}`]?.pullRequest;
-        return n ? [[prKey(r), { mergeable: n.mergeable as string, mergeState: n.mergeStateStatus as string }] as const] : [];
+        if (!n) return [];
+        const queued = typeof n.isInMergeQueue === "boolean" ? { queued: n.isInMergeQueue as boolean } : {};
+        return [[prKey(r), { mergeable: n.mergeable as string, mergeState: n.mergeStateStatus as string, ...queued }] as const];
       });
     });
     return new Map(read);
@@ -555,6 +573,10 @@ export class GhCli implements Forge {
       if (!r.ok) throw new GitHubError(`rerun ${id}: ${r.stderr.trim()}`);
     }
     return [...runs];
+  }
+  /** GitHub's "re-request review" is a review request to someone who already reviewed. */
+  requestReview(pr: PrRef, logins: string[]): void {
+    this.rest("POST", `repos/${pr.owner}/${pr.name}/pulls/${Math.trunc(pr.number)}/requested_reviewers`, { reviewers: logins });
   }
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void {
     const env = this.env();

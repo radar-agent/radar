@@ -95,6 +95,27 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
+    id: "stepback-not-waiting-on-people",
+    says: "A PR never steps back for rounds from before it last waited only on people's re-review or on the merge queue (pr_waiting): a step-back needs rounds the follower ran since then, the full budget when the reason is the budget.",
+    incident:
+      "2026-12: PRs whose every fix was in, waiting only on a reviewer who hadn't looked again, stepped back as not converging once a merge conflict came in",
+    check(db, since) {
+      return events(db, ["pr_stepback"], since).flatMap((e) => {
+        const pr = String(e.p.pr);
+        const waited = q
+          .waitingSeqs(db, pr)
+          .filter((s) => s < e.seq)
+          .at(-1);
+        if (waited === undefined) return [];
+        const ran = q.followerRoundsBetween(db, pr, waited, e.seq);
+        const need = /rounds without converging/.test(String(e.p.why)) ? ROUND_BUDGET : 1;
+        return ran < need
+          ? [v(this.id, e, `${pr} stepped back (${e.p.why}) with ${ran} round(s) run since it waited only on people; needs ${need}`)]
+          : [];
+      });
+    },
+  },
+  {
     id: "one-stepback-at-a-time",
     says: "A PR has at most one step-back open (waiting, running or in review).",
     incident: "2026-11-27: duplicate step-backs on the same PR",

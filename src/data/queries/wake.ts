@@ -29,6 +29,8 @@ export const LEAD_NEWS_KINDS = [
   "pr_escalated",
   "pr_review_drafted",
   "pr_reviewed",
+  "pr_rerequested",
+  "pr_rerequest_failed",
   "secret_exposed",
   "meeting_read",
   "time_due",

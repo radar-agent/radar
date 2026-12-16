@@ -46,7 +46,16 @@ export class FakeGitHub implements Forge {
   }
   poll(q: { repos: string[]; tracked: PrRef[] }): PollResult {
     this.calls.poll++;
-    const light = (p: PrSnap) => ({ ...p, mergeable: "UNKNOWN", mergeState: "UNKNOWN", checks: [], threads: [], reviews: [] }); // like the real poll: mergeability is asked separately
+    // Like the real poll: mergeability (and the merge queue) is asked separately.
+    const light = (p: PrSnap) => ({
+      ...p,
+      mergeable: "UNKNOWN",
+      mergeState: "UNKNOWN",
+      queued: undefined,
+      checks: [],
+      threads: [],
+      reviews: [],
+    });
     const open = [...this.prs.values()].filter((p) => p.state === "OPEN");
     const tracked = new Map(
       q.tracked
@@ -67,7 +76,15 @@ export class FakeGitHub implements Forge {
     const all = [...this.prs.values(), ...this.asked];
     return new Map(
       prs.flatMap((r) =>
-        all.filter((p) => prKey(p) === prKey(r)).map((p) => [prKey(r), { mergeable: p.mergeable, mergeState: p.mergeState }] as const),
+        all
+          .filter((p) => prKey(p) === prKey(r))
+          .map(
+            (p) =>
+              [
+                prKey(r),
+                { mergeable: p.mergeable, mergeState: p.mergeState, ...(p.queued === undefined ? {} : { queued: p.queued }) },
+              ] as const,
+          ),
       ),
     );
   }
@@ -83,7 +100,7 @@ export class FakeGitHub implements Forge {
     return prs
       .map((r) => this.prs.get(prKey(r)) ?? this.asked.find((a) => prKey(a) === prKey(r)))
       .filter((x): x is PrSnap => !!x)
-      .map((p) => ({ ...p, mergeable: "UNKNOWN", mergeState: "UNKNOWN" }));
+      .map((p) => ({ ...p, mergeable: "UNKNOWN", mergeState: "UNKNOWN", queued: undefined }));
   }
   prState(r: PrRef) {
     this.calls.state++;
@@ -105,7 +122,17 @@ export class FakeGitHub implements Forge {
   resolve() {
     this.calls.resolve++;
   }
-  comment() {}
+  comments: { id: string; body: string }[] = [];
+  comment(id: string, body: string) {
+    this.comments.push({ id, body });
+  }
+  /** Reviews re-requested, in order; GitHub lists the reviewer as requested from then on, until they review. */
+  requested: { pr: string; logins: string[] }[] = [];
+  requestReview(pr: PrRef, logins: string[]) {
+    this.requested.push({ pr: prKey(pr), logins });
+    const p = this.prs.get(prKey(pr));
+    if (p) p.reviewRequested = [...new Set([...p.reviewRequested, ...logins])];
+  }
   review(_: string, r: unknown) {
     this.calls.review++;
     this.posted.push(r);

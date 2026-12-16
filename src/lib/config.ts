@@ -187,6 +187,11 @@ export type Config = {
    *  must be up to date). A finding of a kind left out is shown, and nothing is spent on it: no round, step-back or
    *  ask. Each PR may have its own list (`radar pr shepherd on <pr> --on …`, the PRs page); this is the default. */
   prShepherdOn: ShepherdTrigger[];
+  /** Whether Radar asks a reviewer to look again at a shepherded PR once every change they requested is addressed
+   *  (each of their threads fixed or answered, their review's points worked by a round that pushed): on, it re-requests
+   *  their review with a short comment listing what changed, once per review of theirs; off, the PR waits for you to
+   *  ask them. Needs prPowers push-reply. `radar pr rerequest` asks by hand either way. */
+  prRerequest: "on" | "off";
   /** Whether a PR someone else opened that requests your review starts shepherded: draft, a reviewer drafts a review
    *  for you (posted only if postReviews says so); off, it's only read and shown. Separate from prShepherd: drafting
    *  reviews costs one run per PR, fix rounds on your own PRs cost many. Unset in config.json: off when prShepherd is
@@ -252,6 +257,7 @@ export const DEFAULT_CONFIG: Config = {
   prOpen: "ready",
   prShepherd: "on",
   prShepherdOn: ["reviews", "checks", "conflicts"],
+  prRerequest: "on",
   prReviews: "draft",
   postReviews: false,
   prPollMs: 60_000,
@@ -398,6 +404,7 @@ function validate(c: Config, where: string): Config {
   if (!["push-reply", "push", "none"].includes(c.prPowers)) throw new ConfigError(`${where}: prPowers is push-reply, push or none`);
   if (!["on", "off"].includes(c.prShepherd)) throw new ConfigError(`${where}: prShepherd is on or off`);
   c.prShepherdOn = shepherdTriggers(c.prShepherdOn, `${where}: prShepherdOn`);
+  if (!["on", "off"].includes(c.prRerequest)) throw new ConfigError(`${where}: prRerequest is on or off`);
   if (!["draft", "off"].includes(c.prReviews)) throw new ConfigError(`${where}: prReviews is draft or off`);
   if (!["ready", "draft", "off"].includes(c.prOpen)) throw new ConfigError(`${where}: prOpen is ready, draft or off`);
   if (typeof c.postReviews !== "boolean") throw new ConfigError(`${where}: postReviews is true or false`);

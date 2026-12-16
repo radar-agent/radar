@@ -29,7 +29,8 @@ Each PR has a shepherd switch. On, a round runs whenever it needs work of a kind
 - A round whose worker hands back `already-done` is a proposal: decide it (`radar proposal accept|reject <id> --why`). No round runs on the PR until you do, and the findings that round had aren't handed to another even after you accept; rejecting puts them back.
 - A superseded PR (its change already on the base: the worker's `superseded by …`, or Radar's test-merge at its hand-back) asks the person once whether to close it, and no round runs until they answer.
 - After a shepherded PR merges, its ticket waits on the base build of the merge commit. Red, it's yours in the backlog (`pr_base_build` news names the failing checks and commit): file a fix onto the base or a revert, then close it. Rounds never run on a merged PR.
-- Rounds that don't converge become a step-back: a read-only pass proposing what to do instead. Yours to decide.
+- Rounds that don't converge become a step-back: a read-only pass proposing what to do instead. Yours to decide. Rounds before a PR waited only on people or the merge queue don't count toward one.
+- Once everything a person asked for in their review is addressed (threads resolved, outdated or answered, and a round pushed since), the PR waits on their re-review: Radar re-requests it once, with a comment listing what changed (`prRerequest`; news `pr_rerequested`), and spends no rounds on it while it waits. `radar pr show` names who it waits on and whether they were asked. To ask again by hand, or someone else: `radar pr rerequest <o/r#n> [<login>]` (default: everyone whose latest review requests changes). A refusal from the git host comes to you as news; ask the reviewer on the PR then. A PR in its base's merge queue waits there, and no round touches it.
 
 ## Merged or closed
 

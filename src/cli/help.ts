@@ -87,6 +87,7 @@ export const SECTIONS: Section[] = [
       "pr adopt",
       "pr takeover",
       "pr round",
+      "pr rerequest",
       "pr sync",
       "pr create",
       { note: "in a PR ticket's worker (or with --pr):" },
