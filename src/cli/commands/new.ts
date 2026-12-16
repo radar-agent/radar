@@ -26,7 +26,10 @@ const PARAMS = {
 
 export default defineCommand({
   name: "new",
-  text: { pos: 0, flags: ["accept"] },
+  // Getters, here and `tool`: the modules' options (NEW_TICKET_OPTIONS) are known only once they're loaded.
+  get text() {
+    return { pos: 0, flags: ["accept", ...NEW_TICKET_OPTIONS.list().flatMap((o) => o.text ?? [])] };
+  },
   help: [
     `radar new "<title>" [--repo R] [--priority 0-4] [--type task|bug|epic|chore] [--brief "..."]
           [--accept "..."]... [--blocked-by id,id] [--parent id] [--discovered-from id]
@@ -38,7 +41,6 @@ export default defineCommand({
     "radar new … --stream <name>   put a ticket in a stream by hand",
     "radar new … --skills a,b   skills the work needs (skill:<name> labels): its run gets them on top of its role's, and starts where they can run (radar skill list)",
   ],
-  // A getter: the modules' flags (NEW_TICKET_OPTIONS) are known only once they're loaded.
   get tool() {
     const extra = Object.fromEntries(
       NEW_TICKET_OPTIONS.list().flatMap((o) => Object.entries(o.flags).map(([k, v]) => [k.replace(/-/g, "_"), Type.Optional(v)])),

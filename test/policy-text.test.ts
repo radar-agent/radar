@@ -119,10 +119,22 @@ test("every quoted value a command's help shows is text to the policy, or named 
   ]);
   const missing: string[] = [];
   const blanked = (line: string) => !withoutText(`radar ${line}`).includes("git push");
-  for (const c of commands()) {
+  const all = commands();
+  // A help line documents the command it starts with (`radar new … --issue-body`, listed under `issue`), else its own.
+  const documents = (line: string, own: string) =>
+    line.startsWith(`radar ${own}`)
+      ? own
+      : (all
+          .map((c) => c.name)
+          .filter((n) => line.startsWith(`radar ${n} `))
+          .sort((a, b) => b.length - a.length)[0] ?? own);
+  for (const c of all) {
     const help = [c.help ?? []].flat().join("\n");
-    for (const [, flag] of help.matchAll(/--([\w-]+)[ =]"/g))
-      if (!NOT_TEXT.has(`${c.name} --${flag}`) && !blanked(`${c.name} --${flag} 'git push'`)) missing.push(`${c.name} --${flag}`);
+    for (const entry of [c.help ?? []].flat()) {
+      const name = documents(entry, c.name);
+      for (const [, flag] of entry.matchAll(/--([\w-]+)[ =]"/g))
+        if (!NOT_TEXT.has(`${name} --${flag}`) && !blanked(`${name} --${flag} 'git push'`)) missing.push(`${name} --${flag}`);
+    }
     // The synopsis's words before any `|`: a quoted placeholder that isn't a flag's value is a positional.
     const synopsis =
       (help.split("\n")[0] ?? "")

@@ -11,10 +11,11 @@ import { eventsOfKinds } from "../src/data/queries/invariants.ts";
 import { nextDue, scheduleProblem } from "../src/lib/schedule.ts";
 import { setClock } from "../src/lib/time.ts";
 import type { Machine } from "../src/machines/machines.ts";
+import * as runRows from "../src/plugins/data/plugin-runs.ts";
 import { listJobs, runDueJobs } from "../src/plugins/jobs.ts";
 import { dataDir, findPlugin, type Plugin, pluginsDir } from "../src/plugins/plugins.ts";
 import { adviseRoutes, placement, skillNotes } from "../src/plugins/ready.ts";
-import { recentRuns, startRun } from "../src/plugins/runs.ts";
+import { finishRun, recentRuns, startRun } from "../src/plugins/runs.ts";
 import { createTicket, getTicket, setStatus } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -145,6 +146,18 @@ test("a job that runs a command needs no agent: it runs in the background, logs,
   assert.throws(() => startRun(c, "human:me", findPlugin(w.home, "reports") as Plugin, ["build"]), /still running/);
   for (let i = 0; i < 100 && recentRuns(w.db, "reports")[0]?.status === "running"; i++) await new Promise((d) => setTimeout(d, 100));
   assert.equal(recentRuns(w.db, "reports")[0]?.id, busy.id);
+});
+
+test("a run's end and its event are written together: no reader sees it ended without plugin_run_ended", () => {
+  reports();
+  runRows.insert(w.db, { id: "run-1", plugin: "reports", command: '["build"]', started_by: "human:me", started_at: 0, log: "/dev/null" });
+  w.db.exec("CREATE TEMP TRIGGER no_end BEFORE INSERT ON events WHEN NEW.kind = 'plugin_run_ended' BEGIN SELECT RAISE(ABORT, 'no'); END");
+  assert.throws(() => finishRun(w.db, "run-1", 0), /no/);
+  assert.equal(runRows.get(w.db, "run-1")?.ended_at, null, "the event failed, so the run isn't marked ended");
+  w.db.exec("DROP TRIGGER no_end");
+  finishRun(w.db, "run-1", 0);
+  assert.notEqual(runRows.get(w.db, "run-1")?.ended_at, null);
+  assert.equal(eventsOfKinds(w.db, ["plugin_run_ended"]).length, 1);
 });
 
 test("a job says a skill or a command, not both and not neither; a skill's needs a brief", () => {
