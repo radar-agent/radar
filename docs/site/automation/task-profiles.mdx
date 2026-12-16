@@ -1,0 +1,127 @@
+---
+title: Task profiles and how work went
+description: Give every task a kind, a difficulty and a size, see how each task's work turned out, and check how well those scores predicted it.
+---
+
+Radar works on many kinds of task with many AI models, and some tasks are much harder than others. To send each task to a model that can do it, Radar first needs to know two things: how hard and how big each task is, and how each task's work actually went. A **task profile** records the first, and a **graded outcome** records the second. Over time, the two together show which scores predict trouble, which is what Radar will use to choose models for you.
+
+Say Radar (the agent you talk to) files a task to add retries to an API client in `my-app`. It's code, it touches two parts of the client, the approach is mostly decided, and an engineer would take about 45 minutes. Radar files it with that profile. The task's pull request merges after one round of fixes, and two weeks later nothing has reverted it. Radar grades the work a pass. A month on, `radar fit report` shows that code tasks scored above 60 failed far more often than those below 40, and how well the scores separated the two.
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else: Radar profiles the tasks it files and grades work as it ends. Nothing here changes which model a task runs on yet.
+
+## What a profile says
+
+A profile has three parts, each on its own scale, so a long, easy job and a short, subtle one don't blur into one number:
+
+- **Kind**: what ability the work draws on. `code`, `research`, `writing`, `review` or `planning`.
+- **Difficulty**, 1 to 100: how much understanding and judgement the work needs. It's worked out from five **facets**, each scored 0 to 5, never guessed as one number.
+- **Size**, 1 to 100: how much work there is, from an expert's time. Every 10 points doubles the time: 15 minutes is 39, an hour 59, 4 hours 79, 16 hours 99.
+
+| Facet | Asks | 0 | 5 |
+|---|---|---|---|
+| `coupling` | How many parts interact, and how scattered the change is | one place | across the system |
+| `openness` | How much is still to decide | a spec | only a goal |
+| `novelty` | Whether there's a pattern to copy | copy one | must be worked out |
+| `checkability` | Whether a test or check says it's done (high makes work **easier**) | judgement only | a test proves it |
+| `movement` | Whether the target moves while working (other systems, flaky setups, other PRs) | still | moving |
+
+A facet you don't give counts as its usual: coupling 1, openness 1, novelty 1, checkability 3, movement 0. How risky a task is stays separate, in its risk (`--risk full`): a risky one-line change isn't harder, it needs more care.
+
+`radar fit kinds` prints each kind with **anchors**, examples of work at 10, 30, 50, 70 and 90:
+
+```text
+Kinds of work (--kind), each with work at points of the difficulty scale:
+  code: changing a repository's code, tests or config
+     10  the change and the file are named in the brief and a test exists (a rename, a config value, a message)
+     30  a bug in one function, with a failing test or a clear reproduction; the repo has the pattern to copy
+     50  a feature inside one subsystem, with one real design choice; tests to write
+```
+
+## Give a task its profile
+
+```sh
+radar new "Retry on 503 in the API client" --repo my-app --kind code --facets coupling=3,openness=1 --size 45m
+radar fit score rd-a1b2c3 --facets novelty=4 --why "the client has two retry paths"
+radar patch ticket rd-a1b2c3 --size 2h
+radar fit show rd-a1b2c3
+```
+
+`--kind`, `--facets` and `--size` work on `radar new`, on `radar patch ticket` and in the web API, and `radar fit score` changes them with a reason. A task needs a kind before it can have facets or a size. Facets you give are added to the ones it has; `--kind` and `--size` replace. Every scoring is kept, with who made it and why:
+
+```text
+rd-a1b2c3: code · difficulty 42 · size 55 (45m)
+  facets: coupling 3, openness 1, novelty 4, checkability 3 (usual), movement 0 (usual)
+  scored:
+    2026-12-16 09:00:00  code · difficulty 32 · size 55 (45m)  by agent:lead (filed, rubric-1)
+    2026-12-16 09:12:00  code · difficulty 42 · size 55 (45m)  by agent:lead (rescored, rubric-1)
+```
+
+Radar profiles every task it files: its instructions ask it to. **A plan lowers difficulty.** When a planning task for another task finishes, Radar sets that task's openness to 0, and its checkability to 4 when the plan names a test, once per plan.
+
+**The numbers.** Difficulty is 10 plus 80 times the facets' total demand over the most they could add up to (25 with five facets), rounded and kept between 1 and 100. A facet's demand is its score, or 5 minus it for checkability. So every facet at its easiest is 10, every facet at its hardest is 90, and all usual is 26. Size is 10 × log₂(minutes). The formula's version (`rubric-1`) is kept on every profile.
+
+## How work is graded
+
+Once a task ends (done or cancelled) after an agent worked on it, Radar grades its work from what it already recorded. Each part is kept on its own:
+
+| Part | Holds when | Counts against when | Weight |
+|---|---|---|---|
+| Done | the task ended done and never moved to a stronger model | it was cancelled, or moved off a small model | 0.4 |
+| Gate | the review gate passed it the first time it judged it | the gate sent it back | 0.2 |
+| Rounds | its pull request needed at most one round it could act on | more than one | 0.15 |
+| Step-backs | none was filed | any | 0.1 |
+| Held up | 14 days after it merged or landed, nothing reverted it | a pull request titled `Revert "…"` with its title or number, a bug task filed as found from it, or a failed build of its merge, within 14 days | 0.15 |
+
+A part that doesn't apply (no pull request, so no rounds) is left out, and the grade is the share of the remaining weight that held, 0 to 1. A grade of 0.8 or more is a **pass**. Rounds that you or Radar queued by hand don't count, and neither does waiting on a person's review: a pull request that's waiting gets no rounds. Until 14 days have passed, held up is **pending**: the grade counts it as held, says so, and Radar grades it again every 5 minutes until it's known. The grading rules have a version (`outcome-1`), kept on every grade, so new rules grade history again rather than changing it silently.
+
+## See how well the scores did
+
+```sh
+radar fit report                 # the last 30 days
+radar fit report --since all
+```
+
+```text
+Outcomes graded with outcome-1: 6.
+
+By kind and difficulty:
+  code       21–40      3  pass 100%  grade 1.00
+  code       61–80      2  pass   0%  grade 0.20
+  research   21–40      1  pass 100%  grade 1.00
+
+By size:
+  41–60   (16m–1h4m)        6  pass  67%  grade 0.73
+
+How well difficulty predicts the outcome: AUC 1.00 over 6 final outcomes (2 failed). 0.5 is chance; prediction from the brief alone reaches 0.72–0.79.
+Configurations got different work by role and habit, so these numbers describe the work, not who's best at it.
+```
+
+The **AUC** is the chance that a task that failed was scored harder than one that passed: 0.5 is a coin toss, 1 is perfect. Studies that predict from a task's description alone reach 0.72 to 0.79, so a number near that means the profiles are doing their job. Pending outcomes are left out of it.
+
+## The reference set
+
+To keep the difficulty scale from drifting when the scoring changes, Radar holds it to a fixed set of your own finished tasks.
+
+```sh
+radar fit reference freeze --n 80     # finished, profiled tasks, spread across kinds and difficulty
+radar fit reference                   # the set: kind, difficulty, grade, the accepted change
+radar fit reference rescore           # score them again with the current formula
+```
+
+`freeze` takes tasks whose outcome is final, in turn from each kind and 20-point difficulty band (newest first within one), and keeps each one's title, instructions, accepted change (its pull request, else branch and commit) and outcome. It refuses while a set exists; `--replace` freezes a new one. `rescore` scores the frozen facets with the current formula and reports the mean shift and the rank correlation. A shift of more than 5 points, or a correlation under 0.8, is **drift**: it says so and exits 1.
+
+## What gets recorded
+
+Every scoring is a `ticket_profiled` event, and every task the conductor (the part of Radar that starts tasks) starts records how its model was chosen in a `route_chosen` event: every model it considered, in order, why any was passed over, the one it picked, and the chance that pick had (1 for a fixed list; less when an [experiment](/docs/automation/improving) drew it). `radar eval invariants` checks that no task starts without one (`route-logged`).
+
+**What it doesn't do yet.** Profiles and grades change no routing: each role runs on its list of models as before. Radar doesn't yet score a task from the code itself or check your scores against the repository, and observed size is the agents' time, not the lines changed. The [scorecard](/docs/insights/usage#which-model-does-each-kind-of-work-best) still groups work by its own task types. These come in the next steps of [the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/matching.md).
+
+Profiles and grading are the **fit** module ([A core, and modules you can take out](/docs/concepts/how-radar-works#a-core-and-modules-you-can-take-out)). Without it, tasks have no profile and nothing is graded.
+
+## Next
+
+<Cards>
+  <Card title="Radar improving itself" href="/docs/automation/improving">Tests of models and roles on your real work.</Card>
+  <Card title="Models" href="/docs/concepts/models">Configurations, connections and each role's list.</Card>
+  <Card title="Usage and cost" href="/docs/insights/usage">The scorecard, and where every token went.</Card>
+</Cards>

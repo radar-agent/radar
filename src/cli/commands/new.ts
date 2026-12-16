@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { Type } from "typebox";
 import { SKILL_LABEL } from "../../context/compile.ts";
 import { listSkills } from "../../context/skills.ts";
-import { perform, type Record_ } from "../../resources/registry.ts";
+import { fieldsOf, perform, type Record_, resource } from "../../resources/registry.ts";
 import { bool, flag, flags, need, pickFlags, UsageError } from "../args.ts";
 import { defineCommand } from "../command.ts";
 import { out } from "../output.ts";
@@ -40,6 +40,7 @@ export default defineCommand({
     "radar new … [--base <trunk>] [--land local|pr]   work from a local trunk and land back on it: never pushed, no PR (radar land)",
     "radar new … --stream <name>   put a ticket in a stream by hand",
     "radar new … --skills a,b   skills the work needs (skill:<name> labels): its run gets them on top of its role's, and starts where they can run (radar skill list)",
+    "radar new … --<field> <value>   a field a module adds to tickets (radar schema ticket lists them)",
   ],
   get tool() {
     const extra = Object.fromEntries(
@@ -79,6 +80,8 @@ export default defineCommand({
         "parent",
         "risk",
         "effort",
+        // What modules add to a ticket (radar schema ticket): the fit module's --kind, --facets and --size.
+        ...Object.keys(fieldsOf(resource("ticket"))).filter((k) => !(k in resource("ticket").fields)),
       ]),
       // --why says why the effort was raised, or (with --backlog) why it waits in backlog: the lead must give that one.
       ...(flag(a, "why") && (a.flags.has("effort") || !bool(a, "backlog")) ? { effort_why: flag(a, "why") } : {}),

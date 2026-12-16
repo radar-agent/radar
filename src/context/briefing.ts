@@ -19,3 +19,7 @@ export const GLANCE = point<string>("glance");
 
 /** A paragraph of the operating manual, where `{{modules}}` stands in operating.md. */
 export const OPERATING = point<string>("operating");
+
+/** A few words a module adds after a ticket where the briefing lists it (the fit module: its kind, difficulty and size),
+ *  or null. */
+export const TICKET_NOTES = point<(db: Db, ticket: string) => string | null>("ticket-notes");

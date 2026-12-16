@@ -1,5 +1,5 @@
 // `radar schema [resource] [--json]`: each kind of record, its operations, filters and fields (src/resources/).
-import { operations, RESOURCES, resource } from "../../resources/registry.ts";
+import { fieldsOf, operations, RESOURCES, resource } from "../../resources/registry.ts";
 import { bool } from "../args.ts";
 import { defineCommand } from "../command.ts";
 import { out } from "../output.ts";
@@ -14,7 +14,7 @@ export default defineCommand({
     if (bool(a, "json"))
       return out(
         JSON.stringify(
-          list.map((r) => ({ name: r.name, doc: r.doc, id: r.id, operations: operations(r), filters: r.filters, fields: r.fields })),
+          list.map((r) => ({ name: r.name, doc: r.doc, id: r.id, operations: operations(r), filters: r.filters, fields: fieldsOf(r) })),
           null,
           2,
         ),
@@ -28,7 +28,7 @@ export default defineCommand({
             .map(([k, d]) => `--${k} (${d})`)
             .join(", ")}\n`,
         );
-      for (const [k, f] of Object.entries(r.fields)) {
+      for (const [k, f] of Object.entries(fieldsOf(r))) {
         const kind = f.type === "enum" ? (f.values ?? []).join("|") : f.type;
         process.stdout.write(`  ${k.padEnd(17)} ${f.access.padEnd(6)} ${`${kind}${f.nullable ? "?" : ""}`.padEnd(22)} ${f.doc}\n`);
       }
