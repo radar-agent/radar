@@ -1,7 +1,7 @@
 // `radar show <id>`: a ticket's fields, relations, checkout, context file and history.
 import { local } from "../../lib/time.ts";
 import { slotOfTicket } from "../../pool/pool.ts";
-import { resourceForId } from "../../resources/registry.ts";
+import { resourceForId, ticketFacts } from "../../resources/registry.ts";
 import { contextPath, readContext } from "../../tasks/context.ts";
 import { listStreams, streamOf } from "../../tasks/streams.ts";
 import { eventsOf, mustGet, relationsOf } from "../../tasks/tickets.ts";
@@ -28,6 +28,7 @@ export default defineCommand({
         return s.stream ? `stream ${s.stream} (${s.from})` : listStreams(c.db).length ? "stream: General (matches no stream)" : "";
       })(),
       t.claimed_by ? `claimed by ${t.claimed_by} (epoch ${t.claim_epoch}) until ${local(t.lease_expires_at ?? 0, "time")}` : "",
+      ...ticketFacts(c, t).map((f) => `${f.label.toLowerCase()} ${f.text}${f.url ? ` (${f.url})` : ""}`),
       t.attempts ? `attempts ${t.attempts}${t.last_error ? ` · last error: ${t.last_error}` : ""}` : "",
       t.brief ? `\nbrief:\n${t.brief}` : "",
       t.acceptance.length ? `\nacceptance:\n${t.acceptance.map((x) => `  [${x.done ? "x" : " "}] ${x.text}`).join("\n")}` : "",

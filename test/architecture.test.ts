@@ -160,6 +160,8 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "tools",
       // plugins in Claude Code's format and what each needs (a module: a layer of skills and roles, its commands)
       "plugins",
+      // the issue tracker each repo's team uses: tickets' issues, what PRs say, issues moved as the work moves (a module)
+      "trackers",
       "onboarding",
     ],
   },

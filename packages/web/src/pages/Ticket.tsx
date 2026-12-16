@@ -156,6 +156,17 @@ export function TicketPage({ id }: { id: string }) {
                 </Field>
               ) : null}
               {x.role ? <Field label="Role">{x.role}</Field> : null}
+              {(x.facts ?? []).map((f) => (
+                <Field key={`${f.label}${f.text}`} label={f.label}>
+                  {f.url ? (
+                    <a href={f.url} target="_blank" rel="noreferrer">
+                      {f.text}
+                    </a>
+                  ) : (
+                    f.text
+                  )}
+                </Field>
+              ))}
               {x.claimed_by ? (
                 <Field label="Claimed by">
                   {x.claimed_by}

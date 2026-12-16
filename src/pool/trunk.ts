@@ -35,7 +35,7 @@ import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
-import { adoptPr, forgePush } from "../prs/prs.ts";
+import { adoptPr, forgePush, prOpening } from "../prs/prs.ts";
 import { getTicket, listTickets, type Ticket } from "../tasks/tickets.ts";
 import { git, refExists } from "./git.ts";
 import { checkedOutAt, LandError, type Landed, landCommits, landTicket, remotesFor, ticketCommits } from "./land.ts";
@@ -482,13 +482,21 @@ export function openTrunkPr(
   if (!pr) {
     const landed = trunkStatus(c, name, r.name).landed;
     // By title: the tickets' ids stay inside Radar (docs/plans/trackers.md).
-    const body = o.body ?? [`Work landed on \`${name}\`:`, "", ...landed.map((l) => `- ${l.title}`)].join("\n");
+    const said = prOpening({
+      db: c.db,
+      cfg: c.cfg,
+      repo: r,
+      head: name,
+      tickets: landed.map((l) => getTicket(c.db, l.ticket)).filter((x): x is Ticket => x !== null),
+      title: o.title ?? name,
+      body: o.body ?? [`Work landed on \`${name}\`:`, "", ...landed.map((l) => `- ${l.title}`)].join("\n"),
+    });
     const opened = forge.openPr({
       repositoryId: found.id,
       base: r.base || found.defaultBranch,
       head: name,
-      title: o.title ?? name,
-      body,
+      title: said.title,
+      body: said.body,
       draft: o.draft ?? false,
     });
     pr = { number: opened.number, url: opened.url };
