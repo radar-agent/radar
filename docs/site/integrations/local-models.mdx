@@ -130,6 +130,8 @@ A small model can loop or stall on a task a frontier model (the largest hosted m
 2. **Code checks before review.** Radar checks that the commits are on the task's branch and that the change stays inside the plan's files and near its size. A miss goes straight back with the reason, without spending a reviewer.
 3. **It moves early.** A run that lasts past [`smallRunMinutes`](/docs/reference/config#smallrunminutes) (25 minutes by default; 0 for no limit), a second failed check, or one blocked review moves the task to a frontier configuration. The task is labelled `escalated` and doesn't run on a small model again.
 
+A small model that types its `radar done` in its last message instead of running it has still handed back: Radar applies that one command, and the change goes through the [review gate](/docs/automation/review-gate#how-it-works) as usual.
+
 Keeping a hosted model in the list, as above, is what gives it somewhere to go. If your server runs a model you trust with bigger work, tag it `frontier` and Radar treats it like any other: `radar models note pi/vllm/big-model "strong enough for whole features" --tag frontier`. A hosted model tagged `small` gets the small-model treatment.
 
 ## A GPU on another computer

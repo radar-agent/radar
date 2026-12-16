@@ -66,6 +66,7 @@ import { riskOf } from "../tasks/risk.ts";
 import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
 import { LiveTracker } from "../usage/live-context.ts";
 import { paneTitle } from "./conductor.ts";
+import { doneInReply, handBackFromReply } from "./handback.ts";
 import { askSetup } from "./person-asks.ts";
 import { runScript } from "./script.ts";
 import { silence } from "./silence.ts";
@@ -114,14 +115,16 @@ export function recordExit(
 /** Hands the ticket back after the agent exited without doing so itself: a clean exit goes to review for a human, a
  *  crash back to the queue as a failed attempt, unless the agent itself was down (a limit, a lost login), however long
  *  the run had gone: the work so far stays on the branch, and the ticket loses no attempt. A quick death right after
- *  another on the same connection is the connection failing (quickAgain), so it costs no attempt either. */
+ *  another on the same connection is the connection failing (quickAgain), so it costs no attempt either. `unapplied`:
+ *  why the `radar done` in its final message wasn't applied (handBackFromReply). */
 export function handBackExit(
   c: WorkerCtx,
   id: string,
   epoch: number,
-  e: { code: number; why: string; quick: boolean; lastWords?: string },
+  e: { code: number; why: string; quick: boolean; lastWords?: string; unapplied?: string },
 ): Ticket | null {
-  if (e.code === 0) return finish(c, `agent:worker-${id}`, id, epoch, "review", { handoff: exitedWithoutDone(id, e.lastWords ?? "") });
+  if (e.code === 0)
+    return finish(c, `agent:worker-${id}`, id, epoch, "review", { handoff: exitedWithoutDone(id, e.lastWords ?? "", e.unapplied) });
   const account = e.quick ? workers.get(c.db, { ticket: id, epoch })?.account : null;
   return finish(c, `agent:worker-${id}`, id, epoch, "todo", {
     error: `agent exited with code ${e.code}${e.why ? `: ${e.why}` : ""}`,
@@ -143,14 +146,16 @@ export function agentRunEnv(
 }
 
 /** The handoff for a run that ended cleanly without `radar done`. Its last words are kept, since they're often its
- *  report; a small model can write the `radar done` command in its reply instead of running it. */
-export function exitedWithoutDone(id: string, lastWords: string): string {
+ *  report; a small model can write the `radar done` command in its reply instead of running it. `unapplied`: why
+ *  Radar didn't apply the one in its final message. */
+export function exitedWithoutDone(id: string, lastWords: string, unapplied?: string): string {
   const said = lastWords.trim();
-  const printed = new RegExp(`radar\\s+done\\s+${id}\\b`).test(said);
   return [
-    printed
-      ? "The agent ended with a `radar done` command that never reached Radar: it wrote the command in its reply instead of running it, or running it failed. Its report is below, unchecked; check its branch and tab."
-      : "The agent exited without calling `radar done`; check its branch and tab.",
+    unapplied
+      ? `The agent ended with a \`radar done\` written in its reply instead of run, and Radar didn't apply it: ${unapplied}. Its report is below, unchecked; check its branch and tab.`
+      : doneInReply(said, id)
+        ? "The agent ended with a `radar done` command that never reached Radar: it wrote the command in its reply instead of running it, or running it failed. Its report is below, unchecked; check its branch and tab."
+        : "The agent exited without calling `radar done`; check its branch and tab.",
     said ? `What it last said:\n${said.slice(-2000)}` : "",
   ]
     .filter(Boolean)
@@ -174,7 +179,23 @@ export function finishRun(
   const kept = slotOfTicket(c.db, id);
   if (cur && cur.status !== "in_progress" && kept && kept.holder_pid === null)
     releaseSlot({ db: c.db, home: c.home, log, actor: `agent:worker-${id}`, budget: c.cfg.budget }, id);
-  const pending = lastHandback(c.db, id, epoch);
+  let pending = lastHandback(c.db, id, epoch);
+  // A clean exit whose final message holds the `radar done` it meant to run is handed back from there, as if it had run
+  // it (src/conductor/handback.ts); one Radar can't apply is parked below, saying why.
+  let unapplied: string | undefined;
+  if (!pending && e.code === 0 && !e.stopped && !e.script && e.reply && cur?.status === "in_progress" && cur.claim_epoch === epoch) {
+    const r = handBackFromReply({ ...c, actor: `agent:worker-${id}` }, id, epoch, e.reply, e.cwd);
+    if (r)
+      log.info(
+        "worker.handback_from_reply",
+        r.applied ? "applied the radar done in its reply" : `didn't apply the radar done in its reply: ${r.why}`,
+      );
+    if (r && !r.applied) unapplied = r.why;
+    if (r?.applied) {
+      pending = lastHandback(c.db, id, epoch);
+      if (!pending) return;
+    }
+  }
   // An agent stopped for lingering after it handed back still handed back: its hand-back goes on.
   if (pending && (!e.stopped || e.stopKind === "idle") && e.cwd) {
     const p = pending as { handoff: string };
@@ -290,7 +311,13 @@ export function finishRun(
           .filter(Boolean)
           .join("\n\n"),
       })
-    : handBackExit(c, id, epoch, { code: e.code, why: e.why, quick: e.quick, lastWords: e.lastWords });
+    : handBackExit(c, id, epoch, {
+        code: e.code,
+        why: e.why,
+        quick: e.quick,
+        lastWords: e.lastWords,
+        ...(unapplied ? { unapplied } : {}),
+      });
   if (!after) endWorker(c.db, id, epoch, "done");
 }
 
@@ -537,12 +564,6 @@ function openAfterGate(
   }
 }
 
-/** How a worker's run can end, beyond its status (`radar done --outcome`). */
-export const OUTCOMES = ["proceed", "narrow", "already-done", "propose", "blocked"] as const;
-export type Outcome = (typeof OUTCOMES)[number];
-/** Outcomes the lead decides on before anything else happens (it checks them against the code, and journals it). */
-export const LEAD_DECIDES: Outcome[] = ["already-done", "propose"];
-
 const WEEK = 7 * 86_400_000;
 
 /** How the ticket's work leaves the checkout (src/pool/repos.ts landing), for the worker's instructions. */
@@ -608,7 +629,7 @@ export function howTo(
       : []),
     `- Record what you learn: radar note ${t.id} "…"`,
     `- Found other work? Propose it: radar new "<title>" --discovered-from ${t.id} --brief "<what, where, and why it matters>" (it's in ${t.repo ?? "no repo"} unless you say --repo R, or --repo none for research). It goes to the lead as a proposal, not onto the queue: the lead runs what moves the product forward. So say why it matters (what breaks, for whom), set --priority honestly (a security hole or data loss is 0-1; polish is 3-4), and don't propose style nits or things the review called optional. Stay on your own ticket either way.`,
-    `- Finished: radar done ${t.id} --handoff "<what you did, what's left, what surprised you>"${inSlot ? " (add --outcome narrow if you built less than the brief asked, on purpose, and say why)" : ""}. Run it with your shell tool, as your last step: writing it in your reply does nothing.`,
+    `- Finished: radar done ${t.id} --handoff "<what you did, what's left, what surprised you>"${inSlot ? " (add --outcome narrow if you built less than the brief asked, on purpose, and say why)" : ""}. Run it with your shell tool, as your last step: only running it tells you at once whether Radar took it.`,
     `- Need the person's decision? Don't guess: radar ask "<question>" --why "<why it's theirs>" --option "<choice> | <cost> | <risk>" (one per option) --recommend <n>. Your ticket waits for the answer, so stop once you've asked: end your turn. The next run starts from your branch, with the answer in its handoff.`,
   ].join("\n");
 }
@@ -1019,6 +1040,7 @@ export async function runAgent(
     end.stopped = stopped;
     end.stopKind = stopKind;
     end.lastWords = lastWords;
+    end.reply = fold.text;
     end.steps = stopped ? recentSteps(c.db, id, epoch) : [];
     // The hub settles the exit code (a clean exit after a failed model call fails, unless the work was handed back)
     // and whether it died quick: within seconds, having spent nothing, the agent's fault (a limit, an outage, a

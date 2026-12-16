@@ -414,7 +414,8 @@ The conductor never waits on an install or an agent. `radar work` (src/conductor
 - prints its steps to the tab and to `logs/workers/<ticket>-<epoch>.log`;
 - when the agent exits, hands the ticket back:
   - a code hand-back (`radar done`) goes through the review gate first, while the worker still holds the checkout;
-  - a clean exit without `radar done` goes to `review`;
+  - a clean exit without `radar done` whose final message (the final text of a headless run's stream, `RunEnd.reply`) holds exactly one `radar done` for its own ticket is handed back from there (`handBackFromReply`, src/conductor/handback.ts): the words are read with the command's own parser (`doneRequest`), applied through `handBack` as the run's own (checks, then the gate), and marked `handback_from_reply` (`applied`, the command, or why not). Nothing else in the message runs: several commands, another ticket's, words or flags the command doesn't take, or anything that needs a shell (an expansion, a redirect, a chained command) are refused;
+  - any other clean exit without `radar done` goes to `review`, with the reason when a `radar done` in its final message wasn't applied;
   - a crash goes back to `todo` as a failed attempt, unless the agent was down.
 
 The hand-back itself, `finish` (free the checkout, release the claim, push the branch), is in `src/tasks/finish.ts`, below the worker, with `handBackClaimed`: a claimed ticket handed back by someone other than its run (the lead, the person, the web UI) asks a worker still running it to stop and hand it on itself, and the conductor sweeps the stops nobody answered.

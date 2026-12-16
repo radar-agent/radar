@@ -23,7 +23,7 @@ import { checkInvariants, type Violation } from "../src/invariants/invariants.ts
 import { LeadSessions, recordLeadStart } from "../src/lead/sessions.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { durationMs, iso, nowMs, setClock, setSystemOffset } from "../src/lib/time.ts";
-import { addRepo } from "../src/pool/pool.ts";
+import { addRepo, slotOfTicket } from "../src/pool/pool.ts";
 import { acceptWithRound } from "../src/prs/accept.ts";
 import { getPr, queueRound, syncPrs } from "../src/prs/prs.ts";
 import { finish } from "../src/tasks/finish.ts";
@@ -208,6 +208,29 @@ export class Sim {
       cwd: null,
       quick: true,
     });
+  }
+
+  /** The running worker's agent exits on its own with `code`, its harness reporting `reply` as its final message: the
+   *  worker's real end of a run (the local worker API's ended, then finish: the hub's finishRun, in its checkout). */
+  async exits(id: string, o: { reply: string; code?: number; usd?: number }) {
+    const t = this.get(id);
+    const slot = slotOfTicket(this.db, id);
+    const api = new LocalWorkerApi(this.wc, id, t.claim_epoch);
+    const end = {
+      code: o.code ?? 0,
+      why: "",
+      harnessError: "",
+      stopped: null,
+      lastWords: o.reply,
+      reply: o.reply,
+      steps: [],
+      usage: { ...NO_USAGE, costUsd: o.usd ?? 0.4 },
+      model: null,
+      ms: 1_200_000,
+      cwd: slot?.path ?? null,
+    };
+    const { quick } = await api.ended(end);
+    await api.finish({ ...end, quick });
   }
 
   /** The running worker on `id` hands back itself (`radar done` from its run): the real hand-back, checks and all. */

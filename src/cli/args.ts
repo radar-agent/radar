@@ -1,8 +1,9 @@
-// A command line's words and flags, and the small readers every command uses on them. No dependencies: `--flag value`,
-// `--flag=value`, a bare `--flag` (true), repeated flags (each value kept), `--` (the rest are words), `-f` (--follow)
-// and `-p <profile>`.
+// A command line's words and flags (read by src/lib/argv.ts), and the small readers every command uses on them.
 import { existsSync, readFileSync } from "node:fs";
+import { type Args, flag } from "../lib/argv.ts";
 import { durationMs, nowMs } from "../lib/time.ts";
+
+export { type Args, bool, flag, parse } from "../lib/argv.ts";
 
 /** What the person typed wrong: shown with a pointer to `radar help`, and the command exits 2. `section`: a section of
  *  `radar help` to show after the message (its id in src/cli/help.ts), the commands it was close to. */
@@ -13,36 +14,6 @@ export class UsageError extends Error {
     super(message);
     if (section) this.section = section;
   }
-}
-
-/** The words (`pos`: for a command, the ones after its name) and the flags, each with every value it was given. */
-export type Args = { pos: string[]; flags: Map<string, string[]> };
-
-export function parse(argv: string[]): Args {
-  const pos: string[] = [];
-  const flags = new Map<string, string[]>();
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i] as string;
-    if (a === "--") {
-      pos.push(...argv.slice(i + 1));
-      break;
-    }
-    if (a.startsWith("--")) {
-      const [k, inline] = a.slice(2).split(/=(.*)/s, 2) as [string, string | undefined];
-      const next = argv[i + 1];
-      let v = inline;
-      if (v === undefined) {
-        if (next !== undefined && !next.startsWith("--")) {
-          i++;
-          v = next;
-        } else v = "true";
-      }
-      flags.set(k, [...(flags.get(k) ?? []), v]);
-    } else if (a === "-f") flags.set("follow", ["true"]);
-    else if (a === "-p" && argv[i + 1]) flags.set("profile", [argv[++i] as string]);
-    else pos.push(a);
-  }
-  return { pos, flags };
 }
 
 /** Flags that remember which of them were read: a command that never reads a flag it was given ignored it
@@ -90,13 +61,11 @@ export class ReadFlags extends Map<string, string[]> {
   }
 }
 
-export const flag = (a: Args, k: string) => a.flags.get(k)?.at(-1);
 export const flags = (a: Args, k: string) =>
   (a.flags.get(k) ?? [])
     .flatMap((v) => v.split(","))
     .map((s) => s.trim())
     .filter(Boolean);
-export const bool = (a: Args, k: string) => a.flags.has(k) && flag(a, k) !== "false";
 export const need = (v: string | undefined, what: string): string => {
   if (!v) throw new UsageError(`missing ${what}`);
   return v;
