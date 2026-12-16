@@ -1,0 +1,72 @@
+{
+  "example": {
+    "id": "example",
+    "name": "Example",
+    "models": {
+      "claude-opus-9": {
+        "id": "claude-opus-9",
+        "name": "Claude Opus 9",
+        "family": "claude-opus",
+        "release_date": "2026-11-01",
+        "tool_call": true,
+        "reasoning": true,
+        "modalities": {
+          "input": ["text", "image", "pdf"],
+          "output": ["text"]
+        },
+        "limit": {
+          "context": 1000000,
+          "output": 128000
+        },
+        "cost": {
+          "input": 5,
+          "output": 25
+        },
+        "canonical_model_id": "example/claude-opus-9"
+      },
+      "claude-opus-8": {
+        "id": "claude-opus-8",
+        "name": "Claude Opus 8",
+        "family": "claude-opus",
+        "release_date": "2026-05-01",
+        "tool_call": true,
+        "reasoning": true,
+        "modalities": {
+          "input": ["text"],
+          "output": ["text"]
+        },
+        "limit": {
+          "context": 200000,
+          "output": 64000
+        },
+        "cost": {
+          "input": 5,
+          "output": 25
+        },
+        "canonical_model_id": "example/claude-opus-8"
+      }
+    }
+  },
+  "aaa-reseller": {
+    "id": "aaa-reseller",
+    "name": "A reseller",
+    "models": {
+      "example/claude-opus-9": {
+        "id": "example/claude-opus-9",
+        "name": "Claude Opus 9 (resold)",
+        "family": "claude-opus",
+        "release_date": "2026-11-02",
+        "tool_call": false,
+        "limit": {
+          "context": 200000,
+          "output": 8000
+        },
+        "cost": {
+          "input": 9,
+          "output": 45
+        },
+        "canonical_model_id": "example/claude-opus-9"
+      }
+    }
+  }
+}

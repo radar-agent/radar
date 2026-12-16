@@ -1,0 +1,48 @@
+{
+  "data": [
+    {
+      "id": "example/claude-opus-9",
+      "canonical_slug": "example/claude-opus-9-20261101",
+      "name": "Example: Claude Opus 9",
+      "created": 1793491200,
+      "context_length": 1000000,
+      "architecture": {
+        "modality": "text+image->text",
+        "input_modalities": ["text", "image"],
+        "output_modalities": ["text"],
+        "tokenizer": "Other",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.000025"
+      },
+      "top_provider": {
+        "context_length": 1000000,
+        "max_completion_tokens": 128000,
+        "is_moderated": false
+      },
+      "supported_parameters": ["max_tokens", "reasoning", "tools", "tool_choice"]
+    },
+    {
+      "id": "example/example-coder-1:free",
+      "name": "Example: Example Coder 1 (free)",
+      "created": 1780272000,
+      "context_length": 131072,
+      "architecture": {
+        "input_modalities": ["text"],
+        "output_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "top_provider": {
+        "context_length": 131072,
+        "max_completion_tokens": null
+      },
+      "supported_parameters": ["max_tokens"]
+    }
+  ],
+  "total_count": 2
+}
