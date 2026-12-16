@@ -11,7 +11,7 @@
 
 import { clearHeartbeat, writeHeartbeat } from "../context/situation.ts";
 import { type Actor, type Db, event, tx } from "../data/db.ts";
-import { budgetReachedNoted, runningAway, runsByAccount, runsOnAccount } from "../data/queries/conductor.ts";
+import { budgetReachedNoted, runningAway, runsOnAccount } from "../data/queries/conductor.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
@@ -22,14 +22,19 @@ import {
   agentsFailing,
   CRASH_RUN,
   HOLD_MS,
+  type Hold,
+  heldNow,
   holdContinues,
   LIMIT_HOLD_MAX_MS,
   LIMIT_HOLD_MS,
   LIMIT_PROBE_MS,
   LOGIN_HOLD_MAX_MS,
   liftHold,
+  probeState,
   probing,
   QUICK_CRASH_MS,
+  type Scope,
+  scopeText,
 } from "../harness/holds.ts";
 import { isSmall, routeForWork } from "../harness/pick.ts";
 import { adapter, harnessLabel, installed as harnessOnPath } from "../harness/registry.ts";
@@ -134,9 +139,9 @@ export type ConductorCtx = {
   prWatcher?: { tick(): Promise<unknown> };
   /** The git hosts: asked whether a PR is still open before work tied to it starts (src/prs/closeout.ts). */
   gh?: Forge;
-  /** Checks, in the background, whether a connection held for a usage limit still is (src/conductor/limit-check.ts);
-   *  the real conductor passes it, tests their own or none. */
-  limitCheck?: (account: string) => void;
+  /** Checks, in the background, whether a connection (or one model of it) held for a usage limit still is
+   *  (src/conductor/limit-check.ts); the real conductor passes it, tests their own or none. */
+  limitCheck?: (account: string, model?: string) => void;
 };
 
 const JOB_TITLES: Record<string, string> = { sleep: "Sleep pass: learning from your edits" };
@@ -285,45 +290,58 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
 
   // 3. Start ready tickets, within the global cap and each repo's pool, unless the agent itself is failing.
   const running = tickets.count(c.db, { status: "in_progress" });
-  // Each account (Claude Code, each pi provider) is held on its own: a usage limit on one moves work to the next route
-  // a role has, instead of stopping everything (src/harness/routes.ts).
-  const holds = new Map<string, ReturnType<typeof agentsFailing>>();
-  const holdOf = (account: string) => {
-    if (!holds.has(account)) {
-      const held = agentsFailing(c.db, now, account);
-      holds.set(account, held);
-      if (held && heldNoted.get(account) !== held.since) {
-        heldNoted.set(account, held.since);
-        c.log.warn("conductor.held", heldMessage(account, held));
+  // Each connection is held on its own, and a model on it alone for a limit that is the model's own: a hold moves work
+  // to the next configuration a role has, instead of stopping everything (src/harness/holds.ts).
+  const holds = new Map<string, Hold | null>();
+  const holdOf = (scope: Scope) => {
+    const key = scopeText(scope);
+    if (!holds.has(key)) {
+      const held = agentsFailing(c.db, now, scope.account, scope.model);
+      holds.set(key, held);
+      if (held && heldNoted.get(key) !== held.since) {
+        heldNoted.set(key, held.since);
+        c.log.warn("conductor.held", heldMessage(key, held));
         event(c.db, "conductor", "workers_held", null, {
-          account,
+          account: scope.account,
+          ...(held.model ? { model: held.model } : {}),
           until: held.until,
           ...(held.resets ? { resets: held.resets } : {}),
           why: held.why,
           kind: held.kind,
-          ...(holdContinues(c.db, account, held.kind, now) ? { continues: true } : {}),
+          ...(holdContinues(c.db, scope, held.kind, now) ? { continues: true } : {}),
         });
         // Only the person logs in: asked once, in their inbox, however many probes find it still logged out.
-        if (held.kind === "login") askLogin(c.db, account, held.why, held.until);
+        if (held.kind === "login") askLogin(c.db, scope.account, held.why, held.until);
       }
       // Held for a usage limit: check whether it's still there, rather than assume it until the reset.
-      if (held?.kind === "limit") c.limitCheck?.(account);
+      if (held?.kind === "limit") c.limitCheck?.(scope.account, held.model);
     }
-    return holds.get(account) ?? null;
+    return holds.get(key) ?? null;
   };
-  // After a hold on an account (or a quick death), one worker on it goes first, until it has got going.
-  const onAccount = new Map<string, number>();
-  for (const r of runsByAccount(c.db)) onAccount.set(r.account, r.n);
-  const probes = new Map<string, boolean>();
-  const blocked = (account: string): string | null => {
+  // After a hold (or a quick death) on a connection or a model, one worker on it goes first, and the rest wait until it
+  // has lasted past the quick-crash window. A run that started before the hold is no probe.
+  const probes = new Map<string, "first" | "waiting" | null>();
+  const probeOf = (scope: Scope) => {
+    const key = scopeText(scope);
+    if (!probes.has(key)) probes.set(key, probeState(c.db, now, scope));
+    return probes.get(key) ?? null;
+  };
+  const scopesOf = (r: Route, account: string): Scope[] => [{ account }, ...(r.model ? [{ account, model: r.model }] : [])];
+  const blocked = (account: string, r: Route): string | null => {
     const cap = budgetHold(c.db, c.cfg, account, now);
     if (cap) return `${account} is over a spending cap until ${local(cap.until)} (${cap.why})`;
-    const held = holdOf(account);
-    if (held)
-      return `${account} is held until ${local(held.until)} (${held.kind === "limit" ? "a usage limit" : held.kind === "login" ? "not logged in" : "agents dying at start"})`;
-    if (!probes.has(account)) probes.set(account, probing(c.db, now, account));
-    if (probes.get(account) && (onAccount.get(account) ?? 0) > 0) return `${account} is being tried with one worker first`;
+    for (const scope of scopesOf(r, account)) {
+      const held = holdOf(scope);
+      if (held)
+        return `${scopeText(scope)} is held until ${local(held.until)} (${held.kind === "limit" ? "a usage limit" : held.kind === "login" ? "not logged in" : "agents dying at start"})`;
+    }
+    for (const scope of scopesOf(r, account))
+      if (probeOf(scope) === "waiting") return `${scopeText(scope)} is being tried with one worker first`;
     return null;
+  };
+  /** A run starting on `r`: a scope where it's the probe has its one. */
+  const started = (r: Route, account: string) => {
+    for (const scope of scopesOf(r, account)) if (probeOf(scope) === "first") probes.set(scopeText(scope), "waiting");
   };
   // Spending caps set to warn: the lead hears once per window when one is reached (one set to hold holds, above).
   for (const account of Object.keys(c.cfg.catalog?.connections ?? {}))
@@ -522,7 +540,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
       room--;
       if (!onNode) hubFree--;
       streams.took(stream, onNode || "why" in worker ? null : worker.via);
-      onAccount.set(picked.account, (onAccount.get(picked.account) ?? 0) + 1);
+      started(picked.route, picked.account);
       onMachine.set(place.machine.name, (onMachine.get(place.machine.name) ?? 0) + 1);
       if (t.repo && !onNode) repoRoom.set(key, (repoRoom.get(key) ?? 1) - 1);
     } else report.failed.push(t.id);
@@ -547,14 +565,14 @@ export type Picked = { route: Route; account: string; advice?: RouteAdvised | nu
 
 /** The role and route a ticket's worker runs on. The role: chosen for the stage it runs (its own role, its workflow's,
  *  the stage's), which an advisor may replace for an experiment. The route: its own model if it names one, else its
- *  role's routes, the first whose harness is installed and whose account isn't held. With no routes set, the legacy
- *  `harness` setting, unchecked. `fits`: on a worker machine, whether it has the configuration set up; `ownServer`:
- *  whether its connection is a server that machine runs (one this machine's discovery can't see, so it can't tell a
- *  server from a hosted catalog). */
+ *  role's routes, the first whose harness is installed and whose connection (or model there) isn't held. With no routes
+ *  set, the legacy `harness` setting, unchecked. `fits`: on a worker machine, whether it has the configuration set up;
+ *  `ownServer`: whether its connection is a server that machine runs (one this machine's discovery can't see, so it
+ *  can't tell a server from a hosted catalog). */
 export function routeForTicket(
   c: Pick<ConductorCtx, "db" | "cfg" | "home" | "available">,
   t: Ticket,
-  blocked: (account: string) => string | null,
+  blocked: (account: string, route: Route) => string | null,
   fits?: (r: Route) => string | null,
   ownServer?: (r: Route) => boolean,
 ): Required<Picked> | { route: null; why: string } {
@@ -597,8 +615,8 @@ const adapterOf = (account: string) => {
   }
 };
 
-/** What the conductor says when it holds an account. */
-function heldMessage(account: string, held: NonNullable<ReturnType<typeof agentsFailing>>): string {
+/** What the conductor says when it holds a connection, or one model of it (`account` is then `connection/model`). */
+function heldMessage(account: string, held: Hold): string {
   const who = account === "claude" ? "Claude Code" : account.includes("/") ? account : harnessLabel(account);
   const rest = `Roles with another route fall through to it; radar resume ${account} ends the hold now.`;
   const checks = adapterOf(account)?.limitCheck
@@ -616,6 +634,9 @@ function heldMessage(account: string, held: NonNullable<ReturnType<typeof agents
   return `not starting work on ${who} until ${local(held.until)}: the last ${CRASH_RUN} died within seconds having spent nothing (${held.why}). One try after that. ${rest}`;
 }
 
+/** What a claim names about the run it starts: its connection and configuration. */
+const onRoute = (p: Picked) => ({ account: p.account, route: routeText(p.route) });
+
 async function startOne(
   c: ConductorCtx,
   t: Ticket,
@@ -627,7 +648,7 @@ async function startOne(
 ): Promise<boolean> {
   const log = c.log.with({ task: t.id, ...(t.repo ? { repo: t.repo } : {}) });
   const pc = { db: c.db, home: c.home, log, actor, budget: c.cfg.budget };
-  const { epoch } = claim(c.db, actor, t.id, `worker-${t.id}`, c.cfg.leaseMs, now);
+  const { epoch } = claim(c.db, actor, t.id, `worker-${t.id}`, c.cfg.leaseMs, now, picked ? onRoute(picked) : undefined);
   const fail = (stage: string, e: unknown) => {
     const why = `${stage}: ${e instanceof Error ? e.message : String(e)}`;
     if (t.repo) releaseSlot(pc, t.id);
@@ -729,7 +750,7 @@ function startOnNode(
   machine: string,
 ): boolean {
   const log = c.log.with({ task: t.id, ...(t.repo ? { repo: t.repo } : {}) });
-  const { epoch } = claim(c.db, actor, t.id, `worker-${t.id}`, c.cfg.leaseMs, now);
+  const { epoch } = claim(c.db, actor, t.id, `worker-${t.id}`, c.cfg.leaseMs, now, onRoute(picked));
   try {
     // Its checkout is on the node (cwd says where, for people reading the row).
     workers.insert(c.db, {
@@ -818,11 +839,14 @@ export async function runConductor(c: ConductorCtx, signal: AbortSignal): Promis
   c.log.info("conductor.down", "stopped");
 }
 
-/** `radar resume`: workers start again after a hold, on every connection or (`account`) on that one only; the
- *  others keep theirs. Returns what the hold was, or null when there was none. */
-export function resumeWorkers(db: Db, actor: Actor, account?: string): string | null {
-  const held = agentsFailing(db, nowMs(), account);
-  if (account) liftHold(db, actor, account, "radar resume", held?.why);
+/** `radar resume`: workers start again after a hold, on every connection, on one (`account`, its models' holds
+ *  included), or on one model of it (`model`); the others keep theirs. Returns what the hold was, or null when there
+ *  was none. */
+export function resumeWorkers(db: Db, actor: Actor, account?: string, model?: string | null): string | null {
+  const now = nowMs();
+  const held =
+    account && !model ? (heldNow(db, now, [account]).find((h) => h.account === account) ?? null) : agentsFailing(db, now, account, model);
+  if (account) liftHold(db, actor, account, "radar resume", held?.why, model);
   else event(db, actor, "workers_resumed", null, held ? { was: held.why } : {});
   return held ? held.why : null;
 }

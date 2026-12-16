@@ -72,7 +72,7 @@ The **conductor** is the part of Radar that starts tasks when they're ready. It'
 When something fails, the conductor doesn't loop:
 
 - A ticket whose runs fail three times in a row parks in the backlog for you ([`maxAttempts`](/docs/reference/config#maxattempts)).
-- When an agent hits a usage limit, loses its login or keeps dying within seconds, the conductor **holds** that connection: it starts nothing more on it (for a usage limit, until the reset), and moves the work to the next configuration on the role's list. That costs the ticket no attempt. `radar resume` lifts the hold early.
+- When an agent hits a usage limit, loses its login or keeps dying within seconds, the conductor **holds** that connection (or only that model on it, when the limit is the model's own): it starts nothing more on it (for a usage limit, until the reset), and moves the work to the next configuration on the role's list. That costs the ticket no attempt. `radar resume` lifts the hold early.
 
 ### Working copies of your code
 

@@ -29,14 +29,14 @@ export function isSmall(cfg: Pick<Config, "catalog">, route: Route | string): bo
 export type Work = { role: string; stage?: string; model?: string | null; labels?: string[] };
 
 /** The configuration `w` starts on now, or why none can. `installed`: whether a harness is on this machine; `held`:
- *  why a connection can't start work now, or null; `fits` and `ownServer`: what a worker machine adds. */
+ *  why a configuration's connection, or its model there, can't start work now, or null; `fits` and `ownServer`: what a worker machine adds. */
 export function routeForWork(
   cfg: Config,
   home: Home,
   w: Work,
   o: {
     installed: (h: HarnessName) => boolean;
-    held: (account: string) => string | null;
+    held: (account: string, route: Route) => string | null;
     fits?: (r: Route) => string | null;
     ownServer?: (r: Route) => boolean;
     /** Asks the route advisors (ROUTE_ADVISORS) to reorder or add to the list: only where the run will start, and

@@ -9,7 +9,7 @@ import type { Db } from "../data/db.ts";
 import { githubReadEnv } from "../forge/github/read-token.ts";
 import { budgetHold, effortFor, layerOff } from "../harness/catalog.ts";
 import type { Harness } from "../harness/harness.ts";
-import { agentsFailing } from "../harness/holds.ts";
+import { routeHold } from "../harness/holds.ts";
 import { connectionEnv, harnessByName, pickHarness } from "../harness/index.ts";
 import { hookEnv } from "../harness/kit.ts";
 import { mcpFor } from "../harness/mcp.ts";
@@ -35,7 +35,7 @@ export class AttendedError extends Error {
 export type Attended = { h: Harness; model?: string | null; label: string; route: Route | null; effort?: EffortLevel | null };
 
 /** The configuration an attended role (the lead, the interviewer) starts on: its first route whose harness is installed,
- *  that's switched on and whose connection isn't held, with its effort fitted by effortFor. `avoid`: a connection to
+ *  that's switched on and whose connection (or model there) isn't held, with its effort fitted by effortFor. `avoid`: a connection to
  *  pass over as if held, for this session only. */
 export function attendedRoute(c: AttendedCtx, role: string, o: { avoid?: string } = {}): Attended {
   let tier: "frontier" | "small" = "frontier";
@@ -50,7 +50,7 @@ export function attendedRoute(c: AttendedCtx, role: string, o: { avoid?: string 
   const blocked = (x: Route) => layerOff(c.cfg, x, { custom: modelInfo(x).custom, supported: modelInfo(x).efforts });
   const p = pickRoute(r.routes, {
     available: installed,
-    held: (a) => (a === o.avoid || agentsFailing(c.db, nowMs(), a) || budgetHold(c.db, c.cfg, a) ? "held" : null),
+    held: (a, x) => (a === o.avoid || routeHold(c.db, nowMs(), x) || budgetHold(c.db, c.cfg, a) ? "held" : null),
     blocked,
   });
   // Every connection held: the first that's installed and switched on still starts (the person is there to talk); one

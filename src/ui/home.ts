@@ -6,7 +6,7 @@
 import type { Db } from "../data/db.ts";
 import { exitAccountsSince, machinesLastSeen, runningWorkers, usageSince as usageRows } from "../data/queries/home.ts";
 import { budgetHold } from "../harness/catalog.ts";
-import { agentsFailing } from "../harness/holds.ts";
+import { agentsFailing, heldNow, scopeText } from "../harness/holds.ts";
 import { inboxItems, type Kind, labelOf } from "../inbox/inbox.ts";
 import { type Config, loadConfig } from "../lib/config.ts";
 import { point } from "../lib/modules.ts";
@@ -232,16 +232,16 @@ export function homeSummary(c: Ctx, now = nowMs()): HomeSummary {
     });
   const accounts = new Set(exitAccountsSince(db, now - 7 * 86_400_000));
   for (const a of Object.keys(cfg.catalog?.connections ?? {})) accounts.add(a);
-  for (const a of [...accounts].sort()) {
-    const h = agentsFailing(db, now, a);
-    if (h && h.kind !== "crash")
+  for (const h of heldNow(db, now, [...accounts]).sort((x, y) => scopeText(x).localeCompare(scopeText(y))))
+    if (h.kind !== "crash")
       broken.push({
         kind: "held",
-        text: `${a} is held: ${h.kind === "limit" ? "a usage limit" : "not logged in"}, until ${local(h.until, "time")}`,
+        text: `${scopeText(h)} is held: ${h.kind === "limit" ? (h.model ? "the model's own usage limit" : "a usage limit") : "not logged in"}, until ${local(h.until, "time")}`,
         href: "#/models",
         at: h.since,
         until: h.until,
       });
+  for (const a of [...accounts].sort()) {
     const cap = budgetHold(db, cfg as Config, a, now);
     if (cap)
       broken.push({

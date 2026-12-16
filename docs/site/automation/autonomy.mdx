@@ -317,14 +317,15 @@ Its rounds on open PRs keep running unless you add `--all`. General's hold is ke
 
 A stream hold is your choice. The conductor also holds work on its own when the agent can't work, whatever the ticket: a usage limit, a lost login, or three runs in a row that died within 20 seconds having spent nothing (a **quick death**). Without this, each of those failures would spend one of a ticket's tries ([`maxAttempts`](/docs/reference/config#maxattempts), 3 by default), and a bad few minutes would park dozens of tickets.
 
-- **It's per connection.** A connection is how Radar reaches a model and who pays (`claude/subscription`, `pi/openrouter`). A usage limit on `claude/subscription` holds only that connection: work moves to the next configuration each role has, and other connections carry on ([Models](/docs/concepts/models)).
+- **It's per connection.** A connection is how Radar reaches a model and who pays (`claude/subscription`, `pi/openrouter`). A usage limit on `claude/subscription` holds only that connection: work moves to the next configuration each role has, and other connections carry on ([Models](/docs/concepts/models)). A limit that is one model's own (the tool says to switch models) holds only that model on its connection.
 - **It ends on its own.** A usage limit holds until the reset it states (half an hour if it doesn't say). Meanwhile, where the harness supports it (Claude Code does), Radar sends the connection a one-word request on its cheapest model every five minutes, and lifts the hold as soon as one goes through, so a limit you reset or bought more of doesn't wait. Otherwise one worker tries each hour. A lost login or a run of quick deaths holds for ten minutes.
-- **Then one worker goes first.** After a hold, one worker starts on that connection (the **probe**), and more start once it has lasted past the first 20 seconds.
+- **Then one worker goes first.** After a hold, one worker starts on what was held (the **probe**), and more start once it has lasted past the first 20 seconds. A run that began before the hold and ends after it doesn't count: it shows nothing about whether the agent is back.
 - **It costs the ticket nothing.** An agent being down never costs a ticket a try. A single quick death does; one right after another on the same connection doesn't, and quick deaths alone never park a ticket.
 - **You can end it now**, once you've logged in again or bought more usage:
 
 ```sh
-radar resume claude/subscription    # that connection's hold only
+radar resume claude/subscription    # that connection's hold only (its models' too)
+radar resume grok/cursor/grok-4.7   # one model's hold on a connection
 radar resume                        # every hold
 ```
 

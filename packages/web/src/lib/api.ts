@@ -439,6 +439,8 @@ export type ModelNode = {
   tags: string[];
   stats: Scorecard | null;
   data: DataUse;
+  /** Its own usage limit's hold on this connection (the connection's other models still run). */
+  held: { until: number; why: string; kind: string } | null;
 };
 export type Budget = { window: "day" | "week" | "month"; usd: number; action: "warn" | "hold" };
 export type BudgetState = Budget & { spent: number; over: boolean; resets: number };
@@ -509,7 +511,8 @@ export type ModelsView = {
   legacy: { active: boolean; harness: string; frontier: string; small: string };
   defaults: RouteState[];
   groups: { name: string; about: string; roles: RoleView[] }[];
-  holds: { account: string; until: number; why: string; kind: string }[];
+  /** A connection's hold (model null), or one model's own on its connection. */
+  holds: { account: string; model: string | null; until: number; why: string; kind: string }[];
   usage: { route: string; runs: number; usd: number }[];
   discovery: { at: number };
   privacy: { noTraining: boolean; openRouterRouting: boolean };

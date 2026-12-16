@@ -84,7 +84,7 @@ Radar stopped starting agents on one connection (how it reaches a model and who 
 
 | What happened | How long it holds |
 |---|---|
-| A usage limit | Until the reset the agent's message states (half an hour if it states none). For a reset more than an hour away, one worker tries after an hour, and each hour after, in case it lifted early. For Claude Code, Radar also sends a one-word request on its cheapest model every five minutes and lifts the hold as soon as one goes through, so a limit you reset or bought more of doesn't wait |
+| A usage limit | Until the reset the agent's message states. When the message says the limit is one model's and to switch to another, only that model is held on its connection (`grok/cursor/grok-4.7 held until …`), and the connection's other models keep running (half an hour if it states none). For a reset more than an hour away, one worker tries after an hour, and each hour after, in case it lifted early. For Claude Code, Radar also sends a one-word request on its cheapest model every five minutes and lifts the hold as soon as one goes through, so a limit you reset or bought more of doesn't wait |
 | A lost login | Ten minutes, then one worker tries; each try that finds it still logged out doubles the wait, up to two hours. Radar asks you in your inbox to log in again, once however long it lasts, and answering **I've logged in** starts work on it at once (as does `radar resume <connection>`). Nothing else starts the logged-out tool meanwhile, Radar's own conversation included: on a Mac, each start can bring up a keychain prompt |
 | Three runs in a row that each died within 20 seconds having spent nothing | Ten minutes, then one worker tries |
 | A [spending cap](/docs/concepts/models) set with `--hold` (`radar models budget <connection> --day 20 --hold`) | Until the cap's day, week or month is over. `radar models` shows it as `OVER, held`; `radar resume` doesn't end it: raise the cap, or remove it with `radar models budget <connection> --clear` |
@@ -92,7 +92,8 @@ Radar stopped starting agents on one connection (how it reaches a model and who 
 After a hold, one worker goes first; more start once it has lasted past 20 seconds. To end a hold now:
 
 ```sh
-radar resume claude/subscription    # that connection's hold only
+radar resume claude/subscription    # that connection's hold only (its models' too)
+radar resume grok/cursor/grok-4.7   # one model's hold on a connection
 radar resume                        # every hold
 ```
 

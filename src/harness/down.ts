@@ -7,14 +7,20 @@ import { ADAPTERS } from "./registry.ts";
 const USAGE_LIMIT =
   /usage limit|limit reached|quota|out of credits|insufficient (?:credits|funds|balance)|credit limit|key limit|spend(?:ing)? (?:cap|limit)|payment required|\b402\b|rate.?limit|too many requests|\b429\b/i;
 const LOGGED_OUT = /not logged in|invalid api key|authentication_error|401 unauthorized/i;
+/** A limit that is the model's own: the message points to another model, or names this model's limit. */
+const MODEL_LIMIT =
+  /\b(?:switch|change) to (?:another|a different) model\b|\b(?:this|the) model(?:'|’)s (?:usage |rate )?limit\b|\blimit (?:for|on) this model\b/i;
 
-const said = (why: string | null | undefined, core: RegExp, words: "limit" | "login") =>
+const said = (why: string | null | undefined, core: RegExp, words: "limit" | "login" | "model") =>
   !!why && (core.test(why) || ADAPTERS.some((a) => a.down?.[words]?.test(why) ?? false));
 
 export const isUsageLimit = (why: string | null | undefined) => said(why, USAGE_LIMIT, "limit");
 export const isLoggedOut = (why: string | null | undefined) => said(why, LOGGED_OUT, "login");
 /** The agent itself is down (a limit or a lost login), not the ticket: such a death costs the ticket no attempt. */
 export const isAgentDown = (why: string | null | undefined) => isUsageLimit(why) || isLoggedOut(why);
+/** A usage limit on the model that ran, not its connection: the connection's other models still work, so the hold is
+ *  on that model alone (src/harness/holds.ts). */
+export const isModelLimit = (why: string | null | undefined) => isUsageLimit(why) && said(why, MODEL_LIMIT, "model");
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 

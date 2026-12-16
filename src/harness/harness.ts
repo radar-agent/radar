@@ -202,6 +202,9 @@ export type DownWords = {
   limit?: RegExp;
   /** What it says when its login is gone ("Please run /login", "Not signed in"). */
   login?: RegExp;
+  /** What, in a usage-limit message, says the limit is the model's own and the connection's other models still work
+   *  ("Switch to Auto"): the hold is then on that model alone. */
+  model?: RegExp;
   /** How it says when a limit resets, on the wall clock, with named groups: h, ap (am|pm), and optionally m (minutes),
    *  mon (Jan…Dec), day, year and tz (an IANA zone; without one, the machine's). */
   resets?: RegExp[];
@@ -334,8 +337,9 @@ export type HarnessAdapter = {
   tui: TuiSpec;
   /** The smallest request a connection can make (its cheapest model, a one-word answer, no tools): while it's held for
    *  a usage limit, the conductor sends this every few minutes, and lifts the hold when it goes through
-   *  (src/conductor/limit-check.ts). None: the hold waits for its reset, with an hourly probe. */
-  limitCheck?(connection: string): { argv: string[]; input?: string } | null;
+   *  (src/conductor/limit-check.ts). With `model`, the request runs on that model (a hold on that model alone), or
+   *  null when it can't. None: the hold waits for its reset, with an hourly probe. */
+  limitCheck?(connection: string, model?: string): { argv: string[]; input?: string } | null;
   /** Where it compacts a conversation on its own, in tokens, for a model whose window is `window`, when it can say (a
    *  setting it reads, a documented threshold); null when it can't. Insights draws the headroom past it. None: Insights
    *  falls back to where the ledger saw it compact. */

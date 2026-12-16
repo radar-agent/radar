@@ -20,8 +20,9 @@ import { decidedFindingRows, findingLedger, openFindingRows } from "../data/quer
 import * as findings from "../data/tables/findings.ts";
 import * as reviewRuns from "../data/tables/review-runs.ts";
 import { isAgentDown } from "../harness/down.ts";
-import { routeBlocked, runRole } from "../harness/index.ts";
-import { adapter, installed } from "../harness/registry.ts";
+import { heldWhy, runRole } from "../harness/index.ts";
+import { routeForWork } from "../harness/pick.ts";
+import { installed } from "../harness/registry.ts";
 import { type Route, routesFor, routeText } from "../harness/routes.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -420,9 +421,10 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
 const modelOf = (r: Route) => `${r.harness}/${r.model ?? "default"}`;
 
 /** Reviews on the first two models in the reviewer's routes that can run (the gate-review stage's role: code-reviewer
- *  unless a workflow names another). A route that's blocked, or whose review fails, gives its place to the next; a
- *  model reviews once. A model whose run stopped on the agent being down (a limit or cap hit mid-run) may still review
- *  on another connection. */
+ *  unless a workflow names another), each chosen as every agent start is (routeForWork): a configuration switched off,
+ *  held (its connection, or its model there for its own limit) or over a cap gives its place to the next, and so does
+ *  one whose review fails. A model reviews once. A model whose run stopped on the agent being down (a limit or cap hit
+ *  mid-run) may still review on another connection. */
 export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | null = null): { source: string; findings: Raw[] }[] {
   const { role, workflow } = chooseRole(c, { ticket: t, stage: STAGE.gateReview, repo: t?.repo ?? null });
   const out: { source: string; findings: Raw[] }[] = [];
@@ -446,29 +448,34 @@ export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | 
     }
     return { got: { source: r.ranOn || "reviewer", findings: r.reply.findings }, down: false };
   };
-  const { routes, from } = routesFor(c.cfg, role, loadRole(c.home, role).tier, installed);
-  // Models that reviewed, and models that failed for a reason of their own (not their connection being down).
-  const reviewed = new Set<string>();
-  const failed = new Set<string>();
-  if (from.startsWith("harness ")) {
+  if (routesFor(c.cfg, role, loadRole(c.home, role).tier, installed).from.startsWith("harness ")) {
     const { got } = ask();
     if (got) out.push(got);
-  } else
-    for (const route of routes) {
-      if (out.length === 2) break;
-      const model = modelOf(route);
-      if (reviewed.has(model) || failed.has(model)) continue;
-      const why = installed(route.harness) ? routeBlocked(c, route) : `${adapter(route.harness).label} isn't installed`;
-      if (why) {
-        c.log.info("gate.reviewer", `${routeText(route)} doesn't review: ${why}`);
-        continue;
-      }
-      const { got, down } = ask(route);
-      if (got) {
-        out.push(got);
-        reviewed.add(model);
-      } else if (!down) failed.add(model);
+    return out;
+  }
+  // Models that reviewed, or failed for a reason of their own (not their connection being down); configurations tried.
+  const done = new Set<string>();
+  const tried = new Set<string>();
+  while (out.length < 2) {
+    const p = routeForWork(
+      c.cfg,
+      c.home,
+      { role, stage: STAGE.gateReview },
+      {
+        installed,
+        held: (_account, r) => heldWhy(c, r),
+        fits: (r) => (done.has(modelOf(r)) ? "its model had its turn" : tried.has(routeText(r)) ? "its review failed" : null),
+      },
+    );
+    if (!p.route) {
+      c.log.info("gate.reviewer", p.why);
+      break;
     }
+    tried.add(routeText(p.route));
+    const { got, down } = ask(p.route);
+    if (got) out.push(got);
+    if (got || !down) done.add(modelOf(p.route));
+  }
   if (out.length < 2) c.log.info("gate.reviewer", `${out.length} reviewer(s): no other route can run`);
   return out;
 }

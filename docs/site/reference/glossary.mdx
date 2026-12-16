@@ -58,8 +58,8 @@ Radar uses each of these words in one sense only, everywhere it appears: its com
 | **Small model** | A cheaper, weaker model | One tagged `small`, or any on a server you run unless tagged `frontier`. Its code work is planned first, checked before review, and moved to a frontier model early. |
 | **Agent down** | The AI tool itself can't work | A usage limit, a provider's credit error, a lost login, known by its message whatever the ticket. It costs the ticket no attempt. |
 | **Quick death** | An agent that failed straight away | A run that failed within seconds having spent nothing. Evidence the agent is failing, not proof of why. |
-| **Hold** (on a connection) | A pause on one way of reaching models | The conductor starting no workers on a connection because its agent is down or failing. It ends at the limit's reset, after a while, with `radar resume`, or for one connection with `radar resume <connection>` or a limit check that goes through. |
-| **Probe** | Trying one before the rest | After a hold, one worker going first; the rest start once it has lasted past the quick-death window. |
+| **Hold** (on a connection) | A pause on one way of reaching models | The conductor starting no workers on a connection because its agent is down or failing, or on one model of it when the limit is that model's own (the tool says to switch models). It ends at the limit's reset, after a while, with `radar resume`, for one connection with `radar resume <connection>` or a limit check that goes through, or for one model with `radar resume <connection>/<model>`. |
+| **Probe** | Trying one before the rest | After a hold, one worker going first; the rest start once it has lasted past the quick-death window. Only a run that started after the agent went down counts. |
 
 ## Checkpoints and review
 

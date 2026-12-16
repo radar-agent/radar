@@ -36,7 +36,7 @@ export async function startConductor(c: Ctx, once: boolean): Promise<Awaited<Ret
     waker: new LeadWaker(c, new HerdrWakeIO(herdr, c.cfg.workspace)),
     gh,
     prWatcher: new PrWatcher({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, gh }),
-    limitCheck: (account: string) => void checkLimit({ db: c.db, home: c.home, log: c.log }, account),
+    limitCheck: (account: string, model?: string) => void checkLimit({ db: c.db, home: c.home, log: c.log }, account, undefined, model),
     workCommand: (id: string, epoch: number) => `${RADAR_CMD} work ${id} --epoch ${epoch}`,
   };
   if (once) return await tick(cc);

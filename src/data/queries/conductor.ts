@@ -11,6 +11,14 @@ const parsed = (p: string): Payload => JSON.parse(p) as Payload;
 
 // ------------------------------------------------------------------------------------------------- holds and probes
 
+/** SQL matching an event whose payload's route is on model `?2` of connection `?1` (`harness/connection/model`, with or
+ *  without `@effort`); binds the prefix twice. */
+const ON_MODEL = "(json_extract(payload, '$.route') = ? OR substr(json_extract(payload, '$.route'), 1, length(?) + 1) = ? || '@')";
+const onModel = (account: string, model: string) => {
+  const p = `${account}/${model}`;
+  return [p, p, p];
+};
+
 /** The newest agent exit (on this connection, when one is given), its payload parsed. */
 export function lastAgentExit(db: Db, account?: string): { seq: number; at: number; payload: Payload } | undefined {
   const r = (
@@ -23,15 +31,20 @@ export function lastAgentExit(db: Db, account?: string): { seq: number; at: numb
   return r ? { seq: r.seq, at: r.at, payload: parsed(r.payload) } : undefined;
 }
 
-/** Whether a worker claimed after event `seq` and before `before` is still in progress (on this connection, when given). */
-export function claimedAndGoing(db: Db, seq: number, before: number, account?: string): boolean {
-  return (
-    stmt(
-      db,
-      `SELECT 1 FROM events e JOIN tickets t ON t.id = e.ticket WHERE e.kind = 'claimed' AND e.seq > ? AND e.at < ? AND t.status = 'in_progress'
-     ${account === undefined ? "" : `AND EXISTS (SELECT 1 FROM workers w WHERE w.ticket = e.ticket AND w.epoch = json_extract(e.payload, '$.epoch') AND ${WORKER_ACCOUNT_SQL} = ?)`} LIMIT 1`,
-    ).get(...[seq, before, ...(account === undefined ? [] : [account])]) !== undefined
-  );
+export type ClaimedRun = { seq: number; at: number; account: string | null; route: string | null };
+
+/** The runs claimed after event `seq` that are still in progress, oldest first, each with the connection and
+ *  configuration it started on: as its claim names them, else as its workers row does (null when neither says). */
+export function runsClaimedSince(db: Db, seq: number): ClaimedRun[] {
+  return stmt(
+    db,
+    `SELECT e.seq, e.at,
+       COALESCE(json_extract(e.payload, '$.account'), (SELECT ${WORKER_ACCOUNT_SQL} FROM workers w WHERE w.ticket = e.ticket AND w.epoch = json_extract(e.payload, '$.epoch'))) AS account,
+       COALESCE(json_extract(e.payload, '$.route'), (SELECT w.route FROM workers w WHERE w.ticket = e.ticket AND w.epoch = json_extract(e.payload, '$.epoch'))) AS route
+     FROM events e JOIN tickets t ON t.id = e.ticket
+     WHERE e.kind = 'claimed' AND e.seq > ? AND t.status = 'in_progress' AND t.claim_epoch = json_extract(e.payload, '$.epoch')
+     ORDER BY e.seq`,
+  ).all(seq) as ClaimedRun[];
 }
 
 /** The seq of the last `radar resume` (workers_resumed), or null. */
@@ -39,20 +52,25 @@ export function lastResumedSeq(db: Db): number | null {
   return (stmt(db, "SELECT MAX(seq) AS seq FROM events WHERE kind = 'workers_resumed'").get() as { seq: number | null }).seq;
 }
 
-/** The seq of the last limit_lifted for this connection, or null. */
-export function lastLimitLiftedSeq(db: Db, account: string): number | null {
+/** The seq of the last limit_lifted for this connection, or null. One that names a model lifts only that model's hold:
+ *  it counts when `model` is that model, never for the connection's own hold. */
+export function lastLimitLiftedSeq(db: Db, account: string, model?: string | null): number | null {
   return (
-    stmt(db, "SELECT MAX(seq) AS seq FROM events WHERE kind = 'limit_lifted' AND json_extract(payload, '$.account') = ?").get(account) as {
+    stmt(
+      db,
+      "SELECT MAX(seq) AS seq FROM events WHERE kind = 'limit_lifted' AND json_extract(payload, '$.account') = ? AND (json_extract(payload, '$.model') IS NULL OR json_extract(payload, '$.model') = ?)",
+    ).get(account, model ?? null) as {
       seq: number | null;
     }
   ).seq;
 }
 
-/** The newest workers_held on this connection: its seq and payload, or undefined. */
-export function lastHeldOn(db: Db, account: string): { seq: number; payload: Payload } | undefined {
-  const r = stmt(db, `SELECT seq, payload FROM events WHERE kind = 'workers_held' AND ${ACCOUNT_SQL} = ? ORDER BY seq DESC LIMIT 1`).get(
-    account,
-  ) as { seq: number; payload: string } | undefined;
+/** The newest workers_held on this connection (on its `model` alone, when given): its seq and payload, or undefined. */
+export function lastHeldOn(db: Db, account: string, model?: string | null): { seq: number; payload: Payload } | undefined {
+  const r = stmt(
+    db,
+    `SELECT seq, payload FROM events WHERE kind = 'workers_held' AND ${ACCOUNT_SQL} = ? AND COALESCE(json_extract(payload, '$.model'), '') = ? ORDER BY seq DESC LIMIT 1`,
+  ).get(account, model ?? "") as { seq: number; payload: string } | undefined;
   return r ? { seq: r.seq, payload: parsed(r.payload) } : undefined;
 }
 
@@ -65,16 +83,37 @@ export function exitAccountsSince(db: Db, since: number): string[] {
   ).map((r) => r.account);
 }
 
-/** The newest `limit` agent exits after event `seq` (on this connection, when given), newest first, payloads parsed. */
-export function agentExitsSince(db: Db, seq: number, limit: number, account?: string): { at: number; payload: Payload }[] {
-  return (
-    (account === undefined
-      ? stmt(db, "SELECT at, payload FROM events WHERE kind = 'agent_exit' AND seq > ? ORDER BY seq DESC LIMIT ?").all(seq, limit)
-      : stmt(
-          db,
-          `SELECT at, payload FROM events WHERE kind = 'agent_exit' AND seq > ? AND ${ACCOUNT_SQL} = ? ORDER BY seq DESC LIMIT ?`,
-        ).all(seq, account, limit)) as { at: number; payload: string }[]
-  ).map((r) => ({ at: r.at, payload: parsed(r.payload) }));
+/** The routes of the agent exits on `account` since `since` (ms) whose payload says why. */
+export function exitRoutesSince(db: Db, account: string, since: number): { route: string; why: string }[] {
+  return stmt(
+    db,
+    `SELECT DISTINCT json_extract(payload, '$.route') AS route, json_extract(payload, '$.why') AS why FROM events
+     WHERE kind = 'agent_exit' AND at >= ? AND ${ACCOUNT_SQL} = ? AND json_extract(payload, '$.route') IS NOT NULL AND json_extract(payload, '$.why') IS NOT NULL`,
+  ).all(since, account) as { route: string; why: string }[];
+}
+
+/** The newest `limit` agent exits after event `seq` (on this connection, and on its `model` alone, when given), newest
+ *  first, payloads parsed. */
+export function agentExitsSince(
+  db: Db,
+  seq: number,
+  limit: number,
+  account?: string,
+  model?: string | null,
+): { seq: number; at: number; payload: Payload }[] {
+  const rows =
+    account === undefined
+      ? stmt(db, "SELECT seq, at, payload FROM events WHERE kind = 'agent_exit' AND seq > ? ORDER BY seq DESC LIMIT ?").all(seq, limit)
+      : model
+        ? stmt(
+            db,
+            `SELECT seq, at, payload FROM events WHERE kind = 'agent_exit' AND seq > ? AND ${ACCOUNT_SQL} = ? AND ${ON_MODEL} ORDER BY seq DESC LIMIT ?`,
+          ).all(seq, account, ...onModel(account, model), limit)
+        : stmt(
+            db,
+            `SELECT seq, at, payload FROM events WHERE kind = 'agent_exit' AND seq > ? AND ${ACCOUNT_SQL} = ? ORDER BY seq DESC LIMIT ?`,
+          ).all(seq, account, limit);
+  return (rows as { seq: number; at: number; payload: string }[]).map((r) => ({ seq: r.seq, at: r.at, payload: parsed(r.payload) }));
 }
 
 /** Whether the lead already heard that this spending cap window was reached. */
@@ -83,17 +122,6 @@ export function budgetReachedNoted(db: Db, key: string): boolean {
 }
 
 // ------------------------------------------------------------------------------------------------- what runs where
-
-export const AccountRuns = Type.Object({ account: Type.String(), n: Type.Integer() });
-export type AccountRuns = Static<typeof AccountRuns>;
-
-/** Running workers (their claim's current run) by the connection they count against. */
-export function runsByAccount(db: Db): AccountRuns[] {
-  return stmt(
-    db,
-    `SELECT ${WORKER_ACCOUNT_SQL} AS account, COUNT(*) AS n FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE t.status = 'in_progress' GROUP BY 1`,
-  ).all() as AccountRuns[];
-}
 
 /** How many running workers count against this connection. */
 export function runsOnAccount(db: Db, account: string): number {

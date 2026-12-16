@@ -25,8 +25,8 @@ import { lastAgentExit, lastLimitLiftedSeq, lastResumedSeq } from "../data/queri
 import { leadActionsSince } from "../data/queries/lead.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import { budgetHold } from "../harness/catalog.ts";
-import { isAgentDown, isLoggedOut } from "../harness/down.ts";
-import { agentsFailing, LIMIT_HOLD_MS } from "../harness/holds.ts";
+import { isLoggedOut } from "../harness/down.ts";
+import { LIMIT_HOLD_MS, routeHold, type Scope, unproven as unprovenFailure } from "../harness/holds.ts";
 import { plainScreen } from "../harness/kit.ts";
 import { adapterOf, harnessLabel, installed } from "../harness/registry.ts";
 import { accountOf, type Route, routesFor, routeText } from "../harness/routes.ts";
@@ -163,9 +163,9 @@ export type LeadDeps = {
   spawn(argv: string[], env: Record<string, string>, cwd: string): LeadChild;
   /** The lead's own tab (Herdr), to type its first message into and to see when it's quiet; null outside Herdr. */
   io: LeadIO | null;
-  /** Checks `account`'s usage limit with its smallest request (src/conductor/limit-check.ts, which records
-   *  `limit_lifted` when it goes through); null when no check can run now. */
-  checkLimit(account: string): Promise<boolean> | null;
+  /** Checks `account`'s usage limit (its `model`'s, for a model's own hold) with its smallest request
+   *  (src/conductor/limit-check.ts, which records `limit_lifted` when it goes through); null when no check can run now. */
+  checkLimit(account: string, model?: string | null): Promise<boolean> | null;
   /** A line for the person, between sessions. */
   say(line: string): void;
   /** The settings as they are now (the person may change the lead's routes while it runs). */
@@ -303,7 +303,7 @@ export class LeadSessions {
     // Once its connection is held at a limit or a lost login, whatever its harness says, the lead moves at its next
     // quiet moment, never mid-turn or over the person's draft.
     if (!why && live.picked.route && this.deps.io) {
-      const held = agentsFailing(this.c.db, now, accountOf(live.picked.route));
+      const held = routeHold(this.c.db, now, live.picked.route);
       if (held && held.kind !== "crash" && (await this.quiet(live, now))) why = held.why;
     }
     let stalled = false;
@@ -406,9 +406,8 @@ export class LeadSessions {
       return null;
     }
     if (!best.route || best.label === cur.label) return null;
-    const acct = accountOf(best.route);
     // attendedRoute names a configuration even when every connection is held; a held one is no way back.
-    if (agentsFailing(this.c.db, now, acct) || budgetHold(this.c.db, ctx.cfg, acct)) return null;
+    if (routeHold(this.c.db, now, best.route) || budgetHold(this.c.db, ctx.cfg, accountOf(best.route))) return null;
     let tier: "frontier" | "small" = "frontier";
     try {
       tier = loadRole(this.c.home, "lead").tier;
@@ -419,15 +418,19 @@ export class LeadSessions {
     return b >= 0 && (c < 0 || b < c) ? best : null;
   }
 
-  /** The connection whose limit must be shown to be gone before going back to it, or null when nothing needs proving:
-   *  its last agent exit wasn't the agent being down, or a `limit_lifted` (or `radar resume`) came after it. */
-  private unproven(to: Attended): string | null {
+  /** The connection (or its model, for a model's own limit) whose failure must be shown to be over before going back
+   *  to it, and that failure; null when nothing needs showing: no run started since has got going (unproven), or a
+   *  `limit_lifted` (or `radar resume`) came after it. */
+  private unproven(to: Attended, now: number): { scope: Scope; why: string } | null {
     if (!to.route) return null;
-    const acct = accountOf(to.route);
-    const last = lastAgentExit(this.c.db, acct);
-    if (!last || !(isAgentDown(String(last.payload.why ?? "")) || last.payload.stalled === true)) return null;
-    const lifted = Math.max(lastLimitLiftedSeq(this.c.db, acct) ?? 0, lastResumedSeq(this.c.db) ?? 0);
-    return lifted > last.seq ? null : acct;
+    const account = accountOf(to.route);
+    for (const scope of [{ account }, ...(to.route.model ? [{ account, model: to.route.model }] : [])]) {
+      const f = unprovenFailure(this.c.db, now, scope);
+      if (!f) continue;
+      const lifted = Math.max(lastLimitLiftedSeq(this.c.db, account, scope.model) ?? 0, lastResumedSeq(this.c.db) ?? 0);
+      if (lifted < f.seq) return { scope, why: f.why ?? "" };
+    }
+    return null;
   }
 
   /** Every LEAD_RETURN_POLL_MS on a fallback: is a better configuration usable, and its limit shown to be gone? Then,
@@ -446,17 +449,17 @@ export class LeadSessions {
         this.lastPoll = now;
         const best = this.better(live, now);
         if (!best) return;
-        const acct = this.unproven(best);
-        if (acct) {
+        const down = this.unproven(best, now);
+        if (down) {
           // A lost login is the person's to fix, and starting the agent to see is what can prompt them for it: back
           // only once it's lifted (their answer, radar resume, or a worker that ran on it).
-          if (isLoggedOut(String(lastAgentExit(this.c.db, acct)?.payload.why ?? ""))) return;
-          const p = this.deps.checkLimit(acct);
+          if (isLoggedOut(down.why)) return;
+          const p = this.deps.checkLimit(down.scope.account, down.scope.model);
           if (!p) {
             // A harness with no limit check goes by the hold's end; one that stalled named no reset, so it waits
             // LIMIT_HOLD_MS.
             if (adapterOf(best.h.name)?.limitCheck) return;
-            const last = lastAgentExit(this.c.db, acct);
+            const last = lastAgentExit(this.c.db, down.scope.account);
             if (last?.payload.stalled === true && now - last.at < LIMIT_HOLD_MS) return;
             this.returnTo = best;
             return;
@@ -607,7 +610,8 @@ async function runLeadSessions(c: AttendedCtx, first?: Session): Promise<number>
       };
     },
     io: pane ? new HerdrWakeIO(new Herdr(), c.cfg.workspace, undefined, pane) : null,
-    checkLimit: (account) => checkLimit({ db: c.db, home: c.home, log: c.log }, account)?.then((r) => r.ok) ?? null,
+    checkLimit: (account, model) =>
+      checkLimit({ db: c.db, home: c.home, log: c.log }, account, undefined, model)?.then((r) => r.ok) ?? null,
     say: (line) => process.stderr.write(line),
     config: () => loadConfig(c.home),
     sane: () => spawnSync("stty", ["sane"], { stdio: "inherit" }),

@@ -129,7 +129,7 @@ radar eval ack <invariant>            # you've seen it: Home stops listing it un
 
 ```text
 ✓ round-is-a-run: A PR round is recorded only when a worker's run of the PR's ticket ended (a hand-back or a failure), never when the follower queued or refreshed one.
-✓ hold-means-no-starts: While workers are held (the agent is failing), the conductor starts none, unless the hold was ended (radar resume, or a limit check that went through for that connection).
+✓ hold-means-no-starts: While workers are held (the agent is failing), the conductor starts none on what's held (the connection, or the one model held for its own limit), unless the hold was ended (radar resume, or a limit check that went through for it).
 ✓ local-stays-local: Work that lands locally (land: local on the ticket, its epic, its stream or the repo) is never pushed and never gets a PR.
 ✓ only-lead-queues: Only the lead, the person and Radar itself put work on the queue; what other agents file is a proposal in the backlog.
 …
