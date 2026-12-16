@@ -1,4 +1,4 @@
-// The `ingest_claims` table (src/ingest/data/schema.ts): the source each reading pass holds (src/ingest/claims.ts).
+// The `ingest_claims` table (src/ingest/data/migrations/): the source each reading pass holds (src/ingest/claims.ts).
 
 import { type Static, Type } from "typebox";
 import type { Db } from "../../data/db.ts";

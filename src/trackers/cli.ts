@@ -68,6 +68,7 @@ const trackerList = defineCommand({
 
 const trackerSet = defineCommand({
   name: "tracker set",
+  text: { flags: ["project", "milestone"] },
   group: "trackers",
   flags: ["tracker", "team", "project", "milestone", "require", "optional"],
   help: [
@@ -209,6 +210,7 @@ const repoOf = (c: { db: Db }, input: Record<string, unknown>): string | null =>
 /** `radar new`'s --issue, --issue-body and --internal. In a repo that requires issues, the lead's and the person's own
  *  work gets one filed when it names none (where the repo says); a worker's proposal waits for the lead. */
 export const NEW_OPTIONS: NewTicketOption = {
+  text: ["issue-body", "internal"],
   flags: {
     issue: Type.String({ description: "Its tracker issue: a key (ENG-123) or link to link it to, or new to file one." }),
     "issue-body": Type.String({ description: "With issue new: the issue's description (default: the brief)." }),

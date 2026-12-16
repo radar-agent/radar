@@ -17,7 +17,6 @@ import { PIPELINES } from "../pipelines/pipelines.ts";
 import { STAGES } from "../tasks/stages.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { COMMANDS, HELP } from "./cli.ts";
-import { INGEST_MIGRATIONS } from "./data/schema.ts";
 import { inbound, readyToTriage } from "./inbound.ts";
 import { dropsReady, ingest, unread } from "./ingest.ts";
 import { INGEST_INVARIANTS } from "./invariants.ts";
@@ -31,7 +30,7 @@ export default {
   id: "ingest",
   doc: "meetings and messages in: what they promise, decide and teach, read in a tab of its own",
   register() {
-    MODULE_SCHEMA.add(INGEST_MIGRATIONS);
+    MODULE_SCHEMA.add(new URL("./data/migrations/", import.meta.url));
     INVARIANT_RULES.add(...INGEST_INVARIANTS);
     STAGES.add(...INGEST_STAGES);
     PIPELINES.add((c) => {

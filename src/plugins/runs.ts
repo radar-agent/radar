@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type Db, event } from "../data/db.ts";
+import { type Db, event, tx } from "../data/db.ts";
 import type { Home } from "../lib/home.ts";
 import { BIN } from "../lib/self.ts";
 import { nowMs } from "../lib/time.ts";
@@ -36,8 +36,10 @@ const alive = (pid: number | null) => {
 export function closeLost(db: Db): void {
   for (const r of runs.unfinished(db))
     if (!alive(r.pid) && nowMs() - r.started_at > 10_000) {
-      runs.patch(db, r.id, { ended_at: nowMs(), pid: null });
-      event(db, "radar", "plugin_run_lost", null, { plugin: r.plugin, run: r.id, job: r.job });
+      tx(db, () => {
+        runs.patch(db, r.id, { ended_at: nowMs(), pid: null });
+        event(db, "radar", "plugin_run_lost", null, { plugin: r.plugin, run: r.id, job: r.job });
+      });
     }
 }
 
@@ -85,17 +87,20 @@ export function startRun(
   return runs.get(c.db, id) as runs.RunRow;
 }
 
-/** Records how a run ended (by the process that ran it). */
+/** Records how a run ended (by the process that ran it). The row and its event are one write: a reader that sees
+ *  the run ended also sees why. */
 export function finishRun(db: Db, id: string, exit: number): void {
   const r = runs.get(db, id);
   if (!r) return;
-  runs.patch(db, id, { ended_at: nowMs(), exit_code: exit, pid: null });
-  event(db, "radar", exit === 0 ? "plugin_run_ended" : "plugin_run_failed", null, {
-    plugin: r.plugin,
-    run: id,
-    job: r.job,
-    exit,
-    ms: nowMs() - r.started_at,
+  tx(db, () => {
+    runs.patch(db, id, { ended_at: nowMs(), exit_code: exit, pid: null });
+    event(db, "radar", exit === 0 ? "plugin_run_ended" : "plugin_run_failed", null, {
+      plugin: r.plugin,
+      run: id,
+      job: r.job,
+      exit,
+      ms: nowMs() - r.started_at,
+    });
   });
 }
 
