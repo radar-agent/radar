@@ -37,6 +37,7 @@ import {
   scopeText,
 } from "../harness/holds.ts";
 import { isSmall, routeForWork } from "../harness/pick.ts";
+import type { Fetch } from "../harness/priors.ts";
 import { adapter, harnessLabel, installed as harnessOnPath } from "../harness/registry.ts";
 import { accountOf, isScriptRoute, type Route, type RouteAdvised, type RouteChoice, routeText, SCRIPT_ROUTE } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
@@ -142,6 +143,9 @@ export type ConductorCtx = {
   /** Checks, in the background, whether a connection (or one model of it) held for a usage limit still is
    *  (src/conductor/limit-check.ts); the real conductor passes it, tests their own or none. */
   limitCheck?: (account: string, model?: string) => void;
+  /** How jobs reach the public internet (a module's daily read of public model data); the real conductor passes the
+   *  global fetch, tests their own or none, and a job given none skips what needs it. */
+  fetch?: Fetch;
 };
 
 const JOB_TITLES: Record<string, string> = { sleep: "Sleep pass: learning from your edits" };

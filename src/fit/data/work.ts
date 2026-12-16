@@ -86,3 +86,17 @@ export const runsWithoutChoice = (db: Db, since: number, within: number) =>
                          AND e.at BETWEEN w.started_at AND w.started_at + ?)
       ORDER BY w.started_at`,
   ).all(since, within) as { ticket: string; epoch: number; route: string; started_at: number; seq: number }[];
+
+/** A routing decision as `route_chosen` records it (src/harness/routes.ts, RouteChoice): what the fit reads of it. */
+export type LoggedChoice = { route: string; p: number | null; candidates: { route: string; estimate?: number; skipped?: string }[] };
+/** The routing decisions logged since `since` (`route_chosen`), oldest first: each with its ticket and payload. */
+export const routeChoices = (db: Db, since: number): { ticket: string; at: number; choice: LoggedChoice }[] =>
+  (
+    stmt(db, "SELECT ticket, at, payload FROM events WHERE kind = 'route_chosen' AND ticket IS NOT NULL AND at >= ? ORDER BY seq").all(
+      since,
+    ) as {
+      ticket: string;
+      at: number;
+      payload: string;
+    }[]
+  ).map((r) => ({ ticket: r.ticket, at: r.at, choice: JSON.parse(r.payload) as LoggedChoice }));

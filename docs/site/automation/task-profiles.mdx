@@ -1,13 +1,13 @@
 ---
-title: Task profiles and how work went
-description: Give every task a kind, a difficulty and a size, see how each task's work turned out, and check how well those scores predicted it.
+title: Task profiles, how work went, and what each model can do
+description: Give every task a kind, a difficulty and a size, see how each task's work turned out, and see what each model can do, learned from that work.
 ---
 
-Radar works on many kinds of task with many AI models, and some tasks are much harder than others. To send each task to a model that can do it, Radar first needs to know two things: how hard and how big each task is, and how each task's work actually went. A **task profile** records the first, and a **graded outcome** records the second. Over time, the two together show which scores predict trouble, which is what Radar will use to choose models for you.
+Radar works on many kinds of task with many AI models, and some tasks are much harder than others. To send each task to a model that can do it, Radar first needs to know two things: how hard and how big each task is, and how each task's work actually went. A **task profile** records the first, and a **graded outcome** records the second. From the two together, Radar learns what each model can do: the hardest and the biggest work it gets right 4 times in 5, for each kind of work, starting from public benchmarks and corrected by your own tasks. That's what Radar will use to choose models for you.
 
 Say Radar (the agent you talk to) files a task to add retries to an API client in `my-app`. It's code, it touches two parts of the client, the approach is mostly decided, and an engineer would take about 45 minutes. Radar files it with that profile. The task's pull request merges after one round of fixes, and two weeks later nothing has reverted it. Radar grades the work a pass. A month on, `radar fit report` shows that code tasks scored above 60 failed far more often than those below 40, and how well the scores separated the two.
 
-**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else: Radar profiles the tasks it files and grades work as it ends. Nothing here changes which model a task runs on yet.
+**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else: Radar profiles the tasks it files, grades work as it ends, and learns each model's abilities once a day. Nothing here changes which model a task runs on yet.
 
 ## What a profile says
 
@@ -98,6 +98,63 @@ Configurations got different work by role and habit, so these numbers describe t
 
 The **AUC** is the chance that a task that failed was scored harder than one that passed: 0.5 is a coin toss, 1 is perfect. Studies that predict from a task's description alone reach 0.72 to 0.79, so a number near that means the profiles are doing their job. Pending outcomes are left out of it.
 
+## What each model can do
+
+Once a day Radar works out, for every configuration (which AI model a task runs on, through which tool, and how it's paid for) and every kind of work, two numbers on the same scales as the tasks:
+
+- **Ceiling**: the difficulty it gets right 80% of the time.
+- **Horizon**: the size it gets right 80% of the time.
+
+Each comes with how sure Radar is (±, one standard deviation) and a cautious value, **p20**: there's a 4 in 5 chance the real number is at least that. Thin evidence shows as a wide ±, so a model earns harder work by doing it well, not by being new.
+
+```sh
+radar fit abilities                  # every kind
+radar fit abilities --kind code      # one kind
+radar fit abilities --refit          # learn again now, from the outcomes graded so far
+```
+
+```text
+Abilities as of 2026-12-16 04:02:41, from 0 graded outcome(s); public priors not yet calibrated on Radar's runs, so they count half.
+Ceiling: the difficulty it does 80% of the time; horizon: the size it does 80% of the time; ± one standard deviation; p20: the 20th percentile, what choosing leans on.
+
+code
+  claude/subscription/opus@high              ceiling  59 ±18 (p20  44)   horizon  46 ±22 (p20 28, 24m)   prior: Epoch AI; 0 runs here
+  claude/subscription/sonnet@medium          ceiling  57 ±18 (p20  42)   horizon  46 ±22 (p20 28, 24m)   prior: Epoch AI; 0 runs here
+  pi/openrouter/deepseek/deepseek-v4-pro     ceiling  42 ±17 (p20  28)   horizon  46 ±22 (p20 28, 24m)   prior: Epoch AI; 0 runs here
+  pi/llama/qwen3-coder:30b                   ceiling  36 ±32 (p20   9)   horizon  46 ±22 (p20 28, 24m)   no prior; 0 runs here
+```
+
+The list covers every configuration that has run profiled work and every one in a role's list (`radar models route`), even before it runs. The last column says where the numbers came from: a public prior, and how many of this configuration's own tasks of that kind were graded (and its model's on any configuration, when there are more).
+
+**Starting points from public benchmarks.** A model Radar hasn't run yet starts from what public benchmarks say about it, worth a few tasks' evidence, never more than 5:
+
+- [Epoch AI](https://epoch.ai/benchmarks)'s benchmark data: its Capabilities Index for every kind of work, Terminal-Bench and SWE-bench Verified for code, DeepResearch Bench for research, GDPval for writing, and METR's time horizons for horizon. Epoch publishes it under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): "Epoch AI, 'Capabilities & benchmarking', epoch.ai/benchmarks".
+- Facts about each model, not scores: context window, what it reads and writes (text, images), whether it calls tools, and price, from [OpenRouter](https://openrouter.ai/api/v1/models)'s models list and [models.dev](https://models.dev). None of them needs a key.
+
+A result counts half when the model's maker reported it, when it was scored with one particular agent tool, on a benchmark the best models have all but maxed out (SWE-bench Verified), or when it's more than six months old. Sources spell model names differently, so Radar matches them on one canonical name (`Claude Opus 4.6`, `anthropic/claude-opus-4.6` and `claude-opus-4-6` are the same model), and a tool's short name such as `opus` means the newest model of that family. A model no source names gets no starting point, never a guess: it starts wide and learns from its own tasks.
+
+```sh
+radar fit priors                         # each source, when it was read, and how many models it named
+radar fit priors --model opus            # what the sources say about one model
+radar fit priors refresh                 # read the sources now, and learn again
+```
+
+The conductor reads the sources once a day, and learns again once a day or after a read. Your own tasks win: once two models each have 10 or more graded tasks of a kind, Radar measures how far the public numbers sit from what it saw and shifts every starting point by that much. Until then, starting points count half and the first line of `radar fit abilities` says so.
+
+**Did choosing by these numbers pay?** Before anything chooses by them, `radar fit compare` estimates how choosing by them would have done on the choices Radar already made, using how likely each logged choice was:
+
+```sh
+radar fit compare                                   # choose the configuration the numbers rate likeliest to pass
+radar fit compare --prefer claude/subscription/sonnet@medium
+radar fit compare --since 30d --json
+```
+
+It prints the pass rate of the choices as made, the estimated pass rate of the other way of choosing, and the **effective sample size**, how many choices the estimate really rests on. Most choices are fixed lists today, and a fixed list's choices only count where the other way would have chosen the same, so expect a small sample until [experiments](/docs/automation/improving) give some choices a chance below 1.
+
+**When a ceiling moves.** When a configuration that has run work of a kind moves its ceiling by 10 points or more between one day's numbers and the next, Radar (the agent you talk to) hears it, so it can suggest a cheaper configuration for a role or stop routing hard work to one that slipped.
+
+**The numbers.** Ability is the difficulty at which a configuration succeeds half the time, and ceiling is ability minus 14 (σ(1.4) ≈ 0.8). The chance of a pass is σ((ability − difficulty)/10) × σ((horizon's midpoint − size)/10), and a task with no size leaves out the second factor. Ability is built in layers, so one task teaches more than its own configuration: the model's ability at the kind, plus how much its tool (the harness) adds across models, plus a small term for this tool with this model, plus a term for the effort level, plus one for the connection, each held near 0 until the evidence says otherwise. Horizon is kept per model and tool, not per kind. The fit is the most likely values given the outcomes and the starting points (Gaussian priors, Fisher scoring), and the ± comes from the curvature at that point (a Laplace approximation). The same outcomes always give the same numbers. Outcomes still pending count as they're graded so far.
+
 ## The reference set
 
 To keep the difficulty scale from drifting when the scoring changes, Radar holds it to a fixed set of your own finished tasks.
@@ -114,9 +171,9 @@ radar fit reference rescore           # score them again with the current formul
 
 Every scoring is a `ticket_profiled` event, and every task the conductor (the part of Radar that starts tasks) starts records how its model was chosen in a `route_chosen` event: every model it considered, in order, why any was passed over, the one it picked, and the chance that pick had (1 for a fixed list; less when an [experiment](/docs/automation/improving) drew it). `radar eval invariants` checks that no task starts without one (`route-logged`).
 
-**What it doesn't do yet.** Profiles and grades change no routing: each role runs on its list of models as before. Radar doesn't yet score a task from the code itself or check your scores against the repository, and observed size is the agents' time, not the lines changed. The [scorecard](/docs/insights/usage#which-model-does-each-kind-of-work-best) still groups work by its own task types. These come in the next steps of [the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/matching.md).
+**What it doesn't do yet.** Profiles, grades and abilities change no routing: each role runs on its list of models as before, and the abilities are for Radar and you to read. Radar doesn't yet score a task from the code itself or check your scores against the repository, and observed size is the agents' time, not the lines changed. The [scorecard](/docs/insights/usage#which-model-does-each-kind-of-work-best) still groups work by its own task types. These come in the next steps of [the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/matching.md).
 
-Profiles and grading are the **fit** module ([A core, and modules you can take out](/docs/concepts/how-radar-works#a-core-and-modules-you-can-take-out)). Without it, tasks have no profile and nothing is graded.
+Each day's numbers are kept for 90 days, with where they came from, so a change can be traced back. Profiles, grading and abilities are the **fit** module ([A core, and modules you can take out](/docs/concepts/how-radar-works#a-core-and-modules-you-can-take-out)). Without it, tasks have no profile, nothing is graded and nothing is learned.
 
 ## Next
 

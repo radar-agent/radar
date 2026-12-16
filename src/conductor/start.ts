@@ -38,6 +38,7 @@ export async function startConductor(c: Ctx, once: boolean): Promise<Awaited<Ret
     prWatcher: new PrWatcher({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, gh }),
     limitCheck: (account: string, model?: string) => void checkLimit({ db: c.db, home: c.home, log: c.log }, account, undefined, model),
     workCommand: (id: string, epoch: number) => `${RADAR_CMD} work ${id} --epoch ${epoch}`,
+    fetch: globalThis.fetch,
   };
   if (once) return await tick(cc);
   const ac = new AbortController();
