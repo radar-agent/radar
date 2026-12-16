@@ -89,7 +89,9 @@ test("named migrations: a database at the latest positional version, from before
     .filter((f) => f.endsWith(".ts"))
     .map((f) => f.slice(0, -3))
     .sort();
-  assert.deepEqual(ledger(db), [...core, "notes-extra/20261215-first"], "core's named migrations, then the module's");
+  const modules = moduleMigrations().flatMap(([id, m]) => m.named.map((n) => `${id}/${n.name}`));
+  assert.equal(modules.at(-1), "notes-extra/20261215-first");
+  assert.deepEqual(ledger(db), [...core, ...modules], "core's named migrations, then each module's in load order");
   assert.deepEqual(log(db), []);
   assert.equal((db.prepare("SELECT count(*) AS n FROM repos").get() as { n: number }).n, 1, "nothing else touched");
   assert.deepEqual(schemaDrift(db), []);

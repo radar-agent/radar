@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { MIGRATIONS, openDb, schemaDrift } from "../src/data/db.ts";
+import { MIGRATIONS, namedMigrations, openDb, schemaDrift } from "../src/data/db.ts";
+import { CORE_MIGRATIONS, LEDGER } from "../src/data/schema.ts";
 import { recordUsage } from "../src/harness/index.ts";
 
 test("a database whose migration ran before it was edited gets the missing column on open, and nothing else changes", () => {
@@ -18,6 +19,11 @@ test("a database whose migration ran before it was edited gets the missing colum
       old.exec(i === 33 ? m.replace("ALTER TABLE usage ADD COLUMN session TEXT;", "") : m);
     });
     old.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
+    old.exec(LEDGER);
+    for (const m of namedMigrations(CORE_MIGRATIONS)) {
+      old.exec(m.sql);
+      old.prepare("INSERT INTO schema_migrations (name, at) VALUES (?, 1)").run(m.name);
+    }
     old.exec(
       "INSERT INTO usage (at, harness, role, input, output, cache_read, cache_write, cost_usd, context_tokens, ms) VALUES (1, 'claude', 'coder', 1, 2, 3, 4, 0, 5, 6)",
     );
