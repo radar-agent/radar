@@ -458,13 +458,14 @@ export function situation(
         s.milestone ? `milestone: ${s.milestone}${s.done_when ? ` (done when ${s.done_when})` : ""}` : "",
         `${n.ready} ready, ${n.running} running, ${st?.blocked ?? 0} blocked, ${st?.planned ?? 0} planned in backlog`,
         s.reserve ? `${free} of its ${s.reserve} reserved worker(s) free${st?.lent ? " (lent to General)" : ""}` : "no reserved workers",
+        s.on_demand ? "on demand: it runs work as it arrives and has nothing of its own to plan" : "",
         `autonomy ${autonomyLine(autonomyOf(cfg, s))}`,
       ].filter(Boolean);
       const flagsOf = [
         s.held_since !== null ? holdText(s).replace(/^held/, "HELD") : "",
         st?.starved ? "STARVED: nothing ready or running; plan its next batch into todo, or hold it" : "",
       ].filter(Boolean);
-      return `\n  - ${s.name}${flagsOf.length ? ` [${flagsOf.join("; ")}]` : ""}: ${parts.join("; ")}. Matches ${m.length ? `${m.join(", ")}, ` : ""}label stream:${s.name}; reserves ${s.reserve} worker(s)${co ? ` and checkouts ${co}` : ""}${s.lend ? ", lends when idle" : ""}${s.cap !== null ? `, cap ${s.cap}` : ""}${s.land ? `, lands ${s.land}` : ""}`;
+      return `\n  - ${s.name}${flagsOf.length ? ` [${flagsOf.join("; ")}]` : ""}: ${parts.join("; ")}. Matches ${m.length ? `${m.join(", ")}, ` : ""}label stream:${s.name}; reserves ${s.reserve} worker(s)${co ? ` and checkouts ${co}` : ""}${s.lend ? ", lends when idle" : ""}${s.cap !== null ? `, cap ${s.cap}` : ""}${s.default_base ? `, new work starts from ${s.default_base}` : ""}${s.land ? `, lands ${s.land}` : ""}`;
     });
     const g = each(null);
     const gFlags = [
@@ -472,7 +473,7 @@ export function situation(
       general?.starved ? "STARVED: nothing ready or running; plan its next batch into todo, or hold it" : "",
     ].filter(Boolean);
     lines.push(
-      `- Workstreams:${desc.join("")}\n  - General (everything else)${gFlags.length ? ` [${gFlags.join("; ")}]` : ""}: ${g.ready} ready, ${g.running} running, ${general?.blocked ?? 0} blocked; ${general?.idleWorkers ?? 0} of ${cfg.maxWorkers} workers idle; autonomy ${autonomyLine(autonomyOf(cfg, null))}.\n  A ticket joins a stream by what it matches, or by hand with radar new … --stream <name>; radar stream shows them. Autonomy: 0 off (only the person queues; what you file is a proposal), 1 ask (what you queue waits for the person's yes), 2 queue (you queue your planned work). HELD: no new work in it starts and you don't queue there (rounds, reviews and step-backs on its open PRs still run, unless it's held with --all: everything); work for later goes in backlog with --why, and the hold ends with radar stream resume <name>.`,
+      `- Workstreams:${desc.join("")}\n  - General (everything else)${gFlags.length ? ` [${gFlags.join("; ")}]` : ""}: ${g.ready} ready, ${g.running} running, ${general?.blocked ?? 0} blocked; ${general?.idleWorkers ?? 0} of ${cfg.maxWorkers} workers idle; autonomy ${autonomyLine(autonomyOf(cfg, null))}.\n  A ticket joins a stream by what it matches, or by hand with radar new … --stream <name> (a follow-up joins its source's); filed without --base, it starts from the stream's default base; radar stream shows them. A stream that only runs work arriving on its own (review requests) is on demand (radar stream set <name> --on-demand): never starved, never planned; don't hold it to quiet the news, a hold stops that work too. Autonomy: 0 off (only the person queues; what you file is a proposal), 1 ask (what you queue waits for the person's yes), 2 queue (you queue your planned work). HELD: no new work in it starts and you don't queue there (rounds, reviews and step-backs on its open PRs still run, unless it's held with --all: everything); work for later goes in backlog with --why, and the hold ends with radar stream resume <name>.`,
     );
   } else {
     const a = autonomyOf(cfg, null);

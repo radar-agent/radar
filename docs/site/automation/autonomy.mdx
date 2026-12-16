@@ -252,7 +252,7 @@ When a stream has had nothing ready or running for 10 minutes, the conductor fil
 
 - tickets from the stream's backlog, to queue;
 - proposals it accepts;
-- new tickets toward the stream's goal or milestone, filed into the stream.
+- new tickets toward the stream's goal or milestone, filed into the stream (starting from its [default base](/docs/automation/workstreams#where-its-new-work-starts), when it has one).
 
 Each item says what it must wait for, where order matters. The conductor checks the batch before the pass ends. A ticket that isn't the stream's, isn't in backlog or doesn't exist, or a new ticket without a brief, is refused, with every problem listed at once, and the planner fixes it. Then the batch goes into todo and starts as workers come free.
 
@@ -262,7 +262,7 @@ Each item says what it must wait for, where order matters. The conductor checks 
 - **A plan pass that can't plan** (the stream needs a decision first) hands back a proposal, which goes to Radar like any other.
 - Plan passes run on the `stream-planner` role's configurations (`routes.stream-planner`, else your default ones), and their tokens count toward the stream.
 
-To keep a stream planned by Radar only, set it to 2: `radar stream set catalog --autonomy queue`.
+To keep a stream planned by Radar only, set it to 2: `radar stream set catalog --autonomy queue`. A stream that only runs work that arrives on its own, such as review requests, has nothing to plan: make it [on demand](/docs/automation/workstreams#a-stream-that-only-runs-what-arrives) and it's never planned or reported starved.
 
 ## Hold a stream
 

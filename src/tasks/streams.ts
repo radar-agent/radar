@@ -11,6 +11,10 @@
 //   cap         the most workers it may use at once, on every machine, reserve included (null: no cap)
 //   priority    when streams compete for General's workers, the higher starts first; and the first match wins in it
 //   land        pr | local: how its tickets land unless the ticket or its epic says
+//   default_base   the branch a ticket filed into it with no base of its own starts from (null: the repo's); applied
+//               once, when the ticket is filed or joins it by hand before it starts (ticketDefaults, src/tasks/tickets.ts)
+//   on_demand   it runs work as it arrives (review requests, say) and has none of its own to plan: never starved, never
+//               planned (src/tasks/drive.ts)
 //   land_by     lead | person: who takes its local work once the review passes (null: the repo's)
 //   goal, milestone, done_when   what it's for, the next checkable step, and how anyone can tell that step is met
 //               (docs/plans/driving.md); shown in the lead's briefing, and a milestone not met is a reason to be working
@@ -52,6 +56,10 @@ export type Stream = {
   priority: number;
   land: "pr" | "local" | null;
   land_by: "lead" | "person" | null;
+  /** The branch a ticket filed into it without a base of its own starts from; null: the repo's. */
+  default_base: string | null;
+  /** It runs work as it arrives and has nothing of its own to plan: never reported starved, never planned. */
+  on_demand: boolean;
   goal: string;
   milestone: string;
   done_when: string;
@@ -98,6 +106,8 @@ const fromRow = (r: streamsTable.StreamRow): Stream => ({
   priority: r.priority,
   land: r.land === "pr" || r.land === "local" ? r.land : null,
   land_by: r.land_by === "lead" || r.land_by === "person" ? r.land_by : null,
+  default_base: r.default_base ?? null,
+  on_demand: Boolean(r.on_demand),
   goal: r.goal ?? "",
   milestone: r.milestone ?? "",
   done_when: r.done_when ?? "",
@@ -363,6 +373,8 @@ export function streamCounts(db: Db, ready: Set<string>, streams: Stream[] = lis
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,23}$/;
+/** A branch name as git takes one: no spaces, no `..`, nothing git reserves. */
+const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[^\s~^:?*[\\]+(?<![./])$/;
 
 /** Every rule a set of streams must keep, given the worker cap and the repos' pool sizes. Throws the first broken. */
 export function checkStreams(db: Db, streams: Stream[], maxWorkers: number, pools?: Map<string, number>): void {
@@ -380,6 +392,8 @@ export function checkStreams(db: Db, streams: Stream[], maxWorkers: number, pool
       throw new StreamError(`stream ${s.name}: land is pr or local (empty: the repo's)`);
     if (s.land_by !== null && s.land_by !== "lead" && s.land_by !== "person")
       throw new StreamError(`stream ${s.name}: land_by is lead or person (empty: the repo's)`);
+    if (s.default_base !== null && !BRANCH.test(s.default_base))
+      throw new StreamError(`stream ${s.name}: its default base is a branch name, such as radar/ui--trunk (empty: the repo's)`);
     for (const [repo, n] of Object.entries(s.checkouts)) {
       if (!pool.has(repo)) throw new StreamError(`stream ${s.name}: no repo ${repo} (radar repo list)`);
       if (!Number.isInteger(n) || n < 1)
@@ -413,18 +427,25 @@ export function checkStreams(db: Db, streams: Stream[], maxWorkers: number, pool
 }
 
 /** What's legal but won't do what it looks like: a stream that reserves workers for repo work, with no checkouts
- *  reserved in those repos. A full pool still blocks it ("hollow"). */
+ *  reserved in those repos (a full pool still blocks it: "hollow"); and a stream with a trunk (it matches a base, or
+ *  lands locally) but no default base, so a ticket filed into it without --base starts from the repo's base. */
 export function streamWarnings(db: Db, s: Stream, streams: Stream[] = listStreams(db)): string[] {
-  if (!s.reserve) return [];
-  const repos = new Set(s.match.repos ?? []);
-  const open = openRepoStreamTickets(db);
-  for (const t of open) if (streamOf(db, t, streams).stream === s.name && t.repo) repos.add(t.repo);
-  const hollow = [...repos].filter((r) => !((s.checkouts[r] ?? 0) > 0)).sort();
-  return hollow.length
-    ? [
+  const out: string[] = [];
+  if (s.reserve) {
+    const repos = new Set(s.match.repos ?? []);
+    const open = openRepoStreamTickets(db);
+    for (const t of open) if (streamOf(db, t, streams).stream === s.name && t.repo) repos.add(t.repo);
+    const hollow = [...repos].filter((r) => !((s.checkouts[r] ?? 0) > 0)).sort();
+    if (hollow.length)
+      out.push(
         `${s.name} reserves ${s.reserve} worker(s) but no checkouts in ${hollow.join(", ")}: when ${hollow.length > 1 ? "those pools are" : "that pool is"} full, its tickets there still wait (--checkouts ${hollow.map((r) => `${r}=1`).join(",")})`,
-      ]
-    : [];
+      );
+  }
+  if (!s.default_base && (s.match.bases?.length || s.land === "local"))
+    out.push(
+      `${s.name} ${s.match.bases?.length ? `matches base ${s.match.bases.join(", ")}` : "lands locally"} but has no default base: a ticket filed into it without --base (by --stream, its epic, a plan pass, a follow-up) starts from its repo's base (--default-base ${s.match.bases?.[0] ?? "<trunk>"})`,
+    );
+  return out;
 }
 
 function normalise(name: string, i: StreamInput, base?: Stream): Stream {
@@ -440,6 +461,8 @@ function normalise(name: string, i: StreamInput, base?: Stream): Stream {
     priority: i.priority ?? base?.priority ?? 0,
     land: i.land === undefined ? (base?.land ?? null) : i.land,
     land_by: i.land_by === undefined ? (base?.land_by ?? null) : i.land_by,
+    default_base: i.default_base === undefined ? (base?.default_base ?? null) : i.default_base,
+    on_demand: i.on_demand ?? base?.on_demand ?? false,
     goal: i.goal ?? base?.goal ?? "",
     milestone: i.milestone ?? base?.milestone ?? "",
     done_when: i.done_when ?? base?.done_when ?? "",
@@ -457,7 +480,7 @@ function normalise(name: string, i: StreamInput, base?: Stream): Stream {
 }
 
 function write(db: Db, s: Stream): void {
-  streamsTable.upsert(db, { ...s, lend: s.lend ? 1 : 0 });
+  streamsTable.upsert(db, { ...s, lend: s.lend ? 1 : 0, on_demand: s.on_demand ? 1 : 0 });
 }
 
 export function createStream(

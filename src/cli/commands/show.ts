@@ -22,7 +22,7 @@ export default defineCommand({
     const t = mustGet(c.db, id);
     const lines = [
       `${t.id}  ${t.title}`,
-      `status ${t.status} · P${t.priority} · ${t.type}${t.repo ? ` · repo ${t.repo}` : ""}${t.branch ? ` · branch ${t.branch}` : ""}`,
+      `status ${t.status} · P${t.priority} · ${t.type}${t.repo ? ` · repo ${t.repo}` : ""}${t.base ? ` · base ${t.base}` : ""}${t.branch ? ` · branch ${t.branch}` : ""}`,
       (() => {
         const s = streamOf(c.db, t);
         return s.stream ? `stream ${s.stream} (${s.from})` : listStreams(c.db).length ? "stream: General (matches no stream)" : "";

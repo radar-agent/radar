@@ -3,11 +3,14 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
+import { parse } from "../src/cli/args.ts";
+import { streamInput } from "../src/cli/commands/stream/shared.ts";
 import { MIGRATIONS } from "../src/data/db.ts";
 import { checkInvariants } from "../src/invariants/invariants.ts";
 import { addRepo, lease, updateRepo } from "../src/pool/pool.ts";
+import { getRepo, landing } from "../src/pool/repos.ts";
 import { createStream, deleteStream, patchStream, StreamRoom, streamOf, streamWarnings } from "../src/tasks/streams.ts";
-import { claim, createTicket, getTicket, relate, type Ticket } from "../src/tasks/tickets.ts";
+import { claim, createTicket, getTicket, patchTicket, relate, type Ticket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
 let w: World;
@@ -85,6 +88,61 @@ test("the rules: reserves and checkouts leave General one, a cap holds the reser
   const t = createTicket(w.db, "agent:lead", { title: "x", stream: "a" });
   deleteStream(w.db, "t", "a");
   assert.equal(getTicket(w.db, t.id)?.stream, null, "its tickets go back to General");
+});
+
+test("a ticket filed into a stream without --base starts from the stream's default base, whichever way it joins", () => {
+  const repo = addRepo(w.pc, { path: w.clone, pool_size: 3 }).name;
+  const LEAD = "agent:lead";
+  createStream(w.db, "t", 6, "ui", {
+    match: { bases: ["radar/ui--trunk"], titles: ["^UI"] },
+    land: "local",
+    default_base: "radar/ui--trunk",
+  });
+  const epic = createTicket(w.db, LEAD, { title: "Record page", type: "epic" });
+  createStream(w.db, "t", 6, "records", { match: { epics: [epic.id] }, default_base: "radar/records--trunk" });
+  const base = (t: Ticket) => getTicket(w.db, t.id)?.base ?? null;
+
+  const byHand = createTicket(w.db, LEAD, { title: "Header", repo, stream: "ui" });
+  assert.equal(base(byHand), "radar/ui--trunk", "--stream: the stream's base");
+  assert.deepEqual(landing(w.db, getRepo(w.db, repo), getTicket(w.db, byHand.id) as Ticket), { land: "local", from: "stream ui" });
+  assert.equal(base(createTicket(w.db, LEAD, { title: "UI: footer", repo })), "radar/ui--trunk", "by a title match");
+  const child = createTicket(w.db, LEAD, { title: "Record header", repo, parent: epic.id });
+  assert.equal(base(child), "radar/records--trunk", "by its epic");
+  assert.equal(of(child).stream, "records");
+  assert.equal(base(createTicket(w.db, LEAD, { title: "UI: hotfix", repo, base: "main" })), "main", "an explicit --base wins");
+  assert.equal(base(createTicket(w.db, LEAD, { title: "UI: survey", stream: "ui" })), null, "no repo: no base");
+  assert.equal(base(createTicket(w.db, LEAD, { title: "Fix login", repo })), null, "General: the repo's base");
+
+  // A worker's follow-up names no stream: it joins its source's, and takes the stream's base.
+  const follow = createTicket(w.db, "agent:worker-rd-1", { title: "Debounce the search box", discoveredFrom: byHand.id });
+  assert.deepEqual([follow.repo, follow.stream, follow.base], [repo, "ui", "radar/ui--trunk"]);
+  assert.deepEqual(of(follow), { stream: "ui", from: `ticket ${follow.id}` });
+  const general = createTicket(w.db, LEAD, { title: "Fix logout", repo });
+  const followGeneral = createTicket(w.db, "agent:worker-rd-2", { title: "Logout test", discoveredFrom: general.id });
+  assert.deepEqual([followGeneral.stream, followGeneral.base], [null, null], "a follow-up of General's work stays in General");
+
+  // Joining by hand before it starts takes the stream's base; a base it took as a default follows it to another stream.
+  const later = createTicket(w.db, LEAD, { title: "Search page", repo });
+  patchTicket(w.db, LEAD, later.id, { stream: "ui" });
+  assert.equal(base(later), "radar/ui--trunk");
+  patchTicket(w.db, LEAD, later.id, { stream: "records" });
+  assert.equal(base(later), "radar/records--trunk");
+  const pinned = createTicket(w.db, LEAD, { title: "Search page 2", repo, base: "main" });
+  patchTicket(w.db, LEAD, pinned.id, { stream: "ui" });
+  assert.equal(base(pinned), "main", "a base of its own stays");
+
+  // A ticket that comes to match a stream later keeps its base; how it lands follows the stream, read each time.
+  const drifted = createTicket(w.db, LEAD, { title: "Login copy", repo });
+  patchStream(w.db, "t", 6, "ui", { match: { bases: ["radar/ui--trunk"], titles: ["^UI", "^Login"] } });
+  assert.equal(base(drifted), null);
+  assert.equal(landing(w.db, getRepo(w.db, repo), getTicket(w.db, drifted.id) as Ticket).land, "local");
+
+  assert.throws(() => createStream(w.db, "t", 6, "bad", { default_base: "two words" }), /default base is a branch name/);
+  assert.deepEqual(streamInput(parse(["--default-base", "radar/x--trunk", "--on-demand"]), null), {
+    default_base: "radar/x--trunk",
+    on_demand: "true",
+  });
+  assert.deepEqual(streamInput(parse(["--default-base", "none", "--on-demand", "false"]), null), { default_base: "", on_demand: "false" });
 });
 
 // The conductor's view of one tick. `run` claims tickets as running in a stream.

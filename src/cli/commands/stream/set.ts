@@ -12,6 +12,8 @@ export default defineCommand({
   text: { flags: ["goal", "milestone", "done-when", "title-match"] },
   help: `radar stream set <name> --<flag> <value>...   change one (a list flag replaces that list; none clears it)
           [--goal "…"] [--milestone "…"] [--done-when "…"]   what it's for, the next checkable step, how to tell
+          [--default-base <trunk>|none] [--on-demand [false]]   where a ticket filed into it without --base starts;
+                              on demand: it runs work as it arrives and is never reported starved or planned
           [--autonomy 0-3|off|ask|queue|plan --why "…"]   how far Radar drives its work: off (only you queue it), ask
                               (the lead's batches wait for your yes), queue (the lead queues its planned work), plan
                               (the default: a stream that runs dry plans its own next batch)

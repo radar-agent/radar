@@ -1,7 +1,8 @@
 // News about what isn't happening (docs/plans/driving.md). Each conductor tick, plain code (no model) looks for:
 //
 //   starved      a stream with nothing of its own ready or running for STARVED_MS, not held, with a reason to be
-//                working (workers it reserves, or a milestone not met). What its workers are doing doesn't count: a
+//                working (workers it reserves, or a milestone not met; an on-demand stream has none: it runs work as
+//                it arrives, and has nothing of its own to plan). What its workers are doing doesn't count: a
 //                lending stream's idle reserve may be busy with General's work. General (no reserve, no milestone) is
 //                starved when it has nothing ready or running, isn't held, and this machine has a worker idle. A stream
 //                whose open work all waits on the person (handed back for their review or merge, or asking them) isn't
@@ -65,6 +66,13 @@ export type Route = "page" | "inbox" | "lead" | "plan";
 export const routeOf = (level: number): Route => (level <= 0 ? "page" : level === 1 ? "inbox" : "lead");
 /** Where a starved stream's news goes: from level 3, a plan pass; below, as routeOf. */
 export const starvedRoute = (level: number): Route => (level >= 3 ? "plan" : routeOf(level));
+
+/** Why a stream should be working when it has nothing going (its reserve, its milestone), or null: then it's never
+ *  starved. An on-demand stream has no reason: it runs work as it arrives and has nothing of its own to plan. */
+export function workReason(s: Stream): string | null {
+  if (s.on_demand) return null;
+  return s.reserve > 0 ? `its ${plural(s.reserve, "reserved worker")}` : s.milestone ? `its milestone (${s.milestone})` : null;
+}
 
 /** "12 min", "3 h", "3 days". */
 const dur = (ms: number) => {
@@ -160,15 +168,7 @@ export function streamStates(
       idleSince = Math.max(last, life, born);
     }
     const lent = Boolean(s?.lend && s.reserve > (here.get(s.name) ?? 0) && generalUsed > generalBase);
-    const reason = s
-      ? s.reserve > 0
-        ? `its ${plural(s.reserve, "reserved worker")}`
-        : s.milestone
-          ? `its milestone (${s.milestone})`
-          : null
-      : idleWorkers > 0
-        ? `${idleWorkers} idle worker(s)`
-        : null;
+    const reason = s ? workReason(s) : idleWorkers > 0 ? `${idleWorkers} idle worker(s)` : null;
     const hold = holdOf(cfg, s);
     const work = mine.filter((t) => t.type !== "epic");
     const onPerson = work.length > 0 && work.every(withPerson);
@@ -270,7 +270,7 @@ export function driveTick(c: { db: Db; cfg: Config; log?: Logger }, now = nowMs(
         : st.autonomy.effective >= 3 && st.planned + st.proposals > 0
           ? `${what}. Its last plan pass found nothing to queue, and nothing has changed since: give it a goal or milestone (radar stream set ${st.name} --goal "…" --milestone "…"), file what should run, or hold it`
           : st.stream
-            ? `${what}. Plan its next batch into todo (blockers where order matters), or hold it (radar stream hold ${st.name} --why "…")`
+            ? `${what}. Plan its next batch into todo (blockers where order matters), or hold it (radar stream hold ${st.name} --why "…"). If it only runs work that arrives on its own (review requests, say), mark it on demand instead (radar stream set ${st.name} --on-demand): a hold would stop that work too`
             : `${what}. Plan the next batch into todo (blockers where order matters), or leave the workers idle`;
     record("stream_starved", to, text, { stream: st.name, key: st.key, idle_since: st.idleSince, level: st.autonomy.effective });
     if (to === "inbox")
