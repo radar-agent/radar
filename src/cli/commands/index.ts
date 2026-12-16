@@ -1,4 +1,4 @@
-// Every command `radar` has, statically: the dispatcher (src/cli/main.ts) resolves a command line against this list,
+// Every command `radar` has, statically: the dispatcher (src/cli/dispatch.ts) resolves a command line against this list,
 // and `radar help` (src/cli/help.ts) is built from it. A new command is a file under commands/ and a line here.
 import { setRadarText } from "../../policy/text.ts";
 import { type Command, MODULE_COMMANDS, textWords } from "../command.ts";

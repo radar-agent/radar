@@ -9,8 +9,10 @@ Radar's settings live in `~/.radar/config.json`. Change one with:
 radar patch config config --<setting> <value>
 ```
 
-`radar get config config` shows them all. Every setting is checked when it's loaded: a wrong type, a value out of
-range or an unknown setting fails loudly with what to do, and the conductor picks up a change without a restart.
+`radar get config config` shows them all. Every setting is checked when it's loaded: a wrong type or a value out of
+range fails loudly with what to do, and the conductor picks up a change without a restart. Setting one that doesn't
+exist is refused. A setting in the file that this Radar doesn't know (a newer version added it, or it's misspelt) is
+passed over with one warning, and `radar doctor` names it; Radar keeps it in the file when it saves a change.
 Model settings (what may be used, who runs what, spending caps) are easiest with `radar models` or the Models page in
 the web UI.
 

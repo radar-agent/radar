@@ -1,4 +1,6 @@
-// Settings, from <home>/config.json merged over defaults. Every field is checked when loaded; a bad file fails loudly.
+// Settings, from <home>/config.json merged over defaults. Every setting this Radar knows is checked when loaded, and a bad
+// one fails loudly. Reading and writing differ on a setting it doesn't know: a newer Radar (or another branch) may have
+// written it while this one runs, so a read passes it over and a write keeps it in the file; a write never adds one.
 
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -289,19 +291,52 @@ export function followConfig(h: Home, cfg: Config, seen: number, onError?: (e: E
   return m;
 }
 
-export function loadConfig(h: Home): Config {
-  const p = configPath(h);
-  if (!existsSync(p)) return DEFAULT_CONFIG;
+const isSetting = (k: string) => Object.hasOwn(DEFAULT_CONFIG, k);
+
+/** config.json as written, split into the settings this Radar knows and the ones it doesn't; null when there's none. */
+function readFile(h: Home): { known: Partial<Config>; unknown: Record<string, unknown>; path: string } | null {
+  const path = configPath(h);
+  if (!existsSync(path)) return null;
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(p, "utf8"));
+    raw = JSON.parse(readFileSync(path, "utf8"));
   } catch (e) {
-    throw new ConfigError(`${p}: not valid JSON: ${(e as Error).message}`);
+    throw new ConfigError(`${path}: not valid JSON: ${(e as Error).message}`);
   }
-  const c = { ...DEFAULT_CONFIG, ...(raw as object) } as Config;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConfigError(`${path}: settings are a JSON object`);
+  const entries = Object.entries(raw);
+  return {
+    known: Object.fromEntries(entries.filter(([k]) => isSetting(k))) as Partial<Config>,
+    unknown: Object.fromEntries(entries.filter(([k]) => !isSetting(k))),
+    path,
+  };
+}
+
+/** The settings config.json has that this Radar doesn't know (a newer Radar's, or misspelt), for `radar doctor`. */
+export function ignoredSettings(h: Home): string[] {
+  return Object.keys(readFile(h)?.unknown ?? {});
+}
+
+const warned = new Set<string>();
+/** Says once a process which settings it passes over: a long-running one reads the file often. */
+function warnIgnored(path: string, keys: string[]): void {
+  const said = `${path}\0${keys.join(",")}`;
+  if (warned.has(said)) return;
+  warned.add(said);
+  process.stderr.write(
+    `radar: ${path} has ${keys.length > 1 ? "settings" : "a setting"} this Radar doesn't know, passed over: ${keys.join(", ")} (a newer Radar wrote ${keys.length > 1 ? "them" : "it"}, or ${keys.length > 1 ? "they're" : "it's"} misspelt: radar doctor)\n`,
+  );
+}
+
+export function loadConfig(h: Home): Config {
+  const f = readFile(h);
+  if (!f) return DEFAULT_CONFIG;
+  const ignored = Object.keys(f.unknown);
+  if (ignored.length) warnIgnored(f.path, ignored);
+  const c = { ...DEFAULT_CONFIG, ...f.known } as Config;
   // prReviews unset: it follows prShepherd.
-  if ((raw as Partial<Config>).prReviews === undefined) c.prReviews = c.prShepherd === "off" ? "off" : "draft";
-  return validate(c, p);
+  if (f.known.prReviews === undefined) c.prReviews = c.prShepherd === "off" ? "off" : "draft";
+  return validate(c, f.path);
 }
 
 /** Why an MCP server entry can't be used, or null. */
@@ -504,18 +539,19 @@ function validate(c: Config, where: string): Config {
     !(Number.isInteger(sh.from) && Number.isInteger(sh.to) && sh.from >= 0 && sh.to <= 24 && sh.from < sh.to)
   )
     throw new ConfigError(`${where}: serviceHours is {days: [1..7, 1 = Monday], from: 0-23, to: 1-24}`);
-  for (const k of Object.keys(c)) if (!(k in DEFAULT_CONFIG)) throw new ConfigError(`${where}: unknown setting ${k}`);
   return c;
 }
 
-/** Applies `patch` to the current config, validates the result, writes config.json and returns it. */
+/** Applies `patch` to the current config, validates the result, writes config.json and returns it. A setting this
+ *  Radar doesn't know is refused; one already in the file is kept as it is. */
 export function patchConfig(h: Home, patch: Partial<Config>): { config: Config; changes: Record<string, [unknown, unknown]> } {
+  for (const k of Object.keys(patch)) if (!isSetting(k)) throw new ConfigError(`config: unknown setting ${k} (radar settings)`);
   const old = loadConfig(h);
   const next = validate({ ...old, ...patch }, "config");
   const changes: Record<string, [unknown, unknown]> = {};
   for (const k of Object.keys(patch) as (keyof Config)[])
     if (JSON.stringify(old[k]) !== JSON.stringify(next[k])) changes[k] = [old[k], next[k]];
-  writeFileSync(configPath(h), `${JSON.stringify(next, null, 2)}\n`);
+  writeFileSync(configPath(h), `${JSON.stringify({ ...next, ...readFile(h)?.unknown }, null, 2)}\n`);
   return { config: next, changes };
 }
 

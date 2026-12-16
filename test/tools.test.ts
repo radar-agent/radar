@@ -5,13 +5,14 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, test } from "node:test";
 import { mcpFor } from "../src/harness/mcp.ts";
 import { BIN } from "../src/lib/self.ts";
 import { type Call, decide, normalizeAll } from "../src/policy/policy.ts";
 import { loadRole } from "../src/roles/roles.ts";
 import { createTicket, getTicket } from "../src/tasks/tickets.ts";
-import { answer, argvOf, asShell, callTool, tooled, toolName } from "../src/tools/cli.ts";
+import { answer, argvOf, asShell, type Fresh, judgeCall, serve, tooled, toolName } from "../src/tools/cli.ts";
 import { type World, world } from "./helpers.ts";
 
 let w: World;
@@ -87,23 +88,81 @@ test("a call whose arguments don't fit is refused before anything runs, saying w
   const saved = process.env.RADAR_HOME;
   process.env.RADAR_HOME = w.home.root;
   try {
-    const ran: string[][] = [];
-    const run = async (argv: string[]) => {
-      ran.push(argv);
-      return { code: 0, out: "ok" };
-    };
-    const bad = await callTool("finding", { id: "f-1", outcome: "maybe", why: "" }, { RADAR_ROLE: "coder" }, run);
-    assert.equal(bad.isError, true);
-    assert.match(bad.content[0]?.text ?? "", /don't fit: \/outcome/);
+    const bad = judgeCall("finding", { id: "f-1", outcome: "maybe", why: "" }, { RADAR_ROLE: "coder" });
+    assert.match("refused" in bad ? bad.refused : "", /don't fit: \/outcome/);
     webOnly();
-    const refused = await callTool("note", { id: "rd-x", text: "hi" }, { RADAR_ROLE: "web-only" }, run);
-    assert.match(refused.content[0]?.text ?? "", /^refused: /, "the server checks the policy itself, whatever the harness's hook saw");
-    assert.equal(ran.length, 0);
-    const ok = await callTool("note", { id: "rd-x", text: "hi" }, { RADAR_ROLE: "coder" }, run);
-    assert.deepEqual([ok.isError, ran], [undefined, [["note", "--", "rd-x", "hi"]]]);
+    const refused = judgeCall("note", { id: "rd-x", text: "hi" }, { RADAR_ROLE: "web-only" });
+    assert.match(
+      "refused" in refused ? refused.refused : "",
+      /^refused: /,
+      "the server checks the policy itself, whatever the harness's hook saw",
+    );
+    assert.deepEqual(judgeCall("note", { id: "rd-x", text: "hi" }, { RADAR_ROLE: "coder" }), { argv: ["note", "--", "rd-x", "hi"] });
   } finally {
     process.env.RADAR_HOME = saved;
   }
+});
+
+/** `serve` over in-memory pipes: what it says, and a way to send it a message. */
+function served(o: { fresh: Fresh; stamp: () => string }) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const said: Record<string, unknown>[] = [];
+  let buf = "";
+  output.on("data", (d: Buffer) => {
+    buf += d.toString();
+    const parts = buf.split("\n");
+    buf = parts.pop() ?? "";
+    for (const p of parts.filter(Boolean)) said.push(JSON.parse(p) as Record<string, unknown>);
+  });
+  const done = serve({ input, output, env: {}, ...o });
+  const until = async (n: number) => {
+    for (let i = 0; i < 200 && said.length < n; i++) await new Promise((r) => setTimeout(r, 5));
+  };
+  return {
+    said,
+    send: async (m: object, answers = 1) => {
+      const n = said.length + answers;
+      input.write(`${JSON.stringify(m)}\n`);
+      await until(n);
+    },
+    end: async () => {
+      input.end();
+      await done;
+    },
+  };
+}
+
+test("radar is updated under a running server: each call meets the code on disk, and the client hears its tools changed", async () => {
+  const ran: { argv: string[]; input?: string }[] = [];
+  const fresh: Fresh = async (argv, input) => {
+    ran.push({ argv, ...(input !== undefined ? { input } : {}) });
+    return argv[1] === "list" ? { code: 0, out: JSON.stringify([{ name: "later_tool" }]) } : { code: 0, out: "noted" };
+  };
+  let code = "0.6.0@1";
+  const s = served({ fresh, stamp: () => code });
+  await s.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+  assert.deepEqual((s.said[0] as { result: { capabilities: object } }).result.capabilities, { tools: { listChanged: true } });
+  await s.send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+  assert.ok(((s.said[1] as { result: { tools: unknown[] } }).result.tools.length ?? 0) > 1, "its own list while its code is current");
+  assert.equal(ran.length, 0);
+  await s.send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "note", arguments: { id: "rd-x", text: "hi" } } });
+  assert.deepEqual(
+    ran,
+    [{ argv: ["tools", "call"], input: '{"name":"note","arguments":{"id":"rd-x","text":"hi"}}' }],
+    "a fresh process judges and runs it",
+  );
+  assert.equal(s.said.length, 3, "nothing changed: no notice");
+
+  code = "0.7.0@2"; // a newer Radar on disk
+  await s.send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "note", arguments: { id: "rd-x", text: "again" } } }, 2);
+  assert.deepEqual(s.said[3], { jsonrpc: "2.0", id: 4, result: { content: [{ type: "text", text: "noted" }] } }, "the call still works");
+  assert.deepEqual(s.said[4], { jsonrpc: "2.0", method: "notifications/tools/list_changed" }, "and the client is told to list again");
+  await s.send({ jsonrpc: "2.0", id: 5, method: "tools/list" });
+  assert.deepEqual(s.said[5], { jsonrpc: "2.0", id: 5, result: { tools: [{ name: "later_tool" }] } }, "listed by the code on disk");
+  await s.send({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "later_tool", arguments: {} } });
+  assert.equal(s.said.length, 7, "one notice a change");
+  await s.end();
 });
 
 test("the server speaks MCP: it lists the tools with their schemas and answers what it doesn't know", async () => {
@@ -120,8 +179,10 @@ test("the server speaks MCP: it lists the tools with their schemas and answers w
   assert.ok(await answer({ jsonrpc: "2.0", id: 3, method: "resources/list" }).then((r) => "error" in (r as object)));
 });
 
-test("end to end: a worker's note through `radar tools serve` lands on its ticket", async () => {
+test("end to end: a worker's note through `radar tools serve` lands on its ticket, whatever a newer Radar added to config.json", async () => {
   const t = createTicket(w.db, "human:me", { title: "Fix the parser" });
+  // A newer Radar wrote a setting this one doesn't know: the call goes through all the same.
+  writeFileSync(join(w.home.root, "config.json"), `${JSON.stringify({ maxWorkers: 2, settingFromLater: "paper" })}\n`);
   const child = spawn(process.execPath, ["--import", "./test/setup.ts", BIN, "tools", "serve"], {
     env: { ...process.env, RADAR_HOME: w.home.root, RADAR_ROLE: "coder" },
     stdio: ["pipe", "pipe", "inherit"],

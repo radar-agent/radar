@@ -9,6 +9,7 @@ import { pickHarness } from "../harness/index.ts";
 import { adapter } from "../harness/registry.ts";
 import type { AttendedCtx } from "../lead/attended.ts";
 import { withheld } from "../lib/agent-env.ts";
+import { ignoredSettings } from "../lib/config.ts";
 import { budgetProblem, diskSpace } from "../lib/hygiene.ts";
 import { moduleStatus, point } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
@@ -31,6 +32,13 @@ export function doctor(c: AttendedCtx, fix: boolean, write: (line: string) => vo
   for (const p of prerequisites(c.cfg)) {
     say(!p.ok, p.what);
     if (p.fix) write(`    fix: ${p.fix}\n`);
+  }
+  const ignored = ignoredSettings(c.home);
+  if (ignored.length) {
+    say(true, `config.json has settings this Radar doesn't know, so it passes them over: ${ignored.join(", ")}`);
+    write(
+      "    fix: a newer Radar wrote them (update this one, and restart anything still running the old one), or they're misspelt (radar settings names each)\n",
+    );
   }
   for (const m of moduleStatus().skipped) say(true, `module ${m.id} isn't loaded: ${m.why}`);
   for (const check of DOCTOR_CHECKS.list()) {
