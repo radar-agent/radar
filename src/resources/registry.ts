@@ -200,19 +200,61 @@ function parseJson(name: string, s: string): unknown {
   }
 }
 
+/** Fields a module adds to a resource (the fit module: a ticket's kind, facets and size). They're set with the
+ *  resource's own create and patch, from every interface (`radar new --kind`, `radar patch ticket <id> --kind`, the web
+ *  API), and the module stores them in its own tables. */
+export type ModuleFields = {
+  resource: string;
+  fields: Record<string, Field>;
+  /** Throws a ResourceError when the values given don't fit. Runs before anything is written; `id` is null on create. */
+  check?: (c: Ctx, values: Record_, id: string | null) => void;
+  /** Stores the values given for record `id`, in the transaction that created or changed it. */
+  apply: (c: Ctx, id: string, values: Record_) => void;
+};
+export const RESOURCE_FIELDS = point<ModuleFields>("resource-fields");
+
+const moduleFields = (r: Resource): ModuleFields[] => RESOURCE_FIELDS.list().filter((m) => m.resource === r.name);
+
+/** A resource's fields: its own, then those the loaded modules add (one that repeats its own is ignored). */
+export function fieldsOf(r: Resource): Record<string, Field> {
+  const out = { ...r.fields };
+  for (const m of moduleFields(r)) for (const [k, f] of Object.entries(m.fields)) if (!(k in out)) out[k] = f;
+  return out;
+}
+
+/** `input` split into the resource's own fields and each module's, checked by the module. */
+function splitInput(c: Ctx, r: Resource, input: Record_, id: string | null): { own: Record_; mods: [ModuleFields, Record_][] } {
+  const own: Record_ = { ...input };
+  const mods: [ModuleFields, Record_][] = [];
+  for (const m of moduleFields(r)) {
+    const values: Record_ = {};
+    for (const k of Object.keys(m.fields))
+      if (k in own && !(k in r.fields)) {
+        values[k] = own[k];
+        delete own[k];
+      }
+    if (Object.keys(values).length) {
+      m.check?.(c, values, id);
+      mods.push([m, values]);
+    }
+  }
+  return { own, mods };
+}
+
 /** Checks `input` against the resource's fields for `op` and coerces each value. Unknown, read-only and (for patch)
  * create-only fields are refused with a message saying why. */
 export function prepareInput(r: Resource, op: "create" | "patch", input: Record_): Record_ {
+  const fields = fieldsOf(r);
   const out: Record_ = {};
   for (const [k, v] of Object.entries(input)) {
-    const f = r.fields[k];
-    if (!f) throw new ResourceError(`${r.name} has no field ${k} (fields: ${Object.keys(r.fields).join(", ")})`);
+    const f = fields[k];
+    if (!f) throw new ResourceError(`${r.name} has no field ${k} (fields: ${Object.keys(fields).join(", ")})`);
     if (f.access === "ro") throw new ResourceError(`${r.name}.${k} is read-only: ${f.doc}`);
     if (op === "patch" && f.access === "create") throw new ResourceError(`${r.name}.${k} is set when it's created and can't change`);
     out[k] = coerce(`${r.name}.${k}`, f, v);
   }
   if (op === "create")
-    for (const [k, f] of Object.entries(r.fields)) if (f.required && !(k in out)) throw new ResourceError(`${r.name}.${k} is required`);
+    for (const [k, f] of Object.entries(fields)) if (f.required && !(k in out)) throw new ResourceError(`${r.name}.${k} is required`);
   return out;
 }
 
@@ -220,9 +262,10 @@ export function prepareInput(r: Resource, op: "create" | "patch", input: Record_
  *  rather than replacing it. */
 function appended(r: Resource, cur: Record_, input: Record_, add: Record<string, string>): Record_ {
   const out: Record_ = {};
+  const fields = fieldsOf(r);
   for (const [k, text] of Object.entries(add)) {
-    const f = r.fields[k];
-    if (!f) throw new ResourceError(`${r.name} has no field ${k} (fields: ${Object.keys(r.fields).join(", ")})`);
+    const f = fields[k];
+    if (!f) throw new ResourceError(`${r.name} has no field ${k} (fields: ${Object.keys(fields).join(", ")})`);
     if (f.type !== "text" && f.type !== "string") throw new ResourceError(`${r.name}.${k} isn't text, so nothing can be appended to it`);
     if (k in input) throw new ResourceError(`${r.name}.${k}: set it or append to it, not both`);
     const was = typeof cur[k] === "string" ? (cur[k] as string).trimEnd() : "";
@@ -1483,9 +1526,18 @@ export function perform(
         if (!v) throw new ResourceError(`no ${r.name} ${o.id}`);
         return v;
       }
-      case "create":
+      case "create": {
         if (!r.create) throw new ResourceError(`can't create a ${r.name}: ${operations(r).create}`);
-        return r.create(c, prepareInput(r, "create", o.input ?? {}));
+        const create = r.create.bind(r);
+        const { own, mods } = splitInput(c, r, prepareInput(r, "create", o.input ?? {}), null);
+        if (!mods.length) return create(c, own);
+        // What a module stores goes in with the record, or neither does.
+        return tx(c.db, () => {
+          const made = create(c, own);
+          for (const [m, values] of mods) m.apply(c, String(made.id), values);
+          return made;
+        });
+      }
       case "patch": {
         if (!r.patch) throw new ResourceError(`can't patch a ${r.name}: ${operations(r).patch}`);
         const patch = r.patch.bind(r);
@@ -1496,7 +1548,10 @@ export function perform(
           if (!cur) throw new ResourceError(`no ${r.name} ${o.id}`);
           const input = prepareInput(r, "patch", { ...(o.input ?? {}), ...appended(r, cur, o.input ?? {}, o.append ?? {}) });
           if (!Object.keys(input).length) throw new ResourceError("nothing to change: pass --<field> <value> or --append-<field> <text>");
-          return patch(c, need(), input);
+          const { own, mods } = splitInput(c, r, input, need());
+          const changed = Object.keys(own).length ? patch(c, need(), own) : cur;
+          for (const [m, values] of mods) m.apply(c, need(), values);
+          return changed;
         });
       }
       case "delete":

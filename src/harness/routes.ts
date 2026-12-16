@@ -85,6 +85,11 @@ export type RouteAdvice = {
   tag?: Record<string, unknown>;
   /** A version of the role to start the run as (src/roles/roles.ts variants): an experiment's challenger. */
   variant?: string;
+  /** The probability this advice had of coming out as it did, when the advisor drew at random (an experiment's arm),
+   *  or null when it drew but can't say; left out, it was certain. Kept on the run's routing decision. */
+  p?: number | null;
+  /** The advisor's estimate of each configuration's chance of doing the work, by configuration, where it has one. */
+  estimates?: Record<string, number>;
 };
 /** Modules that suggest which configuration a run tries first (src/lib/modules.ts): to try a challenger on some work,
  *  or to apply what measuring found. An advisor only reorders or adds: what it suggests still runs only if every layer
@@ -95,7 +100,7 @@ export const ROUTE_ADVISORS = point<{ id: string; advise: (q: RouteQuestion) => 
 /** The routes to try for a run: the first advisor's, with which one and why, else the ones given. An advisor that
  *  throws is passed over. */
 /** Which advisor chose a run's configuration, why, and its tag. */
-export type RouteAdvised = { by: string; note: string; tag?: Record<string, unknown>; variant?: string };
+export type RouteAdvised = Omit<RouteAdvice, "routes"> & { by: string };
 
 export function advise(q: RouteQuestion): { routes: Route[]; advice: RouteAdvised | null } {
   for (const a of ROUTE_ADVISORS.list()) {
@@ -105,16 +110,55 @@ export function advise(q: RouteQuestion): { routes: Route[]; advice: RouteAdvise
     } catch {
       continue;
     }
-    if (got?.routes.length)
-      return {
-        routes: got.routes,
-        advice: { by: a.id, note: got.note, ...(got.tag ? { tag: got.tag } : {}), ...(got.variant ? { variant: got.variant } : {}) },
-      };
+    if (got?.routes.length) {
+      const { routes, ...rest } = got;
+      return { routes, advice: { by: a.id, ...rest } };
+    }
   }
   return { routes: q.routes, advice: null };
 }
 
 export type Picked = { route: Route; account: string; index: number; skipped: { route: string; why: string }[] };
+
+/** A routing decision as the event log keeps it (`route_chosen`, one per run started): every configuration it
+ *  considered, in order, each with the estimate an advisor gave it and why it was passed over; the one picked; and the
+ *  probability it had of being picked (1 when nothing was drawn at random, null when an advisor drew but can't say).
+ *  What off-policy estimates of another way of choosing are computed from (docs/plans/matching.md). */
+export type RouteChoice = {
+  role: string;
+  stage: string | null;
+  /** Where the list came from: `routes.<role>`, `routes.*`, the ticket, the `harness` setting. */
+  from: string;
+  candidates: { route: string; estimate?: number; skipped?: string }[];
+  route: string;
+  p: number | null;
+  /** The advisor that ordered the list, if one did. */
+  by: string | null;
+};
+
+/** The decision behind a pick from `routes` (in the order tried), with the advice that ordered them. */
+export function routeChoice(
+  o: { role: string; stage?: string | null; from: string },
+  routes: Route[],
+  picked: { route: Route; skipped: { route: string; why: string }[] },
+  advice: RouteAdvised | null,
+): RouteChoice {
+  const why = new Map(picked.skipped.map((s) => [s.route, s.why]));
+  return {
+    role: o.role,
+    stage: o.stage ?? null,
+    from: o.from,
+    candidates: routes.map((r) => {
+      const text = routeText(r);
+      const estimate = advice?.estimates?.[text];
+      const skipped = why.get(text);
+      return { route: text, ...(estimate !== undefined ? { estimate } : {}), ...(skipped ? { skipped } : {}) };
+    }),
+    route: routeText(picked.route),
+    p: advice ? (advice.p === undefined ? 1 : advice.p) : 1,
+    by: advice?.by ?? null,
+  };
+}
 
 /** The first configuration that can run now. `blocked` says why one can't (a layer switched off, a harness not
  *  installed, its connection held or over a cap), or null. */

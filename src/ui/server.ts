@@ -43,7 +43,7 @@ import { search } from "../memory/search.ts";
 import { health, listRepos, slotsOf } from "../pool/pool.ts";
 import { lastPoll, PrError, setShepherd, shepherdDefault, watchedNeedingWork } from "../prs/prs.ts";
 import { markdown } from "../render/markdown.ts";
-import { type Ctx, operations, perform, RESOURCES, type Record_, ResourceError } from "../resources/registry.ts";
+import { type Ctx, fieldsOf, operations, perform, RESOURCES, type Record_, ResourceError } from "../resources/registry.ts";
 import { loopMetrics } from "../review/learn.ts";
 import { createRole, listRoleInfo, type RolePatch, removeRole, restoreRole, roleHistory, setRole, withMakers } from "../roles/edit.ts";
 import { RoleError } from "../roles/roles.ts";
@@ -298,7 +298,7 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
             columns: r.columns,
             filters: r.filters,
             operations: operations(r),
-            fields: r.fields,
+            fields: fieldsOf(r),
           })),
         );
       // Every setting explained (src/settings/catalog.ts), with defaults for those config.json lacks.

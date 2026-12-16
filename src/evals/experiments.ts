@@ -305,7 +305,23 @@ export function adviseRoutes(db: Db, q: RouteQuestion, rng: () => number = () =>
     routes: [...challengers, ...base.filter((r) => !listed.has(routeText(r)))],
     note: `${e.id}: testing ${e.challenger} against ${e.incumbent} on ${q.role}'s ${e.task_type === ANY_TYPE ? "" : `${type} `}work`,
     tag: { experiment: e.id, arm: "challenger" },
+    p: challengerShare(db, e),
   };
+}
+
+/** The chance challengerTakes (and stageTakes) gives the challenger a ticket it may take within the budget: the coin, then Thompson
+ *  sampling once it has 3 judged runs (estimated by drawing). The run's routing decision keeps it. */
+function challengerShare(db: Db, e: Experiment): number {
+  const s = standings(db, e);
+  if (judged(s.challenger) < 3) return 0.5;
+  const n = 1000;
+  let wins = 0;
+  for (let i = 0; i < n; i++)
+    if (
+      beta(s.challenger.back + 1, s.challenger.failed + 1, Math.random) >= beta(s.incumbent.back + 1, s.incumbent.failed + 1, Math.random)
+    )
+      wins++;
+  return Math.round((500 * wins) / n) / 1000;
 }
 
 /** Thompson sampling on both arms' hand-back rates once the challenger has 3 judged runs: whether this draw favours
@@ -342,6 +358,7 @@ function adviseTrial(db: Db, q: RouteQuestion, e: Experiment, applied: RouteAdvi
     note: `${e.id}: trying ${tried(e)} on some of ${q.role}'s work`,
     tag: { experiment: e.id, arm: "challenger" },
     variant: e.id,
+    p: challengerShare(db, e),
   };
 }
 

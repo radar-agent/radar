@@ -39,7 +39,7 @@ import { roleShown } from "../tasks/stage-roles.ts";
 import { STAGE } from "../tasks/stages.ts";
 import { listStreams, streamCounts, streamOf } from "../tasks/streams.ts";
 import { listTickets, readyTickets, staleClaims, type Ticket } from "../tasks/tickets.ts";
-import { BRIEFING, SETUP_PROBLEMS } from "./briefing.ts";
+import { BRIEFING, SETUP_PROBLEMS, TICKET_NOTES } from "./briefing.ts";
 import { capabilityBrief } from "./capabilities.ts";
 
 type Brief = Pick<Ticket, "id" | "title" | "priority">;
@@ -135,7 +135,17 @@ function holdLine(h: { account: string } & Hold): string {
 }
 
 const short = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const tk = (t: Pick<Ticket, "id" | "title" | "priority">) => `${t.id} P${t.priority} "${short(t.title)}"`;
+/** A ticket in a line, with what modules note about it (TICKET_NOTES) in brackets. */
+const tk = (db: Db, t: Pick<Ticket, "id" | "title" | "priority">) => {
+  const notes = TICKET_NOTES.list().flatMap((f) => {
+    try {
+      return f(db, t.id) ?? [];
+    } catch {
+      return [];
+    }
+  });
+  return `${t.id} P${t.priority} "${short(t.title)}"${notes.length ? ` [${notes.join("; ")}]` : ""}`;
+};
 
 /** Problems with the setup that will bite: missing tools, repos that can't install, stale claims, the disk. */
 export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
@@ -218,7 +228,7 @@ export function situation(
             : "no checkout";
       const lease = t.lease_expires_at && t.lease_expires_at < nowMs() ? ", lease expired: the worker stopped" : "";
       const ran = workersTable.get(db, { ticket: t.id, epoch: t.claim_epoch })?.role ?? roleShown(db, t);
-      lines.push(`  - ${tk(t)}: ${ran}, ${where}, for ${ago(t.updated_at)}${lease}`);
+      lines.push(`  - ${tk(db, t)}: ${ran}, ${where}, for ${ago(t.updated_at)}${lease}`);
     }
   } else lines.push("- Nothing is being worked on.");
   // Machines that couldn't ready a repo's checkouts (src/machines/health.ts): ruled out for it until their retry.
@@ -246,7 +256,14 @@ export function situation(
   const todo = count("todo");
   if (todo) {
     lines.push(
-      `- Queued: ${todo} in todo; ${ready.length} ready now, ${waitHold ? `${waitHold} waiting on a hold, ` : ""}${todo - readyAll.length} waiting on blockers or a retry.${ready.length ? ` Next to start: ${ready.slice(0, 4).map(tk).join("; ")}.` : ""}`,
+      `- Queued: ${todo} in todo; ${ready.length} ready now, ${waitHold ? `${waitHold} waiting on a hold, ` : ""}${todo - readyAll.length} waiting on blockers or a retry.${
+        ready.length
+          ? ` Next to start: ${ready
+              .slice(0, 4)
+              .map((t) => tk(db, t))
+              .join("; ")}.`
+          : ""
+      }`,
     );
     const full = listRepos(db)
       .filter((r) => ready.some((t) => t.repo === r.name) && capacity(db, r.name) <= 0)

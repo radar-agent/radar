@@ -38,6 +38,7 @@ export const SECTIONS: Section[] = [
       "new#2",
       "new#3",
       "new#5",
+      "new#6",
       "done",
       "metrics",
       "finding",

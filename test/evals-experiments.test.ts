@@ -80,6 +80,14 @@ test("experiments: a baseline, then the challenger on some work, a win applied w
   const [exp] = runningExperiments(sim.db);
   assert.ok(exp);
   assert.deepEqual(tags(sim, first), [{ experiment: exp.experiment.id, arm: "challenger" }]);
+  // The routing decision keeps the chance the challenger had: the coin, before Thompson sampling has runs to weigh.
+  const chosen = sim.db.prepare("SELECT payload FROM events WHERE kind = 'route_chosen' AND ticket = ?").get(first) as { payload: string };
+  assert.deepEqual((({ by, p, route, candidates }) => ({ by, p, route, candidates }))(JSON.parse(chosen.payload)), {
+    by: "evals",
+    p: 0.5,
+    route: SONNET,
+    candidates: [{ route: SONNET }, { route: OPUS }],
+  });
   for (let i = 1; i < MIN_JUDGED; i++) assert.equal(routeOf(sim, await docs(sim, { minutes: 10 })), SONNET);
   // Work labelled no-experiment runs on the first configuration: the test's other arm.
   chance.draw = () => 0.99;

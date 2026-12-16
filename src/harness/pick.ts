@@ -8,7 +8,18 @@ import { loadRole } from "../roles/roles.ts";
 import { stageDef } from "../tasks/stages.ts";
 import { layerOff } from "./catalog.ts";
 import { modelInfo } from "./registry.ts";
-import { accountOf, advise, parseRoute, pickRoute, type Route, type RouteQuestion, routesFor, routeText } from "./routes.ts";
+import {
+  accountOf,
+  advise,
+  parseRoute,
+  pickRoute,
+  type Route,
+  type RouteChoice,
+  type RouteQuestion,
+  routeChoice,
+  routesFor,
+  routeText,
+} from "./routes.ts";
 
 /** The label on a ticket that left small models: it never runs on one again. */
 export const ESCALATED = "escalated";
@@ -43,7 +54,9 @@ export function routeForWork(
      *  never over the work's own model. */
     advise?: Omit<RouteQuestion, "routes" | "blocked">;
   },
-): { route: Route; account: string; index: number; advice: ReturnType<typeof advise>["advice"] } | { route: null; why: string } {
+):
+  | { route: Route; account: string; index: number; advice: ReturnType<typeof advise>["advice"]; choice: RouteChoice }
+  | { route: null; why: string } {
   let tier: "frontier" | "small" = "frontier";
   try {
     tier = loadRole(home, w.role).tier;
@@ -64,6 +77,13 @@ export function routeForWork(
       ? advise({ ...o.advise, ...(w.stage ? { stage: w.stage } : {}), routes: r.routes, blocked: cannot })
       : { routes: r.routes, advice: null };
   const p = pickRoute(a.routes, { available, held: o.held, blocked });
-  if (p.route) return { route: p.route, account: p.account, index: p.index, advice: a.advice };
+  if (p.route)
+    return {
+      route: p.route,
+      account: p.account,
+      index: p.index,
+      advice: a.advice,
+      choice: routeChoice({ role: w.role, stage: w.stage, from: r.from }, a.routes, p, a.advice),
+    };
   return { route: null, why: `no route for ${w.role} can run now (${r.from}): ${p.skipped.map((x) => `${x.route}: ${x.why}`).join("; ")}` };
 }
