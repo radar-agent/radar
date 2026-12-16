@@ -5,6 +5,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "tell",
+  text: { pos: 1 },
   help: 'radar tell <id> "<text>"      a message for its running worker, delivered between its steps',
   context: { proc: "cli" },
   run: async (c, a) => {

@@ -7,6 +7,7 @@ import { printRecord } from "../../output.ts";
 
 export default defineCommand({
   name: "voice describe",
+  text: { pos: 1 },
   help: 'radar voice describe <name> "<description>" | learn <name> <file>... | tune <name> --before f --after f [--accept]',
   context: { proc: "cli", console: "info" },
   run: (c, a) => {

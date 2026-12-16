@@ -64,6 +64,8 @@ export type Action = {
   help: string | string[];
   /** read: only looks; write: changes something in the service (recorded as a service_call event). */
   access: "read" | "write";
+  /** Its free-text arguments, as a command declares them (src/cli/command.ts `text`): words to search for, a title. */
+  text?: { flags?: readonly string[]; pos?: number };
   /** What it prints; a read may also return its `data`, which `--json` prints instead, for scripts. */
   run?: (c: ServiceCtx, a: ActionArgs) => Promise<string | { text: string; data: unknown }>;
   send?: Send;

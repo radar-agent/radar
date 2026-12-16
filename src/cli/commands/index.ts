@@ -1,6 +1,7 @@
 // Every command `radar` has, statically: the dispatcher (src/cli/main.ts) resolves a command line against this list,
 // and `radar help` (src/cli/help.ts) is built from it. A new command is a file under commands/ and a line here.
-import { type Command, MODULE_COMMANDS } from "../command.ts";
+import { setRadarText } from "../../policy/text.ts";
+import { type Command, MODULE_COMMANDS, textWords } from "../command.ts";
 import answer from "./answer.ts";
 import askEscalate from "./ask/escalate.ts";
 import ask from "./ask.ts";
@@ -420,3 +421,6 @@ COMMANDS.push(helpCommand(() => commands()));
 
 /** Every command: core's and the loaded modules'. */
 export const commands = (): Command[] => [...COMMANDS, ...MODULE_COMMANDS.list()];
+
+// The policy reads each command's free text as data, by the command's own declaration.
+setRadarText((argv) => textWords(commands(), argv));

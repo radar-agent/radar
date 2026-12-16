@@ -9,6 +9,7 @@ import { mediaBase, PR_CONTEXT, prCtx, scoped } from "./shared.ts";
 
 export default defineCommand({
   name: "pr review",
+  text: { flags: ["comment"] },
   help: 'radar pr review --event COMMENT|REQUEST_CHANGES|APPROVE --body "…" [--comment "path:line: text"]...',
   context: PR_CONTEXT,
   run: (c, a) => {

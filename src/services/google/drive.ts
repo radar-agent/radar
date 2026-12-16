@@ -220,6 +220,7 @@ type Permission = { id: string; type: string; role: string; emailAddress?: strin
 export const driveActions: Action[] = [
   {
     verb: "search",
+    text: { pos: 0 },
     access: "read",
     help: 'radar google search "<words>" [--type doc|sheet|slides|folder|pdf] [--in <folder>] [--limit 25]   files whose name or text has them',
     async run(c, a) {
@@ -245,6 +246,7 @@ export const driveActions: Action[] = [
   },
   {
     verb: "templates",
+    text: { pos: 0 },
     access: "read",
     help: 'radar google templates ["<words>"] [--in <folder>]   Docs, Sheets and decks named like templates (or everything in a templates folder)',
     async run(c, a) {
@@ -310,6 +312,7 @@ export const driveActions: Action[] = [
   },
   {
     verb: "mkdir",
+    text: { pos: 0 },
     access: "write",
     help: 'radar google mkdir "<name>" [--folder <parent>]   a new folder',
     async run(c, a) {
@@ -336,6 +339,7 @@ export const driveActions: Action[] = [
   },
   {
     verb: "rename",
+    text: { flags: ["to"] },
     access: "write",
     help: 'radar google rename <file> --to "<new name>"',
     async run(c, a) {

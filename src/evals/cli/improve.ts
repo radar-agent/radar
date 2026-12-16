@@ -246,6 +246,7 @@ export const improveWhy = defineCommand({
 
 export const improveTry = defineCommand({
   name: "improve try",
+  text: { flags: ["prompt", "append-prompt"] },
   group: "agents",
   flags: [
     "description",

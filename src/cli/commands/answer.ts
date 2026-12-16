@@ -6,6 +6,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "answer",
+  text: { pos: 1 },
   help: 'radar answer <ask-id> <N | r | "your own words">   the lead answers workers\' asks; yours are yours',
   context: { proc: "cli", console: "info" },
   run: (c, a) => {

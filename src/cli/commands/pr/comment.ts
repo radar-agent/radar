@@ -9,6 +9,7 @@ import { mediaBase, PR_CONTEXT, prCtx, scoped } from "./shared.ts";
 
 export default defineCommand({
   name: "pr comment",
+  text: { pos: 0 },
   context: PR_CONTEXT,
   run: (c, a) => {
     const f = flag(a, "file");

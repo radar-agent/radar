@@ -9,6 +9,7 @@ import { autonomyInput, said, streamInput } from "./shared.ts";
 
 export default defineCommand({
   name: "stream set",
+  text: { flags: ["goal", "milestone", "done-when", "title-match"] },
   help: `radar stream set <name> --<flag> <value>...   change one (a list flag replaces that list; none clears it)
           [--goal "…"] [--milestone "…"] [--done-when "…"]   what it's for, the next checkable step, how to tell
           [--autonomy 0-3|off|ask|queue|plan --why "…"]   how far Radar drives its work: off (only you queue it), ask

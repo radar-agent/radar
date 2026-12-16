@@ -38,6 +38,11 @@ type Common = {
   /** The command as a typed tool an agent may call instead of typing it (src/tools/): an accelerator, never the only
    *  way. Optional; without the tools module it's unused, and agents type the command as before. */
   tool?: CommandTool;
+  /** Its free-text arguments: data it stores or sends (a handoff, a note's body, a question), never run or read as a
+   *  path, so the policy doesn't read a command or a path in them as one (src/policy/text.ts). `flags`: flags whose
+   *  value is text; `pos`: its words after its name, from this index on. Flags whose value is prose in any program
+   *  (--why, --body, --brief, --title, --description, --handoff, …) count without saying. */
+  text?: { flags?: readonly string[]; pos?: number };
 };
 
 /** A command's arguments as a schema: each property a flag (`--name value`; true for a bare flag, an array for a
@@ -95,3 +100,33 @@ export function resolve(commands: readonly Command[], pos: string[]): { command:
 
 /** Commands modules add (src/lib/modules.ts). Each sets `group`, the `radar help` section its entries go at the end of. */
 export const MODULE_COMMANDS = point<Command>("commands");
+
+/** Which of a command line's words (those after `radar`) are free text its command declares (`text`), read the way
+ *  `parse` and `resolve` read them: for the policy (src/policy/text.ts). */
+export function textWords(commands: readonly Command[], argv: string[]): boolean[] {
+  const text = argv.map(() => false);
+  const pos: number[] = [];
+  const values: { flag: string; at: number }[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string;
+    if (a === "--") {
+      for (let j = i + 1; j < argv.length; j++) pos.push(j);
+      break;
+    }
+    if (a.startsWith("--")) {
+      const flag = a.slice(2).split("=")[0] as string;
+      if (a.includes("=")) values.push({ flag, at: i });
+      else if (argv[i + 1] !== undefined && !(argv[i + 1] as string).startsWith("--")) values.push({ flag, at: ++i });
+    } else if (a === "-p" && argv[i + 1]) i++;
+    else if (a !== "-f") pos.push(i);
+  }
+  const r = resolve(
+    commands,
+    pos.map((i) => argv[i] as string),
+  );
+  const decl = r?.command.text;
+  if (!r || !decl) return text;
+  if (decl.pos !== undefined) for (const i of pos.slice(pos.length - r.pos.length + decl.pos)) text[i] = true;
+  for (const v of values) if (decl.flags?.includes(v.flag)) text[v.at] = true;
+  return text;
+}

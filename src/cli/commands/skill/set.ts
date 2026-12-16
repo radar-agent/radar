@@ -7,6 +7,7 @@ import { SKILL_CONTEXT } from "./shared.ts";
 
 export default defineCommand({
   name: "skill set",
+  text: { flags: ["append-body"] },
   help: `radar skill set <name> [--description "…"] [--body "…" | --append-body "…"]   change a skill (a built-in one gets
                                your copy, which overrides it)`,
   context: SKILL_CONTEXT,

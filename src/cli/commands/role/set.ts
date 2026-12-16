@@ -7,6 +7,7 @@ import { afterChange, patchOf, ROLE_CONTEXT } from "./shared.ts";
 
 export default defineCommand({
   name: "role set",
+  text: { flags: ["prompt"] },
   help: `radar role set <name> [--description|--prompt|--script|--tier|--skills|--domains|--budget|--kind worker|system …]
                                [--models "<configuration> …"] [--tools read,write,… --read-only true|false
                                --commits true|false --mcp a,b --services a,b --plugins a,b --why "…"]   change one (what widens it,

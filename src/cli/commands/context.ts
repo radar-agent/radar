@@ -9,6 +9,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "context",
+  text: { flags: ["task"] },
   help: 'radar context <ticket> | --role <r> --task "…" [--show]   the compiled starting context and its size',
   context: { proc: "cli", console: "info" },
   run: (c, a) => {

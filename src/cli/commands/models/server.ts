@@ -5,6 +5,7 @@ import { MODELS_CONTEXT } from "./shared.ts";
 
 export default defineCommand({
   name: "models server",
+  text: { flags: ["name"] },
   help: 'radar models server probe <url> | add <id> --url <url> --model <id>[:context]... [--name "…"] | remove <id>',
   context: MODELS_CONTEXT,
   run: () => {

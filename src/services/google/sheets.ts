@@ -167,6 +167,7 @@ export const sheetsActions: Action[] = [
   },
   {
     verb: "sheet-tab",
+    text: { flags: ["add", "delete", "rename", "to"] },
     access: "write",
     help: 'radar google sheet-tab <sheet> --add "<name>" | --delete "<name>" | --rename "<old>" --to "<new>"   manage its tabs',
     async run(c, a) {

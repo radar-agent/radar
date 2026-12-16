@@ -9,6 +9,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "note",
+  text: { pos: 1 },
   help: 'radar note <id> "<text>"      append to the ticket\'s history and context file (read by its next run)',
   tool: {
     doc: "Add a note to a ticket's history and its context file, which its next run reads.",

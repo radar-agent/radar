@@ -11,6 +11,7 @@ import { MCP_CONTEXT, mcpName } from "./shared.ts";
 
 export default defineCommand({
   name: "mcp add",
+  text: { flags: ["doc"] },
   help: [
     "radar mcp add notion             Notion's hosted server (OAuth: /mcp in the lead's tab once; or --secret NAME with an MCP token)",
     'radar mcp add <name> --url <https://…/mcp> [--secret NAME] [--header X-Api-Key] [--prefix "Bearer "] [--oauth]',

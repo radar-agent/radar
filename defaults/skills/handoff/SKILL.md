@@ -10,4 +10,4 @@ A handoff answers, in under 200 words:
 3. **Surprises:** anything that contradicted the brief, an assumption you made, a rule you departed from and why.
 4. **Next step:** the single thing the next person should do first.
 
-Record it with `radar done <ticket> --handoff "…"`. File follow-ups as tickets (`radar new "…" --discovered-from <ticket>`) instead of describing them here.
+Record it with `radar done <ticket> --handoff '…'`. Put the text in single quotes, or for a long one in a heredoc with a quoted delimiter (`--handoff "$(cat <<'EOF'` … `EOF` `)"`): in double quotes, the shell runs anything in backticks or `$(…)`. File follow-ups as tickets (`radar new "…" --discovered-from <ticket>`) instead of describing them here.

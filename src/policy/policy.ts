@@ -22,19 +22,9 @@ import { APP_ROOT } from "../lib/home.ts";
 import { point } from "../lib/modules.ts";
 import type { Role } from "../roles/roles.ts";
 import { defaultRole, STAGE } from "../tasks/stages.ts";
-import {
-  canon,
-  gitArgs,
-  gitConfigWrites,
-  globCouldName,
-  netProblem,
-  normalizeCommand,
-  segments,
-  touches,
-  within,
-  withoutText,
-  words,
-} from "./shell.ts";
+import { gitChange, gitCommands } from "./git.ts";
+import { canon, gitArgs, gitConfigWrites, globCouldName, netProblem, normalizeCommand, segments, touches, within, words } from "./shell.ts";
+import { readText, withoutText } from "./text.ts";
 
 export type Call = { tool: Tool | "other"; name: string; input: Record<string, unknown>; cwd: string };
 export type Decision = { allow: true } | { allow: false; reason: string };
@@ -73,8 +63,10 @@ const checkoutOf = (p: string, pool: string): string | null => {
 
 const isEnvFile = (p: string) => /(^|\/)\.env(\.[^/]*)?$/.test(p) && !/\.(example|sample|template)$/.test(p);
 
-/** Commands a read-only role may run (first word, or first two for git/radar). */
+/** Commands a role that reads through its shell may run (first word, or first two or three for radar); git's reads are
+ *  known by what they change (src/policy/git.ts). */
 const READ_ONLY = new Set([
+  "cd",
   "ls",
   "cat",
   "head",
@@ -100,15 +92,6 @@ const READ_ONLY = new Set([
   "date",
   "which",
   "sed -n",
-  "git log",
-  "git show",
-  "git diff",
-  "git status",
-  "git blame",
-  "git branch",
-  "git rev-parse",
-  "git ls-files",
-  "git grep",
   "radar get",
   "radar search",
   "radar show",
@@ -464,11 +447,6 @@ const SETTINGS_CMD =
 const PERSON_ONLY_CMD =
   /\bradar\s+services?\s+set\b[^\n]*--grant\b|\bradar\s+repo\s+(step|services|env)\b|\bradar\s+machines?\s+set\b|\bradar\s+patch\s+machines?\b[^\n]*--repos\b|\bradar\s+(patch\s+repos?|repo\s+set)\b[^\n]*--(steps|install|path|lockfiles)\b|\bradar\s+patch\s+config\b[^\n]*--(registries|mcpServers|forges|agentEnvPass|agentGithubToken|hubUrl|hubPort|uiPort|hookPort|autonomyMax|autonomyPinned)\b|\bradar\s+(streams?\s+(new|create|set)|(patch|create)\s+streams?)\b[^\n]*--(autonomy[-_]max|pin|unpin|pinned)\b/;
 
-/** Git commands that change history, the index's commits or which branch is checked out. */
-const GIT_CHANGES = git(
-  String.raw`(commit|merge|rebase|cherry-pick|revert|am|pull|reset|stash|tag|switch|update-ref|notes|checkout\s+(-[bB]\b|--orphan|[^-\s][^\s]*\s*$)|branch\s+(-[dDmMcCf]\b|--(delete|move|copy|force)\b))`,
-);
-
 /** An AI attribution line in a commit or PR command: a Co-Authored-By naming an AI, or a "Generated with" line. */
 export const AI_ATTRIBUTION =
   /co-authored-by:[^\n"']*(claude|anthropic|openai|codex|copilot|gpt|gemini|cursor|\bpi\b|noreply@(anthropic|openai))|generated (with|by) \[?(claude|codex|pi|cursor|copilot|chatgpt)/i;
@@ -570,6 +548,17 @@ function writeProblemGlob(raw: string, cwd: string, home: Home): string | null {
 }
 
 export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): Decision {
+  const d = judge(call, role, home, o);
+  // Backticks in double quotes run: a refusal of text with them says how to write text that doesn't.
+  if (!d.allow && call.tool === "bash" && readText(String(call.input.command ?? "")).backticks)
+    return {
+      allow: false,
+      reason: `${d.reason}. (Backticks in your text run as a command inside double quotes: put text in single quotes, or in a heredoc with a quoted delimiter, <<'EOF')`,
+    };
+  return d;
+}
+
+function judge(call: Call, role: Role, home: Home, o: PolicyOpts): Decision {
   const deny = (reason: string): Decision => ({ allow: false, reason });
   // A harness that reads files through its shell (Codex has no separate read tool) may run read-only commands for a
   // role whose tools only read: the shell stands in for read, grep and find.
@@ -694,10 +683,19 @@ export function decide(call: Call, role: Role, home: Home, o: PolicyOpts = {}): 
       return deny("which PRs Radar follows is the person's call (or the lead's, with them): suggest the command");
     if (/\bradar\s+(repo\s+add|create\s+repos?)\b/.test(cmd) && !role.configures.includes("repo"))
       return deny("adding a repo is the person's call: suggest the command instead");
-    if (!role.commits && GIT_CHANGES.test(cmd))
-      return deny(
-        `the ${role.name} role doesn't change the branch it's on (no commits, merges, rebases, resets or branch switches): look, run and report; Radar discards what's left in the checkout`,
-      );
+    // Git, by what each command changes (src/policy/git.ts): a role that doesn't commit keeps its branch; a read-only
+    // role keeps its working tree and index too.
+    for (const g of gitCommands(cmd)) {
+      const change = gitChange(g);
+      if (change === "branch" && !role.commits)
+        return deny(
+          `the ${role.name} role doesn't change the branch it's on (no commits, merges, rebases, resets, stashes or branch switches): look, run and report; git's reads (log, diff, show, merge-base, fetch, stash list) are fine. Radar discards what's left in the checkout`,
+        );
+      if (change && role.readOnly)
+        return deny(
+          `the ${role.name} role is read-only: \`git ${g.sub}\` changes the checkout (its working tree, index or settings). Git's reads (log, diff, show, status, merge-base, fetch) are fine; say what should change in your handoff`,
+        );
+    }
     // Read-only roles with a shell run any command a worker may; they are bound by what their shell writes (above),
     // not by a command list. READ_ONLY applies only through `shellReads`.
   }
@@ -727,9 +725,17 @@ export function typedProblem(actor: string, text: string): string | null {
   return null;
 }
 
-/** Why a command isn't one a read-only role may run (each segment's command on the list, no writing to files), or null. */
+/** Why a command isn't one a read-only role may run (each segment's command on the list or a git read, no writing to
+ *  files), or null. A git read with `-c` or `--exec-path` isn't one: those set what git runs. */
 function readOnlyProblem(role: Role, cmd: string): string | null {
-  for (const seg of segments(cmd)) {
+  for (const seg of segments(withoutText(cmd))) {
+    const g = gitArgs(seg);
+    if (g) {
+      if (gitChange(g) || g.opts.some((o) => /^(-c|--config-env|--exec-path)/.test(o)))
+        return `the ${role.name} role is read-only: \`${seg.slice(0, 60)}\` isn't a git read`;
+      if (/\s>{1,2}\s*[^&]/.test(seg)) return `the ${role.name} role is read-only: no redirecting output to files`;
+      continue;
+    }
     const words = seg.replace(/^(\w+=\S+\s+)+/, "").split(/\s+/);
     const one = words[0] ?? "";
     const two = `${one} ${words[1] ?? ""}`;

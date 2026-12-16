@@ -9,6 +9,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "ask",
+  text: { pos: 0, flags: ["option"] },
   help: 'radar ask "<question>" [--why "…"] [--option "choice | cost | risk"]... [--recommend N] [--see ref]... [--ticket id]',
   tool: {
     doc: "Ask your lead (today, Radar) a question you can't settle yourself; a worker's ticket waits on the answer.",
