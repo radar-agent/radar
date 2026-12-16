@@ -106,7 +106,13 @@ export default {
             ? `Radar is trying a version of ${p.role} (${p.id}): ${p.change}, because ${first(String(p.why ?? ""), 200)}. It runs on some of ${p.role}'s work against the role as written, inside the exploration budget; radar improve history ${p.role} shows how it goes`
             : p.kind === "stage"
               ? `Radar is trying ${p.change} (${p.id}), because ${first(String(p.why ?? ""), 200)}. It runs some of that stage's work, inside the exploration budget; radar improve history ${p.challenger} shows how it goes`
-              : `Radar started an A/B test (${p.id}): ${p.challenger} against ${p.incumbent} on some of ${p.role}'s ${p.type} work, inside the exploration budget. Nothing to do; it reports what it finds`,
+              : `Radar started an A/B test (${p.id}): ${p.challenger} against ${p.incumbent} on some of ${p.role}'s ${p.type && p.type !== "*" ? `${p.type} ` : ""}work${p.why ? `, because ${first(String(p.why), 200)}` : ""}, inside the exploration budget. Nothing to do; it reports what it finds`,
+      },
+      {
+        kind: "exploration_over_budget",
+        quiet: true,
+        text: (p) =>
+          `Experiments went past the exploration budget on ${p.account}: ${Math.round(Number(p.share) * 100)}% of its tokens over the last week, against ${Math.round(Number(p.budget) * 100)}%. Challengers get no more work there until it's back under; nothing is wrong. Tell the person if it matters to them (the budget is theirs: radar improve budget)`,
       },
       {
         kind: "improvement_reverted",
@@ -118,7 +124,7 @@ export default {
     );
     GLANCE.add(
       "- *How configurations do*: `radar eval scorecard [--role coder] [--since 30d]` (real runs per role, task type and configuration: handed back, rounds, tokens, cost, time; different configurations got different work, so it points at what's worth testing).",
-      '- *Radar improving itself*: `radar improve` (the tests running, the changes in effect, what waits for the person, and their limits; `radar improve why <id>` explains one). `radar improve history <role>` is everything tried on a role: what changed, why, what got better and what got worse. Try one change to a role on real work with `radar improve try <role> --append-prompt "…"|--prompt|--description|--skills|--tools|--budget … --why "what it should improve"` (the tuner proposes these too); `radar improve stop <exp-…>` ends a test. Undo a change with `radar improve revert <id> --why "…"`; the level, pins, budget and deciding a proposal are the person\'s.',
+      '- *Radar improving itself*: `radar improve` (the tests running, the changes in effect, what waits for the person, and their limits; `radar improve why <id>` explains one). `radar improve history <role>` is everything tried on a role: what changed, why, what got better and what got worse. Try one change to a role on real work with `radar improve try <role> --append-prompt "…"|--prompt|--description|--skills|--tools|--budget … --why "what it should improve"`, or other configurations for it with `radar improve try <role> --models "<configuration> …" [--type docs] --why "…"` (the tuner proposes these too); `radar improve stop <exp-…>` ends a test. Undo a change with `radar improve revert <id> --why "…"`; the level, pins, budget and deciding a proposal are the person\'s.',
     );
     // The limits on Radar changing itself are the person's: an agent setting them would set its own limits. Matches
     // flags between the words; src/evals/controls.ts and improve.ts refuse an agent's actor too.

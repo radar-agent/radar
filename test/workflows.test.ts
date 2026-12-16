@@ -194,6 +194,11 @@ test("stage experiments: a challenger role runs some of a stage's work, and a wi
     () => tryStage(s.db, s.w.home, LEAD, { stage: "gate-review", challenger: "researcher", hypothesis: "x", mayTry }),
     /runs once/,
   );
+  // The gate's verifier neither: a one-shot has no hand-back to judge, so the refusal says what to do instead.
+  assert.throws(
+    () => tryStage(s.db, s.w.home, LEAD, { stage: "gate-verify", challenger: "researcher", hypothesis: "x", mayTry }),
+    /no hand-back or failure of its own.*radar usage --by stage/,
+  );
   assert.throws(() => tryStage(s.db, s.w.home, "agent:worker-rd-9", { stage: "build", challenger: "shepherd", hypothesis: "x", mayTry }));
   const build = async (draw: number, minutes: number, labels: string[] = []) => {
     chance.draw = () => draw;

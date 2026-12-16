@@ -8,7 +8,7 @@ import { loadRole } from "../roles/roles.ts";
 import { stageDef } from "../tasks/stages.ts";
 import { layerOff } from "./catalog.ts";
 import { modelInfo } from "./registry.ts";
-import { advise, parseRoute, pickRoute, type Route, type RouteQuestion, routesFor, routeText } from "./routes.ts";
+import { accountOf, advise, parseRoute, pickRoute, type Route, type RouteQuestion, routesFor, routeText } from "./routes.ts";
 
 /** The label on a ticket that left small models: it never runs on one again. */
 export const ESCALATED = "escalated";
@@ -41,7 +41,7 @@ export function routeForWork(
     ownServer?: (r: Route) => boolean;
     /** Asks the route advisors (ROUTE_ADVISORS) to reorder or add to the list: only where the run will start, and
      *  never over the work's own model. */
-    advise?: Omit<RouteQuestion, "routes">;
+    advise?: Omit<RouteQuestion, "routes" | "blocked">;
   },
 ): { route: Route; account: string; index: number; advice: ReturnType<typeof advise>["advice"] } | { route: null; why: string } {
   let tier: "frontier" | "small" = "frontier";
@@ -50,18 +50,20 @@ export function routeForWork(
   } catch {}
   const r = routesFor(cfg, w.role, tier, o.installed, w.model ?? null);
   const legacy = r.from.startsWith("harness ");
-  const a = o.advise && !w.model ? advise({ ...o.advise, routes: r.routes }) : { routes: r.routes, advice: null };
-  const p = pickRoute(a.routes, {
-    available: (h) => legacy || o.installed(h),
-    held: o.held,
-    blocked: (x) => {
-      const info = modelInfo(x);
-      const frontier = Boolean(w.stage && stageDef(w.stage)?.frontier);
-      if ((frontier || w.labels?.includes(ESCALATED)) && isSmall(cfg, x))
-        return frontier ? `${w.stage} runs on a frontier model` : "moved off small models";
-      return layerOff(cfg, x, { custom: info.custom || Boolean(o.ownServer?.(x)), supported: info.efforts }) ?? o.fits?.(x) ?? null;
-    },
-  });
+  const available = (h: HarnessName) => legacy || o.installed(h);
+  const blocked = (x: Route) => {
+    const info = modelInfo(x);
+    const frontier = Boolean(w.stage && stageDef(w.stage)?.frontier);
+    if ((frontier || w.labels?.includes(ESCALATED)) && isSmall(cfg, x))
+      return frontier ? `${w.stage} runs on a frontier model` : "moved off small models";
+    return layerOff(cfg, x, { custom: info.custom || Boolean(o.ownServer?.(x)), supported: info.efforts }) ?? o.fits?.(x) ?? null;
+  };
+  const cannot = (x: Route) => (available(x.harness) ? null : `${x.harness} isn't installed`) ?? blocked(x) ?? o.held(accountOf(x));
+  const a =
+    o.advise && !w.model
+      ? advise({ ...o.advise, ...(w.stage ? { stage: w.stage } : {}), routes: r.routes, blocked: cannot })
+      : { routes: r.routes, advice: null };
+  const p = pickRoute(a.routes, { available, held: o.held, blocked });
   if (p.route) return { route: p.route, account: p.account, index: p.index, advice: a.advice };
   return { route: null, why: `no route for ${w.role} can run now (${r.from}): ${p.skipped.map((x) => `${x.route}: ${x.why}`).join("; ")}` };
 }

@@ -29,9 +29,9 @@ radar improve revert imp-3 --why "rounds went up"
 |---|---|---|
 | Level | `apply`: Radar applies what wins and tells you. `propose`: each change waits for `radar improve accept` or `reject`. `off`: nothing changes. Set for every role, or with `--role` for one (`radar improve level default --role R` makes a role follow every role's again) | apply |
 | Pin | A pinned role runs on its routes as you wrote them, over any change applied before the pin, and Radar tries no change to it. Radar may still measure it | none pinned |
-| Budget | The share of each connection's use experiments may take (up to 50%), and a cap a month in dollars on metered connections | 10%, no cap |
+| Budget | The share of each connection's use experiments aim to stay within (up to 50%), and a cap a month in dollars on metered connections. It's a target: once experiments reach it on a connection, challengers get no more work there; the one task that crossed it finishes, so going a little past is expected. `radar improve` shows each connection's share this week, and Radar tells you if experiments went well past it | 10%, no cap |
 
-**Only you set these.** The level, pins and budget, and accepting or turning down a proposed change, are yours: Radar refuses them to every agent, the lead included, and its own checks (`radar eval invariants`) report any change made to a pinned role, past your level, or without its report. Anyone may undo an applied change, since undoing only goes back to what you had.
+**Only you set these.** The level, pins and budget, and accepting or turning down a proposed change, are yours: Radar refuses them to every agent, the lead included, and its own checks (`radar eval invariants`) report any change made to a pinned role, past your level, or without its report. Going past the budget isn't one of those checks: it's news (`exploration_over_budget`), since the budget is a target Radar steers by. Anyone may undo an applied change, since undoing only goes back to what you had.
 
 A change that **widens** what a role may do (more tools, MCP servers or services, or read-only switched off) is tried only when General's autonomy ceiling is `drive` ([Autonomy](/docs/automation/autonomy)). Below that, Radar refuses to test it, and a winner that widens a role waits for you whatever the level.
 
@@ -53,6 +53,17 @@ radar improve stop exp-7 --why "the repo's tests are broken this week"
 
 **The record.** `radar improve history <role>` lists every test on a role, newest first: what was tried, why and by whom, how it ended, what got better and what got worse, and whether the change is still in effect. `radar role show <role>` sums it up in one line. The tuner reads the same history before it proposes, so it builds on what won and doesn't repeat what lost.
 
+## Try other models for a role
+
+```sh
+radar improve try coder --models "claude/subscription/sonnet@medium" --type docs \
+  --why "docs pages are short; a cheaper model may write them as well"
+radar improve try researcher --models "pi/openrouter/deepseek/deepseek-v4-pro claude/subscription/sonnet" \
+  --why "most research tasks here are look-ups"
+```
+
+`radar improve try <role> --models "<configuration> …"` tests other configurations for a role (which model a task runs on, and how it's paid for), best first, against the one the role tries first now, without touching the role itself. They don't have to be on the role's list, but each must be switched on (`radar models`), and the list can't include the configuration it's tested against. `--type <kind>` keeps the test to one kind of work (`docs`, `fix`, `pr-round`…; the [scorecard](/docs/insights/usage#which-model-does-each-kind-of-work-best) lists the kinds), and without it the test runs on all of the role's work. It runs like the tests Radar starts on its own (below), and a winner goes first for that role and kind of work. `--models` is tried on its own: a change to the role is a separate `radar improve try`.
+
 ## Try another role on a stage
 
 ```sh
@@ -62,16 +73,18 @@ radar improve try --stage pr-round --role codegen-fixer --workflow app-prs --why
 
 A **stage** is one step of the work, such as building a change or working a pull request's checks ([Workflows](/docs/automation/workflows)). `radar improve try --stage <stage> --role <role>` runs that role on some of the stage's tasks, against the role that runs it now (`--against <role>` names it, when a workflow gives some work another one). `--workflow <name>` keeps the test to the work that workflow chooses for. Both roles are measured the same way as any test, and the tasks that the person or Radar gave a role of their own aren't touched.
 
-When the challenger wins, the stage runs as it from then on, as a change of kind `stage` (`radar improve` lists it, `radar improve revert` undoes it). The test is recorded on both roles' history. It works on stages a worker runs (`build`, `research`, `plan`, `stream-plan`, `pr-round`, `stepback`); a one-shot stage such as the review gate's is changed with a workflow and compared with `radar workflow numbers`.
+When the challenger wins, the stage runs as it from then on, as a change of kind `stage` (`radar improve` lists it, `radar improve revert` undoes it). The test is recorded on both roles' history. It works on stages a worker runs (`build`, `research`, `plan`, `stream-plan`, `pr-round`, `stepback`). The review gate's review and verify steps run once each as a single answer, not as a task that's handed back or fails, and what makes a review good (the real problems it finds, the noise it doesn't) only shows later, so there's nothing yet to judge a test by. Change their role with a workflow and compare with `radar workflow numbers` or `radar usage --by stage`.
 
 ## How Radar finds a change
 
 Radar tests on your real work. A role change runs on all of a role's work from the moment it's tried. When a role lists more than one configuration (`radar models route coder …`), Radar may try the next one against the one it tries first, on one kind of work at a time:
 
 1. **It waits for a baseline.** A test of a configuration starts only once the configuration tried first has finished six tasks of that kind in the last 30 days.
-2. **The challenger gets some of the tasks.** About half of new tasks of that kind are candidates; Radar then leans away from a challenger that's doing clearly worse, and stops when experiments have used their share of the connection's tokens over the last week (the budget). A task the challenger already ran never goes back to it, and a task labelled `no-experiment` never goes to one. Your switches and usage limits apply as always, and a challenger's work goes through the same review and checks.
-3. **The test ends when both sides have six tasks judged** (handed back, or failed). Radar compares the two sides on quality (how often they handed back, and per task the PR rounds, review findings, step-backs and escalations) and on spend (tokens, cost at list price, time). A measure counts as better or worse when it moved by a fifth (a per-task measure also by at least 0.2; hand-backs by more than the statistical margin). The challenger **wins** if nothing on quality got worse and either something on quality got better, or something on spend got better and nothing on spend got worse. Better work at more tokens wins, and the report says so. It **loses** if it handed back clearly less often, or won nothing after 18 tasks. A test that gets too few tasks stops after 30 days. A configuration that lost isn't tried again for 30 days.
+2. **The challenger gets some of the tasks.** About half of new tasks of that kind are candidates; Radar then leans away from a challenger that's doing clearly worse, and stops when experiments have used their share of the connection's tokens over the last week (the budget). A task the challenger already ran never goes back to it, and a task labelled `no-experiment` never goes to one. Your switches and usage limits apply as always, and a challenger's work goes through the same review and checks. While the challenger can't run (its connection hit a usage limit, or you switched it off), it gets no tasks; they run as usual.
+3. **The test ends when both sides have six tasks judged** (handed back, or failed). A task counts for the side it actually ran on, as Radar recorded when it started: one meant for the challenger that ended up on the usual model counts for the usual model, and costs the budget nothing. Radar compares the two sides on quality (how often they handed back, and per task the PR rounds, review findings, step-backs and escalations) and on spend (tokens, cost at list price, time). A measure counts as better or worse when it moved by a fifth (a per-task measure also by at least 0.2; hand-backs by more than the statistical margin). The challenger **wins** if nothing on quality got worse and either something on quality got better, or something on spend got better and nothing on spend got worse. Better work at more tokens wins, and the report says so. It **loses** if it handed back clearly less often, or won nothing after 18 tasks. A test that gets too few tasks stops after 30 days. A configuration that lost isn't tried again for 30 days.
 4. **A win becomes a change** at your level: applied and reported, or waiting for you.
+
+A kind of work is the step a task's run was when it isn't the task's own work (`pr-round`, `plan`, `stepback`), and otherwise comes from its labels and title (`docs`, `fix`, `feature`…), or is `build` (`research` outside a repo).
 5. **Radar keeps watching.** If the role's next tasks after the change hand back clearly less often than the challenger did in the test, Radar undoes the change and tells you why. Undoing a role change puts back only the fields it changed, so your own edits since stay.
 
 ```sh
@@ -82,7 +95,7 @@ radar improve why exp-5
 
 Radar settles tests and checks applied changes once an hour, while it's running work. Every step is an event: `experiment_started`, `route_advised` (with the test's tag, and the version on a role test's run), `experiment_ended`, `improvement_applied`, `improvement_reverted`, `tuning_filed`, and `role_changed` when a role change is applied or undone.
 
-**What it doesn't do yet.** Radar only tests configurations a role already lists, so adding a model means adding it to a role's routes. A role test runs on all of the role's work, not one kind of it, and a role whose tasks run with no configuration set (`radar models route`) can't run a version. A task that fails on a challenger goes back to the role as it is, but the failure still counts as one of its attempts. Changing a skill's own text, testing several changes at once, and replaying past work offline come later ([the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/evals.md)).
+**What it doesn't do yet.** On its own, Radar only tests configurations a role already lists; to test another, name it with `radar improve try <role> --models`. A role test runs on all of the role's work, not one kind of it, and a role whose tasks run with no configuration set (`radar models route`) can't run a version. A task that fails on a challenger goes back to the role as it is, but the failure still counts as one of its attempts. Changing a skill's own text, testing several changes at once, and replaying past work offline come later ([the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/evals.md)).
 
 The RSI loop is the **evals** module ([A core, and modules you can take out](/docs/concepts/how-radar-works#a-core-and-modules-you-can-take-out)). Without it, every role runs on its routes exactly as written.
 

@@ -13,6 +13,7 @@ import * as workers from "../src/data/tables/workers.ts";
 import { scorecard, scorecardText, taskType } from "../src/evals/scorecard.ts";
 import { loadModules } from "../src/lib/modules.ts";
 import { addRepo } from "../src/pool/pool.ts";
+import { TASK_KINDS } from "../src/tasks/kinds.ts";
 import { createTicket, patchTicket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -49,12 +50,44 @@ function ran(o: {
   return t.id;
 }
 
-test("task types come from labels, then a conventional title, then whether there's a repo", () => {
-  assert.equal(taskType({ repo: "app", labels: ["documentation"], title: "Explain retries" }), "docs");
-  assert.equal(taskType({ repo: "app", labels: [], title: "fix(api): retry on 503" }), "fix");
-  assert.equal(taskType({ repo: "app", labels: [], title: "Docs: the retry setting" }), "docs");
-  assert.equal(taskType({ repo: "app", labels: [], title: "Retry on 503" }), "other");
-  assert.equal(taskType({ repo: null, labels: [], title: "Which queue library?" }), "research");
+test("task types: a module's kind first, then the stage, labels, a conventional title, then the ticket's own work", () => {
+  const t = (o: { labels?: string[]; title?: string; repo?: string | null; stage?: string | null; role?: string | null }) =>
+    taskType({ id: "rd-1", title: o.title ?? "Retry on 503", labels: o.labels ?? [], repo: o.repo === undefined ? "app" : o.repo, ...o });
+  // A stage that isn't a ticket's own work is its own kind, whatever the ticket says.
+  assert.equal(t({ stage: "pr-round", labels: ["docs"] }), "pr-round");
+  assert.equal(t({ stage: "stepback", title: "fix: retry on 503" }), "stepback");
+  assert.equal(t({ stage: "plan" }), "plan");
+  // Without a stage, the one whose role the run is.
+  assert.equal(t({ stage: null, role: "shepherd" }), "pr-round");
+  // A ticket's own work: its labels, then a conventional title, then build in a repo or research outside one.
+  assert.equal(t({ stage: "build", labels: ["documentation"], title: "Explain retries" }), "docs");
+  assert.equal(t({ stage: "build", title: "fix(api): retry on 503" }), "fix");
+  assert.equal(t({ stage: "build", title: "Docs: the retry setting" }), "docs");
+  assert.equal(t({ stage: "build" }), "build");
+  assert.equal(t({}), "build", "a run in a repo with nothing else to go on is a build");
+  assert.equal(t({ repo: null, title: "Which queue library?" }), "research");
+  assert.equal(t({ repo: null, labels: ["docs"], title: "Write up the retry policy" }), "docs");
+
+  // A module that knows a ticket's kind is asked first; one that has no answer, or throws, is passed over.
+  loadModules([
+    ...MODULES,
+    {
+      id: "kinds-test",
+      doc: "a ticket's kind, from its key",
+      register: () =>
+        TASK_KINDS.add(
+          {
+            id: "broken",
+            kindOf: () => {
+              throw new Error("no");
+            },
+          },
+          { id: "keys", kindOf: (q) => (q.id === "rd-9" ? "migration" : null) },
+        ),
+    },
+  ]);
+  assert.equal(taskType({ id: "rd-9", title: "fix: retry", labels: ["bug"], repo: "app", stage: "build" }), "migration");
+  assert.equal(taskType({ id: "rd-1", title: "fix: retry", labels: [], repo: "app", stage: "build" }), "fix");
 });
 
 test("the scorecard folds runs per role × type × configuration: handed back, tickets done, rounds, tokens, cost, time", () => {

@@ -2,12 +2,13 @@
 // level, pins, the exploration budget); `radar improve try` puts a version of a role on trial, and `history` is what's
 // been tried on a role and what came of it. Setting a limit, and accepting or turning down a proposed change, is the
 // person's: refused to agents by the module's permission rule and in code (src/evals/controls.ts, improve.ts).
-import { bool, flag, need, UsageError } from "../../cli/args.ts";
+import { bool, flag, flags, need, UsageError } from "../../cli/args.ts";
 import { defineCommand } from "../../cli/command.ts";
 import { patchOf } from "../../cli/commands/role/shared.ts";
 import { out } from "../../cli/output.ts";
 import { local } from "../../lib/time.ts";
 import { loadRole } from "../../roles/roles.ts";
+import { explorationUse, monthSpend, routeList } from "../arms.ts";
 import {
   ALL,
   budget,
@@ -21,7 +22,7 @@ import {
   setBudget,
   setLevel,
 } from "../controls.ts";
-import { type ArmStats, getExperiment, mayTry, runningExperiments, stopExperiment, tried, tryRole } from "../experiments.ts";
+import { type ArmStats, getExperiment, mayTry, runningExperiments, stopExperiment, tried, tryModels, tryRole } from "../experiments.ts";
 import { historyText } from "../history.ts";
 import { ANY_TYPE, acceptImprovement, type Improvement, listImprovements, rejectImprovement, revertImprovement } from "../improve.ts";
 import { readStage, tryStage, where } from "../stages.ts";
@@ -72,6 +73,11 @@ export const improve = defineCommand({
             `  ${r.role}: ${r.level === null ? "every role's level" : MEANS[r.level as Level]}${r.pinned ? ", pinned (its routes stay as you wrote them)" : ""}`,
         ),
         `Exploration budget: ${pct(b.share)} of each connection's use${b.monthlyUsd === null ? ", no monthly cap" : `, at most $${b.monthlyUsd} a month on metered connections`}.`,
+        ...explorationUse(c.db).map(
+          (u) =>
+            `  ${u.account}: experiments used ${pct(u.share)} of its tokens over the last week (${k(u.tokens)} of ${k(u.total)})${u.tokens > u.budget * u.total ? `, over the ${pct(u.budget)} target: challengers get no more work there until it's back under` : ""}.`,
+        ),
+        ...(b.monthlyUsd === null ? [] : [`  This month on metered connections: $${monthSpend(c.db).toFixed(2)} of $${b.monthlyUsd}.`]),
         "",
         applied.length ? `In effect:\n${applied.map(line).join("\n")}` : "In effect: nothing; every role runs on its routes as written.",
         ...(testing.length
@@ -266,11 +272,16 @@ export const improveTry = defineCommand({
     "role",
     "against",
     "workflow",
+    "models",
+    "type",
   ],
   help: [
     `radar improve try <role> [--append-prompt "…"|--prompt|--description|--skills|--tools|--budget …] --why "…"
                                                   try one change to a role on some of its real work, against the role as
                                                   written; what wins is applied (or proposed) like any improvement`,
+    `radar improve try <role> --models "<configuration> …" [--type docs] --why "…"
+                                                  try other configurations for a role (best first) on some of its real
+                                                  work, or one type of it, against the one it tries first now`,
     `radar improve try --stage <stage> --role <role> [--against <role>] [--workflow <name>] --why "…"
                                                   try another role on some of a stage's work, against what runs it now
                                                   (in one workflow's scope, or all work); the winner runs the stage`,
@@ -294,6 +305,15 @@ export const improveTry = defineCommand({
     }
     const role = need(a.pos[0], "a role");
     const patch = patchOf(a);
+    if (a.flags.has("models")) {
+      if (Object.keys(patch).length || a.flags.has("append-prompt"))
+        throw new UsageError("--models is tried on its own: one change at a time (a role change is its own radar improve try)");
+      const routes = flags(a, "models").flatMap((m) => routeList(m));
+      const e = tryModels(c.db, c.home, c.cfg, c.actor, { role, routes, type: flag(a, "type") ?? null, hypothesis: flag(a, "why") ?? "" });
+      return out(
+        `Trying ${tried(e)} (${e.id}) on some of ${role}'s ${e.task_type === ANY_TYPE ? "" : `${e.task_type} `}work, inside the exploration budget; no version of the role is written. It's decided when both have enough runs; radar improve why ${e.id} shows how it's going.`,
+      );
+    }
     if (a.flags.has("append-prompt")) {
       const more = (flag(a, "append-prompt") ?? "").trim();
       if (!more) throw new UsageError('--append-prompt "…" is the text to add to the role\'s prompt');

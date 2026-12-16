@@ -76,7 +76,7 @@ coder
   fix   claude/subscription/opus@high        31          87%         24/27       0           2        3.4M  $4.80       14
 ```
 
-Each row is one role, one kind of work and one configuration (which model a task ran on, and how it's paid for). The kind of work comes from the task's labels (`docs`, `tests`, `bug` or `fix`, `feature`, `refactor`, `research`), then from a prefix on its title (`fix: …`, `docs: …`), and is `other` for the rest, or `research` for a task outside a repo.
+Each row is one role, one kind of work and one configuration (which model a task ran on, and how it's paid for). The kind of work is the step the run was, when it isn't the task's own work (`pr-round`, `plan`, `stepback`, `stream-plan`, `pr-review`). For the task's own work it comes from the task's labels (`docs`, `tests`, `bug` or `fix`, `feature`, `refactor`, `research`), then from a prefix on its title (`fix: …`, `docs: …`), and is `build` for the rest, or `research` for a task outside a repo. A module that knows a task's kind can name it instead.
 
 | Column | What it counts |
 |---|---|

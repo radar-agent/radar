@@ -38,3 +38,10 @@ export const roleAdvisedStarts = (db: Db, experiment: string | null, since: numb
        FROM events WHERE kind = 'role_advised' AND json_extract(payload, '$.tag.arm') = 'challenger' AND at >= ?
         AND (? IS NULL OR json_extract(payload, '$.tag.experiment') = ?) ORDER BY seq`,
   ).all(since, experiment, experiment) as { ticket: string; at: number; experiment: string; role: string }[];
+
+/** The newest report that experiments went past the exploration budget on a connection (`exploration_over_budget`). */
+export const lastOverrun = (db: Db, account: string) =>
+  stmt(
+    db,
+    `SELECT at FROM events WHERE kind = 'exploration_over_budget' AND json_extract(payload, '$.account') = ? ORDER BY seq DESC LIMIT 1`,
+  ).get(account) as { at: number } | undefined;

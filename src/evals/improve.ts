@@ -1,5 +1,6 @@
-// Improvements: a change to which configuration a role tries first for a type of work (kind route), or to the role
-// itself, its prompt, description, skills, tools or budget (kind role), found by measuring and recorded with its report. At level 2 (apply) it takes effect at once and the person is told; at level 1 (propose) it waits
+// Improvements: a change to which configurations a role tries first for a type of work (kind route: one, or a list
+// best first), or to the role itself, its prompt, description, skills, tools or budget (kind role), found by measuring
+// and recorded with its report. At level 2 (apply) it takes effect at once and the person is told; at level 1 (propose) it waits
 // for the person; at 0 (off), or on a pinned role, Radar records nothing and changes nothing. A change is undone with
 // `radar improve revert`, and one that doesn't hold up after applying is reverted by Radar (the watch, step 3).
 //
@@ -10,11 +11,12 @@
 // proposed unless the person's autonomy ceiling is drive (versions.ts, mayWiden).
 
 import { type Db, event, tx } from "../data/db.ts";
-import { parseRoute, type RouteAdvice, type RouteQuestion, routeText } from "../harness/routes.ts";
+import { type RouteAdvice, type RouteQuestion, routeText } from "../harness/routes.ts";
 import { isPerson } from "../lib/actor.ts";
 import type { Home } from "../lib/home.ts";
 import { nowMs } from "../lib/time.ts";
 import type { RolePatch } from "../roles/edit.ts";
+import { routeList, routesText } from "./arms.ts";
 import { ImproveError, isPinned, levelFor, levelName } from "./controls.ts";
 import * as improvements from "./data/improvements.ts";
 import { taskType } from "./scorecard.ts";
@@ -45,8 +47,8 @@ export function recordImprovement(db: Db, actor: string, c: Change, home?: Home)
   const rc = c.role_change;
   const sc = c.stage_change;
   if (rc && !home) throw new ImproveError("a change to a role needs Radar's home");
-  const after = rc || sc ? c.after : routeText(parseRoute(c.after));
-  const before = rc || sc ? c.before : routeText(parseRoute(c.before));
+  const after = rc || sc ? c.after : routesText(routeList(c.after));
+  const before = rc || sc ? c.before : routesText(routeList(c.before));
   const kind = rc ? "role" : sc ? "stage" : "route";
   if (after === before) throw new ImproveError(`${after} is already ${c.role}'s configuration`);
   if (isPinned(db, c.role))
@@ -180,17 +182,20 @@ export function inEffect(db: Db, role: string, type: string): Improvement | unde
 /** Improvements, newest first: proposed and applied ones, and the rest within `limit`. */
 export const listImprovements = (db: Db, limit = 20) => improvements.list(db, {}, { order: [["at", "desc"]], limit });
 
+/** The kind of work a run about to start is (scorecard.ts, taskType). */
+export const workType = (q: RouteQuestion) => taskType({ ...q.ticket, stage: q.stage ?? null, role: q.role });
+
 /** The route advisor: puts an applied change's configuration first for its role and type of work. Nothing for a role
  *  that's off or pinned, which runs on its routes as written. */
 export function adviseApplied(db: Db, q: RouteQuestion): RouteAdvice | null {
   if (isPinned(db, q.role) || levelFor(db, q.role) === 0) return null;
-  const type = taskType(q.ticket);
+  const type = workType(q);
   const i = inEffect(db, q.role, type);
   if (!i) return null;
-  const first = parseRoute(i.after);
-  const rest = q.routes.filter((r) => routeText(r) !== i.after);
+  const first = routeList(i.after);
+  const listed = new Set(first.map(routeText));
   return {
-    routes: [first, ...rest],
+    routes: [...first, ...q.routes.filter((r) => !listed.has(routeText(r)))],
     note: `${i.id}: ${i.after} first for ${q.role}'s ${i.task_type === ANY_TYPE ? "work" : `${type} work`} (was ${i.before})`,
   };
 }

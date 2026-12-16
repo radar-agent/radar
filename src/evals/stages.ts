@@ -3,18 +3,17 @@
 // arms measured the same way). Scoped to a workflow when one is named, so a test on one stream's flow leaves the rest
 // alone. A win is an improvement of kind stage keyed on (stage, workflow, the role it replaces): applied, the stage's
 // work that would have run as that role runs as the winner, through the role advisor here; reverted, it doesn't.
-// Measured on the runs a worker makes (a ticket's stages); a one-shot stage (the gate's reviewers, a module's pass) is
-// tried by changing its role in a workflow and reading the numbers by stage.
+// Measured on the runs a worker makes (a ticket's stages). A one-shot stage (the gate's reviewer and verifier, a
+// module's pass) isn't tested this way: it ends with an answer, not a hand-back or failure to judge, and isn't chosen
+// where a worker starts; it's tried by changing its role in a workflow and reading the numbers by stage.
 import { type Db, event, tx } from "../data/db.ts";
 import type { Home } from "../lib/home.ts";
 import { nowMs } from "../lib/time.ts";
 import { chooseRole, type RoleAdvice, type RoleQuestion, unfit } from "../tasks/stage-roles.ts";
 import { allStages, stageDef } from "../tasks/stages.ts";
-import { budget, ImproveError, isPinned, levelFor } from "./controls.ts";
-import { roleAdvisedStarts } from "./data/events.ts";
+import { ImproveError, isPinned, levelFor } from "./controls.ts";
 import * as experiments from "./data/experiments.ts";
 import * as improvements from "./data/improvements.ts";
-import { type ScoredRun, scoredRuns } from "./data/runs.ts";
 
 type Experiment = experiments.ExperimentRow;
 
@@ -33,11 +32,6 @@ const nameOf = (workflow: string | null) => (workflow ? workflow.replace(/@\d+$/
 /** Whether a run, or a run about to start, is in a stage change's scope. */
 export const inScope = (c: StageChange, r: { stage: string | null; workflow: string | null }) =>
   r.stage === c.stage && (c.workflow === null || nameOf(r.workflow) === c.workflow);
-
-/** The runs a stage experiment measures since `since`: its stage's, in its scope. */
-export function stageRuns(db: Db, c: StageChange, since: number): ScoredRun[] {
-  return scoredRuns(db, since).filter((r) => inScope(c, r));
-}
 
 /** Where a stage is in words: "pr-round" or "pr-round in the billing workflow". */
 export const where = (c: StageChange) => `${c.stage}${c.workflow ? ` in the ${c.workflow} workflow` : ""}`;
@@ -68,7 +62,7 @@ export function tryStage(
     );
   if (s.runs !== "ticket")
     throw new ImproveError(
-      `${o.stage} runs once, not as a worker's run, so a test can't measure it run by run: change its role in a workflow (radar workflow set) and compare with radar usage --by stage`,
+      `${o.stage} runs once, as a one-shot, not as a worker's run: it has no hand-back or failure of its own to judge, and what makes it good (the real problems a review finds, the noise it doesn't) shows only later. Change its role in a workflow and compare with radar usage --by stage`,
     );
   if (!o.hypothesis.trim()) throw new ImproveError('say what it should improve, and why: --why "…"');
   const c: StageChange = { stage: o.stage, workflow: o.workflow ?? null };
@@ -151,21 +145,4 @@ export function adviseStage(
     note: `${e.id}: testing ${e.challenger} against ${e.incumbent} on ${where(c)}`,
     tag: { experiment: e.id, arm: "challenger" },
   };
-}
-
-/** Whether this ticket already ran as a stage experiment's challenger. */
-export const ranChallenger = (db: Db, e: Experiment, ticket: string) =>
-  roleAdvisedStarts(db, e.id, e.started_at).some((s) => s.ticket === ticket);
-
-/** Whether another challenger run fits the exploration budget: the tokens of runs started as a stage experiment's
- *  challenger since `since` under the budget's share of every run's. */
-export function stageWithinBudget(db: Db, since: number): boolean {
-  const b = budget(db);
-  if (b.share <= 0) return false;
-  const runs = scoredRuns(db, since);
-  const total = runs.reduce((n, r) => n + r.tokens, 0);
-  const mine = roleAdvisedStarts(db, null, since)
-    .map((s) => runs.find((r) => r.ticket === s.ticket && r.role === s.role && r.started_at >= s.at - 60_000))
-    .filter((r): r is ScoredRun => Boolean(r));
-  return mine.reduce((n, r) => n + r.tokens, 0) <= b.share * total;
 }
