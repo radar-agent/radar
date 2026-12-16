@@ -45,7 +45,7 @@ import { point } from "../lib/modules.ts";
 import { redact } from "../lib/redact.ts";
 import type { RunResult } from "../lib/run.ts";
 import { run } from "../lib/run.ts";
-import { local, nowMs } from "../lib/time.ts";
+import { agoPhrase, local, nowMs } from "../lib/time.ts";
 import { AI_ATTRIBUTION } from "../policy/policy.ts";
 import { slotAt, slotEnv } from "../pool/pool.ts";
 import { findRepo, ignoresCheck, landing, listRepos, type Repo } from "../pool/repos.ts";
@@ -70,6 +70,7 @@ import {
   triggersOf,
   verdicts,
 } from "./findings.ts";
+import { addGuidance, pendingGuidance, roundBrief } from "./guidance.ts";
 import { rerequestAddressed } from "./rerequest.ts";
 import { PrError, type ReviewDraft, reviewWithMedia, stageReview } from "./review-draft.ts";
 import { roundsRun } from "./rounds.ts";
@@ -277,8 +278,9 @@ function brief(p: PrSnap, items: Item[], round: number): string {
   return [
     `Round ${round} on ${p.url} ("${p.title}"): branch \`${p.headRef}\` into \`${p.baseRef}\`, head ${p.headSha.slice(0, 10)}.`,
     "",
-    "What needs doing now:",
-    ...items.map((i) => `- [${i.key}] ${i.text}`),
+    ...(items.length
+      ? ["What needs doing now:", ...items.map((i) => `- [${i.key}] ${i.text}`)]
+      : ["Radar's read finds nothing else to fix."]),
     "",
     "`radar pr show` has the full PR as Radar last read it (it doesn't call GitHub). Push with `radar pr push`, answer threads with `radar pr reply`, and use `radar pr skip <key> --why` for anything you've decided not to change.",
     `If this PR's change is already on \`${p.baseRef}\` (another PR or commit landed it), don't redo it: hand back with \`radar done --outcome already-done --handoff "superseded by <PR number or commit sha>: <your evidence>"\`.`,
@@ -496,7 +498,13 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   // can act on counts: a PR waiting on a person's re-review or the merge queue has nothing here.
   const back = items.length ? stepBack(c.db, actor, row, snap, items, repo) : null;
   // A round the follower queued that no worker has run has nothing left to work on: back to the backlog.
-  if (!items.length && t0?.status === "todo" && lastRoundQueuedBy(c.db, t0.id) === null && prItems.pendingItems(c.db, row.key).length) {
+  if (
+    !items.length &&
+    t0?.status === "todo" &&
+    lastRoundQueuedBy(c.db, t0.id) === null &&
+    prItems.pendingItems(c.db, row.key).length &&
+    !pendingGuidance(c.db, row.key).length
+  ) {
     prItems.unpendExcept(c.db, row.key, []);
     setStatus(c.db, actor, t0.id, "backlog", { reason: `${row.key} has nothing left for a round to work on` });
   }
@@ -539,22 +547,29 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   if (!t) {
     // An older shepherd ticket for this PR that worked on a branch of its own: park it, and point the new one at it.
     const older = supersede(c.db, actor, row, repo);
+    if (older.length)
+      addGuidance(
+        c.db,
+        actor,
+        row.key,
+        `Earlier work on this PR is on ${older.map((o) => `\`${o.branch}\` (${o.id})`).join(", ")}: check it (\`git log ${snap.headRef}..${older[0]?.branch}\`) for commits worth carrying over before redoing anything.`,
+        { scope: false },
+      );
     t = createTicket(c.db, actor, {
       title: `PR #${snap.number}: ${clip(snap.title, 90)}`,
       repo: repo.name,
       stage: STAGE.prRound,
       base: snap.headRef,
       priority: 1,
-      brief: older.length
-        ? `${marked(text)}\n\nEarlier work on this PR is on ${older.map((o) => `\`${o.branch}\` (${o.id})`).join(", ")}: check it (\`git log ${snap.headRef}..${older[0]?.branch}\`) for commits worth carrying over before redoing anything.`
-        : marked(text),
+      brief: roundBrief(c.db, actor, { pr: row.key, ticket: null, current: "", read: text }),
       labels: ["pr"],
       status: "todo",
     });
     tickets.patch(c.db, t.id, { branch: snap.headRef });
     prs.patch(c.db, row.key, { ticket: t.id });
   } else {
-    const next = alreadyQueued ? refreshedBrief(t.brief, text) : marked(text);
+    // The guidance waiting stays; the read is Radar's latest (src/prs/guidance.ts).
+    const next = roundBrief(c.db, actor, { pr: row.key, ticket: t.id, current: t.brief, read: text });
     if (next !== t.brief) patchTicket(c.db, actor, t.id, { brief: next });
     // A new round starts with no outcome: the last round's (a decided proposal's) isn't this one's.
     if (t.outcome) tickets.patch(c.db, t.id, { outcome: null });
@@ -671,26 +686,6 @@ function noteWaiting(db: Db, actor: Actor, row: PrRow, snap: PrSnap, awaits: Awa
     head: snap.headSha,
     ...(awaits.on === "rereview" ? { reviews } : {}),
   });
-}
-
-const ROUND_OPEN = "<!-- radar:round -->";
-const ROUND_CLOSE = "<!-- /radar:round -->";
-/** A round's brief as the follower writes it: marked, so a refresh replaces only its own words. */
-const marked = (text: string) => `${ROUND_OPEN}\n${text}\n${ROUND_CLOSE}`;
-/** Refreshing a round that hasn't run yet: the follower's own (marked) text is replaced and anything around it kept.
- * A brief with no marks was rewritten by someone (the lead, re-scoping a round after a step-back): it stays as
- * written, with the latest read appended for reference. */
-export function refreshedBrief(current: string, text: string): string {
-  const a = current.indexOf(ROUND_OPEN);
-  const b = current.indexOf(ROUND_CLOSE);
-  if (a >= 0 && b > a) {
-    const prior = current.slice(a + ROUND_OPEN.length, b);
-    const ref = prior.includes("for reference only")
-      ? `Radar's latest read of the PR, for reference only: the brief above sets this round's scope.\n\n${text}`
-      : text;
-    return current.slice(0, a) + marked(ref) + current.slice(b + ROUND_CLOSE.length);
-  }
-  return `${current.trimEnd()}\n\n${marked(`Radar's latest read of the PR, for reference only: the brief above sets this round's scope.\n\n${text}`)}`;
 }
 
 /** Open shepherd tickets for this PR that are tied to another branch: back to backlog, with a note, so the PR's own
@@ -846,6 +841,27 @@ export function scopedPr(db: Db, o: { ticket?: string | null; pr?: string | null
     throw new PrError(`${o.ticket} isn't being worked on (it's ${t?.status}); nothing may act on its PR now`);
   if (row.state !== "OPEN") throw new PrError(`${row.key} is ${row.state.toLowerCase()}; nothing more goes to it`);
   return row;
+}
+
+/** A PR as the forge has it now, before a command acts on it: its state read live (one light request), so nothing acts
+ *  on a PR that merged or closed since Radar's last read. One that's gone is recorded and closed out (as a read that saw
+ *  it would), and refused. A read that fails leaves Radar's last read, and says so in the log. */
+export function freshPr(c: { db: Db; gh: Forge; log?: Logger }, actor: Actor, row: PrRow): PrRow {
+  if (row.state !== "OPEN") throw new PrError(`${row.key} is ${row.state.toLowerCase()}; nothing more goes to it`);
+  let state: PrSnap["state"] | null;
+  try {
+    state = (c.gh.forRepo?.(row.owner, row.name) ?? c.gh).prState(ref(row));
+  } catch (e) {
+    c.log?.warn("pr.state_failed", `couldn't read ${row.key}'s state; acting on Radar's last read: ${(e as Error).message.slice(0, 300)}`);
+    return row;
+  }
+  if (!state || state === "OPEN") return row;
+  prs.patch(c.db, row.key, { state, updated_at: nowMs() });
+  closeOutPr(c.db, actor, { ...row, state });
+  const read = prStatus(row)?.readAt;
+  throw new PrError(
+    `${row.key} was ${state === "MERGED" ? "merged" : "closed"} (the git host says so now${read ? `; Radar's last full read, ${agoPhrase(read)}, had it open` : ""}): nothing more goes to it`,
+  );
 }
 
 /** What a ticket's own work is counted past, as `git rev-list --not` arguments: everything on the remote, and its base
@@ -1041,12 +1057,34 @@ export function prOpening(o: PrOpening): { title: string; body: string } {
   return r;
 }
 
+/** The commit `branch` is at on `remote` (one light request), or null when it isn't there or can't be read. */
+export function remoteHead(cwd: string, remote: string, branch: string): string | null {
+  const r = run("git", ["-C", cwd, "ls-remote", "--exit-code", remote, `refs/heads/${branch}`], { timeoutMs: 60_000 });
+  return r.ok ? (r.stdout.trim().split(/\s/)[0] ?? null) || null : null;
+}
+
+/** Where a push runs: a checkout of the ticket's branch, borrowed only when a push is needed (src/pool/pool.ts
+ *  withCheckout), so the repo's pre-push hook checks that branch's code with its packages. */
+export type PushFrom = <T>(fn: (cwd: string) => T) => T;
+
 /** Opens a pull request for a ticket's branch: checks there's committed work, pushes the branch, and opens the PR
- * (or finds the one already open for it). Radar then follows it like its other PRs. Never approves or merges. */
+ * (or finds the one already open for it). Radar then follows it like its other PRs. Never approves or merges. `cwd`
+ * is where refs are read (any checkout of the repo, or its clone); the push runs there too, or in `pushFrom`'s checkout.
+ * A branch already on its push remote at the same commit isn't pushed again: opening its PR needs no checkout. */
 export function createPr(
   c: { db: Db; cfg: Config; gh: Forge; home?: Home; slugOf?: (r: Repo) => string | null },
   actor: Actor,
-  o: { ticket: Ticket; repo: Repo; cwd: string; title: string; body: string; draft: boolean; base?: string; mediaBase?: string },
+  o: {
+    ticket: Ticket;
+    repo: Repo;
+    cwd: string;
+    pushFrom?: PushFrom;
+    title: string;
+    body: string;
+    draft: boolean;
+    base?: string;
+    mediaBase?: string;
+  },
 ): { key: string; url: string; created: boolean } {
   needPowers(c.cfg, "push");
   noPrLane(c.db, o.repo, o.ticket);
@@ -1070,7 +1108,8 @@ export function createPr(
   const git = (...args: string[]) => run("git", ["-C", o.cwd, ...args], { timeoutMs: 300_000 });
   const head = git("rev-parse", `refs/heads/${branch}`);
   if (!head.ok) throw new PrError(`no branch ${branch} in ${o.cwd}`);
-  if (git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim() === branch && git("status", "--porcelain").stdout.trim())
+  // A worker's own checkout (no pushFrom) is where its uncommitted work would be.
+  if (!o.pushFrom && git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim() === branch && git("status", "--porcelain").stdout.trim())
     throw new PrError("there are uncommitted changes: commit what belongs in the PR first");
   const gh = c.gh.repoForPr(owner, name, branch);
   git("fetch", "--quiet", o.repo.fetch_remote);
@@ -1080,7 +1119,11 @@ export function createPr(
   const ahead = git("rev-list", "--count", `${o.repo.fetch_remote}/${base}..refs/heads/${branch}`);
   if (ahead.ok && ahead.stdout.trim() === "0") throw new PrError(`${branch} has no commits that ${base} doesn't: nothing to open a PR for`);
   noWip(o.cwd, `--remotes=${o.repo.fetch_remote}`, `refs/heads/${branch}`);
-  forgePush(c, o.cwd, [remote, `refs/heads/${branch}:refs/heads/${branch}`], branch);
+  if (remoteHead(o.cwd, remote, branch) !== head.stdout.trim()) {
+    const push = (cwd: string) => forgePush(c, cwd, [remote, `refs/heads/${branch}:refs/heads/${branch}`], branch);
+    if (o.pushFrom) o.pushFrom(push);
+    else push(o.cwd);
+  }
   const pr =
     gh.open ??
     c.gh.openPr({
@@ -1114,7 +1157,7 @@ export function openTicketPr(
     checkout: <T>(ticketId: string, fn: (cwd: string) => T) => T;
   },
   actor: Actor,
-  o: { ticket: Ticket; repo: Repo; cwd: string; draft: boolean },
+  o: { ticket: Ticket; repo: Repo; cwd: string; pushFrom?: PushFrom; draft: boolean },
   depth = 0,
 ): { key: string; url: string; created: boolean; below: string[] } {
   noPrLane(c.db, o.repo, o.ticket);
@@ -1132,14 +1175,16 @@ export function openTicketPr(
         `${o.ticket.id} is stacked on ${base}, which isn't on GitHub and isn't a Radar ticket's branch: push it or rebase onto ${o.repo.base || "the default branch"}`,
       );
     if (depth > 8) throw new PrError(`the stack under ${o.ticket.id} is more than eight deep`);
-    // Pushed from a checkout of its own branch, so the repo's hooks check that ticket's code.
-    const r = c.checkout(ut.id, (cwd) => openTicketPr(c, actor, { ticket: ut, repo: o.repo, cwd, draft: o.draft }, depth + 1));
+    // Read from the clone; pushed from a checkout of its own branch, so the repo's hooks check that ticket's code.
+    const pushFrom: PushFrom = (fn) => c.checkout(ut.id, fn);
+    const r = openTicketPr(c, actor, { ticket: ut, repo: o.repo, cwd: o.repo.path, pushFrom, draft: o.draft }, depth + 1);
     below.push(...r.below, r.url);
   }
   const r = createPr(c, actor, {
     ticket: o.ticket,
     repo: o.repo,
     cwd: o.cwd,
+    ...(o.pushFrom ? { pushFrom: o.pushFrom } : {}),
     title: d.title,
     body: d.body,
     draft: o.draft,
@@ -1401,8 +1446,8 @@ export function dryRunSync(c: PrCtx): {
 }
 
 /** `radar pr round`: the lead (or the person) queues a round with a brief of its own: a fixed scope after a step-back,
- * a rebase of a PR with no ticket yet. It files or reuses the PR's own ticket, on the PR's branch, and its brief is
- * the one given (unmarked, so the follower's refreshes add their read for reference and never replace it). */
+ * a rebase of a PR with no ticket yet. It files or reuses the PR's own ticket, on the PR's branch. The brief is
+ * recorded as the PR's round guidance (src/prs/guidance.ts), ahead of Radar's read, until a model's round uses it. */
 export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Ticket {
   if (row.kind === "review") throw new PrError(`Radar reviews ${row.key}; it doesn't work on it (radar pr takeover ${row.key} first)`);
   if (row.state !== "OPEN") throw new PrError(`${row.key} is ${row.state.toLowerCase()}`);
@@ -1412,6 +1457,10 @@ export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Tick
   const busy = tickets.find(db, { status: "in_progress", branch: head, repo: row.repo });
   if (busy) throw new PrError(`${busy.id} is working ${row.key}'s branch right now; queue the round when it hands back`);
   let t = row.ticket ? getTicket(db, row.ticket) : null;
+  const items = prStatus(row)?.items ?? [];
+  const round = roundsRun(db, row.key) + 1;
+  const read = snap ? brief(snap, items, round) : null;
+  const add = { text, by: actor };
   if (!t || t.status === "cancelled") {
     t = createTicket(db, actor, {
       title: `PR #${row.number}: ${clip(snap?.title ?? row.title, 90)}`,
@@ -1419,19 +1468,18 @@ export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Tick
       stage: STAGE.prRound,
       base: head,
       priority: 1,
-      brief: text,
+      brief: roundBrief(db, actor, { pr: row.key, ticket: null, current: "", read, add }),
       labels: ["pr"],
       status: "todo",
     });
     tickets.patch(db, t.id, { branch: head });
     prs.patch(db, row.key, { ticket: t.id });
   } else {
-    patchTicket(db, actor, t.id, { brief: text });
+    patchTicket(db, actor, t.id, { brief: roundBrief(db, actor, { pr: row.key, ticket: t.id, current: t.brief, read, add }) });
     if (t.status !== "todo") setStatus(db, actor, t.id, "todo", { reason: `${actor} queued a round on ${row.key}` });
   }
-  const items = prStatus(row)?.items ?? [];
   for (const i of items) prItems.markPendingKeepFingerprint(db, row.key, i.key, nowMs(), i.fp ?? null);
-  event(db, actor, "pr_round_queued", t.id, { pr: row.key, round: roundsRun(db, row.key) + 1, items: items.map((i) => i.key), by: actor });
+  event(db, actor, "pr_round_queued", t.id, { pr: row.key, round, items: items.map((i) => i.key), by: actor });
   return getTicket(db, t.id) as Ticket;
 }
 

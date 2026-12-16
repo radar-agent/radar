@@ -1,7 +1,9 @@
-// `radar pr show [--pr o/r#n]`: one PR as Radar last read it (no GitHub call).
+// `radar pr show [--pr o/r#n]`: one PR as Radar last read it (no GitHub call), each line that reads the PR saying how
+// old that read is, and the round guidance waiting for a model's round.
 import { Type } from "typebox";
 import { fails, parsePrRef, prKey } from "../../../forge/forge.ts";
-import { local } from "../../../lib/time.ts";
+import { agoPhrase, local } from "../../../lib/time.ts";
+import { pendingGuidance } from "../../../prs/guidance.ts";
 import { heldWaiting, prHold } from "../../../prs/hold.ts";
 import { canMerge, getPr, optionalFailing, PrError, type PrStatus, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
 import { bool, flag, UsageError } from "../../args.ts";
@@ -17,9 +19,9 @@ const awaitsWords = (s: PrStatus) => (s.awaits?.on === "merge-queue" ? "the merg
 
 export default defineCommand({
   name: "pr show",
-  help: "radar pr show [--pr o/r#n] [--body]   one PR as Radar last read it: checks, open threads, what needs work (no GitHub call); --body adds its description",
+  help: "radar pr show [--pr o/r#n] [--body]   one PR as Radar last read it, and how long ago: checks, open threads, what needs work, the brief waiting for its next round (no GitHub call); --body adds its description",
   tool: {
-    doc: "One pull request as Radar last read it: checks, open threads and what needs work. No call to the git host.",
+    doc: "One pull request as Radar last read it, and how long ago: checks, open threads, what needs work, and the brief waiting for its next round. No call to the git host.",
     params: Type.Object({
       pr: Type.Optional(Type.String({ description: "owner/repo#n or its URL; by default your ticket's PR." })),
       body: Type.Optional(Type.Boolean({ description: "Add the PR's description." })),
@@ -37,12 +39,21 @@ export default defineCommand({
     const p = s.snap;
     const hold = prHold(c.db, c.cfg, row);
     const optional = optionalFailing(p);
+    // Every line that reads the PR says how old the read is; a PR that's gone says so first, its last open read after.
+    const read = `read ${agoPhrase(s.readAt)}`;
+    const open = row.state === "OPEN";
+    const guidance = pendingGuidance(c.db, row.key);
     const lines = [
       `${row.key} ${p.title}`,
       p.url,
-      `branch ${p.headRef} → ${p.baseRef}, head ${p.headSha.slice(0, 10)}; ${p.mergeable?.toLowerCase() ?? "mergeability not read yet"}${p.mergeState ? ` (${p.mergeState.toLowerCase()})` : ""}; review: ${p.reviewDecision?.toLowerCase() ?? "none yet"}`,
-      `read ${local(s.readAt)}: ${heldWaiting(hold, s.waiting)}`,
-      ...(hold
+      ...(open
+        ? []
+        : [
+            `${row.state.toLowerCase()}: nothing more goes to it. What follows is Radar's last read while it was open (${local(s.readAt)}), not how it stands now.`,
+          ]),
+      `branch ${p.headRef} → ${p.baseRef}, head ${p.headSha.slice(0, 10)}; ${p.mergeable?.toLowerCase() ?? "mergeability not read yet"}${p.mergeState ? ` (${p.mergeState.toLowerCase()})` : ""}; review: ${p.reviewDecision?.toLowerCase() ?? "none yet"} (${read})`,
+      `${read} (${local(s.readAt)}): ${open ? heldWaiting(hold, s.waiting) : row.state.toLowerCase()}`,
+      ...(hold && open
         ? [
             hold.stops
               ? `its rounds wait for the hold (held with --all): radar stream resume ${hold.stream}`
@@ -51,10 +62,19 @@ export default defineCommand({
         : []),
       ...(s.awaits ? [`settled, waiting only on ${awaitsWords(s)}`] : []),
       ...(s.rereview?.length && !s.awaits ? [`changes addressed, waiting on a re-review from ${rereviewWords(s)}`] : []),
-      `stage: ${prStage(p)} (${STAGE_WORDS[prStage(p)]})${canMerge(p) ? "; the git host would merge it now" : ""}${s.asked ? "; your review is requested" : ""}`,
+      open
+        ? `stage: ${prStage(p)} (${STAGE_WORDS[prStage(p)]})${canMerge(p) ? "; the git host would merge it now" : ""}${s.asked ? "; your review is requested" : ""} (${read})`
+        : `stage: ${row.state.toLowerCase()}`,
+      ...(guidance.length
+        ? [
+            "",
+            "the brief waiting for its next round a model runs (radar pr round):",
+            ...guidance.map((g) => `  ${g.by}, ${local(g.at)}: ${g.text.replace(/\s+/g, " ").slice(0, 300)}`),
+          ]
+        : []),
       "",
       // A check the repo leaves red fails on purpose: counted apart, so "failing" agrees with what the PR waits on.
-      `checks: ${p.checks.length} (${p.checks.filter(fails).length} failing, ${p.checks.filter((x) => x.state === "fail" && x.ignored).length} left red, ${p.checks.filter((x) => x.state === "pending").length} running)`,
+      `checks (${read}): ${p.checks.length} (${p.checks.filter(fails).length} failing, ${p.checks.filter((x) => x.state === "fail" && x.ignored).length} left red, ${p.checks.filter((x) => x.state === "pending").length} running)`,
       ...p.checks
         .filter((x) => x.state === "fail")
         .map((x) => `  ✗ ${x.name}${x.ignored ? " (left red)" : ""}${optional.includes(x.name) ? " (not required)" : ""} ${x.url ?? ""}`),

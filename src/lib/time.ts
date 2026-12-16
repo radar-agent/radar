@@ -114,3 +114,9 @@ export function ago(ms: number): string {
   const m = Math.round((nowMs() - ms) / 60_000);
   return m < 1 ? "just now" : m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 }
+
+/** `ago` as a phrase: "just now", "12m ago". */
+export const agoPhrase = (ms: number): string => {
+  const a = ago(ms);
+  return a === "just now" ? a : `${a} ago`;
+};

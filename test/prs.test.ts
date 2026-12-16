@@ -37,7 +37,7 @@ const runRound = (id: string) => {
 };
 
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeGitHub, snap } from "./fakes.ts";
 import { g, NO_BUDGET, type World, world } from "./helpers.ts";
@@ -816,8 +816,8 @@ test("a worker's PR opens from its draft; stacked on another ticket's unpushed b
   );
   assert.deepEqual(r.below, ["https://github.com/acme/app/pull/42"]);
   assert.equal(r.url, "https://github.com/acme/app/pull/43");
-  // Borrowed twice (the try without its draft, then the one that opened), each time a checkout of radar/a.
-  assert.deepEqual(borrowed, [`${a.id}:radar/a`, `${a.id}:radar/a`], "radar/a was pushed from a checkout of radar/a, not the clone's");
+  // Borrowed once, for the push, as a checkout of radar/a: the try without its draft never needed one.
+  assert.deepEqual(borrowed, [`${a.id}:radar/a`], "radar/a was pushed from a checkout of radar/a, not the clone's");
   assert.ok(!w.db.prepare("SELECT 1 FROM slots WHERE ticket = ?").get(a.id), "the borrowed checkout went back");
   assert.equal(
     g(w.clone, "ls-remote", "origin", "refs/heads/radar/a").split("\t")[0],
@@ -958,4 +958,89 @@ test("a stream that lands locally opens no PRs for its tickets", () => {
     /lands locally \(stream ui\).*opens no PR/,
   );
   assert.equal(gh.created.length, 0);
+});
+
+test("a PR that merged since Radar's last read: pr show says how old its read is; acting on it reads its state first and refuses, saying why", async () => {
+  const { default: show } = await import("../src/cli/commands/pr/show.ts");
+  const { runIn } = await import("../src/cli/command.ts");
+  const { freshPr } = await import("../src/prs/prs.ts");
+  const { gh, c } = setup();
+  setClock(Date.parse("2026-12-15T09:00:00Z"));
+  const thread = { id: "T1", path: "a.ts", line: 3, isResolved: false, isOutdated: false };
+  gh.set(snap(9, { threads: [{ ...thread, comments: [{ id: "C1", author: "sam", body: "rename this", url: "", at: "" }] }] }));
+  syncPrs(c);
+  const shown = () => {
+    const printed: string[] = [];
+    const write = process.stdout.write;
+    process.stdout.write = ((s: string) => {
+      printed.push(String(s));
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      runIn(show, { ...c, actor: "human:me" }, { pos: [], flags: new Map([["pr", ["acme/app#9"]]]) });
+    } finally {
+      process.stdout.write = write;
+    }
+    return printed.join("");
+  };
+  // Merged on the git host; Radar hasn't read it since.
+  advanceClock(25 * 60_000);
+  gh.set(snap(9, { state: "MERGED" }));
+  assert.match(shown(), /^stage: feedback \(.*\) \(read 25m ago\)$/m, "the stage says how old the read behind it is");
+  assert.match(shown(), /^checks \(read 25m ago\)/m);
+  const row = getPr(w.db, "acme/app#9") as PrRow;
+  assert.throws(
+    () => freshPr(c, "human:me", row),
+    (e: Error) =>
+      e instanceof PrError &&
+      /acme\/app#9 was merged \(the git host says so now; Radar's last full read, 25m ago, had it open\)/.test(e.message),
+  );
+  assert.equal(gh.calls.state, 1, "one light request");
+  assert.equal(getPr(w.db, "acme/app#9")?.state, "MERGED", "recorded, as a read that saw it would");
+  assert.match(shown(), /^merged: nothing more goes to it\. What follows is Radar's last read while it was open/m);
+  assert.match(shown(), /^stage: merged$/m);
+  // Still open on the host: acted on; and a host that can't be read leaves the last read.
+  gh.set(snap(10));
+  syncPrs(c);
+  const open = getPr(w.db, "acme/app#10") as PrRow;
+  assert.equal(freshPr(c, "human:me", open).key, open.key);
+  gh.stateFails = true;
+  assert.equal(freshPr(c, "human:me", open).state, "OPEN");
+});
+
+test("every radar pr command that acts on a PR reads its state from the git host first", () => {
+  const dir = join(import.meta.dirname, "../src/cli/commands/pr");
+  // The verbs that change a PR, or queue work on it: each must resolve its PR through `acting` or `fresh`.
+  const ACTS =
+    /\b(closePrNow|commentPr|editPrNow|labelPr|readyPrNow|replyThread|rerunFailed|resolveThread|submitReview|pushPr|pushPrFastForward|queueRound|dispose)\(/;
+  const files = readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "shared.ts");
+  const acting = files.filter((f) => ACTS.test(readFileSync(join(dir, f), "utf8")));
+  assert.ok(acting.length >= 12, `found the acting commands (${acting.join(", ")})`);
+  for (const f of acting) {
+    const src = readFileSync(join(dir, f), "utf8");
+    assert.match(src, /\b(acting|fresh)\(c, /, `${f} reads the PR's state before acting on it`);
+    assert.doesNotMatch(src, /\bscoped\(c, a\)/, `${f} doesn't act on Radar's last read alone`);
+  }
+});
+
+test("the invariant round-guidance-reaches-a-model: guidance used by a script role's round, or a failed run, breaks it", async () => {
+  const { INVARIANTS } = await import("../src/invariants/invariants.ts");
+  const workers = await import("../src/data/tables/workers.ts");
+  const { event } = await import("../src/data/db.ts");
+  const inv = INVARIANTS.find((i) => i.id === "round-guidance-reaches-a-model");
+  assert.ok(inv);
+  const t = createTicket(w.db, "t", { title: "Round on acme/app#7" });
+  const run = (epoch: number, route: string, o: { to: string; error?: string }) => {
+    workers.insert(w.db, { ticket: t.id, epoch, cwd: w.dir, started_at: Date.now(), ended_at: Date.now(), outcome: null, route });
+    event(w.db, `agent:worker-${t.id}`, "released", t.id, { epoch, to: o.to, ...(o.error ? { error: o.error } : {}) });
+    event(w.db, `agent:worker-${t.id}`, "pr_guidance_used", t.id, { pr: "acme/app#7", ids: [epoch], run: `${t.id}#${epoch}` });
+  };
+  run(1, "claude/subscription/opus@high", { to: "review" });
+  assert.deepEqual(inv.check(w.db, 0), [], "a model's round that handed back");
+  run(2, "script", { to: "review" });
+  run(3, "claude/subscription/opus@high", { to: "todo", error: "agent exited with code 1" });
+  assert.deepEqual(
+    inv.check(w.db, 0).map((x) => x.what.replace(/^.*?, /, "")),
+    ["a script role's round", "which didn't hand back (agent exited with code 1)"],
+  );
 });

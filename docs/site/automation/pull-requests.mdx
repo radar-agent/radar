@@ -19,7 +19,7 @@ On its next read, Radar sees all three and starts one round of work on the pull 
 
 How a pull request opens (once the [review gate](/docs/automation/review-gate) passes, ready or as a draft), and what Radar may do on your git host in your name, are set up in [GitHub](/docs/integrations/github).
 
-Opening one outside a worker's run (from your inbox, or `radar pr create --ticket <id>`) borrows a checkout for the push, so the repo's pre-push hook runs with its own tools: one of the task's own stream or General's, or an idle one of a [stream that lends](/docs/automation/workstreams). When every one it may use is busy, the error names who holds each, and one opened from its draft opens by itself once a checkout frees (Radar tries again every two minutes).
+Opening one outside a worker's run (from your inbox, or `radar pr create --ticket <id>`) needs no checkout when the task's branch is already on your git host at the same commit: Radar reads the branch from your clone and asks the git host to open the pull request. A branch that still has to be pushed borrows a checkout for the push, so the repo's pre-push hook runs with its own tools: one of the task's own stream or General's, or an idle one of a [stream that lends](/docs/automation/workstreams). When every one it may use is busy, the error names who holds each, and one opened from its draft goes first for the next checkout that frees: Radar starts no new task in a checkout it could use, and tries again as soon as one is free (and every two minutes regardless).
 
 Once one is open, Radar reads it on a schedule and works out what needs fixing. A few words, as Radar uses them:
 
@@ -232,7 +232,9 @@ Without this, the next read is within a minute. `radar pr sync --dry-run` shows 
 radar pr show acme/app#123
 ```
 
-The pull request as Radar last read it, without calling your git host: its stage, branch and head, mergeability and review state, what it's waiting on, its checks with the failing ones, what needs work, and every open review thread. If it's shepherded and anything needs work, its round is already queued.
+The pull request as Radar last read it, without calling your git host: its stage, branch and head, mergeability and review state, what it's waiting on, its checks with the failing ones, what needs work, and every open review thread. Each of those lines says how old the read is ("read 4m ago"). A pull request that merged or closed says so first, and labels the rest as its last read while it was open. If it's shepherded and anything needs work, its round is already queued.
+
+Every `radar pr` command that acts on a pull request (`round`, `comment`, `reply`, `resolve`, `review`, `edit`, `label`, `ready`, `rerun`, `close`, `skip`, `push-rebased`) first asks your git host for its state, in one light request. If it merged or closed since Radar's last read, Radar records that, closes out what it held open for it, and refuses with what happened, rather than acting on a stale read. If the git host can't be reached, the command goes ahead on Radar's last read and the log says so.
 
 </Step>
 <Step>
@@ -243,7 +245,9 @@ The pull request as Radar last read it, without calling your git host: its stage
 radar pr round acme/app#123 --brief "Only fix the flaky upload test; leave the API comments for me"
 ```
 
-This queues a round with your brief as its scope.
+This queues a round with your brief as its scope. Your brief is kept as its own record, apart from Radar's reads of the pull request: later reads go under it, for reference, and never replace it. Text you add to the round's task brief by hand is kept the same way.
+
+The brief goes to the next round a model runs. When a [workflow](/docs/automation/workflows) gives the round to a script role (a rebase, say), the script runs and the round is queued again at once for a model, with your brief still at the top. Once a model's round ends without an error, your brief is used and done: the next round Radar files is briefed from its own read alone. A round that fails, or one stopped because the agent was down, leaves it waiting. `radar pr show` lists a brief that's still waiting. Editing it out of the task's brief withdraws it.
 
 </Step>
 <Step>

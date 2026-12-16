@@ -8,10 +8,10 @@ import { type Args, flag } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import type { Ctx } from "../../context.ts";
 import { out } from "../../output.ts";
-import { PR_CONTEXT, prCtx, scoped } from "./shared.ts";
+import { acting, PR_CONTEXT, prCtx } from "./shared.ts";
 
 export function pushCommand(c: Ctx, a: Args, ff: boolean): number {
-  const row = scoped(c, a);
+  const row = acting(c, a);
   const repo = listRepos(c.db).find((r) => r.name === row.repo);
   if (!repo) throw new PrError(`${row.key}'s repo isn't in Radar`);
   const cwd = flag(a, "pr") ? process.cwd() : (slotOfTicket(c.db, process.env.RADAR_TICKET ?? "")?.path ?? process.cwd());

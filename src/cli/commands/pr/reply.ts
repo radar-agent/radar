@@ -4,7 +4,7 @@ import { replyThread } from "../../../prs/prs.ts";
 import { flag, need, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
-import { mediaBase, PR_CONTEXT, prCtx, scoped } from "./shared.ts";
+import { acting, mediaBase, PR_CONTEXT, prCtx } from "./shared.ts";
 
 export default defineCommand({
   name: "pr reply",
@@ -16,7 +16,7 @@ export default defineCommand({
     replyThread(
       prCtx(c),
       c.actor,
-      scoped(c, a),
+      acting(c, a),
       need(arg, "the thread id (radar pr show lists them)"),
       (() => {
         const t = [...more].join(" ");

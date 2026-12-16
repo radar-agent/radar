@@ -15,9 +15,11 @@ import { releasesOf } from "../data/queries/tickets.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as prs from "../data/tables/prs.ts";
+import * as workers from "../data/tables/workers.ts";
 import { isAgentDown, isModelLimit, isUsageLimit, resetTime } from "../harness/down.ts";
 import { modelOfRoute, QUICK_CRASH_MS, scopeText } from "../harness/holds.ts";
 import { ADAPTERS } from "../harness/registry.ts";
+import { isScriptRoute } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, dueAt, OVERDUE_SLACK_MS } from "../herdr/panes.ts";
 import { DEFAULT_CONFIG } from "../lib/config.ts";
 import { local, nowMs } from "../lib/time.ts";
@@ -858,6 +860,29 @@ export const INVARIANTS: Invariant[] = [
       return q
         .repeatedAsks(db, since)
         .map((a) => v(this.id, { at: a.at, seq: 0 }, `${a.id} on ${a.ticket} repeats ${a.first}, which was still open`));
+    },
+  },
+  {
+    id: "round-guidance-reaches-a-model",
+    says: "A PR's round guidance (a hand-written round brief, or text written into a round's brief) is used only by a round a model ran and handed back without an error: never by a script role's round, a run that failed, or none.",
+    incident:
+      "2026-12-15: the lead's round brief went to a script role's rebase round, and the next read rewrote the brief before any model saw it",
+    check(db, since) {
+      const out: Violation[] = [];
+      const released = new Map<string, Ev>();
+      for (const e of events(db, ["released"], since)) released.set(`${e.ticket}#${e.p.epoch}`, e);
+      for (const e of events(db, ["pr_guidance_used"], since)) {
+        const run = String(e.p.run ?? "");
+        const [ticket, epoch] = [run.slice(0, run.lastIndexOf("#")), Number(run.slice(run.lastIndexOf("#") + 1))];
+        const route = workers.find(db, { ticket, epoch })?.route ?? null;
+        const r = released.get(run);
+        if (route && isScriptRoute(route)) out.push(v(this.id, e, `${e.p.pr}'s guidance was used by ${run}, a script role's round`));
+        else if (r && (r.p.error || !["review", "done"].includes(String(r.p.to))))
+          out.push(
+            v(this.id, e, `${e.p.pr}'s guidance was used by ${run}, which didn't hand back (${String(r.p.error ?? r.p.to).slice(0, 120)})`),
+          );
+      }
+      return out;
     },
   },
   {

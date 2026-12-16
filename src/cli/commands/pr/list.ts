@@ -41,7 +41,7 @@ export default defineCommand({
       `${rows
         .map(
           ({ r, s, stage: st }) =>
-            `${r.key.padEnd(28)} ${st.padEnd(16)} ${r.shepherd ? "on " : "off"} ${r.kind === "review" ? "review " : "ours   "} ${s?.asked ? "your-review " : "            "}${(r.ticket ?? "").padEnd(10)} ${heldWaiting(prHold(c.db, c.cfg, r), s ? s.waiting : "not read yet")}  ${r.title.slice(0, 60)}`,
+            `${r.key.padEnd(28)} ${st.padEnd(16)} ${r.shepherd ? "on " : "off"} ${r.kind === "review" ? "review " : "ours   "} ${s?.asked ? "your-review " : "            "}${(r.ticket ?? "").padEnd(10)} ${r.state !== "OPEN" ? r.state.toLowerCase() : heldWaiting(prHold(c.db, c.cfg, r), s ? s.waiting : "not read yet")}  ${r.title.slice(0, 60)}`,
         )
         .join("\n")}\n\n${age}`,
     );

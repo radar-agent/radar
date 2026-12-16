@@ -178,6 +178,25 @@ function spare(every: Slot[], shares: Map<string | null, number>, group: string 
     .sort((a, b) => (b.last_used_at ?? 0) - (a.last_used_at ?? 0))[0];
 }
 
+/** The groups of checkouts a ticket's lease tries, in order: its stream's (when it has a share), General's, and, for a
+ *  moment's borrow (`borrow`), each stream that lends. */
+function ticketGroups(db: Db, t: ReturnType<typeof mustGet>, shares: Map<string | null, number>, borrow: boolean): Groups {
+  const own = streamOf(db, t).stream;
+  const lenders = borrow
+    ? listStreams(db)
+        .filter((x) => x.lend && x.name !== own && shares.has(x.name))
+        .map((x) => x.name)
+    : [];
+  return [...(own && shares.has(own) ? [own] : []), null, ...lenders];
+}
+
+/** The groups of checkouts a moment's borrow for `ticketId` (withCheckout) may take from. */
+export function borrowGroups(db: Db, ticketId: string): Groups {
+  const t = mustGet(db, ticketId);
+  const repo = getRepo(db, t.repo ?? "");
+  return ticketGroups(db, t, checkoutShares(db, repo.name, repo.pool_size), true);
+}
+
 /** Takes a slot for the ticket's claim and gets it onto the ticket's branch with dependencies current. Throws PoolFull
  * when every slot is busy; any other failure leaves the slot free (or broken, with why) and rethrows. */
 export function lease(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups } = {}): Slot {
@@ -348,12 +367,7 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
   // null) has its share of the pool (src/tasks/streams.ts); the ticket tries its groups in order.
   const shares = checkoutShares(c.db, repo.name, repo.pool_size);
   const own = streamOf(c.db, t).stream;
-  const lenders = o.borrow
-    ? listStreams(c.db)
-        .filter((x) => x.lend && x.name !== own && shares.has(x.name))
-        .map((x) => x.name)
-    : [];
-  const groups: Groups = o.groups ?? [...(own && shares.has(own) ? [own] : []), null, ...lenders];
+  const groups: Groups = o.groups ?? ticketGroups(c.db, t, shares, o.borrow === true);
   const slot = tx(c.db, () => {
     const every = slotsOf(c.db, repo.name);
     const now = nowMs();

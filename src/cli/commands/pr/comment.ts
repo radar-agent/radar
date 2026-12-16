@@ -5,7 +5,7 @@ import { commentPr } from "../../../prs/prs.ts";
 import { flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
-import { mediaBase, PR_CONTEXT, prCtx, scoped } from "./shared.ts";
+import { acting, mediaBase, PR_CONTEXT, prCtx } from "./shared.ts";
 
 export default defineCommand({
   name: "pr comment",
@@ -15,7 +15,7 @@ export default defineCommand({
     const f = flag(a, "file");
     const text = f ? readFileSync(f, "utf8") : a.pos.filter(Boolean).join(" ");
     if (!text.trim()) throw new UsageError('say something: radar pr comment "<text>" (or --file f)');
-    commentPr(prCtx(c), c.actor, scoped(c, a), text, mediaBase(a));
+    commentPr(prCtx(c), c.actor, acting(c, a), text, mediaBase(a));
     return out("commented");
   },
 });

@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { event } from "../../../data/db.ts";
 import { PoolFull, slotOfTicket, withCheckout } from "../../../pool/pool.ts";
 import { listRepos } from "../../../pool/repos.ts";
-import { createPr, PrError } from "../../../prs/prs.ts";
+import { createPr, PrError, type PushFrom } from "../../../prs/prs.ts";
 import { perform } from "../../../resources/registry.ts";
 import { draftPath, readDraft } from "../../../tasks/pr-draft.ts";
 import { getTicket } from "../../../tasks/tickets.ts";
@@ -38,13 +38,26 @@ export default defineCommand({
     const pcx = prCtx(c);
     // A draft's links to screenshots resolve beside the draft; a --file's beside that file.
     const media = prepared ? dirname(draftPath(c.home, id)) : mediaBase(a);
-    const open = (cwd: string) =>
-      createPr(pcx, c.actor, { ticket, repo, cwd, title, body, draft: bool(a, "draft"), base: flag(a, "base"), mediaBase: media });
+    const open = (cwd: string, pushFrom?: PushFrom) =>
+      createPr(pcx, c.actor, {
+        ticket,
+        repo,
+        cwd,
+        ...(pushFrom ? { pushFrom } : {}),
+        title,
+        body,
+        draft: bool(a, "draft"),
+        base: flag(a, "base"),
+        mediaBase: media,
+      });
     let r: ReturnType<typeof createPr>;
     try {
-      // A worker pushes from its own checkout; anyone else from a checkout of the ticket's branch, borrowed from the
-      // pool, so the repo's pre-push hook checks that branch's code with its packages (never the clone's checkout).
-      r = own ? open(slotOfTicket(c.db, id)?.path ?? process.cwd()) : withCheckout(poolCtx(c), id, (s) => open(s.path));
+      // A worker pushes from its own checkout. Anyone else reads the branch in the clone and, only if it isn't pushed
+      // yet, pushes from a checkout of it borrowed from the pool, so the repo's pre-push hook checks that branch's code
+      // with its packages (never the clone's checkout). An already-pushed branch's PR opens with no checkout at all.
+      r = own
+        ? open(slotOfTicket(c.db, id)?.path ?? process.cwd())
+        : open(repo.path, (fn) => withCheckout(poolCtx(c), id, (s) => fn(s.path)));
     } catch (e) {
       // Only the pool was full: the conductor opens it again from the draft once a checkout frees (retryPrOpenings).
       const retry = !own && fromDraft && e instanceof PoolFull ? { draft: bool(a, "draft") } : undefined;

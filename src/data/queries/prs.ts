@@ -217,3 +217,11 @@ export const alreadyDoneNoted = (db: Db, pr: string, ticket: string): boolean =>
     `SELECT 1 FROM events WHERE kind = 'pr_already_done' AND json_extract(payload, '$.pr') = ?
        AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE ticket = ? AND kind = 'released'), 0) LIMIT 1`,
   ).get(pr, ticket) !== undefined;
+
+/** The ticket's latest brief change (an `updated` event that changed it): who made it and the brief it replaced; null
+ *  when none is recorded. */
+export const lastBriefEdit = (db: Db, ticket: string): { actor: string; old: string | null } | null =>
+  (stmt(
+    db,
+    "SELECT actor, json_extract(payload, '$.changes.brief[0]') AS old FROM events WHERE ticket = ? AND kind = 'updated' AND json_extract(payload, '$.changes.brief') IS NOT NULL ORDER BY seq DESC LIMIT 1",
+  ).get(ticket) as { actor: string; old: string | null } | undefined) ?? null;
