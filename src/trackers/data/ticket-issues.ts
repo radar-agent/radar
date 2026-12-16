@@ -1,4 +1,4 @@
-// The `ticket_issues` table (src/trackers/data/schema.ts): the tracker issue a ticket's work is for, or why it has none.
+// The `ticket_issues` table (src/trackers/data/migrations/): the tracker issue a ticket's work is for, or why it has none.
 
 import { type Static, Type } from "typebox";
 import type { Db } from "../../data/db.ts";

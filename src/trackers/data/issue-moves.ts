@@ -1,4 +1,4 @@
-// The `issue_moves` table (src/trackers/data/schema.ts): changes Radar still has to make in a tracker (an issue to In
+// The `issue_moves` table (src/trackers/data/migrations/): changes Radar still has to make in a tracker (an issue to In
 // Review or Done, a parent to close once its children are done, a relation to mirror), tried until they go through.
 
 import { type Static, Type } from "typebox";

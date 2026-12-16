@@ -1,4 +1,4 @@
-// The `issue_links` table (src/trackers/data/schema.ts): relations already mirrored into a tracker, so each is made once.
+// The `issue_links` table (src/trackers/data/migrations/): relations already mirrored into a tracker, so each is made once.
 
 import { type Static, Type } from "typebox";
 import type { Db } from "../../data/db.ts";

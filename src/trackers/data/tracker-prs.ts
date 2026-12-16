@@ -1,4 +1,4 @@
-// The `tracker_prs` table (src/trackers/data/schema.ts): the issues a pull request names, recorded as it opens, by its
+// The `tracker_prs` table (src/trackers/data/migrations/): the issues a pull request names, recorded as it opens, by its
 // repo and branch, so its opening and its merge move them.
 
 import { type Static, Type } from "typebox";

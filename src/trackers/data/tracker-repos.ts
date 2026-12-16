@@ -1,4 +1,4 @@
-// The `tracker_repos` table (src/trackers/data/schema.ts): which tracker a repo's team uses, where new issues go, and
+// The `tracker_repos` table (src/trackers/data/migrations/): which tracker a repo's team uses, where new issues go, and
 // whether its PRs must name one.
 
 import { type Static, Type } from "typebox";

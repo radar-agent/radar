@@ -1,10 +1,6 @@
-// The trackers module's own tables (MODULE_SCHEMA, src/data/schema.ts): which tracker each repo's team uses, each
-// ticket's issue (or why it has none), the issues each pull request names, the relations mirrored into a tracker, and
-// the changes still to make there. Each migration runs once, in order.
-
-export const TRACKERS_MIGRATIONS: string[] = [
-  // 1: a repo's tracker, a ticket's issue, a PR's issues, mirrored relations and the queue of changes.
-  `
+// The trackers module's tables: which tracker each repo's team uses, each ticket's issue (or why it has none), the issues
+// each pull request names, the relations mirrored into a tracker, and the changes still to make there.
+export default `
   CREATE TABLE tracker_repos (
     repo        TEXT PRIMARY KEY,        -- repos.name
     tracker     TEXT NOT NULL,           -- the adapter's name: linear
@@ -58,5 +54,4 @@ export const TRACKERS_MIGRATIONS: string[] = [
     ended_at    INTEGER
   );
   CREATE INDEX issue_moves_due ON issue_moves(ended, next_at);
-  `,
-];
+`;

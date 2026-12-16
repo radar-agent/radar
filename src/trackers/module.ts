@@ -18,7 +18,6 @@ import { PR_OPENING } from "../prs/prs.ts";
 import { TICKET_FACTS } from "../resources/registry.ts";
 import { HELP, NEW_OPTIONS, TRACKER_COMMANDS } from "./cli.ts";
 import { withoutIssue } from "./data/queries.ts";
-import { TRACKERS_MIGRATIONS } from "./data/schema.ts";
 import { issueFacts, issueTextProblem, prText, repoTracker, ticketsWithoutIssue } from "./issues.ts";
 import { stuckMoves, syncTrackers } from "./sync.ts";
 
@@ -32,7 +31,7 @@ export default {
   id: "trackers",
   doc: "the issue tracker each repo's team uses: tickets link or file their issues, PRs name them, and they move as the work does",
   register() {
-    MODULE_SCHEMA.add(TRACKERS_MIGRATIONS);
+    MODULE_SCHEMA.add(new URL("./data/migrations/", import.meta.url));
     MODULE_COMMANDS.add(...TRACKER_COMMANDS);
     HELP_SECTIONS.add(HELP);
     NEW_TICKET_OPTIONS.add(NEW_OPTIONS);
