@@ -58,7 +58,7 @@ export function routeForWork(
       return frontier ? `${w.stage} runs on a frontier model` : "moved off small models";
     return layerOff(cfg, x, { custom: info.custom || Boolean(o.ownServer?.(x)), supported: info.efforts }) ?? o.fits?.(x) ?? null;
   };
-  const cannot = (x: Route) => (available(x.harness) ? null : `${x.harness} isn't installed`) ?? blocked(x) ?? o.held(accountOf(x));
+  const cannot = (x: Route) => (available(x.harness) ? null : `${x.harness} isn't installed`) ?? blocked(x) ?? o.held(accountOf(x), x);
   const a =
     o.advise && !w.model
       ? advise({ ...o.advise, ...(w.stage ? { stage: w.stage } : {}), routes: r.routes, blocked: cannot })

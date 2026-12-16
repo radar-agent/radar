@@ -58,9 +58,4 @@ export const EVALS_MIGRATIONS: string[] = [
   ALTER TABLE improvements ADD COLUMN change TEXT;     -- role: the change applied (JSON, a RolePatch)
   ALTER TABLE improvements ADD COLUMN undo TEXT;       -- role: the change that puts back what it replaced (JSON, a RolePatch)
   `,
-  // 3: task types come from the stage first; a ticket's own work in a repo that nothing else names is 'build', not 'other'.
-  `
-  UPDATE experiments SET task_type = 'build' WHERE task_type = 'other';
-  UPDATE improvements SET task_type = 'build' WHERE task_type = 'other';
-  `,
 ];
