@@ -20,6 +20,8 @@ Each service is a separate choice: connect only what you want Radar to see.
 | [Notion and other MCP servers](/docs/integrations/mcp-servers) | whatever the server offers | whatever the server's tools do | nothing by default; you can limit Radar to reading |
 | [A private package registry](#private-package-registries) | nothing | lets installs in your code fetch private packages | nothing |
 
+A repo whose team tracks its work in Linear can also be linked to it as its [issue tracker](/docs/integrations/issue-trackers): each task gets its issue, pull requests name it, and Radar moves it to In Review and Done as the work goes. It uses the same `LINEAR_API_KEY`.
+
 Your code's own homes are covered separately: [GitHub](/docs/integrations/github) and [self-hosted git](/docs/integrations/self-hosted-git) for where pull requests go, and [hosted](/docs/integrations/hosted-models) and [local models](/docs/integrations/local-models) for the AI models Radar's agents run on.
 
 ## What each one needs

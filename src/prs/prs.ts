@@ -41,6 +41,7 @@ import { agentEnv } from "../lib/agent-env.ts";
 import { type Config, ConfigError, type ShepherdTrigger, shepherdTriggers } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { consoleLogger, type Logger } from "../lib/log.ts";
+import { point } from "../lib/modules.ts";
 import { redact } from "../lib/redact.ts";
 import type { RunResult } from "../lib/run.ts";
 import { run } from "../lib/run.ts";
@@ -1024,6 +1025,22 @@ export function stackedBody(db: Db, repo: string | null, base: string, body: str
   return `Stacked on #${parent.number}: review and merge that first.\n\n${body}`;
 }
 
+/** A pull request about to open for some tickets' work (a ticket's own, or a trunk's): its repo, its branch, the
+ *  tickets whose work it carries, and the title and body it would open with. */
+export type PrOpening = { db: Db; cfg: Config; repo: Repo; head: string; tickets: Ticket[]; title: string; body: string };
+
+/** What modules make of a pull request before it opens (the trackers module: the issue's key in the title, the line
+ *  that links it in the body). Each gets the title and body the one before it returned. One refuses the PR by throwing
+ *  a PrError, which stops it before anything is pushed. */
+export const PR_OPENING = point<(o: PrOpening) => { title: string; body: string }>("pr-opening");
+
+/** The title and body a PR opens with, after every module's say (PR_OPENING). */
+export function prOpening(o: PrOpening): { title: string; body: string } {
+  let r = { title: o.title, body: o.body };
+  for (const f of PR_OPENING.list()) r = f({ ...o, ...r });
+  return r;
+}
+
 /** Opens a pull request for a ticket's branch: checks there's committed work, pushes the branch, and opens the PR
  * (or finds the one already open for it). Radar then follows it like its other PRs. Never approves or merges. */
 export function createPr(
@@ -1042,12 +1059,13 @@ export function createPr(
       `${o.repo.name}'s ${o.repo.fetch_remote} remote isn't on a git host Radar opens pull requests on (Forge, or a Forgejo or Gitea host you connected: radar forge add)`,
     );
   const [owner, name] = slug.split("/") as [string, string];
-  const title = o.title.trim();
-  if (!title) throw new PrError('a PR needs a title: --title "…"');
-  if (!c.cfg.attribution && AI_ATTRIBUTION.test(`${title}\n${o.body}`))
+  if (!o.title.trim()) throw new PrError('a PR needs a title: --title "…"');
+  if (!c.cfg.attribution && AI_ATTRIBUTION.test(`${o.title}\n${o.body}`))
     throw new PrError("no AI attribution in PRs (Radar's attribution setting is off): drop the Co-Authored-By / Generated-with line");
+  const said = prOpening({ db: c.db, cfg: c.cfg, repo: o.repo, head: branch, tickets: [o.ticket], title: o.title.trim(), body: o.body });
+  const title = said.title.trim();
   const mediaBase = o.mediaBase ?? process.cwd();
-  const badMedia = mediaProblem(o.body, mediaBase);
+  const badMedia = mediaProblem(said.body, mediaBase);
   if (badMedia) throw new PrError(`the PR's body: ${badMedia}`);
   const git = (...args: string[]) => run("git", ["-C", o.cwd, ...args], { timeoutMs: 300_000 });
   const head = git("rev-parse", `refs/heads/${branch}`);
@@ -1070,7 +1088,7 @@ export function createPr(
       base,
       head: branch,
       title,
-      body: stackedBody(c.db, o.repo.name, base, attachMedia(c.gh, { owner, name }, o.body, mediaBase)),
+      body: stackedBody(c.db, o.repo.name, base, attachMedia(c.gh, { owner, name }, said.body, mediaBase)),
       draft: o.draft,
     });
   const nodeId = "id" in pr ? (pr.id as string) : null;

@@ -8,6 +8,21 @@ import { perform, type Record_ } from "../../resources/registry.ts";
 import { bool, flag, flags, need, pickFlags, UsageError } from "../args.ts";
 import { defineCommand } from "../command.ts";
 import { out } from "../output.ts";
+import { NEW_TICKET_OPTIONS } from "../ticket-options.ts";
+
+const PARAMS = {
+  title: Type.String(),
+  brief: Type.Optional(Type.String({ description: "What to do and why, for whoever picks it up." })),
+  repo: Type.Optional(Type.String({ description: "The repository it's in, by Radar's name for it." })),
+  type: Type.Optional(Type.Union(["task", "bug", "epic", "chore"].map((k) => Type.Literal(k)))),
+  priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 4, description: "0 is most urgent." })),
+  accept: Type.Optional(Type.Array(Type.String({ description: "One acceptance criterion." }))),
+  blocked_by: Type.Optional(Type.Array(Type.String({ description: "A ticket it waits on." }))),
+  parent: Type.Optional(Type.String({ description: "Its parent ticket." })),
+  backlog: Type.Optional(Type.Boolean({ description: "Park it in the backlog; give why." })),
+  why: Type.Optional(Type.String({ description: "With backlog: what it waits on." })),
+  skills: Type.Optional(Type.Array(Type.String({ description: "A skill the work needs (radar skill list), such as a plugin's." }))),
+};
 
 export default defineCommand({
   name: "new",
@@ -23,25 +38,19 @@ export default defineCommand({
     "radar new … --stream <name>   put a ticket in a stream by hand",
     "radar new … --skills a,b   skills the work needs (skill:<name> labels): its run gets them on top of its role's, and starts where they can run (radar skill list)",
   ],
-  tool: {
-    doc: "File a ticket. From a worker it's a proposal its lead (today, Radar) queues or not.",
-    pos: ["title"],
-    params: Type.Object({
-      title: Type.String(),
-      brief: Type.Optional(Type.String({ description: "What to do and why, for whoever picks it up." })),
-      repo: Type.Optional(Type.String({ description: "The repository it's in, by Radar's name for it." })),
-      type: Type.Optional(Type.Union(["task", "bug", "epic", "chore"].map((k) => Type.Literal(k)))),
-      priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 4, description: "0 is most urgent." })),
-      accept: Type.Optional(Type.Array(Type.String({ description: "One acceptance criterion." }))),
-      blocked_by: Type.Optional(Type.Array(Type.String({ description: "A ticket it waits on." }))),
-      parent: Type.Optional(Type.String({ description: "Its parent ticket." })),
-      backlog: Type.Optional(Type.Boolean({ description: "Park it in the backlog; give why." })),
-      why: Type.Optional(Type.String({ description: "With backlog: what it waits on." })),
-      skills: Type.Optional(Type.Array(Type.String({ description: "A skill the work needs (radar skill list), such as a plugin's." }))),
-    }),
+  // A getter: the modules' flags (NEW_TICKET_OPTIONS) are known only once they're loaded.
+  get tool() {
+    const extra = Object.fromEntries(
+      NEW_TICKET_OPTIONS.list().flatMap((o) => Object.entries(o.flags).map(([k, v]) => [k.replace(/-/g, "_"), Type.Optional(v)])),
+    );
+    return {
+      doc: "File a ticket. From a worker it's a proposal its lead (today, Radar) queues or not.",
+      pos: ["title"],
+      params: Type.Object({ ...PARAMS, ...extra }),
+    };
   },
   context: { proc: "cli" },
-  run: (c, a) => {
+  run: async (c, a) => {
     const skills = flags(a, "skills")
       .flatMap((s) => s.split(","))
       .map((s) => s.trim())
@@ -82,8 +91,19 @@ export default defineCommand({
         : {}),
       ...(flag(a, "context") ? { context: readFileSync(flag(a, "context") as string, "utf8") } : {}),
     };
+    const options = NEW_TICKET_OPTIONS.list();
+    for (const o of options) o.check?.(c, a, input);
     const t = perform(c, "ticket", "create", { input }) as Record_;
     c.log.info("ticket.new", `${t.id} ${t.title}`, { task: String(t.id) });
-    return out(String(t.id));
+    out(String(t.id));
+    // What the modules did with it goes to stderr: stdout stays the id alone, for scripts.
+    for (const o of options) {
+      try {
+        for (const line of await o.filed(c, t, a)) process.stderr.write(`${line}\n`);
+      } catch (e) {
+        process.stderr.write(`${t.id} is filed, but: ${(e as Error).message}\n`);
+      }
+    }
+    return 0;
   },
 });

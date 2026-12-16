@@ -19,6 +19,7 @@ import { captureCodeEdit } from "../learn/code-edits.ts";
 import { type Config, ConfigError, DEFAULT_CONFIG, loadConfig, patchConfig } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
+import { point } from "../lib/modules.ts";
 import { nowMs, parseWhen } from "../lib/time.ts";
 import {
   getMachine,
@@ -236,8 +237,17 @@ const pick = (o: Record_, keys: string[]) => Object.fromEntries(keys.filter((k) 
 const indexTicket = (c: Ctx, t: Ticket) =>
   indexSearch(c.db, "ticket", `ticket:${t.id}`, t.title, [t.brief, t.handoff, readContext(c.home, t.id) ?? ""].join("\n"));
 
+/** Something a module knows about a ticket, shown with it: `radar show`, its page, its record's `facts`. */
+export type TicketFact = { label: string; text: string; url?: string | null };
+
+/** What modules know about a ticket (the trackers module: its issue). */
+export const TICKET_FACTS = point<(c: { db: Db }, t: Ticket) => TicketFact[]>("ticket-facts");
+
+export const ticketFacts = (c: { db: Db }, t: Ticket): TicketFact[] => TICKET_FACTS.list().flatMap((f) => f(c, t));
+
 const ticketView = (c: Ctx, t: Ticket): Record_ => ({
   ...t,
+  facts: ticketFacts(c, t),
   blocked_by: openBlockerIds(c.db, t.id),
   context: readContext(c.home, t.id),
   context_path: existsSync(contextPath(c.home, t.id)) ? contextPath(c.home, t.id) : null,
@@ -333,6 +343,12 @@ const ticket: Resource = {
     blocked_by: { type: "list", access: "create", virtual: true, doc: "ticket ids this waits on (later: relation resource)" },
     parent: { type: "ref", ref: "ticket", access: "create", virtual: true, doc: "parent ticket (an epic)" },
     discovered_from: { type: "ref", ref: "ticket", access: "create", virtual: true, doc: "ticket whose work turned this up" },
+    facts: {
+      type: "json",
+      access: "ro",
+      virtual: true,
+      doc: "what modules know about it, each {label, text, url}: its tracker issue (the trackers module)",
+    },
     claimed_by: { type: "string", access: "ro", nullable: true, doc: "worker holding the lease" },
     claim_epoch: { type: "int", access: "ro", doc: "fencing token, bumped on every claim" },
     lease_expires_at: { type: "timestamp", access: "ro", nullable: true, doc: "when the claim lapses without a heartbeat" },

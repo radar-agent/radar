@@ -14,6 +14,7 @@ export const MODULES: Module[] = [
   (await import("../workflows/module.ts")).default,
   (await import("../flows/module.ts")).default,
   (await import("../plugins/module.ts")).default,
+  (await import("../trackers/module.ts")).default,
 ];
 
 export const loaded = loadModules(MODULES);

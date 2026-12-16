@@ -144,6 +144,8 @@ export type Ticket = {
   created_at: number;
   created_by: string;
   updated_at: number;
+  /** What modules know about it (its tracker issue). */
+  facts?: { label: string; text: string; url?: string | null }[];
   _html?: { brief?: string | null; handoff?: string | null; context?: string | null };
 };
 export type Event = { seq: number; at: number; actor: string; kind: string; ticket: string | null; payload: unknown };

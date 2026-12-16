@@ -1,6 +1,6 @@
 # Plan: the team's issue tracker, and nothing internal in public
 
-Status (2026-12-03): step 1 built (`src/forge/outbound.ts`, `branchName`, `stackedBody`, the trunk body); steps 2 and 3 proposed. Reviewed once, with the review folded in.
+Status (2026-12-16): step 1 built (`src/forge/outbound.ts`, `branchName`, `stackedBody`, the trunk body). Step 2's first part built as the `trackers` module (`src/trackers/`): the adapter contract and Linear, a repo's tracker, a ticket's issue (linked, filed, or marked internal), what PRs say and the refusal, and issues moved as the work moves; see "What's built". The rest of step 2 (GitHub issues, one branch per issue, the worker's prompt, `radar issue show` for workers) and step 3 are proposed. Reviewed once, with the review folded in.
 
 ## The problem
 
@@ -17,7 +17,7 @@ What we want: outward-facing text (PR titles and bodies, review replies, reviews
 
 ### A tracker, per repo
 
-A repo names the issue tracker its team uses: `radar repo set my-app --tracker linear` (or `github`, `forgejo`, `gitea`, `jira:<site>`, `none`), with a default for every repo in config (`tracker`). Each tracker is one adapter in `src/trackers/`, like harnesses and forges, so nothing branches on a tracker's name:
+A repo names the issue tracker its team uses: `radar tracker set my-app --tracker linear` (built; later `github`, `forgejo`, `gitea`, `jira:<site>`), or `none`. Each tracker is one adapter in `src/trackers/`, like harnesses and forges, so nothing branches on a tracker's name:
 
 ```ts
 type Tracker = {
@@ -72,6 +72,24 @@ It runs in `forgePush` and the forge router, the two places everything outward p
 
 - A PR opened onto another PR's branch says so in its body, with the parent PR's link ("Stacked on #108"), added by the PR opener.
 - A trunk's default PR body lists its work by title and issue, never by ticket id.
+
+## What's built (the `trackers` module)
+
+A module, so it can be taken out like any other (`docs/ARCHITECTURE.md`, "Core and modules"). It reaches the core through three extension points added for it, each generic: `PR_OPENING` (what a PR says before it opens, or a refusal, before anything is pushed; read by `createPr` and `openTrunkPr`), `TICKET_FACTS` (what a module knows about a ticket, on `radar show`, the record and its page) and `NEW_TICKET_OPTIONS` (flags of `radar new`, checked before filing and acted on after).
+
+- **The contract** (`src/trackers/tracker.ts`): `parse`, `lookup` (state, parent, children), `create` (in a team, project and milestone), `relate` (blocks, parent), `move` (review, done; never back), and optional `title` and `link` (default `ENG-123: …` and `Closes ENG-123` / `Part of ENG-123`). Adapters are listed in `src/trackers/index.ts`; **Linear** is the first (`src/trackers/linear/`, GraphQL with the vault's `LINEAR_API_KEY`, the Linear service's own credential, never an agent's).
+- **A repo's tracker** is the module's own setting, not a field of the repo: `radar tracker set <repo> --tracker linear [--team ENG] [--project …] [--milestone …] [--require|--optional]` (the lead or the person). `--require`: no PR of the repo's own work (`stageOf` is build) opens without an issue.
+- **A ticket's issue** is a row of the module's own table (`ticket_issues`: key, url, title, whether its PR closes it, or why it's exempt), not a column of `tickets`, so taking the module out leaves the core's tables as they were. `radar new … --issue <key>|new [--issue-body …]`, `--internal "why"`; `radar issue link|create|exempt|unlink <ticket>`. In a repo that requires issues and has a team, the lead's and the person's tickets get one filed (inline in `radar new`, and by the conductor for work queued another way: the web UI, a flow, an accepted proposal). A worker's proposal waits for the lead. An issue Radar files is checked by `outbound` like a PR: a brief with Radar's ids is refused, and `--issue-body` gives the issue its own words.
+- **PRs**: the key before the title when the PR carries one issue, a line per issue in the body (closing, or only naming an issue with children), each only when not there already. A trunk's PR does the same for every ticket landed on it.
+- **Sync** (`src/trackers/sync.ts`, a conductor job reading events, never called by the PR code): `pr_created` and `trunk_pr` move the PR's issues to In Review, a merged `pr_closed` moves closing ones to Done and settles the rest, `relation_added` mirrors blocks and parent between issues. Each change is a row of `issue_moves`, tried until it goes through (backing off from a minute to six hours), and given up after six tries with news to the lead (`issue_sync_failed`). A parent ("settle") closes only once every child is finished, and is looked at hourly for 30 days, so children closed by people count.
+- **Closing or not** follows the issue's shape instead of a flag: an issue with children is named (`Part of`), one without is closed (`Closes`). `--closes` and `closesFor` aren't built; they wait for a team that needs a childless issue left open.
+
+### Open items
+
+- **Deployed.** A customer-facing parent should close when the change is live, not merged. Radar has no deploy signal today (no event says a merge reached production), so parents close when their children are done, and children when their PRs merge. A deploy signal (a check on the deploy, a webhook from the deploy tool, a release tag) would be a new event the sync reads, moving issues to Done on it instead of on the merge; nothing here invents one.
+- **GitHub issues** as the second adapter: it needs issue calls (create, close, sub-issues) on the forge interface, across forges, so it's its own change.
+- **Branch names from the issue**, **one branch per issue**, the worker's prompt naming the issue, and `radar issue show` for workers: as designed above, not built.
+- **Who may set a repo's tracker**: today the lead and the person. Whether requiring issues should be the person's alone is open.
 
 ## Order
 
