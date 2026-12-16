@@ -30,6 +30,16 @@ export const prOpeningsToRetry = (db: Db) =>
         AND e.seq = (SELECT MAX(seq) FROM events x WHERE x.ticket = e.ticket AND x.kind IN ('pr_opening','pr_created','pr_create_failed'))`,
   ).all() as { ticket: string; at: number; payload: string }[];
 
+/** Tickets whose latest PR opening is under way (`pr_opening`) or failed only for a full pool (`pr_create_failed` with
+ *  `retry`): the latest such event of each. */
+export const prOpeningsPending = (db: Db) =>
+  stmt(
+    db,
+    `SELECT e.ticket AS ticket, e.kind AS kind, e.at AS at, e.payload AS payload FROM events e
+      WHERE (e.kind = 'pr_opening' OR (e.kind = 'pr_create_failed' AND json_extract(e.payload, '$.retry') IS NOT NULL))
+        AND e.seq = (SELECT MAX(seq) FROM events x WHERE x.ticket = e.ticket AND x.kind IN ('pr_opening','pr_created','pr_create_failed'))`,
+  ).all() as { ticket: string; kind: string; at: number; payload: string }[];
+
 export const OfflineNode = Type.Object({ name: Type.String(), last_seen: Nullable(Type.Integer()) });
 export type OfflineNode = Static<typeof OfflineNode>;
 

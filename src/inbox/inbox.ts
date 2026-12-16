@@ -15,7 +15,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { event } from "../data/db.ts";
-import { lastMachineOffline, lastPrOpening, offlineNodes, prForTicket, prOpeningsToRetry, recentEventsBy } from "../data/queries/inbox.ts";
+import {
+  lastMachineOffline,
+  lastPrOpening,
+  offlineNodes,
+  prForTicket,
+  prOpeningsPending,
+  prOpeningsToRetry,
+  recentEventsBy,
+} from "../data/queries/inbox.ts";
 import * as deltas from "../data/tables/deltas.ts";
 import * as edits from "../data/tables/edits.ts";
 import * as reviewRuns from "../data/tables/review-runs.ts";
@@ -33,6 +41,7 @@ import { getBelief, getNote, listBeliefs, patchNote, trace } from "../memory/not
 import { getRule, patchRule } from "../memory/rules.ts";
 import { git } from "../pool/git.ts";
 import { landTicket, unlandedCommits } from "../pool/land.ts";
+import { borrowGroups, capacity, type Groups, slotOfTicket } from "../pool/pool.ts";
 import { findRepo } from "../pool/repos.ts";
 import { createPr, settledRefs, stackBase } from "../prs/prs.ts";
 import { type Ctx, perform } from "../resources/registry.ts";
@@ -559,10 +568,38 @@ function openInBackground(c: Pick<Ctx, "db" | "home" | "actor">, id: string, dra
 }
 
 const RETRY_EVERY_MS = 2 * 60_000;
+/** The soonest a failed opening is tried again when a checkout it may use is free. */
+const RETRY_FREE_MS = 10_000;
+/** How long an opening under way keeps a checkout for itself before it takes one. */
+const OPENING_MS = 5 * 60_000;
 
-/** PRs that failed to open only because every checkout was busy, opened again from their draft in the background, at
- *  most every two minutes each, until one goes up (or fails for another reason) or the ticket's draft is gone. Returns
- *  the tickets it retried. */
+/** Whether a PR that failed to open for a full pool is still to be opened: its ticket isn't cancelled, has no PR yet,
+ *  and still has its draft. */
+const stillToOpen = (c: Pick<Ctx, "db" | "home">, t: Ticket | null): t is Ticket =>
+  !!t && t.status !== "cancelled" && !prForTicket(c.db, t.id, t.branch ?? "") && !!readDraft(c.home, t.id);
+
+/** Whether a checkout `ticket`'s borrow may use is free now. */
+const checkoutFree = (c: Pick<Ctx, "db">, t: Ticket): boolean => {
+  if (!t.repo || !findRepo(c.db, t.repo)) return false;
+  return capacity(c.db, t.repo, borrowGroups(c.db, t.id)) > 0;
+};
+
+/** PRs being opened outside a run, or waiting to be once a checkout frees, that hold no checkout yet: each keeps one
+ *  of the checkouts it may use (`groups`) from new work, so opening a PR goes before the next ticket (the conductor). */
+export function openingsAwaitingCheckout(c: Pick<Ctx, "db" | "home">, now = nowMs()): { ticket: string; repo: string; groups: Groups }[] {
+  const out: { ticket: string; repo: string; groups: Groups }[] = [];
+  for (const r of prOpeningsPending(c.db)) {
+    if (r.kind === "pr_opening" && now - r.at >= OPENING_MS) continue;
+    const t = getTicket(c.db, r.ticket);
+    if (!stillToOpen(c, t) || !t.repo || !findRepo(c.db, t.repo) || slotOfTicket(c.db, t.id)) continue;
+    out.push({ ticket: t.id, repo: t.repo, groups: borrowGroups(c.db, t.id) });
+  }
+  return out;
+}
+
+/** PRs that failed to open only because every checkout was busy, opened again from their draft in the background: as
+ *  soon as a checkout they may use is free, and otherwise at most every two minutes each, until one goes up (or fails
+ *  for another reason) or the ticket's draft is gone. Returns the tickets it retried. */
 export function retryPrOpenings(
   c: Pick<Ctx, "db" | "home" | "actor">,
   now = nowMs(),
@@ -570,9 +607,10 @@ export function retryPrOpenings(
 ): string[] {
   const out: string[] = [];
   for (const r of prOpeningsToRetry(c.db)) {
-    if (now - r.at < RETRY_EVERY_MS) continue;
+    if (now - r.at < RETRY_FREE_MS) continue;
     const t = getTicket(c.db, r.ticket);
-    if (!t || t.status === "cancelled" || prForTicket(c.db, t.id, t.branch ?? "") || !readDraft(c.home, t.id)) continue;
+    if (!stillToOpen(c, t)) continue;
+    if (now - r.at < RETRY_EVERY_MS && !checkoutFree(c, t)) continue;
     const retry = (JSON.parse(r.payload) as { retry?: { draft?: boolean } }).retry;
     open(c, t.id, retry?.draft === true);
     out.push(t.id);

@@ -760,7 +760,11 @@ export function release(
       ...(handedBack ? { handedBack } : {}),
     });
     clearLive(db, id); // the run is over: its live context goes (src/usage/live-context.ts)
-    if (!agentDown) roundRan(db, actor, id, now); // a run of a PR's ticket is a round on that PR
+    if (!agentDown) {
+      // A run of a PR's ticket is a round on that PR; one a script ran may leave guidance waiting for a model's round.
+      const again = roundRan(db, actor, id, now, { epoch, failed });
+      if (again && (to === "review" || to === "done")) setStatusIn(db, "radar", id, "todo", { reason: again });
+    }
     return mustGet(db, id);
   });
 }

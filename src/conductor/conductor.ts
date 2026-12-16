@@ -41,7 +41,7 @@ import { adapter, harnessLabel, installed as harnessOnPath } from "../harness/re
 import { accountOf, isScriptRoute, type Route, type RouteAdvised, routeText, SCRIPT_ROUTE } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, isGone, type PaneOwner, type SweepReport } from "../herdr/panes.ts";
 import { escalateStale, requeueAnswered } from "../inbox/asks.ts";
-import { retryPrOpenings } from "../inbox/inbox.ts";
+import { openingsAwaitingCheckout, retryPrOpenings } from "../inbox/inbox.ts";
 import { remindLead } from "../lead/pending.ts";
 import { type Config, followConfig, type HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -379,6 +379,8 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
       .filter((m) => m.online && m.enabled && !m.refused)
       .reduce((n, m) => n + Math.max(0, machineCap(m, c.cfg.maxWorkers) - (onMachine.get(m.name) ?? 0)), 0);
   const repoRoom = new Map<string, number>();
+  // A PR being opened, or waiting for a checkout to open, goes first: each keeps a checkout it may use from new work.
+  const kept = openingsAwaitingCheckout({ db: c.db, home: c.home }, now);
   // Workstreams (src/tasks/streams.ts): the workers and checkouts each stream holds here, and General's. A worker
   // machine's workers aren't shared out: any ticket it can run may take one, up to its stream's cap.
   const ready = readyTickets(c.db, now);
@@ -438,10 +440,13 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     if (t.repo && hubRoom) {
       const r = findRepo(c.db, t.repo);
       key = `${t.repo}\u0000${groups.join("\u0001")}`;
-      if (!repoRoom.has(key)) repoRoom.set(key, r ? capacity(c.db, t.repo, groups) : 0);
+      const keeps = kept.filter((k) => k.repo === t.repo && k.groups.some((g) => groups.includes(g))).length;
+      if (!repoRoom.has(key)) repoRoom.set(key, r ? capacity(c.db, t.repo, groups) - keeps : 0);
       if ((repoRoom.get(key) ?? 0) <= 0) {
         hubRoom = false;
-        why.push(`${t.repo}'s checkouts here${stream ? ` that stream ${stream} may use` : ""} are all busy`);
+        why.push(
+          `${t.repo}'s checkouts here${stream ? ` that stream ${stream} may use` : ""} are all busy${keeps ? ` or kept for ${keeps} PR(s) being opened` : ""}`,
+        );
       }
     }
     // Docker's disk under its floor: no checkout work starts here (a worker machine has its own Docker).

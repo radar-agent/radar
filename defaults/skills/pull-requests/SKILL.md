@@ -36,12 +36,14 @@ Each PR has a shepherd switch. On, a round runs whenever it needs work of a kind
 
 - When a PR merges or closes, Radar closes what it held open for it: its ticket and tickets on its branch (done if merged, cancelled if closed), its step-backs and reviews, and asks about it. Follow-ups (related to, or discovered from, its ticket) stay; queue or cancel them yourself.
 - Before a worker starts on anything tied to a PR, Radar checks the PR is still open. If it merged or closed first, nothing starts and the ticket comes to you in the backlog, saying which PR and how: cancel it (`radar status <id> cancelled`), or re-brief it onto another base and queue it. Once you queue it again, it starts.
-- To act on one, or to give a round your own scope: `radar pr round <o/r#n> --brief "…"`. It uses the PR's ticket (filing one if needed); the follower's later reads are appended to your brief, never replacing it. A round you queue runs whether or not the PR is shepherded, and isn't counted toward a step-back.
-- Don't hand-edit a round's brief between the follower's `radar:round` marks: that part is rewritten at every read.
+- To act on one, or to give a round your own scope: `radar pr round <o/r#n> --brief "…"`. It uses the PR's ticket (filing one if needed). Your brief is kept as the PR's round guidance, apart from the follower's reads, which go under it and never replace it. A round you queue runs whether or not the PR is shepherded, and isn't counted toward a step-back.
+- Your brief goes to the next round a model runs: a round a script role runs (a workflow's rebase) leaves it waiting, and the round is queued again for a model at once. Once a model's round ends without an error, it's used and done; the next round is briefed from the follower's read alone. `radar pr show` lists a brief that's still waiting.
+- Text you add to a round's ticket brief, outside the follower's `radar:round` marks, is kept the same way (removing it withdraws it). Don't hand-edit between the marks: that part is rewritten at every read.
+- Every `radar pr` command that acts on a PR reads its state from the git host first: one that merged or closed since the last read is refused, saying so. `radar pr show` doesn't call the git host; each line says how old its read is.
 
 ## Opening and changing PRs
 
-- Once a worker's code passes the review gate, its PR opens from the worker's draft (`prOpen`), onto the default branch or the branch it's stacked on (whose own PR opens first). One that didn't open stays in review saying why: open it with `radar pr create --ticket <id> --from-draft`.
+- Once a worker's code passes the review gate, its PR opens from the worker's draft (`prOpen`), onto the default branch or the branch it's stacked on (whose own PR opens first). One that didn't open stays in review saying why: open it with `radar pr create --ticket <id> --from-draft`. A branch that's already pushed opens with no checkout; one that needs a push and finds every checkout busy goes first for the next one that frees, and opens by itself.
 - `radar pr ready|edit` change a PR's state and text. `radar pr label --pr <o/r#n> --add <label>` labels one of Radar's own (a label that starts CI), within the person's PR powers.
 - Closing one unmerged (`radar pr close --why`) is yours, with the person's go-ahead.
 - To get someone else's PR over the line, with their go-ahead: `radar pr takeover <o/r#n>` moves it from review to shepherding on its own branch.

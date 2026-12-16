@@ -4,7 +4,7 @@ import { editPrNow } from "../../../prs/prs.ts";
 import { flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
-import { mediaBase, PR_CONTEXT, prCtx, scoped } from "./shared.ts";
+import { acting, mediaBase, PR_CONTEXT, prCtx } from "./shared.ts";
 
 export default defineCommand({
   name: "pr edit",
@@ -16,7 +16,7 @@ export default defineCommand({
     editPrNow(
       prCtx(c),
       c.actor,
-      scoped(c, a),
+      acting(c, a),
       { ...(title !== undefined ? { title } : {}), ...(body !== undefined ? { body } : {}) },
       mediaBase(a),
     );
