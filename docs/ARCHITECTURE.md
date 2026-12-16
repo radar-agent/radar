@@ -92,7 +92,7 @@ An extension point is a typed list, declared with `point<T>(name)` (`src/lib/mod
 | `ROLE_NOTES` | `src/cli/commands/role/show.ts` | A line on `radar role show` |
 | `PIPELINES` | `src/pipelines/pipelines.ts` | What a meeting or message from outside is handed to |
 | `MODULE_SCHEMA` | `src/data/schema.ts` | Its own migrations, run once each after the core's: its folder of named ones (`data/migrations/`, recorded in `schema_migrations` as `<module>/<name>`) and its frozen positional list (`module_migrations` keeps how far each module got) |
-| `INVARIANT_RULES` | `src/audit/invariant.ts` | Invariants about its own processes, checked with Radar's own |
+| `INVARIANT_RULES` | `src/audit/invariant.ts` | Invariants about its own processes, checked with Radar's own from when the module came into the database (its first named migration: `moduleArrived`) |
 | `PR_OPENING` | `src/prs/prs.ts` (`createPr`, `openTrunkPr`: every pull request Radar opens) | What a PR says before it opens (the trackers module: the issue's key in the title, the line that links it in the body), or a refusal, before anything is pushed |
 | `TICKET_FACTS` | `src/resources/registry.ts` (`radar show`, the ticket's record and page) | Something it knows about a ticket, shown with it (the trackers module: its issue) |
 | `NEW_TICKET_OPTIONS` | `src/cli/ticket-options.ts` (`radar new`, and the `new` tool's parameters) | Flags of `radar new`, checked before the ticket is filed and acted on once it is (the trackers module: `--issue`, `--internal`) |

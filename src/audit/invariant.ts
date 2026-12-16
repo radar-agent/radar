@@ -11,5 +11,6 @@ export type InvariantSettings = { tabGraceMs: number; failedTabGraceMs: number }
 /** `incident`: the mistake that taught it, or, for a rule guarding something new, what it keeps from happening. */
 export type Invariant = { id: string; says: string; incident: string; check(db: Db, since: number, s?: InvariantSettings): Violation[] };
 
-/** Invariants a module adds about its own processes. */
+/** Invariants a module adds about its own processes. They hold from when the module came into the database (its first
+ *  named migration ran): nothing before it recorded what they check. */
 export const INVARIANT_RULES = point<Invariant>("invariants");
