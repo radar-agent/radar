@@ -16,7 +16,7 @@ const ADAPTER_DIRS = ADAPTERS.map((a) => `src/forge/${a.name}/`);
 /** Files outside an adapter's folder that may import from one, each with why. */
 const EXCEPTIONS: Record<string, string> = {
   "src/forge/registry.ts": "the list of adapters",
-  "src/cli/main.ts": "the read-only GitHub token agents may hold is a GitHub feature with its own setting (agentGithubToken)",
+  "src/cli/dispatch.ts": "the read-only GitHub token agents may hold is a GitHub feature with its own setting (agentGithubToken)",
   "src/lead/attended.ts": "the same read-only GitHub token",
   "src/conductor/worker-api.ts": "the same read-only GitHub token",
   "src/onboarding/doctor.ts": "the same read-only GitHub token",

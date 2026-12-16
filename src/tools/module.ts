@@ -8,13 +8,13 @@ import type { Module } from "../lib/modules.ts";
 import { BIN } from "../lib/self.ts";
 import { CALL_AS } from "../policy/policy.ts";
 import { loadRole } from "../roles/roles.ts";
-import { asShell, SERVER, toolsServe } from "./cli.ts";
+import { asShell, SERVER, toolsCall, toolsList, toolsServe } from "./cli.ts";
 
 export default {
   id: "tools",
   doc: "Radar's most-used commands as typed tools for agents (mcp__radar__*), checked before they run; the shell still works",
   register() {
-    MODULE_COMMANDS.add(toolsServe);
+    for (const c of [toolsServe, toolsCall, toolsList]) MODULE_COMMANDS.add(c);
     CALL_AS.add(asShell);
     MCP_SOURCES.add((c, role): Record<string, McpServerSpec> => {
       // A tool runs a command, so only a role that may run commands has them; its home is where they run.

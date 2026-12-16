@@ -1,0 +1,4 @@
+### Fixed
+
+- **A Radar update no longer breaks agents' `mcp__radar__*` tools mid-session.** The tools server lasts as long as an agent's session, and after an update that added a setting it refused every call until the session restarted. Each tool call now runs in a new `radar` process, so the next call after an update already uses the new version, its settings and its guardrail rules, and the agent's tool is told the tool list changed so new tools appear without a restart.
+- **A setting Radar doesn't know no longer stops it.** When `config.json` has a setting this Radar doesn't know (a newer version added it, or it's misspelt), Radar passes it over with one warning instead of refusing to start, and `radar doctor` names it. Setting one that doesn't exist (`radar patch config config --no-such-setting …`) is still refused, and when Radar saves a change it keeps settings a newer version wrote.

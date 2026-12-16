@@ -1,5 +1,5 @@
 // `radar` on its own: open Radar's Herdr workspace and attach (src/herdr/session.ts). `radar --version` and `radar
-// --help` are the dispatcher's (src/cli/main.ts).
+// --help` are the dispatcher's (src/cli/dispatch.ts).
 import { startSession } from "../../herdr/session.ts";
 import { RADAR_CMD, tabEnv } from "../../lib/self.ts";
 import { defineCommand } from "../command.ts";

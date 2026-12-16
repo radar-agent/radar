@@ -1,5 +1,5 @@
 // What a command runs with: Radar's home, its config, the database, a logger, and who is acting. Opened by the
-// dispatcher (src/cli/main.ts) before a command that declares a `context` runs; a command that declares none opens
+// dispatcher (src/cli/dispatch.ts) before a command that declares a `context` runs; a command that declares none opens
 // what it needs itself.
 import { userInfo } from "node:os";
 import { type Db, openDb } from "../data/db.ts";
