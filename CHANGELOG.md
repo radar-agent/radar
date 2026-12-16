@@ -4,6 +4,8 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
 ### Added
 
 - Plugins: Radar reads plugins in Claude Code's format (`.claude-plugin/plugin.json`, `skills/`, `agents/`, `.mcp.json`, `bin/`), and Codex's, from `~/.radar/plugins/`. A plugin's skills and roles are named after it (`demo-video:demo-video`, `demo-video:narrator`), so two plugins never clash, and sit under yours and over Radar's own: a role uses a plugin's skill as it uses a built-in one, and your copy of a plugin's role or skill overrides it. A folder with only a `SKILL.md` works too, as a plugin of one. What a plugin needs that Claude Code's format doesn't say (platforms, Python and Node versions, programs and how to install them, setup steps, what the AI coding tool must be able to do, services) goes in `metadata.radar`, which Claude Code ignores.
