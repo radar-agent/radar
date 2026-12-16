@@ -8,7 +8,7 @@
 // step-back closes either way too, and the follower's rounds on the PR resume; a revised brief for it is the next
 // round's, which the caller queues (`radar proposal accept`: queueRound), never the read-only step-back's own.
 import { type Actor, type Db, event } from "../data/db.ts";
-import { proposalDecisions } from "../data/queries/tasks.ts";
+import { briefChangedSinceOutcome, proposalDecisions } from "../data/queries/tasks.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
@@ -68,7 +68,7 @@ export function acceptProposal(db: Db, actor: Actor, id: string, why: string, br
     if (target && rebrief && getTicket(db, target)) patchTicket(db, actor, target, { brief: rebrief });
     setStatus(db, actor, id, "done", { reason: `proposal accepted: ${why.trim().slice(0, 120)}` });
   } else if (rebrief) {
-    patchTicket(db, actor, id, { brief: rebrief });
+    if (rebrief !== t.brief.trim()) patchTicket(db, actor, id, { brief: rebrief });
     tickets.patch(db, id, { outcome: null });
     setStatus(db, actor, id, "todo", { reason: "proposal accepted: revised brief" });
   } else if (stranded.length) {
@@ -82,6 +82,14 @@ export function acceptProposal(db: Db, actor: Actor, id: string, why: string, br
     setStatus(db, actor, id, "todo", { reason: "proposal accepted: its commits go through review before they land" });
   } else setStatus(db, actor, id, "done", { reason: `proposal accepted: ${why.trim().slice(0, 120)}` });
   return getTicket(db, id) as Ticket;
+}
+
+/** The brief a ticket's proposal was revised to while it waited (its own brief, edited after the hand-back), or null.
+ *  A step-back's revised brief is its target's or its PR's next round's, so its own edited brief is none. */
+export function revisedBrief(db: Db, id: string): string | null {
+  const t = getTicket(db, id);
+  if (!t || !isProposal(t) || t.stage === STAGE.stepback || stepBackPr(t)) return null;
+  return briefChangedSinceOutcome(db, id) && t.brief.trim() ? t.brief : null;
 }
 
 /** Rejects a proposal: back to the queue, with the reason in its handoff for the next attempt. A rejected step-back
