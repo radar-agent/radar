@@ -17,7 +17,9 @@ export type FitLog = {
   floor: number;
   failureCost: number;
   failureFrom: "recorded" | "default";
-  candidates: (Judged & { costFrom: "runs" | "price" | "unknown" })[];
+  /** Each candidate as judged, with its cautious ceiling and horizon (p20 of the difficulty and size it does 80% of
+   *  the time), which say why nothing cleared when nothing did (src/fit/reduce.ts). */
+  candidates: (Judged & { costFrom: "runs" | "price" | "unknown"; ceiling?: number; horizon?: number })[];
   /** Configurations its kind's work can't use, and why. */
   needs?: { route: string; why: string }[];
   /** Configurations the fit has no ability for at this kind: no opinion on them. */
@@ -26,6 +28,9 @@ export type FitLog = {
   runnerUp: string | null;
   p: number;
   noFit: boolean;
+  /** The configuration a ticket moved up from after failing on it (src/conductor/small.ts escalate): only stronger
+   *  ones were judged. */
+  escalatedFrom?: string;
   /** What runs without fit choosing: the first of the list it was given that can start now. */
   listed: string | null;
 };

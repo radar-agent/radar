@@ -7,19 +7,28 @@
 //      files and near its size. A miss goes straight back with the reason; no model reads it.
 //   3. It stops early: a run past its time limit, a second failed check, or one blocked review moves the ticket to a
 //      frontier configuration instead of another round on the small one.
+//
+// The same machinery serves modules through two points: PREPARE_FIRST holds work back before it starts and prepares it
+// (the fit module plans or splits work no configuration clears, with the plan filed by src/tasks/plans.ts), and MOVE_UP
+// names other work that moves to a stronger configuration when it fails (the fit module's chunks).
 
 import { type Db, event } from "../data/db.ts";
 import { latestPlan, openPlan, refusedPlan } from "../data/queries/conductor.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
-import { ESCALATED } from "../harness/pick.ts";
+import { ESCALATED, isSmall } from "../harness/pick.ts";
+import { isScriptRoute, type Route, type RouteChoice, routeText } from "../harness/routes.ts";
+import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
+import type { Logger } from "../lib/log.ts";
+import { point } from "../lib/modules.ts";
 import { run } from "../lib/run.ts";
 import { excluded } from "../review/gate.ts";
 import { loadRole } from "../roles/roles.ts";
+import { filePlan } from "../tasks/plans.ts";
 import { chooseRole } from "../tasks/stage-roles.ts";
 import { STAGE } from "../tasks/stages.ts";
-import { createTicket, getTicket, patchTicket, relate, type Ticket } from "../tasks/tickets.ts";
+import { getTicket, patchTicket, type Ticket } from "../tasks/tickets.ts";
 
 /** Failed code checks a small model gets before the ticket moves to a frontier model. */
 export const CHECK_TRIES = 2;
@@ -70,29 +79,6 @@ export function needsPlan(c: { db: Db; home: Home }, t: Ticket): boolean {
   }
   if (specOf(c.db, t.id)) return false;
   return !openPlan(c.db, `ticket:${t.id}`);
-}
-
-/** Files the plan for `t`, which blocks it: a read-only pass on a frontier model. Returns the plan's id. */
-export function filePlan(db: Db, t: Ticket): string {
-  const p = createTicket(db, "radar", {
-    title: `Plan: ${t.title}`.slice(0, 120),
-    repo: t.repo as string,
-    stage: STAGE.plan,
-    base: t.branch ?? t.base ?? undefined,
-    priority: t.priority,
-    labels: ["plan", `ticket:${t.id}`],
-    status: "todo",
-    brief: [
-      `Plan ${t.id} ("${t.title}") for a small model to carry out. It runs on a small model next, which follows a spec well and judges scope poorly, so the spec makes every judgement call for it.`,
-      "",
-      `Its brief:\n${t.brief || "(none)"}`,
-      t.acceptance.length ? `\nAcceptance:\n${t.acceptance.map((x) => `- ${x.text}`).join("\n")}` : "",
-      t.handoff ? `\nIts latest handoff:\n${t.handoff}` : "",
-    ].join("\n"),
-  });
-  relate(db, "radar", p.id, t.id, "blocks");
-  event(db, "radar", "plan_filed", t.id, { plan: p.id });
-  return p.id;
 }
 
 const git = (cwd: string, ...args: string[]) => run("git", ["-C", cwd, ...args], { timeoutMs: 60_000 });
@@ -149,8 +135,10 @@ export function checkChange(cwd: string, t: Pick<Ticket, "branch">, base: string
 }
 
 /** Moves a ticket off small models: it never runs on one again, and the conductor picks the role's first frontier
- *  configuration that can run (falling through holds as usual). Returns the line for its handoff. */
-export function escalate(db: Db, id: string, from: string, why: string): string {
+ *  configuration that can run (falling through holds as usual). Work that moves up from a frontier configuration
+ *  (MOVE_UP, `small: false`) is moved by the module that named it, which reads the `escalated` event. Returns the line
+ *  for its handoff. */
+export function escalate(db: Db, id: string, from: string, why: string, o: { small?: boolean } = {}): string {
   const t = getTicket(db, id);
   if (!t || t.labels.includes(ESCALATED)) return "";
   patchTicket(
@@ -161,7 +149,59 @@ export function escalate(db: Db, id: string, from: string, why: string): string 
     { reason: `off small models: ${why}` },
   );
   event(db, "radar", "escalated", id, { from, why });
+  if (o.small === false)
+    return `## Moved to a stronger model\nThe last run was on ${from}, and ${why}. The next run is on a stronger configuration: start from the branch as it is, and the plan if there is one.`;
   return `## Moved to a frontier model\nThe last run was on a small model (${from}), and ${why}. The next run is on a frontier model: start from the branch as it is, and the plan if there is one.`;
+}
+
+/** What a module that prepares work before it starts is given: the conductor's records and settings. */
+export type PrepareCtx = { db: Db; cfg: Config; home: Home; log: Logger };
+/** The configuration a run would start on, and the routing decision behind it (null for a script role). */
+export type ChosenRun = { route: Route; choice: RouteChoice | null };
+
+/** Modules that hold a ticket back from the configuration chosen for it, and prepare it instead (file research, a plan,
+ *  a split; ask the person): given the ticket and the run it would start, `first` returns what it did, and the
+ *  ticket doesn't start this tick, or null to let it start. The fit module holds work no configuration clears. */
+export const PREPARE_FIRST = point<{ id: string; first: (c: PrepareCtx, t: Ticket, run: ChosenRun) => string | null }>("prepare-first");
+
+/** Why `t` doesn't start on `run` this tick, having been prepared instead, or null: each module's PREPARE_FIRST in
+ *  turn, then code on a small model (the `small` tag, or a model on a server you run) is planned first by a frontier
+ *  model, and a plan that says the work isn't for a small model moves it off them. */
+export function prepareFirst(c: PrepareCtx, t: Ticket, run: ChosenRun): string | null {
+  if (isScriptRoute(run.route)) return null;
+  for (const m of PREPARE_FIRST.list()) {
+    try {
+      const why = m.first(c, t, run);
+      if (why) return why;
+    } catch (e) {
+      c.log.warn("conductor.prepare_failed", `${m.id} couldn't prepare ${t.id}: ${(e as Error).message}`, { task: t.id });
+    }
+  }
+  if (!isSmall(c.cfg, run.route) || !t.repo) return null;
+  const refused = planRefused(c.db, t.id);
+  if (refused) {
+    escalate(c.db, t.id, routeText(run.route), `its planner said it isn't work for a small model (${refused})`);
+    return "moved off small models";
+  }
+  if (needsPlan(c, t)) return `would run on a small model (${routeText(run.route)}): planning it first in ${filePlan(c.db, t)}`;
+  return null;
+}
+
+/** Modules that say a ticket moves to a stronger configuration when its work fails on `route` (a failed check, a
+ *  blocked review), as work on a small model does: the fit module's chunks, spec'd to run on what clears them. */
+export const MOVE_UP = point<{ id: string; movesUp: (db: Db, ticket: string, route: string) => boolean }>("move-up");
+
+/** Whether work that fails on `route` moves `ticket` to a stronger configuration: a small model's always does, and so
+ *  does work a module's MOVE_UP names. */
+export function movesUp(c: { db: Db; cfg: Pick<Config, "catalog"> }, ticket: string, route: string): boolean {
+  if (isSmall(c.cfg, route)) return true;
+  return MOVE_UP.list().some((m) => {
+    try {
+      return m.movesUp(c.db, ticket, route);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** What a worker on a small model is told, besides its role. */

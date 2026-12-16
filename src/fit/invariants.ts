@@ -1,9 +1,10 @@
 // The fit module's invariants (INVARIANT_RULES): every agent run the conductor starts has its routing decision in the
 // event log, since learning abilities and comparing ways of choosing (docs/plans/matching.md, "Logging every choice")
-// read nothing else; and while fit chooses, no run starts on a configuration below its floor.
+// read nothing else; while fit chooses, no run starts on a configuration below its floor; and work nothing clears
+// isn't sent straight to a worker.
 import type { Invariant } from "../audit/invariant.ts";
 import { nowMs } from "../lib/time.ts";
-import { routeChoices, runsWithoutChoice } from "./data/work.ts";
+import { eventsOf, routeChoices, runsWithoutChoice } from "./data/work.ts";
 import { fitLogOf } from "./log.ts";
 
 /** How long after a run's start its decision may be recorded: the start (a checkout, a pane) comes first. */
@@ -46,6 +47,26 @@ export const FIT_INVARIANTS: Invariant[] = [
               .filter((x) => x.cleared)
               .map((x) => x.route)
               .join(", ")} cleared it`,
+          },
+        ];
+      });
+    },
+  },
+  {
+    id: "fit-no-fit-held",
+    says: "While fit chooses (radar fit routing on), work no configuration clears never starts on a worker as it is: it's reduced, split or stopped first, and runs as it is only after the stop rules ended its recursion and the person or the lead chose to run it (fit_run_anyway).",
+    incident: "keeps work above every configuration's reach from being sent to a worker that's likely to fail it",
+    check(db, since, _s) {
+      return routeChoices(db, since).flatMap((c) => {
+        const log = fitLogOf(c.choice);
+        if (log?.mode !== "on" || !log.noFit) return [];
+        if (eventsOf(db, c.ticket, ["fit_run_anyway"]).some((e) => e.at <= c.at)) return [];
+        return [
+          {
+            invariant: "fit-no-fit-held",
+            at: c.at,
+            seq: c.seq,
+            what: `${c.ticket} started on ${c.choice.route} though nothing cleared it (no-fit), and no one chose to run it as it is after reducing and splitting stopped`,
           },
         ];
       });

@@ -25,7 +25,7 @@ import { nowMs } from "../src/lib/time.ts";
 import { decide } from "../src/policy/policy.ts";
 import { type Ctx, perform, type Record_ } from "../src/resources/registry.ts";
 import { loadRole } from "../src/roles/roles.ts";
-import { patchTicket } from "../src/tasks/tickets.ts";
+import { blockersOf, patchTicket, setStatus } from "../src/tasks/tickets.ts";
 import { Sim } from "./sim.ts";
 
 const OPUS = "claude/subscription/opus";
@@ -367,26 +367,36 @@ test("on, a ticket with no profile runs as its role's list says, and fit leaves 
   assert.equal(c?.p, 1);
 });
 
-test("on, when nothing clears the floor the work still runs on the likeliest, marked no-fit, and the lead hears of it", async () => {
+test("on, when nothing clears the floor the work isn't sent to a worker: it's reduced first, the lead hears of it, and run as it is it's marked no-fit", async () => {
   sim = new Sim({ start: "2026-12-16T09:00:00Z", routes: { coder: [SONNET] } });
   learned(sim, SONNET, OPUS);
   await radar(sim, ["fit", "routing", "on"], PERSON);
   const before = leadEvents(sim.db, 0).last;
   const hard = file(sim, HARD);
-  assert.deepEqual(await sim.tick(), [hard]);
-  assert.equal(routeOf(sim, hard), SONNET, "work isn't blocked");
-  const fit = chosen(sim, hard)[0]?.advisors?.find((a) => a.by === "fit");
-  assert.equal(fit?.log?.noFit, true);
+  assert.deepEqual(await sim.tick(), [], "nothing clears it: held, not started (src/fit/reduce.ts)");
+  assert.ok(sim.db.prepare("SELECT 1 FROM events WHERE kind = 'fit_reduced' AND ticket = ?").get(hard), "a plan is filed to reduce it");
   const news = leadEvents(sim.db, before).items.map((x) => x.text);
   assert.ok(
-    news.some((t) => t.includes(`${hard} started on ${SONNET} though no configuration its role may use clears`)),
+    news.some((t) => t.includes(`nothing its role may use clears ${hard}`)),
     news.join("\n"),
   );
+  // The person cancels its plan; with the tree's budget spent the stop rules end it, and the person chooses to run it
+  // as it is: it runs on the likeliest, marked no-fit.
+  assert.equal((await radar(sim, ["fit", "limits", "--tickets", "2"], PERSON)).code, 0);
+  for (const b of blockersOf(sim.db, hard)) setStatus(sim.db, PERSON, b.id, "cancelled");
+  assert.deepEqual(await sim.tick(), [], "nothing more starts: its research waits too");
+  assert.equal(sim.get(hard).status, "backlog", "stopped: waiting on the person's answer");
+  assert.equal((await radar(sim, ["fit", "run", hard, "--why", "worth one try"], "agent:worker-x")).code, 2, "not another agent's call");
+  assert.equal((await radar(sim, ["fit", "run", hard, "--why", "worth one try"], PERSON)).code, 0);
+  assert.deepEqual(await sim.tick(), [hard]);
+  assert.equal(routeOf(sim, hard), SONNET);
+  const fit = chosen(sim, hard)[0]?.advisors?.find((a) => a.by === "fit");
+  assert.equal(fit?.log?.noFit, true);
   sim.advance("20m");
   assert.deepEqual(
-    sim.violations().filter((v) => v.invariant === "fit-floor"),
+    sim.violations().filter((v) => v.invariant.startsWith("fit-")),
     [],
-    "no-fit isn't a break",
+    "no-fit isn't a break when the person chose to run it",
   );
 });
 

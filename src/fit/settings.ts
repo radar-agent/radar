@@ -24,7 +24,8 @@ export const DEFAULT_FLOORS: Floors = { standard: { strong: 0.6, weak: 0.75 }, f
 /** The checkability score (0 to 5) from which a ticket's check counts as strong: a test or a typed reply proves it. */
 export const STRONG_CHECK = 3;
 
-export const PERSON_ONLY = "how Radar chooses configurations by fit, and its floors, are the person's: an agent never changes them";
+export const PERSON_ONLY =
+  "how Radar chooses configurations by fit, its floors and the limits on reducing and splitting work are the person's: an agent never changes them";
 const mustBePerson = (actor: string) => {
   if (!isPerson(actor)) throw new FitError(`${PERSON_ONLY} (ask them: radar fit routing off|shadow|on, radar fit floor …)`);
 };
@@ -63,4 +64,35 @@ export function setFloor(db: Db, actor: string, stakes: string, check: string, v
   settings.put(db, { key: "floors", value: f, by: actor, at: nowMs() });
   event(db, actor, "fit_floor_set", null, { stakes, check, value, was });
   return f;
+}
+
+/** The stop rules' limits on reducing and splitting work no configuration clears (src/fit/reduce.ts): how many levels
+ *  of split a tree may go (1 to 3), and its one budget, in tickets fit files and in tokens its tickets spend. */
+export type Limits = { depth: number; tickets: number; tokens: number };
+export const DEFAULT_LIMITS: Limits = { depth: 2, tickets: 12, tokens: 20_000_000 };
+export const MAX_DEPTH = 3;
+
+export function limits(db: Db): Limits {
+  const v = settings.get(db, "limits")?.value as Partial<Limits> | undefined;
+  return {
+    depth: typeof v?.depth === "number" ? v.depth : DEFAULT_LIMITS.depth,
+    tickets: typeof v?.tickets === "number" ? v.tickets : DEFAULT_LIMITS.tickets,
+    tokens: typeof v?.tokens === "number" ? v.tokens : DEFAULT_LIMITS.tokens,
+  };
+}
+
+/** Sets any of the limits: depth 1 to 3, tickets 2 to 100, tokens at least 100,000. */
+export function setLimits(db: Db, actor: string, p: Partial<Limits>): Limits {
+  mustBePerson(actor);
+  if (p.depth !== undefined && !(Number.isInteger(p.depth) && p.depth >= 1 && p.depth <= MAX_DEPTH))
+    throw new FitError(`depth is 1 to ${MAX_DEPTH} levels of split`);
+  if (p.tickets !== undefined && !(Number.isInteger(p.tickets) && p.tickets >= 2 && p.tickets <= 100))
+    throw new FitError("a tree's tickets are 2 to 100");
+  if (p.tokens !== undefined && !(Number.isInteger(p.tokens) && p.tokens >= 100_000))
+    throw new FitError("a tree's tokens are at least 100000");
+  const was = limits(db);
+  const now = { ...was, ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) } as Limits;
+  settings.put(db, { key: "limits", value: now, by: actor, at: nowMs() });
+  event(db, actor, "fit_limits_set", null, { ...now, was });
+  return now;
 }

@@ -26,14 +26,16 @@ import * as priorsTable from "./data/fit-priors.ts";
 import * as profiles from "./data/fit-profiles.ts";
 import * as reference from "./data/fit-reference.ts";
 import * as sources from "./data/fit-sources.ts";
+import * as treeTable from "./data/fit-tree.ts";
 import { choicesOf } from "./data/work.ts";
 import { asFitLogged, prefer } from "./ips.ts";
 import { fitLogOf } from "./log.ts";
 import { gradeDue, LABEL, WEIGHTS } from "./outcome.ts";
 import { FitError, minutesText, parseFacets, parseMinutes, profileLine, type Scoring, score } from "./profile.ts";
+import { runAnyway, spentOf } from "./reduce.ts";
 import { driftText, freeze, rescore } from "./reference.ts";
 import { fitReport, fitReportText } from "./report.ts";
-import { CHECKS, floors, MODES, routingMode, STAKES, setFloor, setRouting } from "./settings.ts";
+import { CHECKS, floors, limits, MAX_DEPTH, MODES, routingMode, STAKES, setFloor, setLimits, setRouting } from "./settings.ts";
 
 /** Runs `f`, turning what the module refuses into a usage error the person reads. */
 const usage = <T>(f: () => T): T => {
@@ -392,7 +394,8 @@ const routing = defineCommand({
     if (want) usage(() => setRouting(c.db, c.actor, want));
     const mode = routingMode(c.db);
     const f = floors(c.db);
-    if (bool(a, "json")) return out(JSON.stringify({ routing: mode, floors: f }, null, 2));
+    const l = limits(c.db);
+    if (bool(a, "json")) return out(JSON.stringify({ routing: mode, floors: f, limits: l }, null, 2));
     const said = {
       off: "off: fit gives no advice, and every role runs its list as written",
       shadow:
@@ -406,6 +409,7 @@ const routing = defineCommand({
         "             strong check  weak check",
         ...STAKES.map((s) => `  ${s.padEnd(9)}  ${String(f[s].strong).padStart(12)}  ${String(f[s].weak).padStart(10)}`),
         `A check is strong when the ticket's checkability is 3 or more (a test or a typed reply proves it). The person sets these: radar fit routing ${MODES.join("|")}, radar fit floor <${STAKES.join("|")}> <${CHECKS.join("|")}> <0.5-0.99>.`,
+        `Work nothing clears is reduced or split first while routing is on, at most ${l.depth} level(s) of split deep, each tree within ${l.tickets} tickets and ${l.tokens} tokens (radar fit limits).`,
       ].join("\n"),
     );
   },
@@ -492,6 +496,79 @@ const why = defineCommand({
   },
 });
 
+const limitsCmd = defineCommand({
+  name: "fit limits",
+  group: "models",
+  help: `radar fit limits [--depth 1-${MAX_DEPTH}] [--tickets n] [--tokens n]   the stop rules' limits on reducing and splitting work nothing clears: levels of split, and each tree's budget of tickets and tokens; the person's to set`,
+  context: { proc: "cli" },
+  flags: ["depth", "tickets", "tokens", "json"],
+  run: (c, a) => {
+    const num = (k: string) => {
+      const v = flag(a, k);
+      if (v === undefined) return undefined;
+      if (!/^\d+$/.test(v)) throw new UsageError(`--${k} takes a whole number`);
+      return Number(v);
+    };
+    const p = { depth: num("depth"), tickets: num("tickets"), tokens: num("tokens") };
+    const l = Object.values(p).some((v) => v !== undefined) ? usage(() => setLimits(c.db, c.actor, p)) : limits(c.db);
+    if (bool(a, "json")) return out(JSON.stringify(l, null, 2));
+    return out(
+      [
+        `Work nothing clears is reduced or split at most ${l.depth} level(s) of split deep (1 to ${MAX_DEPTH}).`,
+        `Each tree of it files at most ${l.tickets} tickets and spends at most ${l.tokens} tokens; past either, Radar stops and asks.`,
+        "The person sets these: radar fit limits --depth n --tickets n --tokens n.",
+      ].join("\n"),
+    );
+  },
+});
+
+const runCmd = defineCommand({
+  name: "fit run",
+  group: "models",
+  help: 'radar fit run <ticket> --why "…"   run work the stop rules ended as it is, on the likeliest configuration (the person or the lead)',
+  context: { proc: "cli" },
+  flags: ["why", "json"],
+  run: (c, a) => {
+    const id = a.pos[0];
+    if (!id) throw new UsageError('radar fit run <ticket> --why "…"');
+    const t = usage(() => runAnyway(c.db, c.actor, id, flag(a, "why") ?? ""));
+    if (bool(a, "json")) return out(JSON.stringify({ ticket: t.id, status: t.status }, null, 2));
+    return out(`${t.id} runs as it is, on the likeliest configuration, once it's ready (${t.status}).`);
+  },
+});
+
+const treeCmd = defineCommand({
+  name: "fit tree",
+  group: "models",
+  help: "radar fit tree <ticket>         the tree of work a ticket nothing cleared became: its research, plans, split, chunks and check, where each stands, and its budget",
+  context: { proc: "cli" },
+  flags: ["json"],
+  run: (c, a) => {
+    const id = a.pos[0];
+    if (!id) throw new UsageError("radar fit tree <ticket>");
+    if (!getTicket(c.db, id)) throw new UsageError(`no ticket ${id}`);
+    const node = treeTable.get(c.db, id);
+    if (!node) return out(`${id} isn't in a tree: nothing reduced or split it.`);
+    const nodes = treeTable.ofRoot(c.db, node.root);
+    const spent = spentOf(c.db, node.root);
+    const l = limits(c.db);
+    if (bool(a, "json")) return out(JSON.stringify({ root: node.root, nodes, spent, limits: l }, null, 2));
+    const lines = [`Tree of ${node.root}: ${spent.tickets} of ${l.tickets} tickets filed, ${spent.tokens} of ${l.tokens} tokens spent.`];
+    const walk = (ticket: string, indent: string) => {
+      const n = nodes.find((x) => x.ticket === ticket);
+      const t = getTicket(c.db, ticket);
+      if (!n || !t) return;
+      const prof = profiles.latest(c.db, ticket);
+      lines.push(
+        `${indent}${t.id} ${n.part}${n.state && n.state !== "read" ? ` (${n.state}${n.axis ? `: ${n.axis}` : ""})` : ""} · ${t.status} · ${t.title}${prof ? ` · ${profileLine(prof)}` : ""}${n.files.length ? ` · ${n.files.join(", ")}` : ""}${n.ask ? ` · asked in ${n.ask}` : ""}`,
+      );
+      for (const k of nodes.filter((x) => x.parent === ticket)) walk(k.ticket, `${indent}  `);
+    };
+    walk(node.root, "  ");
+    return out(lines.join("\n"));
+  },
+});
+
 export const FIT_COMMANDS: Command[] = [
   kinds,
   scoreCmd,
@@ -507,4 +584,7 @@ export const FIT_COMMANDS: Command[] = [
   routing,
   floor,
   why,
+  limitsCmd,
+  treeCmd,
+  runCmd,
 ];

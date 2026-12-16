@@ -186,7 +186,7 @@ Radar doesn't always take the top one: it draws each configuration's chance from
 radar fit floor full weak 0.95        # stakes (standard|full), check (strong|weak), a chance from 0.5 to 0.99
 ```
 
-**When nothing clears the floor**, the task still runs, on the configuration likeliest to do it, and the decision is marked **no-fit**. Radar (the agent you talk to) hears about it: the work is too hard or too big for anything the role may use, and needs reducing first (research what's still open, a plan with the files and a test) or splitting by size.
+**When nothing clears the floor**, the task doesn't start on a worker. Radar breaks it down first: see [When no model can do the task](#when-no-model-can-do-the-task).
 
 **Effort is part of the choice.** A configuration in a role's list that leaves its effort open (`claude/subscription/opus`, not `…@high`) can run at any effort level Radar has learned numbers for, so medium effort gets the work it does as well as high, for less. A role that must always think at one level says so in its file (`effort: high` in its front matter): every run of it uses that level, whatever the list, the task's risk or Radar's choice says. In shadow and off, a task's effort comes from its risk as before.
 
@@ -207,6 +207,47 @@ Run 1, 2026-12-16 09:00:05: claude/subscription/sonnet (its chance of being chos
 
 **The numbers.** A configuration's chance at work of difficulty d and size s is σ((ability − d)/10) × σ((horizon's midpoint − s)/10), with the size factor left out when the task has no size; p20 uses ability and horizon each 0.84 standard deviations lower. A run's cost is the mean of this configuration's own runs in the last 90 days once it has 3, else its model's price for the mean tokens of a run on its tool (cache reads at a tenth), else the middle of the other candidates'. What a miss costs is the mean of everything spent on tasks of the same kind that failed, once there are 5 of them, else three runs of the dearest candidate. The choice draws 400 times from each configuration's posterior; each one that cleared gets 5%, the rest of the choice is shared in proportion to how often each came out cheapest, and the pick is drawn from those shares. Its share is the chance recorded on the run.
 
+## When no model can do the task
+
+Some tasks are beyond every model a role may use: too hard for any of them, or too long for any of them to finish in one go. Sending one to a worker anyway mostly buys a failed run and a cleanup. With choosing on, Radar breaks the task down until each piece is something a model can do, and asks you when it can't.
+
+Say Sam files "Move sessions across services" in `my-app`: much of it is still undecided, nothing proves it works, and it scores difficulty 61, above every model's ceiling. Radar doesn't start it. It files a research task to settle what's open, then a plan on the strongest model with the files to change, what changes, the test that proves it and what's out of scope, and the session task waits on both. When the plan lands, Radar scores the task again: nothing is open and a test checks it, so it's difficulty 36, and Opus clears that. It runs there. A two-day rename across the code is a different case. Each step is easy, but it's past every model's horizon, so Radar asks the strongest model to split it into parts with separate files. Two parts touch different files and run side by side; a third shares a file with the first and waits for it. When all three are done, one more check runs the whole task's tests and reads the combined change, and only then is the rename done.
+
+**How Radar decides**, for a task nothing clears:
+
+1. **Why nothing fits.** Too difficult: above every configuration's cautious ceiling (p20) for its kind. Too big: some configuration clears its difficulty, but its size is past the horizon of each one that does. Both: reduce first, then split what the plan describes.
+2. **Too difficult: reduce it.** When much is still open (openness 3 or more), a research task first. Then a plan task on the strongest configuration, which must write `Files:`, the change, a `Test:` (the acceptance test) and what's out of scope. The task waits on them. When the plan lands, Radar scores the task again from it (openness 0, and checkability 4 when the plan names a test) and chooses again.
+3. **Too big: split it.** A split task, on the strongest configuration, proposes the parts as JSON: each part's title, files, size and test. Each part becomes a task of its own, with its own profile. Parts whose files don't overlap run side by side; one that shares a file with an earlier part waits for it. When every part is done, an **integration check** (a read-only reviewer) runs the whole task's tests and reads the combined change, and the whole task is done only if it passes.
+4. **What a part learns goes up.** A part that hands back lines starting `Found:` adds them to the whole task's notes and to the instructions of the parts that haven't started.
+5. **Then it's chosen for again.** The pieces are scored and routed like any task, so each runs on a configuration that clears it.
+
+**The stop rules** end the breaking down, in code, so it can't run away:
+
+| Rule | When | Who's asked |
+|---|---|---|
+| depth | the task is already as many levels down as the limit (default 2, at most 3) | Radar |
+| progress | a plan left the task no easier, or a part is no smaller than the whole | Radar |
+| budget | the whole tree has filed its tickets (default 12) or spent its tokens (default 20 million) | Radar |
+| untestable | the plan named no acceptance test twice (the first time, research runs again instead of a split) | you |
+| beyond | still above every ceiling after research and a plan | you |
+| escalated | the task already moved to a stronger configuration after failing twice, and nothing stronger clears it | you |
+| unsplit | the split proposed fewer than two parts, or none Radar could read | you |
+| chunk | a part was cancelled | you |
+| check | the integration check didn't pass | you |
+
+A part that fails twice on its configuration moves to a stronger one before anything is split further. When a rule stops it, the task waits in the backlog with a question in the inbox: its profile, what was tried, and two choices, run it as it is on the likeliest configuration, or cancel it (and what was filed for it). Nothing else Radar filed for it starts while the question waits.
+
+```sh
+radar fit tree rd-a1b2c3                        # what a task was broken into, what it spent, why it stopped
+radar fit run rd-a1b2c3 --why "worth one try"   # run it as it is (you or Radar, once a stop rule asked)
+radar fit limits                                # the depth and budget
+radar fit limits --depth 3 --tickets 20 --tokens 50000000   # you only: agents are refused
+```
+
+In **shadow**, Radar only tells Radar (the agent you talk to) what it would have done ("would reduce", "would split"), and the task runs as its role's list says.
+
+**Why it isn't a flow.** A [flow](/docs/automation/flows) fixes its steps when it's saved. Breaking a task down needs a number of parts known only once the split lands, and an order that follows which files they share, so the fit module files the tasks and their blockers itself.
+
 ## The reference set
 
 To keep the difficulty scale from drifting when the scoring changes, Radar holds it to a fixed set of your own finished tasks.
@@ -221,9 +262,9 @@ radar fit reference rescore           # score them again with the current formul
 
 ## What gets recorded
 
-Every scoring is a `ticket_profiled` event, and every task the conductor (the part of Radar that starts tasks) starts records how its model was chosen in a `route_chosen` event: every model it considered, in order, why any was passed over, the one it picked, and the chance that pick had (1 for a fixed list; less when Radar's choosing or an [experiment](/docs/automation/improving) drew it). Radar's choice is on it too, in shadow or on: every configuration weighed with its numbers, the floor, the pick and its runner-up. `radar eval invariants` checks that no task starts without one (`route-logged`), and, while choosing is on, that no task started below its floor unless nothing cleared it or an experiment chose it (`fit-floor`).
+Every scoring is a `ticket_profiled` event, and every task the conductor (the part of Radar that starts tasks) starts records how its model was chosen in a `route_chosen` event: every model it considered, in order, why any was passed over, the one it picked, and the chance that pick had (1 for a fixed list; less when Radar's choosing or an [experiment](/docs/automation/improving) drew it). Radar's choice is on it too, in shadow or on: every configuration weighed with its numbers, the floor, the pick and its runner-up. Breaking a task down records `fit_reduced`, `fit_split`, `fit_chunks`, `fit_found`, `fit_checked` and `fit_stopped`, and running one as it is records `fit_run_anyway` with who chose it and why. `radar eval invariants` checks that no task starts without one (`route-logged`), and, while choosing is on, that no task started below its floor unless nothing cleared it or an experiment chose it (`fit-floor`), and that nothing no configuration cleared started on a worker unless the stop rules asked and you or Radar chose to run it (`fit-no-fit-held`).
 
-**What it doesn't do yet.** When nothing clears the floor, Radar runs the likeliest and tells Radar (the agent you talk to); it doesn't yet file the research, plan or split itself. It doesn't yet score a task from the code itself or check your scores against the repository, and observed size is the agents' time, not the lines changed. The [scorecard](/docs/insights/usage#which-model-does-each-kind-of-work-best) still groups work by its own task types. These come in the next steps of [the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/matching.md).
+**What it doesn't do yet.** It doesn't yet score a task from the code itself or check your scores against the repository, and observed size is the agents' time, not the lines changed. The [scorecard](/docs/insights/usage#which-model-does-each-kind-of-work-best) still groups work by its own task types. These come in the next steps of [the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/matching.md).
 
 Each day's numbers are kept for 90 days, with where they came from, so a change can be traced back. Profiles, grading, abilities and choosing by them are the **fit** module ([A core, and modules you can take out](/docs/concepts/how-radar-works#a-core-and-modules-you-can-take-out)). Without it, tasks have no profile, nothing is graded or learned, and every role runs its list as written.
 

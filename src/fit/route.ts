@@ -12,18 +12,20 @@
 // nothing clears, work isn't blocked: the likeliest runs, marked no-fit, which is news for the lead.
 
 import type { Db } from "../data/db.ts";
+import { ESCALATED } from "../harness/pick.ts";
 import { parseRoute, type Route, type RouteAdvice, type RouteQuestion, routeText } from "../harness/routes.ts";
 import { nowMs } from "../lib/time.ts";
 import { riskOf } from "../tasks/risk.ts";
 import { difficultyFacets, type WorkNeeds, workKinds } from "../tasks/rubric.ts";
 import { getTicket } from "../tasks/tickets.ts";
-import { resolveModel } from "./abilities.ts";
+import { ceiling20, horizon20, resolveModel } from "./abilities.ts";
 import type { AbilityRow } from "./data/fit-abilities.ts";
 import * as abilityRows from "./data/fit-abilities.ts";
 import * as factsTable from "./data/fit-facts.ts";
 import * as fits from "./data/fit-fits.ts";
 import * as profiles from "./data/fit-profiles.ts";
-import { failureCosts, type RunCost, runCosts } from "./data/work.ts";
+import * as tree from "./data/fit-tree.ts";
+import { eventsOf, failureCosts, type RunCost, runCosts } from "./data/work.ts";
 import { CEILING_GAP } from "./learn.ts";
 import type { FitLog, Judged } from "./log.ts";
 import { LABEL } from "./outcome.ts";
@@ -188,10 +190,12 @@ function newestAbilities(db: Db): AbilityRow[] | null {
 export function adviseFit(q: RouteQuestion): RouteAdvice | null {
   const mode = routingMode(q.db);
   if (mode === "off") return null;
-  const prof = profiles.latest(q.db, q.ticket.id);
-  if (!prof) return null;
   const all = newestAbilities(q.db);
   if (!all) return null;
+  const node = tree.get(q.db, q.ticket.id);
+  if (mode === "on" && (node?.part === "plan" || node?.part === "split")) return strongestFirst(q, node, all);
+  const prof = profiles.latest(q.db, q.ticket.id);
+  if (!prof) return null;
   const rows = new Map(all.filter((r) => r.kind === prof.kind).map((r) => [r.route, r]));
   if (!rows.size) return null;
   const runnable = (r: Route) => !q.blocked?.(r);
@@ -221,6 +225,15 @@ export function adviseFit(q: RouteQuestion): RouteAdvice | null {
     else judged.push({ route: r, row });
   }
   if (!judged.length) return null;
+  // A ticket that moved up after failing on a configuration is judged on stronger ones only; with none, nothing
+  // clears it.
+  const from = q.ticket.labels.includes(ESCALATED)
+    ? (eventsOf(q.db, q.ticket.id, ["escalated"]).at(-1)?.p.from as string | undefined)
+    : undefined;
+  const fromRow = from ? rows.get(from) : undefined;
+  const stronger = fromRow ? judged.filter((j) => j.row.ability > fromRow.ability) : judged;
+  const beyond = Boolean(fromRow) && !stronger.length;
+  if (fromRow && stronger.length) judged.splice(0, judged.length, ...stronger);
 
   const ticket = getTicket(q.db, q.ticket.id);
   const stakes: Stakes = ticket ? riskOf(q.db, ticket).risk : "standard";
@@ -243,7 +256,7 @@ export function adviseFit(q: RouteQuestion): RouteAdvice | null {
       cost: costs[i]?.usd ?? guess,
     })),
     { difficulty: prof.difficulty, size: prof.size },
-    { floor, failureCost },
+    { floor: beyond ? Number.POSITIVE_INFINITY : floor, failureCost },
   );
   const listedFirst = q.routes.find(runnable);
   const log: FitLog = {
@@ -265,6 +278,8 @@ export function adviseFit(q: RouteQuestion): RouteAdvice | null {
       costFrom: costs[i]?.from ?? "unknown",
       expected: r3(c.expected),
       share: r3(c.share),
+      ceiling: ceiling20(judged[i]?.row as AbilityRow),
+      horizon: horizon20(judged[i]?.row as AbilityRow),
     })),
     ...(missed.length ? { needs: missed } : {}),
     ...(unjudged.length ? { unjudged: unjudged.map(routeText) } : {}),
@@ -272,6 +287,7 @@ export function adviseFit(q: RouteQuestion): RouteAdvice | null {
     runnerUp: choice.runnerUp,
     p: r3(choice.p),
     noFit: choice.noFit,
+    ...(fromRow ? { escalatedFrom: from } : {}),
     listed: listedFirst ? routeText(listedFirst) : null,
   };
   const estimates = Object.fromEntries(choice.candidates.map((c) => [c.route, r3(c.fit)]));
@@ -295,5 +311,24 @@ export function adviseFit(q: RouteQuestion): RouteAdvice | null {
     p: choice.noFit ? 1 : r3(choice.p),
     estimates,
     log,
+  };
+}
+
+/** Work fit filed to plan or split a ticket nothing cleared: the strongest configurations first, by ability at
+ *  planning where one of them has planning runs, else at the kind of the work it plans, with no draw. */
+function strongestFirst(q: RouteQuestion, node: tree.NodeRow, all: AbilityRow[]): RouteAdvice | null {
+  const runnable = q.runnable ?? (() => true);
+  const rootKind = profiles.latest(q.db, node.parent ?? node.root)?.kind;
+  const at = (kind: string | undefined) => all.filter((r) => r.kind === kind && q.routes.some((x) => routeText(x) === r.route));
+  const planned = at("planning");
+  const ability = new Map((planned.some((r) => r.runs > 0) ? planned : at(rootKind)).map((r) => [r.route, r.ability]));
+  const known = q.routes.filter((r) => runnable(r) && ability.has(routeText(r)));
+  if (!known.length) return null;
+  const ranked = [...known].sort((a, b) => (ability.get(routeText(b)) ?? 0) - (ability.get(routeText(a)) ?? 0));
+  const rest = q.routes.filter((r) => !ranked.includes(r));
+  return {
+    routes: [...ranked, ...rest],
+    note: `fit: the strongest first for ${node.part === "split" ? "splitting" : "planning"} ${node.parent ?? node.root}, which nothing cleared`,
+    estimates: {},
   };
 }
