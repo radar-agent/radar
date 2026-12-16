@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { routeForTicket } from "../src/conductor/conductor.ts";
-import { checkChange, escalate, needsPlan, planRefused, specOf } from "../src/conductor/small.ts";
+import { checkChange, escalate, needsPlan, planRefused, specFiles, specOf } from "../src/conductor/small.ts";
 import { ESCALATED, isSmall } from "../src/harness/pick.ts";
 import { parseRoute } from "../src/harness/routes.ts";
 import { run } from "../src/lib/run.ts";
@@ -182,6 +182,48 @@ test("a small model's run stopped at its time limit hands the ticket to a fronti
   assert.ok(after.labels.includes(ESCALATED));
   assert.equal(after.attempts, attempts, "not the ticket's fault");
   assert.match(after.handoff ?? "", /Moved to a frontier model[\s\S]*time limit/);
+});
+
+test("a spec's file list is read however it's written: a qualified heading, a list under it, notes beside each path", () => {
+  const files = (text: string) => specFiles(text);
+  // The heading's parenthetical is about the list, not in it; the paths are the items under it.
+  const listed = [
+    "Change: filter the search by owner.",
+    "",
+    "Files (full repo-relative paths; one per line, tests included):",
+    "- `src/search/query.ts` (new: the owner filter)",
+    "- src/search/query.test.ts: cases for each owner",
+    "",
+    "- src/i18n/en.json, src/i18n/fr.json",
+    "  both gain the filter's label; nothing else in i18n/ changes",
+    "* `docs/search/`",
+    "Lines: 80",
+  ].join("\n");
+  assert.deepEqual(files(listed), [
+    "src/search/query.ts",
+    "src/search/query.test.ts",
+    "src/i18n/en.json",
+    "src/i18n/fr.json",
+    "docs/search/",
+  ]);
+  // A bare `Files:` heading over a list takes every item, not the first one with its bullet.
+  assert.deepEqual(files("Files:\n- search.ts\n- test/search.test.ts\n\nTest: the archived case"), ["search.ts", "test/search.test.ts"]);
+  // The one-line form, bold, a Markdown heading and a numbered list all read the same.
+  assert.deepEqual(files("Files: search.ts, `test/`\nLines: 4"), ["search.ts", "test/"]);
+  assert.deepEqual(files("**Files:** search.ts parser.ts"), ["search.ts", "parser.ts"]);
+  assert.deepEqual(files("## Files to change\n\n1. search.ts\n2. src/**/*.test.ts"), ["search.ts", "src/**/*.test.ts"]);
+  // No file list is no spec: a heading with only prose under it checks nothing, rather than everything.
+  assert.deepEqual(files("Files: see the plan below.\n\nIt touches the search module."), []);
+  assert.deepEqual(files("Fix the search. Profiles are in src/profile.ts."), []);
+
+  // End to end: a change inside the listed files passes the scope check; one outside it still doesn't.
+  const r = repo();
+  writeFileSync(join(r.dir, "search.ts"), "export const a = 2;\n");
+  r.git("commit", "-qam", "fix");
+  const brief = { text: "", lines: null, from: "rd-x's brief" };
+  assert.deepEqual(checkChange(r.dir, ticket, r.base, { ...brief, files: files("Files (one per line):\n- search.ts\n- test/") }), []);
+  const strayed = checkChange(r.dir, ticket, r.base, { ...brief, files: files("Files (one per line):\n- parser.ts") });
+  assert.match(strayed[0] as string, /doesn't name: search\.ts\. Undo those changes; the plan lists parser\.ts/);
 });
 
 test("a spec the lead writes into the brief is the plan: no planning run for a change too small to need one", async () => {

@@ -41,12 +41,50 @@ export function routeOfRun(db: Db, id: string, epoch: number): string | null {
 /** What a plan commits the change to, read from the planner's handoff (its `Files:` and `Lines:` lines). */
 export type Spec = { text: string; files: string[]; lines: number | null; from: string };
 
-/** A spec's `Files:` and `Lines:` lines, or null when it names no files. */
+/** A path as a plan names one: a repo-relative file, a folder ending in `/`, or a glob. Prose words aren't paths. */
+const isPath = (s: string) => /^[\w.@~+*-][\w./@~+*-]*$/.test(s) && (s.includes("/") || s.includes("*") || /\.\w+$/.test(s));
+
+/** The paths in one entry of a file list: in each of its comma- or semicolon-separated parts, the backticked paths
+ *  when it has any (a note beside them may name other files), else each bare word that's a path. */
+function pathsIn(entry: string): string[] {
+  return entry.split(/[,;]/).flatMap((part) => {
+    const ticked = [...part.matchAll(/`([^`\n]+)`/g)].map((m) => (m[1] ?? "").trim()).filter(isPath);
+    if (ticked.length) return ticked;
+    return part
+      .split(/\s+/)
+      .map((w) => w.replace(/^[("'[]+|[)"'\]:.]+$/g, ""))
+      .filter(isPath);
+  });
+}
+
+/** A `Files` heading: `Files:`, `**Files:**`, `Files to change:`, `Files (repo-relative, one per line):` (its paths
+ *  may follow on the same line), or a Markdown heading `## Files`. */
+const FILES_LINE = /^[ \t]*(?:#{1,6}[ \t]+)?[*_]*files\b(?:\([^)\n]*\)|[^:\n(]){0,80}:[*_]*[ \t]*(.*)$/i;
+const FILES_HEADING = /^[ \t]*#{1,6}[ \t]+files\b[^:\n]*$/i;
+const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$/;
+
+/** The files a spec names: the paths on its `Files` heading's line, else those in the list under it (blank lines
+ *  and an item's indented continuation lines are skipped; the first other line ends it). */
+export function specFiles(text: string): string[] {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => FILES_LINE.test(l) || FILES_HEADING.test(l));
+  if (at < 0) return [];
+  const files = pathsIn(FILES_LINE.exec(lines[at] ?? "")?.[1] ?? "");
+  if (files.length) return [...new Set(files)];
+  let items = 0;
+  for (const l of lines.slice(at + 1)) {
+    const item = LIST_ITEM.exec(l);
+    if (item) {
+      items++;
+      files.push(...pathsIn(item[1] ?? ""));
+    } else if (l.trim() && !(items && /^[ \t]{2,}\S/.test(l))) break;
+  }
+  return [...new Set(files)];
+}
+
+/** A spec's `Files` and `Lines:` lines, or null when it names no files. */
 function parseSpec(text: string, from: string): Spec | null {
-  const files = (/^\s*\**files:?\**:?\s*(.+)$/im.exec(text)?.[1] ?? "")
-    .split(/[,\s]+/)
-    .map((f) => f.replace(/^`|`$/g, "").trim())
-    .filter(Boolean);
+  const files = specFiles(text);
   if (!files.length) return null;
   const lines = Number(/^\s*\**lines:?\**:?\s*~?(\d+)/im.exec(text)?.[1] ?? NaN);
   return { text: text.trim(), files, lines: Number.isFinite(lines) && lines > 0 ? lines : null, from };
