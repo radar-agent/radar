@@ -115,7 +115,12 @@ export type Picked = { route: Route; account: string; index: number; skipped: { 
  *  installed, its connection held or over a cap), or null. */
 export function pickRoute(
   routes: Route[],
-  o: { available: (h: HarnessName) => boolean; held: (account: string) => string | null; blocked?: (r: Route) => string | null },
+  o: {
+    available: (h: HarnessName) => boolean;
+    /** Why the configuration's connection, or its model there, can't start work now (routeHold), or null. */
+    held: (account: string, route: Route) => string | null;
+    blocked?: (r: Route) => string | null;
+  },
 ): Picked | { route: null; skipped: { route: string; why: string }[] } {
   const skipped: { route: string; why: string }[] = [];
   for (const [index, route] of routes.entries()) {
@@ -129,7 +134,7 @@ export function pickRoute(
       continue;
     }
     const account = accountOf(route);
-    const why = o.held(account);
+    const why = o.held(account, route);
     if (why) {
       skipped.push({ route: routeText(route), why });
       continue;

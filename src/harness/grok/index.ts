@@ -423,7 +423,12 @@ export const grokAdapter: HarnessAdapter = {
   efforts: GROK_EFFORTS,
   // "Not signed in. To authenticate without a browser, run: grok login --device-code". On a Cursor plan out of usage:
   // "Increase limits for faster responses: You're out of usage. Switch to Auto or Composer 2.5, or ask your admin…".
-  down: { login: /not signed in/i, limit: /\bout of usage\b|increase (?:your )?limits? (?:for faster responses|to continue)/i },
+  // That limit is the model's: Auto and Composer still run on the same plan.
+  down: {
+    login: /not signed in/i,
+    limit: /\bout of usage\b|increase (?:your )?limits? (?:for faster responses|to continue)/i,
+    model: /\bswitch to (?:auto|composer)\b/i,
+  },
   env: GROK_ENV,
   available: () => onPath("grok"),
   create: (cfg) => new GrokHarness(cfg),

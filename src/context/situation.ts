@@ -14,7 +14,7 @@ import * as deltas from "../data/tables/deltas.ts";
 import * as rules from "../data/tables/rules.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workersTable from "../data/tables/workers.ts";
-import { agentsFailing, type Hold, heldConnections } from "../harness/holds.ts";
+import { type Hold, heldNow, routeHold, scopeText } from "../harness/holds.ts";
 import { routeForWork } from "../harness/pick.ts";
 import { installed } from "../harness/registry.ts";
 import { accountOf, parseRoute, routeText } from "../harness/routes.ts";
@@ -121,15 +121,17 @@ const knownAccounts = (cfg: Config): string[] => [
     .map((r) => accountOf(parseRoute(r))),
 ];
 
-/** A held connection, in words for the lead: what stopped it, until when, and that it's the agent, not the tickets. */
+/** A held connection (or one model of it), in words for the lead: what stopped it, until when, and that it's the agent,
+ *  not the tickets. */
 function holdLine(h: { account: string } & Hold): string {
+  const on = scopeText(h);
   const what =
     h.kind === "limit"
-      ? `${h.account} hit a usage limit (${h.why}): nothing starts on it until ${local(h.until)}${h.resets && h.resets > h.until ? `, when one worker tries it again (the limit says it resets at ${local(h.resets)})` : ""}`
+      ? `${on} hit ${h.model ? "its own usage limit (the connection's other models still run)" : "a usage limit"} (${h.why}): nothing starts on it until ${local(h.until)}${h.resets && h.resets > h.until ? `, when one worker tries it again (the limit says it resets at ${local(h.resets)})` : ""}`
       : h.kind === "login"
         ? `${h.account} isn't logged in (${h.why}): the person is asked in their inbox to log in, and their answer starts work on it again; meanwhile nothing starts on it until ${local(h.until)}, then one worker tries (the wait doubling each time it's still logged out). Don't start the logged-out agent yourself to check`
         : `the last few agents on ${h.account} died within seconds having spent nothing (${h.why}): nothing starts on it until ${local(h.until)}`;
-  return `${what}. That's the agent, not the tickets: don't requeue or rewrite them for it. Roles with another configuration fall through to it (the Models line says what each starts on now; \`radar models route <role>\` shows one); \`radar resume ${h.account}\` if the person says it's back`;
+  return `${what}. That's the agent, not the tickets: don't requeue or rewrite them for it. Roles with another configuration fall through to it (the Models line says what each starts on now; \`radar models route <role>\` shows one); \`radar resume ${on}\` if the person says it's back`;
 }
 
 const short = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -168,7 +170,7 @@ export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
       `${stale.length} claim(s) whose worker stopped (${stale.map((t) => t.id).join(", ")}); the conductor reaps them, saving their work as WIP commits`,
     );
   for (const f of SETUP_PROBLEMS.list()) out.push(...f({ db, home, cfg }));
-  for (const h of heldConnections(db, nowMs(), knownAccounts(cfg))) out.push(holdLine(h));
+  for (const h of heldNow(db, nowMs(), knownAccounts(cfg))) out.push(holdLine(h));
   for (const d of oftenDeparted(db, nowMs() - 30 * 86_400_000))
     out.push(
       `rule ${d.rule} ("${d.statement.slice(0, 70)}") was broken on purpose ${d.n} times in 30 days: it may need rewording or an exception (radar events, then ask the person)`,
@@ -390,8 +392,8 @@ export function situation(
 
   // Models: what's held, so the lead knows which work is falling through (src/harness/routes.ts).
   const routed = Object.keys(cfg.routes ?? {}).length;
-  const heldAccounts = heldConnections(db, nowMs(), knownAccounts(cfg)).map(
-    (h) => `${h.account} held until ${local(h.until, "time")} (${h.kind})`,
+  const heldAccounts = heldNow(db, nowMs(), knownAccounts(cfg)).map(
+    (h) => `${scopeText(h)} held until ${local(h.until, "time")} (${h.kind})`,
   );
   lines.push(
     `- Models: ${routed ? `configurations set for ${routed} role(s)` : `none chosen: every role runs on harness ${cfg.harness}`}${heldAccounts.length ? `; ${heldAccounts.join("; ")}: roles on it fall through to their next configuration` : ""}. \`radar models brief\` lists what you may use, with cost, speed and record.`,
@@ -406,7 +408,7 @@ export function situation(
           cfg,
           c.home,
           { role: r.name },
-          { installed: c.available ?? installed, held: (a) => (agentsFailing(db, now, a) ? "held" : null) },
+          { installed: c.available ?? installed, held: (_a, r) => (routeHold(db, now, r) ? "held" : null) },
         );
         if (!p.route) return `${r.name}: nothing can run (it waits)`;
         return `${r.name} → ${routeText(p.route)}${p.index > 0 ? " (a fallback)" : ""}`;

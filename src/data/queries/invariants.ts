@@ -6,8 +6,11 @@ import { type Db, stmt } from "../db.ts";
 import { ACCOUNT_SQL, WORKER_ACCOUNT_SQL } from "../sql.ts";
 import { Nullable } from "../table.ts";
 
-/** The connection a claim's worker counts against (its workers row); Claude's subscription when there is none. */
-const CLAIM_ACCOUNT = `COALESCE((SELECT ${WORKER_ACCOUNT_SQL} FROM workers w WHERE w.ticket = events.ticket AND w.epoch = json_extract(events.payload, '$.epoch')), 'claude/subscription')`;
+/** The connection a claim's run counts against: as the claim names it, else as its workers row does; null when neither
+ *  says (a start that failed before its agent launched, from before claims named theirs). */
+const CLAIM_ACCOUNT = `COALESCE(json_extract(events.payload, '$.account'), (SELECT ${WORKER_ACCOUNT_SQL} FROM workers w WHERE w.ticket = events.ticket AND w.epoch = json_extract(events.payload, '$.epoch')))`;
+/** The configuration a claim's run started on, the same way. */
+const CLAIM_ROUTE = `COALESCE(json_extract(events.payload, '$.route'), (SELECT w.route FROM workers w WHERE w.ticket = events.ticket AND w.epoch = json_extract(events.payload, '$.epoch')))`;
 const EXIT_ACCOUNT = ACCOUNT_SQL;
 
 export const InvariantEvent = Type.Object({
@@ -78,54 +81,63 @@ export const duplicateOpenStepbacks = (db: Db) =>
     "SELECT labels, COUNT(*) AS n, GROUP_CONCAT(id) AS ids, MAX(created_at) AS at FROM tickets WHERE stage = 'stepback' AND status IN ('backlog','todo','in_progress','review') GROUP BY labels HAVING n > 1",
   ).all() as { labels: string; n: number; ids: string; at: number }[];
 
-/** The first seq after `after` where a hold on `account` ended: radar resume, or a limit lifted for it. */
-export const firstHoldEnd = (db: Db, account: string, after: number): number | null =>
+/** The first seq after `after` where a hold on `account` (on its `model` alone, when given) ended: radar resume, or a
+ *  limit lifted for it (one that names another model doesn't end it, nor one that names a model a connection's hold). */
+export const firstHoldEnd = (db: Db, account: string, after: number, model: string | null = null): number | null =>
   (
     stmt(
       db,
-      "SELECT MIN(seq) AS s FROM events WHERE (kind = 'workers_resumed' OR (kind = 'limit_lifted' AND json_extract(payload, '$.account') = ?)) AND seq > ?",
-    ).get(account, after) as { s: number | null }
+      `SELECT MIN(seq) AS s FROM events WHERE (kind = 'workers_resumed' OR (kind = 'limit_lifted' AND json_extract(payload, '$.account') = ?
+         AND (json_extract(payload, '$.model') IS NULL OR json_extract(payload, '$.model') = ?))) AND seq > ?`,
+    ).get(account, model, after) as { s: number | null }
   ).s;
 
-type Start = { seq: number; at: number; ticket: string };
+/** A conductor's claim, with the configuration its run started on (null when nothing says). */
+export type Start = { seq: number; at: number; ticket: string; epoch: number; route: string | null };
 
 /** The conductor's claims on `account` with seq in (after, before) made before `beforeAt`. */
 export const claimsDuringHold = (db: Db, after: number, before: number, beforeAt: number, account: string) =>
   stmt(
     db,
-    `SELECT seq, at, ticket FROM events WHERE kind = 'claimed' AND actor = 'conductor' AND seq > ? AND seq < ? AND at < ? AND ${CLAIM_ACCOUNT} = ?`,
+    `SELECT seq, at, ticket, json_extract(payload, '$.epoch') AS epoch, ${CLAIM_ROUTE} AS route FROM events
+     WHERE kind = 'claimed' AND actor = 'conductor' AND seq > ? AND seq < ? AND at < ? AND ${CLAIM_ACCOUNT} = ? ORDER BY seq`,
   ).all(after, before, beforeAt, account) as Start[];
 
-/** The first agent exit on `account` at or after `at`. */
-export const firstExitSince = (db: Db, at: number, account: string): number | null =>
-  (
-    stmt(db, `SELECT MIN(seq) AS s FROM events WHERE kind = 'agent_exit' AND at >= ? AND ${EXIT_ACCOUNT} = ?`).get(at, account) as {
-      s: number | null;
-    }
-  ).s;
-
-/** The first seq after `after` where a hold on `account` ended or another began. */
-export const firstHoldChange = (db: Db, account: string, after: number): number | null =>
+/** The first seq after `after` where a hold on `account` (or its `model`) ended, or another on it began: one on the
+ *  connection, or on the same model. */
+export const firstHoldChange = (db: Db, account: string, after: number, model: string | null = null): number | null =>
   (
     stmt(
       db,
-      `SELECT MIN(seq) AS s FROM events WHERE (kind = 'workers_resumed' OR (kind = 'limit_lifted' AND json_extract(payload, '$.account') = ?) OR (kind = 'workers_held' AND ${ACCOUNT_SQL} = ?)) AND seq > ?`,
-    ).get(account, account, after) as { s: number | null }
+      `SELECT MIN(seq) AS s FROM events WHERE (kind = 'workers_resumed'
+         OR (kind = 'limit_lifted' AND json_extract(payload, '$.account') = ? AND (json_extract(payload, '$.model') IS NULL OR json_extract(payload, '$.model') = ?))
+         OR (kind = 'workers_held' AND ${ACCOUNT_SQL} = ? AND (json_extract(payload, '$.model') IS NULL OR json_extract(payload, '$.model') = ?))) AND seq > ?`,
+    ).get(account, model, account, model, after) as { s: number | null }
   ).s;
 
-/** The conductor's claims on `account` at or after `at`, before both seqs. */
-export const claimsAfterHold = (db: Db, at: number, beforeA: number, beforeB: number, account: string) =>
+/** The conductor's claims on `account` at or after `at`, before seq `before`, oldest first. */
+export const claimsAfterHold = (db: Db, at: number, before: number, account: string) =>
   stmt(
     db,
-    `SELECT seq, at, ticket FROM events WHERE kind = 'claimed' AND actor = 'conductor' AND at >= ? AND seq < ? AND seq < ? AND ${CLAIM_ACCOUNT} = ?`,
-  ).all(at, beforeA, beforeB, account) as Start[];
+    `SELECT seq, at, ticket, json_extract(payload, '$.epoch') AS epoch, ${CLAIM_ROUTE} AS route FROM events
+     WHERE kind = 'claimed' AND actor = 'conductor' AND at >= ? AND seq < ? AND ${CLAIM_ACCOUNT} = ? ORDER BY seq`,
+  ).all(at, before, account) as Start[];
 
-/** The first agent exit on `account` at or after `at` and after seq `after`, its payload as stored. */
-export const firstExitAfter = (db: Db, at: number, after: number, account: string) =>
+/** How a run ended: its claim's first release or agent exit after seq `after` (payload as stored), or undefined while
+ *  it goes on. */
+export const runEnd = (db: Db, ticket: string, epoch: number, after: number) =>
   stmt(
     db,
-    `SELECT seq, at, ticket, payload FROM events WHERE kind = 'agent_exit' AND at >= ? AND seq > ? AND ${EXIT_ACCOUNT} = ? ORDER BY seq LIMIT 1`,
-  ).get(at, after, account) as { seq: number; at: number; ticket: string | null; payload: string } | undefined;
+    `SELECT seq, at, kind, payload FROM events WHERE ticket = ? AND seq > ? AND (kind = 'agent_exit' OR (kind = 'released' AND json_extract(payload, '$.epoch') = ?))
+     ORDER BY seq LIMIT 1`,
+  ).get(ticket, after, epoch) as { seq: number; at: number; kind: string; payload: string } | undefined;
+
+/** The agent exits on `account` at or after `at` and after seq `after`, oldest first (at most 50), payloads as stored. */
+export const exitsAfter = (db: Db, at: number, after: number, account: string) =>
+  stmt(
+    db,
+    `SELECT seq, at, ticket, payload FROM events WHERE kind = 'agent_exit' AND at >= ? AND seq > ? AND ${EXIT_ACCOUNT} = ? ORDER BY seq LIMIT 50`,
+  ).all(at, after, account) as { seq: number; at: number; ticket: string | null; payload: string }[];
 
 /** `repo:branch` for a ticket with a branch, else undefined. */
 export const ticketBranchKey = (db: Db, id: string) =>

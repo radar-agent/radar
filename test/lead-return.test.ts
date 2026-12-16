@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { resumeWorkers } from "../src/conductor/conductor.ts";
+import { event } from "../src/data/db.ts";
 import { grokPromptHistory, grokTyped } from "../src/harness/grok/index.ts";
 import { promptBox } from "../src/harness/kit.ts";
 import { ADAPTERS } from "../src/harness/registry.ts";
@@ -99,6 +100,44 @@ test("lead-returns-after-reset: a lead still on its fallback ten minutes after i
       v?.what ?? "",
       /still on grok\/cursor\/grok-build .* ten minutes after claude\/subscription was shown usable again \(limit_lifted/,
     );
+  } finally {
+    sim.close();
+  }
+});
+
+test("lead-returns-after-reset: a run that began before the lead's stop and ended well after it shows nothing; one that began after does", async () => {
+  const sim = new Sim({
+    start: "2026-12-13T22:00:00Z",
+    routes: { lead: ["claude/subscription/opus", "pi/openrouter/deepseek/deepseek-v4.1-flash@high"] },
+  });
+  try {
+    const LOST = "Not logged in · Please run /login";
+    sim.leadStarts("s-1", "claude/subscription/opus");
+    sim.advance("3m");
+    event(sim.db, "agent:lead", "agent_exit", null, {
+      code: 1,
+      ms: 0,
+      usd: 0,
+      quick: false,
+      why: LOST,
+      account: "claude/subscription",
+      route: "claude/subscription/opus",
+      lead: true,
+    });
+    sim.leadSwitched("claude/subscription/opus", "pi/openrouter/deepseek/deepseek-v4.1-flash@high", LOST);
+    sim.leadStarts("s-2", "pi/openrouter/deepseek/deepseek-v4.1-flash@high");
+    // A worker on the same connection, started seventeen minutes before the login was lost, ends well just after.
+    sim.advance("15s");
+    const worker = { code: 0, usd: 2, quick: false, account: "claude/subscription", route: "claude/subscription/opus@medium" };
+    event(sim.db, "agent:worker-rd-1", "agent_exit", null, { ...worker, ms: 17 * 60_000 });
+    sim.advance("15m");
+    assert.deepEqual(checkInvariants(sim.db, 0, ["lead-returns-after-reset"]), [], "the run from before the stop shows nothing");
+    // A run that starts after the stop and ends well does show it.
+    sim.advance("1m");
+    event(sim.db, "agent:worker-rd-2", "agent_exit", null, { ...worker, ms: 60_000 });
+    sim.advance("11m");
+    const [v] = checkInvariants(sim.db, 0, ["lead-returns-after-reset"]);
+    assert.match(v?.what ?? "", /after claude\/subscription was shown usable again \(a run on it got going/);
   } finally {
     sim.close();
   }

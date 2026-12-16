@@ -586,8 +586,18 @@ export function pushableBranch(db: Db, actor: Actor, t: Ticket, cwd: string, rem
 }
 
 /** Leases ticket `id` to `worker` until now + `leaseMs`, if it's ready. Atomic: two claimants can't both win. Sets the
- * ticket's branch the first time (`branchName`); it never changes after that, so a retry reuses its own branch. */
-export function claim(db: Db, actor: Actor, id: string, worker: string, leaseMs: number, now = nowMs()): Claim {
+ * ticket's branch the first time (`branchName`); it never changes after that, so a retry reuses its own branch. `on`:
+ * the connection and configuration its run starts on, named on the `claimed` event so every reader (a hold's probe, the
+ * invariants) knows from the claim, before the agent has launched or if it never does. */
+export function claim(
+  db: Db,
+  actor: Actor,
+  id: string,
+  worker: string,
+  leaseMs: number,
+  now = nowMs(),
+  on?: { account: string; route: string },
+): Claim {
   return tx(db, () => {
     const t = mustGet(db, id);
     if (t.status !== "todo") throw new TicketError(`${id} is ${t.status}, not todo`);
@@ -599,7 +609,7 @@ export function claim(db: Db, actor: Actor, id: string, worker: string, leaseMs:
     const branch = t.branch ?? branchName(prefix, t.title, (n) => branchTaken(db, repo?.path ?? null, n));
     if (tickets.claimRow(db, id, worker, now + leaseMs, branch, now) !== 1) throw new TicketError(`${id} is already claimed`);
     const after = mustGet(db, id);
-    event(db, actor, "claimed", id, { worker, epoch: after.claim_epoch, until: now + leaseMs });
+    event(db, actor, "claimed", id, { worker, epoch: after.claim_epoch, until: now + leaseMs, ...(on ?? {}) });
     return { ticket: after, epoch: after.claim_epoch };
   });
 }

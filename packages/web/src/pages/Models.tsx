@@ -376,12 +376,17 @@ function Notices({
         </div>
       ) : null}
       {v.holds.map((h) => (
-        <div key={h.account} className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/50 bg-warning/5 p-4">
+        <div
+          key={`${h.account}/${h.model ?? ""}`}
+          className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/50 bg-warning/5 p-4"
+        >
           <AlertTriangleIcon className="size-5 shrink-0 text-warning" />
           <div className="min-w-0 flex-1 text-sm">
-            <strong className="text-heading">{h.account}</strong> is held until {when(h.until)}
+            <strong className="text-heading">{h.model ? `${h.account}/${h.model}` : h.account}</strong> is held until {when(h.until)}
             {h.kind === "limit"
-              ? " (a usage limit)"
+              ? h.model
+                ? " (the model's own usage limit: the connection's other models still run)"
+                : " (a usage limit)"
               : h.kind === "login"
                 ? " (not logged in)"
                 : h.kind === "budget"
@@ -871,6 +876,7 @@ function ModelRow({ m, connectionOn }: { m: ModelNode; connectionOn: boolean }) 
             <span className={cn("text-sm", m.enabled ? "text-heading" : "text-muted-foreground")}>{d.name}</span>
             {d.name !== m.model ? <span className="font-mono text-xs text-muted-foreground">{m.model}</span> : null}
             {m.added ? <Badge>added by you</Badge> : null}
+            {m.held ? <Badge variant="warning">held until {when(m.held.until)}</Badge> : null}
             <TrainsBadge d={m.data} />
             {m.tags.map((t) => (
               <Badge key={t} variant="secondary">

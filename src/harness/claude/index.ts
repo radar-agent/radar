@@ -391,9 +391,22 @@ export const claudeAdapter: HarnessAdapter = {
   name: "claude",
   label: "Claude Code",
   install: "https://claude.com/claude-code",
-  // A few tokens on Haiku: past a usage limit Claude Code answers "You've hit your … limit" at once and exits 1.
-  limitCheck: () => ({
-    argv: ["claude", "-p", "--model", "haiku", "--max-turns", "1", "--tools", "", "--strict-mcp-config", "--output-format", "text"],
+  // A few tokens on Haiku (on the held model, for a model's own limit): past a usage limit Claude Code answers "You've
+  // hit your … limit" at once and exits 1.
+  limitCheck: (_connection, model) => ({
+    argv: [
+      "claude",
+      "-p",
+      "--model",
+      model ?? "haiku",
+      "--max-turns",
+      "1",
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--output-format",
+      "text",
+    ],
     input: "Reply with the single word OK.",
   }),
   docs: { support: "Maintained", blurb: "Your Claude subscription, or an Anthropic API key." },

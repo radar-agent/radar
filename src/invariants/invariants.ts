@@ -15,8 +15,8 @@ import { releasesOf } from "../data/queries/tickets.ts";
 import * as cursors from "../data/tables/cursors.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as prs from "../data/tables/prs.ts";
-import { isAgentDown, isUsageLimit, resetTime } from "../harness/down.ts";
-import { QUICK_CRASH_MS } from "../harness/holds.ts";
+import { isAgentDown, isModelLimit, isUsageLimit, resetTime } from "../harness/down.ts";
+import { modelOfRoute, QUICK_CRASH_MS, scopeText } from "../harness/holds.ts";
 import { ADAPTERS } from "../harness/registry.ts";
 import { CLEAN_OUTCOMES, dueAt, OVERDUE_SLACK_MS } from "../herdr/panes.ts";
 import { DEFAULT_CONFIG } from "../lib/config.ts";
@@ -44,6 +44,13 @@ const events = (db: Db, kinds: string[], since = 0): Ev[] => q.eventsOfKinds(db,
 const normal = (a: unknown) =>
   a == null || a === "claude" ? "claude/subscription" : a === "pi" ? "pi/default" : String(a).replace(":", "/");
 const holdAccount = (h: Ev) => normal(h.p.account);
+/** The model a hold is on, when it's that model's own (workers_held's `model`); null for a connection's hold. */
+const holdModel = (h: Ev) => (typeof h.p.model === "string" && h.p.model ? h.p.model : null);
+const holdScope = (h: Ev) => scopeText({ account: holdAccount(h), model: holdModel(h) });
+/** Whether a claim counts for a hold on `model` (any claim on the connection, for a connection's hold). */
+const onModel = (s: { route: string | null }, model: string | null) => !model || modelOfRoute(s.route) === model;
+/** Whether an agent exit was a run that ended well: it shows the agent works, however short it was. */
+const wentWell = (x: { code?: number; why?: string }) => x.code === 0 && !isAgentDown(String(x.why ?? ""));
 const v = (invariant: string, e: { at: number; seq: number }, what: string): Violation => ({ invariant, at: e.at, seq: e.seq, what });
 
 /** Where a PR's step-back count starts over: its last step-back, or the decision on it, or its cancelling. */
@@ -135,14 +142,15 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "hold-means-no-starts",
-    says: "While workers are held (the agent is failing), the conductor starts none, unless the hold was ended (radar resume, or a limit check that went through for that connection).",
+    says: "While workers are held (the agent is failing), the conductor starts none on what's held (the connection, or the one model held for its own limit), unless the hold was ended (radar resume, or a limit check that went through for it).",
     incident: "2026-11-27: each hold's end started three workers into the same limit",
     check(db, since) {
       return events(db, ["workers_held"], since).flatMap((h) => {
         const until = Number(h.p.until);
-        const resumed = q.firstHoldEnd(db, holdAccount(h), h.seq) ?? Number.MAX_SAFE_INTEGER;
-        // Only starts on the held account: other routes keep working through it.
-        const starts = q.claimsDuringHold(db, h.seq, resumed, until, holdAccount(h));
+        const model = holdModel(h);
+        const resumed = q.firstHoldEnd(db, holdAccount(h), h.seq, model) ?? Number.MAX_SAFE_INTEGER;
+        // Only starts on what's held: other routes keep working through it.
+        const starts = q.claimsDuringHold(db, h.seq, resumed, until, holdAccount(h)).filter((s) => onModel(s, model));
         return starts.map((s) =>
           v(this.id, s, `${s.ticket} started during a hold that ran until ${local(until)} (${String(h.p.why).slice(0, 80)})`),
         );
@@ -151,26 +159,40 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "one-probe-after-hold",
-    says: "When a hold ends, one worker goes first; no more start until it has got going or died.",
-    incident: "2026-11-27: three workers started at every hold's end, and all three died the same way",
+    says: "When a hold ends, one worker goes first on what was held; no more start there until it has got going (lasted past the quick-crash window) or its run has ended.",
+    incident:
+      "2026-11-27: three workers started at every hold's end, and all three died the same way; 2026-12-14: two starts whose checkout failed before an agent launched read as two probes on a connection they never named",
     check(db, since) {
       return events(db, ["workers_held"], since).flatMap((h) => {
         const until = Number(h.p.until);
-        const acct = holdAccount(h);
-        const firstExit = q.firstExitSince(db, until, acct) ?? Number.MAX_SAFE_INTEGER;
-        const nextHold = q.firstHoldChange(db, acct, h.seq) ?? Number.MAX_SAFE_INTEGER;
-        const all = q.claimsAfterHold(db, until, firstExit, nextHold, acct);
-        // Once the probe has lasted past the quick-crash window, the agent is back and the rest may start.
-        const starts = all.filter((s) => s.at < (all[0]?.at ?? 0) + QUICK_CRASH_MS);
-        return starts.length > 1
-          ? [
+        const model = holdModel(h);
+        const nextHold = q.firstHoldChange(db, holdAccount(h), h.seq, model) ?? Number.MAX_SAFE_INTEGER;
+        const starts = q.claimsAfterHold(db, until, nextHold, holdAccount(h)).filter((s) => onModel(s, model));
+        // Each probe in turn: one that died (its run failed or stopped within the window) hands the turn to the next
+        // start; one that lasted past the window, or ended well, showed the agent is back, and the rest may start.
+        const out: Violation[] = [];
+        let i = 0;
+        while (i < starts.length) {
+          const probe = starts[i] as q.Start;
+          const end = q.runEnd(db, probe.ticket, probe.epoch, probe.seq);
+          const going = probe.at + QUICK_CRASH_MS;
+          const well = end?.kind === "agent_exit" && wentWell(JSON.parse(end.payload) as { code?: number; why?: string });
+          const ended = end && end.at < going && !well ? end : null;
+          const closes = end && end.at < going ? end.seq : Number.MAX_SAFE_INTEGER;
+          const together = starts.slice(i + 1).filter((s) => s.seq < closes && s.at < going);
+          if (together.length)
+            out.push(
               v(
                 this.id,
-                starts[1] as { seq: number; at: number },
-                `${starts.length} workers started together when the hold ended at ${local(until)}: ${starts.map((s) => s.ticket).join(", ")}`,
+                together[0] as q.Start,
+                `${together.length + 1} workers started together when the hold on ${holdScope(h)} ended at ${local(until)}: ${[probe, ...together].map((s) => s.ticket).join(", ")}`,
               ),
-            ]
-          : [];
+            );
+          if (!ended) break;
+          i = starts.findIndex((s) => s.seq > ended.seq);
+          if (i < 0) break;
+        }
+        return out;
       });
     },
   },
@@ -186,7 +208,12 @@ export const INVARIANTS: Invariant[] = [
         if (Number(h.p.resets) > Number(h.p.until)) return [];
         if (resetTime(String(h.p.why), h.at) === null) return [];
         const until = Number(h.p.until);
-        const next = q.firstExitAfter(db, until, h.seq, holdAccount(h));
+        const model = holdModel(h);
+        // A model's hold is met again only on that model; a connection's, by a limit that isn't one model's own.
+        const next = q.exitsAfter(db, until, h.seq, holdAccount(h)).find((x) => {
+          const p = JSON.parse(x.payload) as { why?: string; route?: string };
+          return model ? modelOfRoute(p.route) === model : !isModelLimit(p.why);
+        });
         if (!next) return [];
         const why = String((JSON.parse(next.payload) as { why?: string }).why ?? "");
         if (!isUsageLimit(why)) return [];
@@ -199,6 +226,19 @@ export const INVARIANTS: Invariant[] = [
           ),
         ];
       });
+    },
+  },
+  {
+    id: "model-limit-holds-the-model",
+    says: "A usage limit that is one model's own (the harness says to switch to another model) holds that model on its connection, never the whole connection: the connection's other models keep working.",
+    incident:
+      "2026-12-15: one model on a plan with several ran out of usage, and the hold stopped every model on that connection, though the others still worked",
+    check(db, since) {
+      return events(db, ["workers_held"], since).flatMap((h) =>
+        !holdModel(h) && isModelLimit(String(h.p.why ?? ""))
+          ? [v(this.id, h, `all of ${holdAccount(h)} was held for one model's own limit: ${String(h.p.why).slice(0, 100)}`)]
+          : [],
+      );
     },
   },
   {
@@ -612,7 +652,7 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "lead-returns-after-reset",
-    says: "A lead that moved to a fallback because its connection was down goes back once that connection is shown usable again (a limit check went through, `radar resume`, or a run on it got going): ten minutes later it isn't still on the fallback, unless it hit the limit again or the person ended the conversation.",
+    says: "A lead that moved to a fallback because its connection (or its model there) was down goes back once that is shown usable again (a limit check went through, `radar resume`, or a run on it that started after the stop got going): ten minutes later it isn't still on the fallback, unless it hit the limit again or the person ended the conversation.",
     incident:
       "2026-12-04: the lead fell back to another harness at a usage limit and stayed there for over half an hour after the limit reset, until the person restarted it by hand",
     check(db, since) {
@@ -634,9 +674,20 @@ export const INVARIANTS: Invariant[] = [
       const downs = events(db, ["agent_exit"], since).filter((e) => e.p.lead === true && isAgentDown(String(e.p.why ?? "")));
       return downs.flatMap((e) => {
         const acct = normal(e.p.account);
+        // A model's own limit is shown over only on that model; a lift that names another model shows nothing.
+        const model = isModelLimit(String(e.p.why ?? "")) ? modelOfRoute(e.p.route) : null;
+        // A run shows it only if it started after the stop and got going: one that began before says nothing about after.
         const proof = q
           .usableAgainAfter(db, acct, e.seq)
-          .find((x) => x.kind !== "agent_exit" || (x.p.lead !== true && x.p.quick !== true && !isAgentDown(String(x.p.why ?? ""))));
+          .find((x) =>
+            x.kind === "agent_exit"
+              ? x.p.lead !== true &&
+                x.p.quick !== true &&
+                !isAgentDown(String(x.p.why ?? "")) &&
+                x.at - (Number(x.p.ms) || 0) > e.at &&
+                (!model || modelOfRoute(x.p.route) === model)
+              : x.kind !== "limit_lifted" || !x.p.model || x.p.model === model,
+          );
         if (!proof) return [];
         const deadline = proof.at + 10 * 60_000;
         if (now < deadline) return [];
@@ -645,7 +696,7 @@ export const INVARIANTS: Invariant[] = [
         const cur = sessions.filter((s) => s.at <= deadline).at(-1);
         if (!cur?.route || cur.at < e.at) return []; // it didn't move to a fallback
         if (ended.some((t) => t >= cur.at && t <= deadline)) return []; // the person ended the conversation
-        if (cur.route.split("/").slice(0, 2).join("/") === acct) return [];
+        if (cur.route.split("/").slice(0, 2).join("/") === acct && (!model || modelOfRoute(cur.route) === model)) return [];
         return [
           v(
             this.id,

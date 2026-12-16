@@ -1,10 +1,11 @@
 // The review gate's reviewers are the first two models in the code-reviewer's routes that can run, each started like
 // every other agent: only on a configuration the person's switches allow, never past the privacy switch, a hold or a
-// spending cap. Codex reviews when it's in that list, as any harness does.
+// spending cap, or a model held for its own limit. Codex reviews when it's in that list, as any harness does.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { event } from "../src/data/db.ts";
 import { recordUsage, routeBlocked } from "../src/harness/index.ts";
 import type { Route } from "../src/harness/routes.ts";
 import type { Config } from "../src/lib/config.ts";
@@ -175,6 +176,37 @@ test("a cap hit mid-review on one connection leaves the model to another connect
       "the subscription's cap isn't the model's: gpt-5 reviews on the API",
     );
     assert.deepEqual(claude.models(), ["sonnet"]);
+  } finally {
+    codex.restore();
+  }
+});
+
+test("a second reviewer comes from the reviewer's own routes, skipping a model held for its own limit while the connection's other models review", () => {
+  // The fake codex's helper puts the fake bin first on PATH, so the fake claude beside it is the one that runs.
+  const codex = capped();
+  const claude = fakeClaude(FINDING);
+  try {
+    event(w.db, "agent:code-reviewer", "agent_exit", null, {
+      code: 1,
+      ms: 6_000,
+      usd: 0,
+      quick: false,
+      why: "You've reached the usage limit for this model. Switch to another model to keep going.",
+      account: "claude/subscription",
+      route: "claude/subscription/opus@high",
+    });
+    assert.deepEqual(
+      review(["claude/subscription/opus@high", "claude/subscription/sonnet", "claude/subscription/haiku"]).map((r) => r.source),
+      ["claude/subscription/sonnet", "claude/subscription/haiku"],
+      "opus is held; the same connection's other models in the list review",
+    );
+    assert.deepEqual(
+      review(["claude/subscription/opus", "claude/subscription/sonnet"]).map((r) => r.source),
+      ["claude/subscription/sonnet"],
+      "a model outside the list never stands in: sonnet reviews alone",
+    );
+    assert.deepEqual(claude.models(), ["sonnet", "haiku", "sonnet"]);
+    assert.equal(codex.ran(), false, "codex isn't in the list");
   } finally {
     codex.restore();
   }

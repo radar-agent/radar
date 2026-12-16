@@ -170,17 +170,19 @@ export class Sim {
     if (t.status !== "in_progress") throw new Error(`sim: ${id} isn't running (it's ${t.status})`);
     const wc = { db: this.db, home: this.w.home, cfg: this.c.cfg, log: this.c.log };
     // The account the conductor started it on, as the worker records it (src/harness/routes.ts).
-    const on = this.db.prepare("SELECT route, account FROM workers WHERE ticket = ? AND epoch = ?").get(id, t.claim_epoch) as
-      | { route: string | null; account: string | null }
+    const on = this.db.prepare("SELECT route, account, started_at FROM workers WHERE ticket = ? AND epoch = ?").get(id, t.claim_epoch) as
+      | { route: string | null; account: string | null; started_at: number }
       | undefined;
     const acct = on?.account ? { account: on.account, route: on.route ?? undefined } : {};
+    // How long the run went, by the clock (a run the conductor didn't start: ten minutes).
+    const ran = on ? nowMs() - on.started_at : 600_000;
     if ("done" in how) {
-      recordExit(wc, id, { code: 0, ms: 600_000, usd: 1.2, why: "", ...acct });
+      recordExit(wc, id, { code: 0, ms: ran, usd: 1.2, why: "", ...acct });
       finish(wc, `agent:worker-${id}`, id, t.claim_epoch, "review", { handoff: "Done." });
     } else if ("propose" in how || "alreadyDone" in how) {
       const outcome = "propose" in how ? "propose" : "already-done";
       this.db.prepare("UPDATE tickets SET outcome = ? WHERE id = ?").run(outcome, id);
-      recordExit(wc, id, { code: 0, ms: 300_000, usd: 0.8, why: "", ...acct });
+      recordExit(wc, id, { code: 0, ms: ran, usd: 0.8, why: "", ...acct });
       finish(wc, `agent:worker-${id}`, id, t.claim_epoch, "review", { handoff: "propose" in how ? how.propose : how.alreadyDone });
     } else {
       const quick = recordExit(wc, id, { code: how.exit, ms: how.ms ?? 1_500, usd: how.usd ?? 0, why: how.why ?? "", ...acct });

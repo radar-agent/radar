@@ -1,10 +1,12 @@
 // Checking a usage limit instead of assuming it, since a limit can lift before its stated reset. While a connection
 // is held for a usage limit, the conductor sends it its smallest request (the adapter's `limitCheck`: the cheapest
-// model, one word, no tools) every LIMIT_CHECK_MS, in the background. When one goes through, the hold on that
-// connection lifts (a `limit_lifted` event, which agentsFailing reads like `radar resume` for that connection). A check
-// that still meets the limit changes nothing.
+// model, one word, no tools) every LIMIT_CHECK_MS, in the background; while one model of it is held for its own limit,
+// the request runs on that model, if the adapter can. When one goes through, the hold lifts (a `limit_lifted` event,
+// naming the model for a model's hold, which agentsFailing reads like `radar resume`). A check that still meets the
+// limit changes nothing.
 import { spawn } from "node:child_process";
-import { type Db, event } from "../data/db.ts";
+import type { Db } from "../data/db.ts";
+import { liftHold, scopeText } from "../harness/holds.ts";
 import { adapter } from "../harness/registry.ts";
 import type { Route } from "../harness/routes.ts";
 import { agentEnv } from "../lib/agent-env.ts";
@@ -45,39 +47,41 @@ export const limitChecks = {
   },
 };
 
-/** Starts a check of `account` (harness/connection) when it's due and none is running; resolves when it's done (the
- *  conductor doesn't wait for it). Returns null when there's nothing to check: the harness has no check, or one ran in
- *  the last LIMIT_CHECK_MS. */
+/** Starts a check of `account` (harness/connection), or of its `model` alone, when it's due and none is running;
+ *  resolves when it's done (the conductor doesn't wait for it). Returns null when there's nothing to check: the harness
+ *  has no check (for that model), or one ran in the last LIMIT_CHECK_MS. */
 export function checkLimit(
   c: { db: Db; home: Home; log: Logger; connectionEnv?: Record<string, string> },
   account: string,
   now = nowMs(),
+  model?: string | null,
 ): Promise<CheckResult> | null {
   const [harness = "", connection = ""] = account.split("/");
+  const key = scopeText({ account, model });
   let spec: { argv: string[]; input?: string } | null | undefined;
   try {
     const a = adapter(harness);
-    spec = a.limitCheck?.(connection);
+    spec = model ? a.limitCheck?.(connection, model) : a.limitCheck?.(connection);
     if (!spec) return null;
-    if (running.has(account) || now - (last.get(account) ?? 0) < LIMIT_CHECK_MS) return null;
-    last.set(account, now);
-    running.add(account);
+    if (running.has(key) || now - (last.get(key) ?? 0) < LIMIT_CHECK_MS) return null;
+    last.set(key, now);
+    running.add(key);
     // The connection's own key, where it has one (claude/api: ANTHROPIC_API_KEY from the vault).
     const env = agentEnv(
       a.env,
       c.connectionEnv ?? a.connectionEnv({ db: c.db, home: c.home }, { harness, connection, model: null, effort: null } as Route),
     );
     return limitChecks.run(spec.argv, spec.input, env, c.home.root).then((r) => {
-      running.delete(account);
+      running.delete(key);
       if (r.ok) {
-        c.log.info("conductor.limit_lifted", `${account}: a check went through, so its usage limit is gone: workers start on it again`);
-        event(c.db, "conductor", "limit_lifted", null, { account, why: "a check request went through" });
-      } else c.log.info("conductor.limit_checked", `${account}: still held (${r.why.slice(0, 160)})`);
+        c.log.info("conductor.limit_lifted", `${key}: a check went through, so its usage limit is gone: workers start on it again`);
+        liftHold(c.db, "conductor", account, "a check request went through", undefined, model);
+      } else c.log.info("conductor.limit_checked", `${key}: still held (${r.why.slice(0, 160)})`);
       return r;
     });
   } catch (e) {
-    running.delete(account);
-    c.log.warn("conductor.limit_check_failed", `${account}: couldn't check its limit: ${(e as Error).message}`);
+    running.delete(key);
+    c.log.warn("conductor.limit_check_failed", `${key}: couldn't check its limit: ${(e as Error).message}`);
     return null;
   }
 }

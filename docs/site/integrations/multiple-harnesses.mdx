@@ -72,16 +72,20 @@ Each role lists its configurations in order. `radar models route <role>` prints 
 
 ## When a connection is held
 
-A connection is **held** when its agent is down: a usage limit, a lost login, or three workers in a row dying within 20 seconds of starting. Nothing new starts on it, and each role's list skips it. The hold ends:
+A connection is **held** when its agent is down: a usage limit, a lost login, or three workers in a row dying within 20 seconds of starting. Nothing new starts on it, and each role's list skips it.
+
+Some plans set a limit per model. When the tool says one model's usage is gone and to switch to another (Grok Build on a Cursor plan says "Switch to Auto or Composer"), Radar holds only that model on that connection: `grok/cursor/grok-4.7` is held, and a role whose list goes on to `grok/cursor/composer-2.5` keeps working on the same plan.
+
+The hold ends:
 
 - at the limit's reset, when the message gave one;
 - for a limit that doesn't say when it resets (a spend cap, credits run out), after 30 minutes, when one worker tries; each try that meets the limit again doubles the wait, up to 8 hours. Once you've raised the limit, `radar resume <connection>` starts work on it again at once;
 - sooner, for Claude Code: while it's held for a usage limit, Radar sends it a one-word request on its cheapest model every five minutes, and lifts the hold as soon as one goes through (a limit you reset or bought more of doesn't wait);
 - for a usage limit on other connections, one worker tries each hour in case the limit lifted early;
 - for workers dying at start, after 10 minutes;
-- when you say so: `radar resume claude/subscription` for one connection, `radar resume` for all.
+- when you say so: `radar resume claude/subscription` for one connection (its models' holds included), `radar resume grok/cursor/grok-4.7` for one model, `radar resume` for all.
 
-After a hold, one worker goes first; more follow once it has lasted past the first 20 seconds. A run cut short because its agent was down costs its task no attempt.
+After a hold, one worker goes first on what was held; more follow once it has lasted past the first 20 seconds. Only a run that started after the agent went down counts: one that began before it and finishes well afterwards says nothing about whether the limit is gone, so it neither ends the hold nor stands in for that first worker. A run cut short because its agent was down costs its task no attempt.
 
 Radar itself follows its own list: when its connection is held mid-conversation it moves to its next configuration, carrying what you'd said, and goes back once a check shows the limit gone and its tab is quiet ([Talk to Radar](/docs/using-radar/talk-to-radar)).
 

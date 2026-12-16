@@ -18,7 +18,7 @@ import { listSecrets } from "../secrets/vault.ts";
 import { applyCatalog, type BudgetState, budgetHold, budgetsOf, type CatalogOp, layerOff, pickByDefault, trainsFor } from "./catalog.ts";
 import type { DataUse } from "./data-use.ts";
 import type { Supports } from "./harness.ts";
-import { agentsFailing } from "./holds.ts";
+import { agentsFailing, routeHold } from "./holds.ts";
 import { connectionEnv, harnessByName } from "./index.ts";
 import type { ConnectionStatus, Discovery, Offer } from "./offers.ts";
 import { piOpenRouterPrivate, setPiOpenRouterPrivate } from "./offers.ts";
@@ -64,6 +64,8 @@ export type ModelNode = {
   stats: Scorecard | null;
   /** Whether its provider may train on what it's sent, with the person's check counted (src/harness/data-use.ts). */
   data: DataUse;
+  /** Its own usage limit's hold on this connection (the connection's other models still run), or null. */
+  held: { until: number; why: string; kind: string } | null;
 };
 export type ConnectionNode = Omit<ConnectionStatus, "models"> & {
   /** How many models it lists. */
@@ -120,7 +122,8 @@ export type ModelsView = {
   legacy: { active: boolean; harness: string; models: Config["models"]; frontier: string; small: string };
   defaults: RouteState[];
   groups: { name: string; about: string; roles: RoleView[] }[];
-  holds: { account: string; until: number; why: string; kind: string }[];
+  /** Every hold now: a connection's (model null), or one model's own on its connection. */
+  holds: { account: string; model: string | null; until: number; why: string; kind: string }[];
   usage: { route: string; runs: number; usd: number }[];
   /** The person's "never use models that may train on my code" switch, and whether pi asks OpenRouter for providers
    *  that don't train. */
@@ -176,12 +179,12 @@ function stateOf(db: Db, cfg: Config, d: Discovery, r: Route, stats: Map<string,
   if (!h?.installed) return { ...base, state: "not-installed", why: `${harnessLabel(r.harness)} isn't installed` };
   const off = layerOff(cfg, r, { custom: offer?.custom, supported: offer?.efforts ?? null });
   if (off) return { ...base, state: "off", why: off };
-  const held = agentsFailing(db, now, account);
+  const held = routeHold(db, now, r);
   if (held)
     return {
       ...base,
       state: "held",
-      why: `${held.kind === "limit" ? "a usage limit" : held.kind === "login" ? "not logged in" : "dying at start"}, until ${local(held.until)}`,
+      why: `${held.kind === "limit" ? (held.model ? "the model's own usage limit" : "a usage limit") : held.kind === "login" ? "not logged in" : "dying at start"}, until ${local(held.until)}`,
     };
   const cap = budgetHold(db, cfg, account, now);
   if (cap) return { ...base, state: "capped", why: `${cap.why}, until ${local(cap.until)}` };
@@ -244,6 +247,7 @@ export function modelsView(c: { db: Db; home: Home; cfg: Config }, o: { refresh?
         .filter((x) => x.connectionKey === cn.key)
         .map((x) => {
           const ms = cat.models?.[x.route] ?? {};
+          const own = held ? null : agentsFailing(c.db, now, cn.key, x.model);
           return {
             route: x.route,
             model: x.model,
@@ -258,6 +262,7 @@ export function modelsView(c: { db: Db; home: Home; cfg: Config }, o: { refresh?
             tags: ms.tags ?? [],
             stats: stats.get(x.route) ?? null,
             data: trainsFor(c.cfg, parseRoute(x.route), dataUse(parseRoute(x.route), x.custom)),
+            held: own ? { until: own.until, why: own.why, kind: own.kind } : null,
           };
         })
         .sort(
@@ -318,7 +323,13 @@ export function modelsView(c: { db: Db; home: Home; cfg: Config }, o: { refresh?
   ]
     .map((g) => ({ name: g.name, about: g.about, roles: g.roles.map(view).filter((x): x is RoleView => x !== null) }))
     .filter((g) => g.roles.length);
-  const holds = tree.flatMap((h) => h.connections.flatMap((cn) => (cn.held ? [{ account: cn.key, ...cn.held }] : [])));
+  const holds = tree.flatMap((h) =>
+    h.connections.flatMap((cn): ModelsView["holds"] =>
+      cn.held
+        ? [{ account: cn.key, model: null, ...cn.held }]
+        : cn.models.flatMap((m) => (m.held ? [{ account: cn.key, model: m.model, ...m.held }] : [])),
+    ),
+  );
   const usage = topRoutesByCost(c.db, now - 7 * 86_400_000);
   const lr = (tier: "frontier" | "small") => routeText(legacyRoute(c.cfg, tier, installed));
   return {
@@ -369,7 +380,8 @@ export function modelsBrief(c: { db: Db; home: Home; cfg: Config }): string {
     const where = cn.machines
       ? `; only on the worker machine${cn.machines.length > 1 ? "s" : ""} ${cn.machines.join(", ")} (work on it runs there)`
       : "";
-    return `  - ${m.route}${cn.held ? ` (HELD until ${local(cn.held.until)})` : ""}: ${price(m)}${where}; ${trains(m)}${efforts.length ? `; effort ${efforts.join("/")}` : ""}${recordOf(m.stats)}${m.tags.length ? `; tags: ${m.tags.join(", ")}` : ""}${m.notes ? `; the person's note: ${m.notes}` : ""}`;
+    const held = cn.held ?? m.held;
+    return `  - ${m.route}${held ? ` (HELD until ${local(held.until)})` : ""}: ${price(m)}${where}; ${trains(m)}${efforts.length ? `; effort ${efforts.join("/")}` : ""}${recordOf(m.stats)}${m.tags.length ? `; tags: ${m.tags.join(", ")}` : ""}${m.notes ? `; the person's note: ${m.notes}` : ""}`;
   });
   // Roles not starting on their first configuration (a hold, a cap, a switch): where their work goes now.
   const moved = v.groups.flatMap((g) => g.roles).filter((r) => r.routes[0]?.state !== "ok");

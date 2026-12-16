@@ -15,7 +15,7 @@ import { contextRows, recordContext, recordLedger, recordRunSummary, type Tags, 
 import { budgetHold, effortFor, layerOff, trainsFor } from "./catalog.ts";
 import { isAgentDown } from "./down.ts";
 import { type Harness, NO_USAGE, type RunResult, type Tool } from "./harness.ts";
-import { agentsFailing } from "./holds.ts";
+import { routeHold, scopeText } from "./holds.ts";
 import { ADAPTERS, adapter, adapterOf, dataUse, installed, makeHarness, modelInfo } from "./registry.ts";
 import { jsonSchema, readReply, replyAsk } from "./reply.ts";
 import { accountOf, type EffortLevel, harnessModel, type Route, routesFor, routeText } from "./routes.ts";
@@ -96,15 +96,20 @@ export function connectionEnv(c: { db: Db; home: Home }, r: Route): Record<strin
   }
 }
 
-/** Why a configuration may not start an agent now: a layer switched off (layerOff), or its connection held (a usage
- *  limit, a lost login, a spending cap). Null when it may. */
+/** Why a configuration can't start an agent now though it's switched on: its connection held (a usage limit, a lost
+ *  login, a spending cap), or its model held there for its own limit. Null when it can. */
+export function heldWhy(c: Pick<AgentCtx, "db" | "cfg">, r: Route): string | null {
+  const held = routeHold(c.db, nowMs(), r);
+  if (held) return `${scopeText(held)} is held (${held.why})`;
+  const cap = budgetHold(c.db, c.cfg, accountOf(r));
+  return cap ? `${accountOf(r)} is held (${cap.why})` : null;
+}
+
+/** Why a configuration may not start an agent now: a layer switched off (layerOff), or it's held (heldWhy). Null when
+ *  it may. */
 export function routeBlocked(c: Pick<AgentCtx, "db" | "cfg">, r: Route): string | null {
   const info = modelInfo(r);
-  const off = layerOff(c.cfg, r, { custom: info.custom, supported: info.efforts });
-  if (off) return off;
-  const account = accountOf(r);
-  const held = agentsFailing(c.db, nowMs(), account) ?? budgetHold(c.db, c.cfg, account);
-  return held ? `${account} is held (${held.why})` : null;
+  return layerOff(c.cfg, r, { custom: info.custom, supported: info.efforts }) ?? heldWhy(c, r);
 }
 
 /** Whether a configuration's provider is known not to train on what it's sent (the person's check counts). */
@@ -197,7 +202,7 @@ export function runRole(c: AgentCtx, o: RoleOpts & { reply?: TSchema }): RoleRes
               !layerOff(c.cfg, x, { custom: modelInfo(x).custom, supported: modelInfo(x).efforts }) &&
               (!o.private || keepsPrivate(c.cfg, x)),
           );
-          const free = on.filter((x) => !agentsFailing(c.db, nowMs(), accountOf(x)) && !budgetHold(c.db, c.cfg, accountOf(x)));
+          const free = on.filter((x) => !heldWhy(c, x));
           return (free.length ? free : on.slice(0, 1)).map((x) => ({
             h: harnessByName(c.cfg, x.harness),
             model: legacy ? undefined : harnessModel(x),

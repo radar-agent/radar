@@ -62,7 +62,7 @@ Radar skips a configuration, in this order, when:
 
 <Screenshot src="models-held.webp" alt="The Models page with claude/subscription held until its usage limit resets, a Resume now button, and the coder role's next configuration" caption="A connection held at its usage limit, and the configuration that takes over." />
 
-Then it takes the next in the list. A run that stopped because the agent itself was down costs its ticket no attempt. Holds belong to a connection, never a harness: a limit on `claude/subscription` leaves `claude/api` running. `radar resume` lifts every hold; `radar resume <connection>` lifts only that one.
+Then it takes the next in the list. A run that stopped because the agent itself was down costs its ticket no attempt. Holds belong to a connection, never a harness: a limit on `claude/subscription` leaves `claude/api` running. When the limit is one model's own (the tool says to switch to another model), only that model is held on that connection, and the connection's other models keep running. `radar resume` lifts every hold; `radar resume <connection>` lifts that connection's; `radar resume <connection>/<model>` lifts one model's.
 
 **Radar moves too.** When the connection Radar itself runs on hits a limit or loses its login, its conversation moves to its next configuration with a summary of what was said, at a quiet moment in its tab, never mid-turn. Every five minutes it checks whether its first choice works again, and once it does, goes back to the conversation it had there.
 
