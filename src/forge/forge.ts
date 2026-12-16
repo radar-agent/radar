@@ -8,8 +8,15 @@ import type { ForgeKind } from "../lib/config-sections.ts";
 export type { ForgeKind };
 
 /** `ignored`: the person leaves this check red in its repo (the repo's ignore_checks); set by core on a read, never by
- *  a forge. A failing check that's ignored isn't failing (`fails`). */
-export type Check = { name: string; state: "pass" | "fail" | "pending" | "skipped"; url: string | null; ignored?: boolean };
+ *  a forge. A failing check that's ignored isn't failing (`fails`). `required`: whether the base needs it to pass before
+ *  a merge; absent when the forge doesn't say. */
+export type Check = {
+  name: string;
+  state: "pass" | "fail" | "pending" | "skipped";
+  url: string | null;
+  ignored?: boolean;
+  required?: boolean;
+};
 /** Whether a check fails and counts: failed, and not one the person leaves red. */
 export const fails = (c: Check): boolean => c.state === "fail" && !c.ignored;
 /** `trusted: false` when the forge says the author has no standing in the repo (on GitHub: not its owner, a member, a
@@ -134,8 +141,8 @@ export interface Forge {
 export const prKey = (p: { owner: string; name: string; number: number }) => `${p.owner}/${p.name}#${p.number}`;
 
 /** What decides whether a PR needs a full read: any change here, and only here, costs a detail request. */
-export const fingerprint = (p: PrSnap & { rollup?: string | null }) =>
-  [p.state, p.isDraft, p.headSha, p.mergeable, p.mergeState, p.reviewDecision, p.rollup ?? "", p.updatedAt].join("|");
+export const fingerprint = (p: PrSnap & { rollup?: string | null; counts?: string }) =>
+  [p.state, p.isDraft, p.headSha, p.mergeable, p.mergeState, p.reviewDecision, p.rollup ?? "", p.counts ?? "", p.updatedAt].join("|");
 
 type ReviewComment = { path: string; line: number; body: string };
 

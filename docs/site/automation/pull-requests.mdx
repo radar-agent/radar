@@ -46,15 +46,21 @@ From each read, Radar sorts every pull request into one of five stages, checked 
 
 | Stage | Tab | What it means |
 |---|---|---|
-| `ready` | Ready to merge | Approved, every check passed, no conflict, and nothing open: it can go into the merge queue. |
-| `approved_blocked` | Approved, blocked | Approved, but a check is failing, it conflicts, or it's behind a base it must be up to date with. |
+| `ready` | Ready to merge | Approved, every required check passed, no conflict, and nothing open: it can go into the merge queue. |
+| `approved_blocked` | Approved, blocked | Approved, but a required check is failing, it conflicts, it's behind a base it must be up to date with, or a branch rule blocks it. |
 | `feedback` | Feedback | Changes requested, or an unresolved review thread, a bot's included. |
-| `needs_review` | Needs review | Green, no conflict, nothing open, and no approval yet: it needs a reviewer. |
+| `needs_review` | Needs review | Required checks passed, no conflict, nothing open, and no approval yet: it needs a reviewer. |
 | `other` | Everything else | Failing or conflicting with no approval, drafts, and pull requests whose checks are still running. |
+
+GitHub says which checks the base branch requires, so a failing check it doesn't require never holds a pull request back here: the page counts it as "optional failing", and `radar pr show` marks it "not required". Where the base requires no checks, or the git host doesn't say (Forgejo and Gitea), every check counts as required. An optional failure still starts a [round](#rounds).
+
+The **Can merge** tab lists every pull request your git host would merge right now, including approved ones under Feedback that still have an open review thread. `radar pr list --can-merge` lists the same.
 
 Threads count as they do for rounds (below): resolved and outdated ones don't, and neither do threads opened by outside accounts. It works the same on every git host. A pull request whose mergeability your git host hasn't worked out yet waits on "the git host is still working out mergeability".
 
 The **Your review** tab lists the pull requests asking for your review right now: requested from you by name (not through a team), as your git host's own list has it. Once you review one, the host drops the request and it leaves the tab, though Radar still follows it. `radar pr list --review` lists the same.
+
+Each pull request starts with a green badge naming its repo, which opens the repo's home page on its git host, then its number, which opens the pull request. The line above the list says when Radar last read your git host, and turns into a warning with the reason when reads fail or stop; each row says when that pull request was read. `radar pr list` ends with the same line. After a push to the base branch, GitHub takes a moment to work out conflicts again, and until it has, a pull request is under Everything else, not Ready to merge.
 
 <Screenshot src="prs.webp" alt="The Pull requests page: stage tabs with counts (your review, ready to merge, approved but blocked, feedback, needs review), and each pull request with what it waits on and what starts its next round" caption="The Pull requests page." />
 

@@ -265,7 +265,7 @@ test("a requested review becomes a reviewer ticket; its review is drafted, and p
   assert.equal(gh.calls.review, 1);
 });
 
-test("workItems: bots are marked, outdated and resolved threads are ignored, a failure past the first 50 checks still counts", () => {
+test("workItems: bots are marked, outdated and resolved threads are ignored, a failure past the first 100 checks still counts", () => {
   assert.deepEqual(
     workItems({ ...snap(1), rollup: "FAILURE", moreChecks: false }, "me"),
     [],
@@ -661,6 +661,7 @@ test("the lead sees where PRs stand: radar pr list filters by stage and by your 
     });
   const keys = (s: string) =>
     s
+      .replace(/\n\nLast read from the git host: [\s\S]*$/, "")
       .trim()
       .split("\n")
       .map((l) => l.split(/\s+/)[0]);
@@ -668,13 +669,15 @@ test("the lead sees where PRs stand: radar pr list filters by stage and by your 
   assert.deepEqual(keys(list("--stage", "ready")), ["acme/app#1"]);
   assert.deepEqual(keys(list("--stage", "approved_blocked")), ["acme/app#2"]);
   assert.deepEqual(keys(list("--review")), ["acme/app#9"]);
+  assert.deepEqual(keys(list("--can-merge")), ["acme/app#1"]);
+  assert.match(list("--stage", "ready"), /\n\nLast read from the git host: never\n$/, "only the follower's own polls count");
   assert.match(list("--stage", "ready"), /acme\/app#1\s+ready\s+on/);
   assert.throws(() => list("--stage", "merged"), /--stage is one of: ready \(ready to merge\)/);
 
   const brief = situation({ ...w, cfg: c.cfg });
   assert.match(
     brief,
-    /By stage: 1 ready to merge \(app#1\); 1 approved but blocked[^;]*\(app#2\); 2 green, needing a reviewer \(app#3, app#9\)/,
+    /By stage: 1 ready to merge \(app#1\); 1 approved but blocked[^;]*\(app#2\); 2 required checks passed, needing a reviewer \(app#3, app#9\)/,
   );
   assert.match(brief, /Asking the person's review now: 1 \(app#9\)/);
 });

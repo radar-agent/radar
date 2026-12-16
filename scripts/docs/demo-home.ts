@@ -67,6 +67,9 @@ const { writeDraft } = await import("../../src/tasks/pr-draft.ts");
 const { createStream } = await import("../../src/tasks/streams.ts");
 const { chooseRole } = await import("../../src/tasks/stage-roles.ts");
 const { setWorkflow } = await import("../../src/workflows/workflows.ts");
+const { setFlow } = await import("../../src/flows/flows.ts");
+const { advanceFlows, startRun } = await import("../../src/flows/engine.ts");
+const flowSteps = await import("../../src/flows/data/flow-steps.ts");
 const { claim, createTicket, getTicket, heartbeat, relate, setStatus } = await import("../../src/tasks/tickets.ts");
 const { createVoice } = await import("../../src/voices/voices.ts");
 const { ingest, record } = await import("../../src/ingest/ingest.ts");
@@ -1697,6 +1700,136 @@ for (let i = 60; i >= 0; i--) {
   at(lt);
   recordVitals(db, "local", lv);
 }
+// Flows: reports (started by a ticket labelled report) go through triage, then a fix or an answer; a feature is built,
+// then its docs (a flow of its own) and a phone check at once, then the person says whether it ships.
+at(ago(26 * HOUR));
+setFlow(
+  db,
+  home,
+  PERSON,
+  "report-to-fix",
+  {
+    title: "A customer report, triaged, then fixed or answered",
+    about: "Every support report gets a cheap read first: most are questions or noise, and only bugs reach a coder.",
+    start: "triage",
+    steps: {
+      triage: {
+        title: "Triage",
+        ticket: {
+          title: "Triage: {title}",
+          repo: null,
+          role: "researcher",
+          brief: "Read the report, reproduce it if you can, and decide what it is.",
+        },
+        results: ["bug", "question", "noise"],
+        output: { severity: "string" },
+        on: { bug: "fix", question: "answer", noise: "end:closed", otherwise: "end:unclear" },
+      },
+      fix: {
+        title: "Fix",
+        ticket: { title: "Fix ({steps.triage.severity}): {title}", repo: "shop" },
+        retry: { on: ["cancelled"], max: 1 },
+        on: { done: "end:fixed", cancelled: "end:dropped" },
+      },
+      answer: {
+        title: "Answer",
+        ticket: { title: "Answer: {title}", repo: null },
+        on: { "handed-back": "end:answered", done: "end:answered", cancelled: "end:closed" },
+      },
+    },
+    triggers: [{ event: "created", where: { labels: "report" }, title: "{event.title}", max: 20 }],
+  },
+  "support reports were going straight to the coder, and most weren't bugs",
+);
+setFlow(
+  db,
+  home,
+  PERSON,
+  "docs-update",
+  {
+    title: "The docs for a change",
+    about: "",
+    start: "write",
+    steps: {
+      write: {
+        title: "Write the docs",
+        ticket: { title: "Docs: {title}", repo: "docs" },
+        on: { done: "end:documented", cancelled: "end:skipped" },
+      },
+    },
+  },
+  "every shipped feature needs its docs page",
+);
+setFlow(
+  db,
+  home,
+  PERSON,
+  "ship-feature",
+  {
+    title: "A feature, built and documented",
+    about: "",
+    start: "build",
+    steps: {
+      build: { title: "Build", ticket: { title: "Build: {title}", repo: "shop" }, on: { done: "finish", cancelled: "end:dropped" } },
+      finish: {
+        title: "Docs and a phone check",
+        parallel: {
+          docs: { flow: "docs-update" },
+          phone: { ticket: { title: "Check {title} on a phone", repo: null } },
+        },
+        on: { "all:over": "ship", "any:cancelled": "end:dropped" },
+      },
+      ship: {
+        title: "Ship it?",
+        ask: {
+          question: "Ship {title}?",
+          why: "Docs: {steps.finish.docs.state}. Phone check: {steps.finish.phone.state}.",
+          options: [
+            { state: "ship", choice: "Ship it" },
+            { state: "hold", choice: "Hold it for now" },
+          ],
+          recommend: "ship",
+        },
+        on: { ship: "end:shipped", hold: "end:held", otherwise: "end:held" },
+      },
+    },
+  },
+  "a feature isn't shipped until its docs are",
+);
+/** A flow's current ticket step hands back, as its worker would with `radar done --handoff`. */
+const flowHandBack = (run: string, handoff: string) => {
+  const id = flowSteps.current(db, run)?.ticket as string;
+  const { epoch } = claim(db, "conductor", id, `demo-${id}`, cfg.leaseMs);
+  finish({ db, home, cfg, log }, `agent:worker-${id}`, id, epoch, "review", { handoff });
+  advanceFlows(db);
+};
+at(ago(9 * HOUR));
+const noise = startRun(db, PERSON, "report-to-fix", {
+  title: "Prices show twice on mobile",
+  brief: "From support: a screenshot of a product page.",
+  repo: "shop",
+});
+at(ago(8 * HOUR));
+flowHandBack(
+  noise.id,
+  "The screenshot is from a browser extension that injects a price comparison: the page renders one price.\n\nResult: noise",
+);
+at(ago(5 * HOUR));
+const bug = startRun(db, PERSON, "report-to-fix", {
+  title: "Coupon codes rejected at checkout",
+  brief: "Three customers since Monday.",
+  repo: "shop",
+});
+at(ago(4 * HOUR));
+flowHandBack(
+  bug.id,
+  'Reproduced: a code with a lowercase letter fails the uppercase-only check added last week (checkout/coupon.ts:41).\n\n```json\n{"severity": "high"}\n```\n\nResult: bug',
+);
+at(ago(40 * MIN));
+startRun(db, PERSON, "report-to-fix", { title: "Can I change my delivery address after ordering?", repo: "shop" });
+at(ago(3 * HOUR));
+startRun(db, PERSON, "ship-feature", { title: "Saved carts", brief: "Signed-in shoppers keep their cart across devices.", repo: "shop" });
+
 // The running workers' last heartbeats.
 at(ago(15_000));
 for (const w of live) heartbeat(db, w.id, getTicket(db, w.id)?.claim_epoch as number, cfg.leaseMs);

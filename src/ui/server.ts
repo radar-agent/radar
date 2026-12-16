@@ -41,7 +41,7 @@ import { addMachine, hubAddresses, revokeMachine, TrustError } from "../machines
 import { allVitals, sampleHubSoon, vitalAlerts } from "../machines/vitals.ts";
 import { search } from "../memory/search.ts";
 import { health, listRepos, slotsOf } from "../pool/pool.ts";
-import { PrError, setShepherd, shepherdDefault, watchedNeedingWork } from "../prs/prs.ts";
+import { lastPoll, PrError, setShepherd, shepherdDefault, watchedNeedingWork } from "../prs/prs.ts";
 import { markdown } from "../render/markdown.ts";
 import { type Ctx, operations, perform, RESOURCES, type Record_, ResourceError } from "../resources/registry.ts";
 import { loopMetrics } from "../review/learn.ts";
@@ -697,6 +697,11 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         const d = shepherdDefault(c.db, loadConfig(c.home));
         return json(res, 200, { ...d, idle: d.on ? 0 : watchedNeedingWork(c.db).length });
       }
+      // How old what the PRs page shows is: the last read, how often Radar reads, and why the latest try failed.
+      if (path === "/api/prs/read" && req.method === "GET") {
+        const cfg = loadConfig(c.home);
+        return json(res, 200, { ...lastPoll(c.db), every: cfg.prPollMs, off: cfg.prWatch === "off" });
+      }
       if (path === "/api/prs/shepherd" && req.method === "POST") {
         // The PRs page's bulk switch: every open PR Radar follows (optionally one repo's), or the ones named.
         const b = await body(req);
@@ -724,15 +729,18 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         const id = rawId ? decodeURIComponent(rawId) : undefined;
         const r = RESOURCES.find((x) => x.name === name || x.plural === name);
         if (!r) throw new HttpError(404, `no resource ${name}`);
-        // A list is a table of the resource's columns, first LIST_ROWS rows; one more says there are more. A whole
-        // record (a ticket's brief and handoff) is read one at a time.
+        // A list is the first LIST_ROWS rows (one more says there are more), each without its resource's heavy fields
+        // (a ticket's brief and handoff), which are read one record at a time. `table=1`: only the table's columns.
         if (req.method === "GET" && !id) {
-          const keep = new Set([...r.columns, "id", "name", "seq"]);
-          const rows = (perform(c, r.name, "list", { filter: q }) as Record_[]).slice(0, LIST_ROWS + 1);
+          const { table, ...filter } = q;
+          const columns = new Set([...r.columns, "id", "name", "seq"]);
+          const heavy = new Set(r.heavy);
+          const keep = (k: string) => (table ? columns.has(k) : !heavy.has(k));
+          const rows = (perform(c, r.name, "list", { filter }) as Record_[]).slice(0, LIST_ROWS + 1);
           return json(
             res,
             200,
-            rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => keep.has(k)))),
+            rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => keep(k)))),
           );
         }
         if (req.method === "GET") return json(res, 200, withHtml(r.name, perform(c, r.name, "get", { id }) as Record_));

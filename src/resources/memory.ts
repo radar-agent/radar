@@ -60,6 +60,7 @@ export const note: Resource = {
   doc: "Something Radar keeps track of: a thread, person, topic, project, customer. Its beliefs say what Radar thinks about it.",
   id: "<slug>",
   columns: ["id", "kind", "status", "title"],
+  heavy: ["body"],
   filters: { kind: "note kind", status: NOTE_STATUSES.join("|") },
   fields: {
     id: { type: "string", access: "create", doc: "slug (from the title when omitted)" },
@@ -171,6 +172,7 @@ export const journal: Resource = {
   doc: "Decisions, rulings and experiments: context, options, the choice, why, and how to check it still holds.",
   id: "d-…, r-…, x-…",
   columns: ["id", "type", "status", "title"],
+  heavy: ["context", "why", "body"],
   filters: { type: ENTRY_TYPES.join("|"), status: ENTRY_STATUSES.join("|") },
   fields: {
     id: { type: "string", access: "create", doc: "generated when omitted" },

@@ -677,7 +677,9 @@ export type RolePatch = Partial<{
 
 /** /api/workflows/flow (the workflows module): each stage, the role it runs for the work in view and why, its edges
  *  and numbers, and the workflows. */
-export type FlowRule = { role: string; when?: { checks?: string; labels?: string[]; title?: string } };
+export type FlowRule = { role: string; when?: { state?: string[]; checks?: string; labels?: string[]; title?: string } };
+/** A state a stage's work can be in (src/prs/work-types.ts), which a rule may test. */
+export type WorkState = { id: string; about: string; ends?: true };
 export type FlowWorkflow = {
   name: string;
   version: number;
@@ -715,9 +717,66 @@ export type FlowStage = {
   why: string;
   workflow: string | null;
   next: { to: string; when: string }[];
+  /** Absent from a server older than state conditions. */
+  states?: WorkState[];
   numbers: FlowNumbers[];
 };
 export type Flow = { days: number; ends: Record<string, string>; stages: FlowStage[]; workflows: FlowWorkflow[] };
+
+/** /api/flows (the flows module): each flow's steps and where each state takes them, and recent runs. */
+export type FlowsStep = {
+  id: string;
+  title: string;
+  kind: "ticket" | "flow" | "parallel" | "ask";
+  does: string;
+  flow: string | null;
+  role: string | null;
+  results: string[];
+  branches: { name: string; does: string; flow: string | null }[];
+  timeout: string | null;
+  retry: { on: string[]; max: number } | null;
+  maxVisits: number | null;
+  on: { state: string; to: string }[];
+};
+export type FlowsTrigger = { key: string; kind: "schedule" | "event"; what: string; next: number | null; today: number };
+export type FlowsFlow = {
+  name: string;
+  version: number;
+  title: string;
+  about: string;
+  start: string;
+  ends: string[];
+  by: string;
+  at: number;
+  locked: boolean;
+  inputs: { name: string; about: string; default: string | null }[];
+  triggers: FlowsTrigger[];
+  /** Endings with no exit: each a way a run stops as stuck. */
+  gaps: string[];
+  /** The flow as saved: what the editor starts from. */
+  body: unknown;
+  steps: FlowsStep[];
+};
+export type FlowsRun = {
+  id: string;
+  flow: string;
+  version: number;
+  title: string;
+  by: string;
+  trigger: string | null;
+  status: "running" | "ended" | "stuck" | "stopped";
+  exit: string | null;
+  why: string | null;
+  started_at: number;
+  ended_at: number | null;
+  step: string | null;
+  ticket: string | null;
+  ask: string | null;
+  branches: { name: string | null; ticket: string | null; child: string | null; status: string }[];
+  states: string[];
+  taken: { step: string; ticket: string | null; child: string | null; left_on: string | null; next: string | null }[];
+};
+export type FlowsView = { flows: FlowsFlow[]; runs: FlowsRun[] };
 
 /** A plugin as the Plugins page shows it (src/plugins/web.ts). */
 export type PluginStatus = "ready" | "installable" | "unavailable";

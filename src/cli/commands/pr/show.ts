@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import { fails, parsePrRef, prKey } from "../../../forge/forge.ts";
 import { local } from "../../../lib/time.ts";
 import { heldWaiting, prHold } from "../../../prs/hold.ts";
-import { getPr, PrError, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
+import { canMerge, getPr, optionalFailing, PrError, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
 import { bool, flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
@@ -30,6 +30,7 @@ export default defineCommand({
     if (!s) return out(`${row.key}: not read yet (radar pr sync)`);
     const p = s.snap;
     const hold = prHold(c.db, c.cfg, row);
+    const optional = optionalFailing(p);
     const lines = [
       `${row.key} ${p.title}`,
       p.url,
@@ -42,11 +43,13 @@ export default defineCommand({
               : `${hold.line} (new work only: rounds on this PR still run)`,
           ]
         : []),
-      `stage: ${prStage(p)} (${STAGE_WORDS[prStage(p)]})${s.asked ? "; your review is requested" : ""}`,
+      `stage: ${prStage(p)} (${STAGE_WORDS[prStage(p)]})${canMerge(p) ? "; the git host would merge it now" : ""}${s.asked ? "; your review is requested" : ""}`,
       "",
       // A check the repo leaves red fails on purpose: counted apart, so "failing" agrees with what the PR waits on.
       `checks: ${p.checks.length} (${p.checks.filter(fails).length} failing, ${p.checks.filter((x) => x.state === "fail" && x.ignored).length} left red, ${p.checks.filter((x) => x.state === "pending").length} running)`,
-      ...p.checks.filter((x) => x.state === "fail").map((x) => `  ✗ ${x.name}${x.ignored ? " (left red)" : ""} ${x.url ?? ""}`),
+      ...p.checks
+        .filter((x) => x.state === "fail")
+        .map((x) => `  ✗ ${x.name}${x.ignored ? " (left red)" : ""}${optional.includes(x.name) ? " (not required)" : ""} ${x.url ?? ""}`),
       "",
       "needs work:",
       ...(s.items.length ? s.items.map((i) => `  [${i.key}] ${i.text}`) : ["  nothing"]),

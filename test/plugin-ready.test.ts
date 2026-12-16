@@ -8,13 +8,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { compile } from "../src/context/compile.ts";
 import { eventsOfKinds } from "../src/data/queries/invariants.ts";
+import { nextDue, scheduleProblem } from "../src/lib/schedule.ts";
 import { setClock } from "../src/lib/time.ts";
 import type { Machine } from "../src/machines/machines.ts";
 import { listJobs, runDueJobs } from "../src/plugins/jobs.ts";
 import { dataDir, findPlugin, type Plugin, pluginsDir } from "../src/plugins/plugins.ts";
 import { adviseRoutes, placement, skillNotes } from "../src/plugins/ready.ts";
 import { recentRuns, startRun } from "../src/plugins/runs.ts";
-import { nextDue, scheduleProblem } from "../src/plugins/schedule.ts";
 import { createTicket, getTicket, setStatus } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 

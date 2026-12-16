@@ -5,8 +5,9 @@ import { bool, flag, flags, need, needInt, sinceFlag, UsageError } from "../cli/
 import { defineCommand } from "../cli/command.ts";
 import { out } from "../cli/output.ts";
 import { local } from "../lib/time.ts";
+import { allWorkTypes, stageStates, statesOf } from "../prs/work-types.ts";
 import { chooseRole } from "../tasks/stage-roles.ts";
-import { allStages, ENDS } from "../tasks/stages.ts";
+import { allStages, ENDS, stageDef, stageWork } from "../tasks/stages.ts";
 import { GENERAL } from "../tasks/streams.ts";
 import { getTicket } from "../tasks/tickets.ts";
 import { numbersLine, stageNumbers } from "./numbers.ts";
@@ -39,10 +40,10 @@ const summary = (w: Workflow) =>
       .join("; ") || "no stages bound yet"
   }`;
 
-/** One `--stage` value: `<stage>=<role>`, optionally `when checks=<regex> labels=<a,b> title=<regex>`. */
+/** One `--stage` value: `<stage>=<role>`, optionally `when state=<a,b> checks=<regex> labels=<a,b> title=<regex>`. */
 export function parseStage(v: string): { stage: string; rule: Rule } {
   const m = /^\s*([a-z0-9-]+)\s*=\s*([A-Za-z0-9._-]+)\s*(?:when\s+(.+))?$/.exec(v);
-  if (!m) throw new UsageError(`--stage is <stage>=<role> [when checks=<regex> labels=<a,b> title=<regex>], not "${v}"`);
+  if (!m) throw new UsageError(`--stage is <stage>=<role> [when state=<a,b> checks=<regex> labels=<a,b> title=<regex>], not "${v}"`);
   const [, stage, role, cond] = m as unknown as [string, string, string, string | undefined];
   if (!cond) return { stage, rule: { role } };
   const when: When = {};
@@ -52,14 +53,15 @@ export function parseStage(v: string): { stage: string; rule: Rule } {
     const val = part.slice(i + 1).replace(/^"|"$/g, "");
     if (k === "checks") when.checks = val;
     else if (k === "title") when.title = val;
-    else if (k === "labels")
-      when.labels = val
+    else if (k === "labels" || k === "state")
+      when[k] = val
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
-    else throw new UsageError(`a rule's condition is checks=, labels= or title=, not ${k}=`);
+    else throw new UsageError(`a rule's condition is state=, checks=, labels= or title=, not ${k}=`);
   }
-  if (!Object.keys(when).length) throw new UsageError(`"when" needs a condition: checks=<regex>, labels=<a,b> or title=<regex>`);
+  if (!Object.keys(when).length)
+    throw new UsageError(`"when" needs a condition: state=<a,b>, checks=<regex>, labels=<a,b> or title=<regex>`);
   return { stage, rule: { role, when } };
 }
 
@@ -121,13 +123,13 @@ export const workflowSet = defineCommand({
   group: "roles",
   flags: ["stage", "clear", "streams", "repos", "title", "about", "off", "on", "why"],
   help: [
-    'radar workflow set <name> --stage <stage>=<role> [when checks=<re> labels=<a,b> title=<re>]… [--clear <stage>] [--streams a,b] [--repos x] [--title …] [--about …] [--off|--on] --why "…"',
+    'radar workflow set <name> --stage <stage>=<role> [when state=<a,b> checks=<re> labels=<a,b> title=<re>]… [--clear <stage>] [--streams a,b] [--repos x] [--title …] [--about …] [--off|--on] --why "…"',
     "                                                  create or change a workflow (a new version); --stage again for the same",
     "                                                  stage adds a rule after it, tried in order; the first that matches runs",
   ],
   context: { proc: "cli", console: "info" },
   tool: {
-    doc: 'Create or change a workflow: which role runs each stage of the work for some streams or repos. Each stage value is "<stage>=<role>", optionally followed by " when checks=<regex> labels=<a,b> title=<regex>"; give the same stage more than once for rules tried in order (an unconditional one last). Stages: radar workflow which. Say why.',
+    doc: 'Create or change a workflow: which role runs each stage of the work for some streams or repos. Each stage value is "<stage>=<role>", optionally followed by " when state=<a,b> checks=<regex> labels=<a,b> title=<regex>" (state: a state the work is in now, as radar workflow states <stage> lists them); give the same stage more than once for rules tried in order (an unconditional one last). Stages: radar workflow which. Say why.',
     params: {
       type: "object",
       properties: {
@@ -256,6 +258,31 @@ export const workflowWhich = defineCommand({
   },
 });
 
+export const workflowStates = defineCommand({
+  name: "workflow states",
+  group: "roles",
+  flags: ["ticket", "json"],
+  help: "radar workflow states [<stage>] [--ticket id]       the states a rule may test (a stage's work's, or every kind of work's), and which hold for a ticket now",
+  context: { proc: "cli", console: "info" },
+  run: (c, a) => {
+    const stage = a.pos[0];
+    if (stage && !stageDef(stage)) throw new UsageError(`no stage ${stage} (radar workflow which lists them)`);
+    const id = flag(a, "ticket");
+    if (id && !getTicket(c.db, id)) throw new UsageError(`no ticket ${id}`);
+    const kinds = allWorkTypes().filter((w) => !stage || stageWork(stage).includes(w.id));
+    const now = id ? statesOf(c.db, id) : null;
+    if (bool(a, "json")) return out(JSON.stringify({ stage: stage ?? null, work: kinds.map(({ read, ...w }) => w), now }, null, 2));
+    const lines = kinds.flatMap((w) => [
+      `${w.title} (${w.id}): ${w.about}`,
+      ...w.states.map((s) => `  ${now?.includes(s.id) ? "●" : " "} ${s.id.padEnd(18)} ${s.about}${s.ends ? " (the work is over)" : ""}`),
+    ]);
+    const head = stage
+      ? `What ${stage}'s work can be in (${stageStates(stage).length} states): a rule tests them with when state=<a,b>.`
+      : "";
+    return out(`${[head, ...lines, now ? `\n● holds for ${id} now: ${now.join(", ") || "none"}` : ""].filter(Boolean).join("\n")}\n`);
+  },
+});
+
 export const workflowNumbers = defineCommand({
   name: "workflow numbers",
   group: "roles",
@@ -320,4 +347,5 @@ export const WORKFLOW_COMMANDS = [
   workflowLock,
   workflowUnlock,
   workflowWhich,
+  workflowStates,
 ];

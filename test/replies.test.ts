@@ -11,7 +11,7 @@ import type { Harness, RunResult, RunSpec } from "../src/harness/harness.ts";
 import { runRole } from "../src/harness/index.ts";
 import { PI_REPLY_TOOL, PiHarness } from "../src/harness/pi/index.ts";
 import { jsonValues, readReply } from "../src/harness/reply.ts";
-import { consoleLogger } from "../src/lib/log.ts";
+import { consoleLogger, type Logger } from "../src/lib/log.ts";
 import { REVIEW } from "../src/review/replies.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -87,12 +87,30 @@ test("runRole asks a harness that can't hold replies in the prompt, and reads it
   assert.match(specs[0]?.prompt ?? "", /JSON Schema/);
 });
 
-test("a run whose answer doesn't fit its shape fails, saying why", () => {
+/** A logger that keeps its warnings. */
+function warnings(): { log: Logger; seen: string[] } {
+  const seen: string[] = [];
+  const log: Logger = { debug() {}, info() {}, warn: (_e, m) => void seen.push(m), error() {}, with: () => log };
+  return { log, seen };
+}
+
+test("a run whose answer doesn't fit its shape fails, saying why, and logs it; one that fits logs nothing", () => {
+  const bad = warnings();
   const { h } = stand("claude", { reply: { verdict: "pass" }, text: "" });
-  const r = runRole(ctx(h), { role: "code-reviewer", task: "Review.", input: "diff", reply: SHAPE });
+  const r = runRole({ ...ctx(h), log: bad.log }, { role: "code-reviewer", task: "Review.", input: "diff", reply: SHAPE });
   assert.equal(r.ok, false);
   assert.equal(r.reply, undefined);
   assert.match(r.error ?? "", /unusable reply: .*findings/);
+  assert.equal(bad.seen.filter((m) => /wasn't usable: unusable reply/.test(m)).length, 1);
+
+  const good = warnings();
+  const ok = stand("claude", { reply: { findings: [] }, text: "" });
+  assert.equal(runRole({ ...ctx(ok.h), log: good.log }, { role: "code-reviewer", task: "Review.", input: "diff", reply: SHAPE }).ok, true);
+  assert.deepEqual(
+    good.seen.filter((m) => /usable/.test(m)),
+    [],
+    "a reply that fits isn't called unusable",
+  );
 });
 
 /** A stand-in CLI on PATH: keeps its arguments (NUL-separated) and environment, and prints `out`. */

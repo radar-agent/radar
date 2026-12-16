@@ -246,7 +246,7 @@ export function runRole(c: AgentCtx, o: RoleOpts & { reply?: TSchema }): RoleRes
       },
     });
     const r = o.reply && raw.ok ? checked(o.reply, raw) : raw;
-    if (r !== raw) log.warn("agent.reply", `${ctx.role.name}'s answer on ${t.label} wasn't usable: ${r.error}`);
+    if (raw.ok && !r.ok) log.warn("agent.reply", `${ctx.role.name}'s answer on ${t.label} wasn't usable: ${r.error}`);
     // The usage ledger: starting context by section, then requests and tool calls from the transcript, then the cost.
     const id = o.ticket?.id ?? null;
     const epoch = o.ticket ? o.ticket.claim_epoch : null;

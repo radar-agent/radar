@@ -11,6 +11,8 @@ export const When = Type.Object({
   labels: Type.Optional(Type.Array(Type.String())),
   /** A regex on the ticket's title. */
   title: Type.Optional(Type.String()),
+  /** Any of these states holds for the work (src/prs/work-types.ts): the ticket's own, or its PR's. */
+  state: Type.Optional(Type.Array(Type.String())),
 });
 export type When = Static<typeof When>;
 

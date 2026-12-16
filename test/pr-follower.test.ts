@@ -1,5 +1,5 @@
 // The PR follower: which checks count as failing (the newest run, checks the person leaves red, failures past the
-// first 50), what a finding that survives two rounds becomes, threads a bot answers after Radar, and reminding the
+// first 100), what a finding that survives two rounds becomes, threads a bot answers after Radar, and reminding the
 // lead of decisions it has left waiting.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
@@ -13,7 +13,7 @@ import { advanceClock, nowMs, setClock } from "../src/lib/time.ts";
 import { decide } from "../src/policy/policy.ts";
 import { addRepo, updateRepo } from "../src/pool/pool.ts";
 import { getRepo, ignoresCheck } from "../src/pool/repos.ts";
-import { getPr, prStage, prStatus, rerunFailed, setShepherd, syncPrs, workItems } from "../src/prs/prs.ts";
+import { dispose, getPr, prStage, prStatus, rerunFailed, setShepherd, syncPrs, workItems } from "../src/prs/prs.ts";
 import { loadRole } from "../src/roles/roles.ts";
 import { claim, createTicket, getTicket, release } from "../src/tasks/tickets.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
@@ -89,7 +89,7 @@ test("checksOf: the newest run of each check decides (a re-run on the same commi
   );
 });
 
-test("radar pr rerun re-runs a failure past the first 50 checks: every failed run on the head", () => {
+test("radar pr rerun re-runs a failure past the first 100 checks: every failed run on the head", () => {
   const { gh, c } = setup();
   const p = { ...snap(5, { headSha: "h5", checks: [{ name: "lint", state: "pass", url: null }] }), rollup: "FAILURE", moreChecks: true };
   gh.set(p as PrSnap);
@@ -213,6 +213,19 @@ test("a failing check out of rounds leaves the PR not green: it says what fails,
   syncPrs(c);
   assert.equal(status(10)?.waiting, "failing Test / api 4/8, left to you");
   assert.equal(prStage(status(10)?.snap as PrSnap), "approved_blocked");
+});
+
+test("a conflict out of rounds says so, not that the host is still working it out", () => {
+  const { gh, c } = setup();
+  const conflict = { mergeable: "CONFLICTING", mergeState: "DIRTY", reviewDecision: "APPROVED" };
+  gh.set(snap(11, conflict));
+  syncPrs(c);
+  const key = status(11)?.items[0]?.key as string;
+  dispose(w.db, "acme/app#11", key, "skipped", "the person rebases it");
+  gh.set(snap(11, { ...conflict, updatedAt: "t2" }));
+  syncPrs(c);
+  assert.equal(status(11)?.waiting, "conflicts with main: needs a rebase, left to you");
+  assert.equal(prStage(status(11)?.snap as PrSnap), "approved_blocked");
 });
 
 // ------------------------------------------------------------------------------------------------- threads

@@ -10,19 +10,24 @@ import { api, type Flow, type FlowRule, type FlowStage, type RoleInfo, useAction
 const k = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
 
 /** A rule as the form holds it: conditions as text, empty for none. */
-type Draft = { role: string; checks: string; labels: string; title: string };
+type Draft = { role: string; state: string; checks: string; labels: string; title: string };
 const toDraft = (r: FlowRule): Draft => ({
   role: r.role,
+  state: r.when?.state?.join(", ") ?? "",
   checks: r.when?.checks ?? "",
   labels: r.when?.labels?.join(", ") ?? "",
   title: r.when?.title ?? "",
 });
-function toRule(d: Draft): FlowRule {
-  const labels = d.labels
+const list = (v: string) =>
+  v
     .split(",")
     .map((l) => l.trim())
     .filter(Boolean);
+function toRule(d: Draft): FlowRule {
+  const labels = list(d.labels);
+  const state = list(d.state);
   const when = {
+    ...(state.length ? { state } : {}),
     ...(d.checks.trim() ? { checks: d.checks.trim() } : {}),
     ...(labels.length ? { labels } : {}),
     ...(d.title.trim() ? { title: d.title.trim() } : {}),
@@ -116,7 +121,14 @@ export function RuleEditor({ flow, stage, stream, onDone }: { flow: Flow; stage:
                 </Button>
               </span>
             </div>
-            <div className="mt-2 grid gap-2 pl-7 sm:grid-cols-3">
+            <div className="mt-2 grid gap-2 pl-7 sm:grid-cols-2 lg:grid-cols-4">
+              <Input
+                aria-label="In any of these states"
+                placeholder="in state (conflict, behind)"
+                list={`${uid}-states`}
+                value={r.state}
+                onChange={(e) => set(i, { state: e.target.value })}
+              />
               <Input
                 aria-label="A failing check's name matches"
                 placeholder="failing check ~ (regex)"
@@ -139,11 +151,28 @@ export function RuleEditor({ flow, stage, stream, onDone }: { flow: Flow; stage:
           </li>
         ))}
       </ol>
+      {stage.states?.length ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          States this stage's work can be in:{" "}
+          {stage.states.map((st, j) => (
+            <span key={st.id} title={st.about}>
+              {j ? ", " : ""}
+              <span className="font-mono">{st.id}</span>
+            </span>
+          ))}
+          . A rule with several matches when any holds.
+        </p>
+      ) : null}
+      <datalist id={`${uid}-states`}>
+        {(stage.states ?? []).map((st) => (
+          <option key={st.id} value={st.id} />
+        ))}
+      </datalist>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           variant="outline"
-          onClick={() => setRules((rs) => [...rs, { role: stage.defaultRole, checks: "", labels: "", title: "" }])}
+          onClick={() => setRules((rs) => [...rs, { role: stage.defaultRole, state: "", checks: "", labels: "", title: "" }])}
         >
           <PlusIcon />
           Add a rule

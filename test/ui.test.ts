@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { afterEach, beforeEach, test } from "node:test";
+import * as jobRuns from "../src/data/tables/job-runs.ts";
+import { upsertAdopted, upsertRead } from "../src/data/tables/prs.ts";
 import { ADAPTERS } from "../src/harness/registry.ts";
 import { consoleLogger } from "../src/lib/log.ts";
-import type { Ctx } from "../src/resources/registry.ts";
+import { type Ctx, perform, RESOURCES } from "../src/resources/registry.ts";
 import { createStream } from "../src/tasks/streams.ts";
 import { createTicket, relate } from "../src/tasks/tickets.ts";
 import { startUi } from "../src/ui/server.ts";
@@ -421,4 +423,109 @@ test("holds show everywhere with who, since, until and scope, General's too; the
   const after = (await (await call("/api/streams")).json()) as any[];
   assert.equal(after.find((s) => s.name === "invariant").held, null);
   assert.equal((await call("/api/streams/resume", { method: "POST", body: JSON.stringify({ name: "invariant" }) })).status, 400);
+});
+
+test("the PRs page's list has each PR's number, its link and its repo's home page, on any git host", async () => {
+  const pr = (owner: string, name: string, number: number, url: string) =>
+    upsertRead(w.db, {
+      key: `${owner}/${name}#${number}`,
+      owner,
+      name,
+      number,
+      url,
+      kind: "ours",
+      repo: null,
+      node_id: null,
+      title: `PR ${number}`,
+      head_ref: "b",
+      head_sha: "s",
+      base_ref: "main",
+      state: "OPEN",
+      adopted_by: null,
+      created_at: 1,
+      updated_at: 1,
+      shepherd: 1,
+    });
+  pr("acme", "app", 12, "https://github.com/acme/app/pull/12");
+  pr("Acme", "Web", 3, "http://git.home.lan:3000/git/acme/web/pulls/3");
+  pr("group/sub", "api", 7, "https://gitlab.example.com/group/sub/api/-/merge_requests/7");
+  pr("acme", "old-name", 4, "https://github.com/acme/new-name/pull/4");
+  upsertAdopted(w.db, {
+    key: "acme/app#13",
+    owner: "acme",
+    name: "app",
+    number: 13,
+    repo: null,
+    adopted_by: null,
+    created_at: 1,
+    updated_at: 1,
+  });
+
+  const rows = (await (await call("/api/r/prs")).json()) as any[];
+  const of = (id: string) => rows.find((r) => r.id === id);
+  assert.equal(of("acme/app#12").number, 12);
+  assert.equal(of("acme/app#12").url, "https://github.com/acme/app/pull/12");
+  assert.equal(of("acme/app#12").repo_url, "https://github.com/acme/app");
+  assert.equal(of("Acme/Web#3").repo_url, "http://git.home.lan:3000/git/acme/web");
+  assert.equal(of("group/sub/api#7").repo_url, "https://gitlab.example.com/group/sub/api");
+  assert.equal(of("acme/old-name#4").repo_url, null, "a URL that doesn't name the repo gives no link");
+  assert.equal(of("acme/app#13").repo_url, null, "not read yet");
+  for (const k of [
+    "repo",
+    "shepherd_on",
+    "hold",
+    "to_fix",
+    "unworked",
+    "draft",
+    "author",
+    "read_at",
+    "review_requested",
+    "can_merge",
+    "optional_failing",
+  ])
+    assert.ok(k in of("acme/app#12"), `the page reads ${k}`);
+});
+
+test("a list has every field a page reads, without the heavy ones; table=1 is only the table's columns", async () => {
+  const c: Ctx = { db: w.db, home: w.home, cfg: w.cfg, log: consoleLogger("t", "off"), actor: "human:me" };
+  const list = async (path: string) => ((await (await call(`/api/r/${path}`)).json()) as any[])[0];
+  perform(c, "voice", "create", { input: { name: "plain", description: "Plain", card: { traits: ["dry"] }, examples: ["One."] } });
+  perform(c, "rule", "create", { input: { statement: "Say what it does", domain: "docs", scope: "global", source: "explicit_ruling" } });
+  perform(c, "source", "create", { input: { kind: "meeting", title: "Weekly", text: "Sam: I'll send it.", meta: { date: "2026-12-01" } } });
+  perform(c, "commitment", "create", { input: { text: "Send it", owner: "Sam", mine: true, quote: "I'll send it." } });
+  perform(c, "note", "create", { input: { kind: "topic", title: "Topic", body: "A long body" } });
+  perform(c, "belief", "create", { input: { note: "topic", claim: "It works", basis: "observed", evidence: ["ticket:rd-000001"] } });
+  const t = createTicket(w.db, "human:me", { title: "T", brief: "A long brief" });
+
+  assert.deepEqual((await list("voice")).card.traits, ["dry"]);
+  assert.ok(Array.isArray((await list("rule")).evidence));
+  assert.equal(typeof (await list("rule")).source, "string");
+  assert.equal((await list("sources?kind=meeting")).meta.date, "2026-12-01");
+  assert.equal((await list("commitments")).mine, true);
+  assert.equal((await list("commitments")).quote, "I'll send it.");
+  assert.deepEqual((await list("belief?note=topic")).evidence, ["ticket:rd-000001"]);
+  assert.ok("payload" in (await list(`event?ticket=${t.id}`)));
+
+  assert.equal("body" in (await list("note")), false);
+  const ticket = await list("tickets");
+  assert.equal("attempts" in ticket, true);
+  for (const k of ["brief", "handoff", "context"]) assert.equal(k in ticket, false, `a list leaves out ${k}`);
+  const row = await list("tickets?table=1");
+  assert.deepEqual(Object.keys(row).sort(), ["id", "priority", "repo", "status", "title"]);
+
+  for (const r of RESOURCES)
+    for (const k of r.heavy ?? []) {
+      assert.ok(r.fields[k], `${r.name} has no field ${k}`);
+      assert.ok(!r.columns.includes(k), `${r.name}'s table shows ${k}, so a list can't leave it out`);
+    }
+});
+
+test("the PRs page knows when the git hosts were last read, and why the latest try failed", async () => {
+  const read = async () => (await (await call("/api/prs/read")).json()) as any;
+  assert.deepEqual([(await read()).at, (await read()).failed], [null, null]);
+  jobRuns.insert(w.db, { job: "pr-poll", at: 1000, status: "ok", note: null });
+  jobRuns.insert(w.db, { job: "pr-poll", at: 2000, status: "error", note: "rate limit used up" });
+  assert.deepEqual([(await read()).at, (await read()).failed], [1000, { at: 2000, why: "rate limit used up" }]);
+  jobRuns.insert(w.db, { job: "pr-poll", at: 3000, status: "ok", note: null });
+  assert.deepEqual([(await read()).at, (await read()).failed], [3000, null]);
 });

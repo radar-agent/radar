@@ -25,7 +25,7 @@ You run the whole system, through `radar` commands: they keep the history, the t
 - *Settings* (`settings`): `radar settings <words>`.
 - *Memory* (`memory`): `radar get note <id>`, `radar create belief|journal …`, `radar get commitments --status open`.
 - *Writing for people* (`writing`): `radar write "<brief>" --kind <channel> --audience <reader>`, then `radar draft finish <id>` once it's sent.
-- *Something looks off*: `radar doctor`, `radar logs --level warn`, `radar context <id>` (what a worker started with).
+- *Something looks off*: `radar doctor`, `radar logs --level warn`, `radar context <id>` (what a worker started with). A checkout still leased to a ticket nothing runs in: `radar pool repair <repo> <n>` gives it back, its uncommitted work saved on the ticket's branch (it refuses, saying why, while something still works in it).
 {{glance}}
 
 **Guardrails.** The policy engine checks every agent's tool call, whatever the harness: no pushing, no outward GitHub or HTTP writes, no clones or extra worktrees, no recursive deletes outside a checkout, no reading .env files, no changes to Radar's settings, repos or pool (repairing a broken checkout with `radar pool repair` is yours: the workers skill), and no AI attribution in commits. Radar's ids never go out (branch names, commits, PRs, replies). More parallel work means a bigger pool (the person's call), never a clone or worktree of your own. If something needed is refused, ask the person; don't route around it.

@@ -5,7 +5,8 @@
 //      the repo is under its size; otherwise a lease waits (PoolFull), it never makes another copy.
 //   2. The lease is recorded in the database before anything touches the disk, and every failure after that hands
 //      the slot back (free, or broken with the reason). A borrow outside a run records its process, and one whose
-//      process died is given back by the conductor (reclaimBorrowed).
+//      process died is given back by the conductor (reclaimBorrowed). A slot leased to a ticket nothing runs in any
+//      more (its run stopped to ask and its agent has gone) goes back too (releaseStuck), its work saved as in 5.
 //   3. A ticket's branch is fixed at its first claim (`radar/<id>`) and never renamed: a retry reuses its branch.
 //   4. Dependencies are installed only when the slot's lockfile fingerprint changes; ignored files (node_modules,
 //      build caches, target/) survive from task to task.
@@ -92,6 +93,52 @@ export function slotOfTicket(db: Db, ticket: string): Slot | null {
 }
 
 const slotPath = (home: Home, repo: string, idx: number) => join(home.pool, repo, `slot-${idx}`);
+
+/** How long a run that handed its ticket back while its agent ran on (it stopped to ask) may still count as in the
+ *  checkout it kept, when nothing says its agent has gone. Its agent's exit (finishRun) or its pane closing ends it
+ *  sooner; this bounds a run whose pane Radar never recorded. */
+export const KEPT_MAX_MS = 60 * 60_000;
+
+/** Whether the ticket's last run may still have its agent in the checkout it kept: that run's pane is open, and it
+ *  ended (handed the ticket back) less than KEPT_MAX_MS ago. */
+export function lastRunStillIn(db: Db, ticket: string, now = nowMs()): boolean {
+  const run = workers.latest(db, ticket);
+  if (run?.tab_closed !== 0 || (run.tab_id === null && run.pane_id === null)) return false;
+  return now - (run.ended_at ?? run.started_at) < KEPT_MAX_MS;
+}
+
+/** Why a checkout leased to a ticket can't go back to the pool now, or null when nothing works in it any more: its
+ *  ticket is running, a process borrowed it, or the run that stopped to ask may still have its agent in it. */
+export function leaseInUse(db: Db, s: Slot, now = nowMs()): string | null {
+  if (s.state !== "leased") return null;
+  if (s.holder_pid !== null)
+    return pidAlive(s.holder_pid) ? `process ${s.holder_pid} borrowed it for a push or a PR and is still running` : null;
+  if (!s.ticket) return null;
+  const t = tickets.get(db, s.ticket);
+  if (t?.status === "in_progress") return `${s.ticket} is running in it (\`radar status ${s.ticket} todo\` stops it first)`;
+  if (lastRunStillIn(db, s.ticket, now))
+    return `${s.ticket}'s last run may still have its agent in it (its pane is open); it comes back once that agent exits or its pane closes`;
+  return null;
+}
+
+/** Checkouts leased to a ticket that nothing runs in any more: not running, not borrowed, and its last run gone. */
+export function stuckLeases(db: Db, repo?: string, now = nowMs()): Slot[] {
+  return slotsOf(db, repo).filter((s) => s.state === "leased" && s.ticket !== null && s.holder_pid === null && !leaseInUse(db, s, now));
+}
+
+/** Gives back every stuck lease, its uncommitted work saved on the ticket's branch (releaseSlot). Run by the conductor
+ *  each tick, by `radar doctor --fix` and by `radar pool repair`. Returns the checkouts freed. */
+export function releaseStuck(c: PoolCtx, repo?: string, now = nowMs()): Slot[] {
+  const out: Slot[] = [];
+  for (const s of stuckLeases(c.db, repo, now)) {
+    releaseSlot(c, s.ticket as string);
+    c.log.warn("pool.unstuck", `${s.repo}/slot-${s.idx} was still leased to ${s.ticket}, which nothing runs any more; given back`, {
+      task: s.ticket as string,
+    });
+    out.push(s);
+  }
+  return out;
+}
 
 /** The paths of checkouts no one holds: services started from them belong to no one. */
 export function freeCheckouts(db: Db): string[] {
@@ -287,6 +334,10 @@ function take(c: PoolCtx, ticketId: string, o: { deps?: boolean; groups?: Groups
   if (!t.branch) throw new PoolError(`${ticketId} has no branch`);
   const repo = getRepo(c.db, t.repo);
   const existing = slotOfTicket(c.db, ticketId);
+  // The checkout its last run kept (it stopped to ask): the run that starts now resumes in it, once that run's agent
+  // has gone. Two agents never share a checkout.
+  if (existing && o.holder === undefined && lastRunStillIn(c.db, ticketId))
+    throw new PoolFull(`${ticketId}'s last run is still finishing in ${existing.repo}/slot-${existing.idx}; ${ticketId} waits for it`);
   if (existing) return existing;
 
   // Preflight: nothing on disk changes unless this passes.
@@ -676,9 +727,26 @@ export const slotSalvageRef = (repo: string, idx: number, at: number) => `refs/r
 /** Marks a broken slot free again once it's a clean worktree of its repo that can switch branches: an operation left
  * in progress (a cherry-pick of several commits) is ended. With `save`, uncommitted changes are first kept on a salvage
  * ref (`salvage`), moving no branch, then the checkout is reset. Returns the ref, if one was made. */
-export function repairSlot(c: PoolCtx, repo: string, idx: number, o: { save?: boolean } = {}): Slot & { saved?: string } {
+export function repairSlot(
+  c: PoolCtx,
+  repo: string,
+  idx: number,
+  o: { save?: boolean } = {},
+): Slot & { saved?: string; released?: { ticket: string; wip: string | null } } {
   const s = slotsOf(c.db, repo).find((x) => x.idx === idx);
   if (!s) throw new PoolError(`no slot ${repo}/slot-${idx}`);
+  // A lease nothing works in any more is given back, its work saved on the ticket's branch; one still in use isn't.
+  if (s.state === "leased") {
+    const busy = leaseInUse(c.db, s);
+    if (busy) throw new PoolError(`${repo}/slot-${idx} is leased${s.ticket ? ` to ${s.ticket}` : ""}: ${busy}`);
+    if (s.holder_pid !== null || !s.ticket) {
+      // A borrow whose process is gone, or one from before borrows recorded their process: nothing is in it.
+      reclaimBorrowed(c, repo, s.holder_pid === null ? (s.leased_at ?? 0) + LEGACY_BORROW_MS + 1 : nowMs());
+      return slotsOf(c.db, repo).find((x) => x.idx === idx) as Slot;
+    }
+    const { wip } = releaseSlot(c, s.ticket);
+    return { ...(slotsOf(c.db, repo).find((x) => x.idx === idx) as Slot), released: { ticket: s.ticket, wip } };
+  }
   if (s.state !== "broken") return s;
   const r = getRepo(c.db, repo);
   if (!existsSync(s.path)) {
@@ -766,7 +834,7 @@ export type RepoHealth = {
   prunable: string[];
   /** Slots in the database whose directory is missing. */
   missing: number[];
-  /** Run leases whose ticket isn't in progress any more (borrows are not counted here). */
+  /** Run leases that nothing works in any more (stuckLeases; borrows are not counted here). */
   orphaned: number[];
   /** Checkouts borrowed by a process that died before giving them back (abandonedBorrows). */
   abandoned: number[];
@@ -778,10 +846,7 @@ export function health(c: PoolCtx, repo: Repo): RepoHealth {
   const known = new Set(slots.map((s) => s.path));
   const wts = worktrees(repo.path).slice(1);
   const abandoned = abandonedBorrows(c.db, repo.name).map((s) => s.idx);
-  const orphaned = slots
-    .filter((s) => s.state === "leased" && s.ticket && s.holder_pid === null)
-    .filter((s) => tickets.get(c.db, s.ticket as string)?.status !== "in_progress")
-    .map((s) => s.idx);
+  const orphaned = stuckLeases(c.db, repo.name).map((s) => s.idx);
   return {
     repo: repo.name,
     poolSize: repo.pool_size,

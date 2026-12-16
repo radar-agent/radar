@@ -1,6 +1,6 @@
 // Workflows: which role runs each stage of the work, for a stream or a repo (docs/ARCHITECTURE.md, "Stages and
 // workflows"). A workflow names the streams and repos it's for (none: everything) and, per stage, rules tried in
-// order: a role, and optionally when it applies (a failing check's name, a label, the title). The first rule that
+// order: a role, and optionally when it applies (a state the work is in, a failing check's name, a label, the title). The first rule that
 // matches decides. Where several workflows apply, the most specific goes first (streams and repos named, then streams,
 // then repos, then neither); one with no rule for a stage, or none that matches, leaves it to the next, and with none
 // left the stage runs its own role. Every change is a new version, kept with who made it and why, so any can be put
@@ -13,6 +13,7 @@ import { isPerson } from "../lib/actor.ts";
 import type { Home } from "../lib/home.ts";
 import { nowMs } from "../lib/time.ts";
 import { prStatus } from "../prs/prs.ts";
+import { stageStates, statesOf } from "../prs/work-types.ts";
 import { type RoleBinding, type RoleQuestion, scriptRanLast, unfit } from "../tasks/stage-roles.ts";
 import { allStages, stageDef } from "../tasks/stages.ts";
 import { GENERAL } from "../tasks/streams.ts";
@@ -60,6 +61,7 @@ export function ruleText(r: Rule): string {
   const w = r.when;
   if (!w) return r.role;
   const parts = [
+    w.state?.length ? `in state ${w.state.join(" or ")}` : "",
     w.checks ? `a failing check ~ /${w.checks}/` : "",
     w.labels?.length ? `labelled ${w.labels.join(" or ")}` : "",
     w.title ? `title ~ /${w.title}/` : "",
@@ -67,10 +69,11 @@ export function ruleText(r: Rule): string {
   return `${r.role} when ${parts.join(" and ")}`;
 }
 
-const conditional = (r: Rule) => Boolean(r.when && (r.when.checks || r.when.labels?.length || r.when.title));
+const conditional = (r: Rule) => Boolean(r.when && (r.when.checks || r.when.labels?.length || r.when.title || r.when.state?.length));
 
 /** What's wrong with a workflow, or nothing: its stages exist, each role exists and fits its stage, each regex
- *  compiles, an unconditional rule comes last, and its streams and repos exist. */
+ *  compiles, each state is one the stage's work can be in, an unconditional rule comes last, and its streams and repos
+ *  exist. */
 export function problems(db: Db, home: Home, w: Body): string[] {
   const out: string[] = [];
   const known = new Set(allStages().map((s) => s.id));
@@ -93,6 +96,9 @@ export function problems(db: Db, home: Home, w: Body): string[] {
           } catch (e) {
             out.push(`${stage}: /${re}/ isn't a regex (${(e as Error).message})`);
           }
+      const states = stageStates(stage).map((x) => x.id);
+      for (const st of r.when?.state ?? [])
+        if (!states.includes(st)) out.push(`${stage}: its work is never in state ${st} (it can be ${states.join(", ")})`);
       if (!conditional(r) && i < rules.length - 1) out.push(`${stage}: ${r.role} applies always, so the rules after it never would`);
     });
   }
@@ -211,6 +217,10 @@ export function matches(db: Db, r: Rule, q: RoleQuestion): boolean {
   const w = r.when;
   if (!w) return true;
   const t = q.ticket;
+  if (w.state?.length) {
+    const now = t ? statesOf(db, t.id) : [];
+    if (!w.state.some((st) => now.includes(st))) return false;
+  }
   if (w.labels?.length && !(t && w.labels.some((l) => t.labels.includes(l)))) return false;
   if (w.title && !(t && new RegExp(w.title, "i").test(t.title))) return false;
   if (w.checks) {

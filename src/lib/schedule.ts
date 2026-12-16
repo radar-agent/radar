@@ -1,8 +1,8 @@
-// When a plugin's recurring job is due (`metadata.radar.jobs`): `every` (a duration such as `6h` or `7d`, or `day`,
+// When something recurring is due (a plugin's job, a flow's trigger): `every` (a duration such as `6h` or `7d`, or `day`,
 // `weekday`, `week`, or a day's name such as `friday`), `at` (`HH:MM`, in Radar's time zone (`timeZone`, else the system's); 09:00 when a day is
 // named without one), or `cron` (five fields:
 // minute hour day-of-month month day-of-week, with `*`, lists, ranges and steps). Times are the person's zone's.
-import { localZone } from "../lib/time.ts";
+import { localZone } from "./time.ts";
 
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 

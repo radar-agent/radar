@@ -29,6 +29,9 @@ export type Stage = {
   usage: string;
   /** Runs only on a frontier model, never a small one, whatever its role's routes say. */
   frontier?: boolean;
+  /** The kinds of work its tickets are about (src/prs/work-types.ts), whose states a workflow's rules may test:
+   *  "ticket" when it doesn't say. */
+  work?: string[];
   next: StageEdge[];
 };
 
@@ -137,6 +140,7 @@ export const CORE_STAGES: Stage[] = [
     gated: false,
     readOnly: false,
     usage: "round",
+    work: ["ticket", "pr"],
     next: [
       { to: STAGE.prRound, when: "findings left: another round" },
       { to: STAGE.stepback, when: "rounds aren't converging" },
@@ -154,6 +158,7 @@ export const CORE_STAGES: Stage[] = [
     readOnly: false,
     commits: false,
     usage: "round",
+    work: ["ticket", "pr"],
     next: [{ to: "person", when: "a drafted review in your inbox" }],
   },
   {
@@ -186,6 +191,9 @@ export function allStages(): Stage[] {
 
 /** A stage by id, or null when no loaded module declares it. */
 export const stageDef = (id: string): Stage | null => allStages().find((s) => s.id === id) ?? null;
+
+/** The kinds of work a stage's tickets are about. */
+export const stageWork = (id: string): string[] => stageDef(id)?.work ?? ["ticket"];
 
 /** A ticket's own stage: what it was filed as, else its own work (build in a repo, research outside one). */
 export const stageOf = (t: { stage?: string | null; repo: string | null }): string => t.stage || (t.repo ? STAGE.build : STAGE.research);

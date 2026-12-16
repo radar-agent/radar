@@ -14,7 +14,7 @@ import { local, nowMs, systemZone } from "../lib/time.ts";
 import { healthRows } from "../machines/health.ts";
 import { LOCAL, listMachines } from "../machines/machines.ts";
 import { allVitals, vitalAlerts } from "../machines/vitals.ts";
-import { listPrs, prStatus, shepherdOffNote } from "../prs/prs.ts";
+import { BLOCKED_BY_HOST, listPrs, prStatus, shepherdOffNote } from "../prs/prs.ts";
 import type { Ctx } from "../resources/registry.ts";
 import { holdOf, holdOverdue } from "../tasks/autonomy.ts";
 import { roleShown } from "../tasks/stage-roles.ts";
@@ -122,6 +122,7 @@ function usageSince(db: Db, since: number) {
 function prNeed(kind: string, shepherd: boolean, s: NonNullable<ReturnType<typeof prStatus>>): string | null {
   const waiting = s.waiting.replace(/^not followed: /, "");
   if (/^approved and green/.test(waiting)) return "approved and green: ready for you to merge";
+  if (/^approved and can merge/.test(waiting) || waiting === BLOCKED_BY_HOST) return waiting;
   if (/^stepping back/.test(s.waiting)) return `${s.waiting}: Radar stopped sending rounds`;
   if (kind === "review")
     return s.waiting.startsWith("green") || s.settled ? "your review is requested" : `your review is requested (${s.waiting})`;

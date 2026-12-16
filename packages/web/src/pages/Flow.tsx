@@ -1,6 +1,7 @@
 // How work flows (#/flow?stream=…): each stage, the role it runs for that stream's work and why, where its work goes
 // next, and what it did lately; the workflows that bind stages to roles, with each stage's rules in order. A stage's
-// rules can be edited here (RuleEditor), as `radar workflow set` does; locking a workflow is yours, here.
+// rules can be edited here (RuleEditor), as `radar workflow set` does; locking a workflow is yours, here. Below them,
+// the flows (the flows module, when it's loaded; FlowsSection).
 import { LockIcon, LockOpenIcon, PencilIcon, WaypointsIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { RuleEditor } from "@/components/RuleEditor";
@@ -11,6 +12,7 @@ import { api, type Flow, type FlowRule, type FlowWorkflow, qs, type StreamSummar
 import { cn } from "@/lib/utils";
 
 const FlowGraph = lazy(() => import("@/components/FlowGraph"));
+const FlowsSection = lazy(() => import("@/components/FlowsSection"));
 
 /** Whether the screen is too narrow to read the graph (below Tailwind's md). */
 function useNarrow() {
@@ -32,6 +34,7 @@ const ruleText = (r: FlowRule) => {
   const w = r.when;
   if (!w) return r.role;
   const parts = [
+    w.state?.length ? `in state ${w.state.join(" or ")}` : "",
     w.checks ? `a failing check ~ /${w.checks}/` : "",
     w.labels?.length ? `labelled ${w.labels.join(" or ")}` : "",
     w.title ? `title ~ /${w.title}/` : "",
@@ -222,6 +225,9 @@ export function FlowPage({ stream }: { stream: string }) {
               can make one here by clicking a stage and editing its rules.
             </Empty>
           )}
+          <Suspense fallback={null}>
+            <FlowsSection narrow={narrow} />
+          </Suspense>
         </>
       )}
     </>

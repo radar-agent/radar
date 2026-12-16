@@ -2,6 +2,7 @@
 // and the person changing or locking a workflow from it.
 import { isPerson } from "../lib/actor.ts";
 import { nowMs } from "../lib/time.ts";
+import { stageStates } from "../prs/work-types.ts";
 import type { Ctx } from "../resources/registry.ts";
 import { chooseRole } from "../tasks/stage-roles.ts";
 import { allStages, ENDS } from "../tasks/stages.ts";
@@ -35,6 +36,7 @@ function flow(c: Ctx, q: Record<string, string>) {
         why: r.why,
         workflow: r.workflow,
         next: s.next,
+        states: stageStates(s.id),
         numbers: numbers.filter((n) => n.stage === s.id),
       };
     }),
