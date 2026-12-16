@@ -59,6 +59,8 @@ export type PrSnap = {
   changedFiles?: number | null;
   /** The PR's description, from a full read. Absent when the forge doesn't say. */
   body?: string;
+  /** In its base's merge queue (with mergeability). Absent when the forge has no merge queue or doesn't say. */
+  queued?: boolean;
 };
 export type RateLimit = { remaining: number; limit: number; resetAt: string; cost: number };
 /** A PR from the light read: everything but checks, threads and reviews (empty until `details` fills them). `errors`:
@@ -98,8 +100,9 @@ export interface Forge {
   readonly host: string;
   readonly caps: ForgeCaps;
   poll(q: { repos: string[]; tracked: PrRef[] }): PollResult;
-  /** Whether each PR merges cleanly, keyed by prKey: asked only for the PRs Radar follows. */
-  mergeability(prs: PrRef[]): Map<string, { mergeable: string; mergeState: string }>;
+  /** Whether each PR merges cleanly, keyed by prKey: asked only for the PRs Radar follows. `queued`: in its base's
+   *  merge queue, where the forge has one. */
+  mergeability(prs: PrRef[]): Map<string, { mergeable: string; mergeState: string; queued?: boolean }>;
   /** Full reads (checks, threads, reviews) for the PRs whose fingerprint moved. */
   details(prs: PrRef[]): PrSnap[];
   /** One PR's state as the forge has it now (one light request), or null when the forge has no such PR. What the
@@ -119,6 +122,9 @@ export interface Forge {
    *  `beyondSha`, a failure the read didn't list (past the checks it reads) counts too: every failed CI run on that
    *  commit is re-run, where the forge can list them. */
   rerunFailed(pr: PrRef, failed: Check[], beyondSha?: string): string[];
+  /** Asks these reviewers (logins) to review the PR again: a reviewer who already reviewed gets the forge's own
+   *  re-request. Optional: a forge without it can't, and Radar says so. */
+  requestReview?(pr: PrRef, logins: string[]): void;
   /** Adds and removes labels on a PR, by name (a label that doesn't exist on the repo is an error, never created). */
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void;
   /** The repository's id and default branch, and an open PR from `head` if there is one: one read before opening. */
@@ -142,7 +148,8 @@ export const prKey = (p: { owner: string; name: string; number: number }) => `${
 
 /** What decides whether a PR needs a full read: any change here, and only here, costs a detail request. */
 export const fingerprint = (p: PrSnap & { rollup?: string | null; counts?: string }) =>
-  [p.state, p.isDraft, p.headSha, p.mergeable, p.mergeState, p.reviewDecision, p.rollup ?? "", p.counts ?? "", p.updatedAt].join("|");
+  [p.state, p.isDraft, p.headSha, p.mergeable, p.mergeState, p.reviewDecision, p.rollup ?? "", p.counts ?? "", p.updatedAt].join("|") +
+  (p.queued ? "|queued" : "");
 
 type ReviewComment = { path: string; line: number; body: string };
 

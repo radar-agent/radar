@@ -240,6 +240,21 @@ export const SETTINGS: Setting[] = [
     asks: ["don't fix failing checks", "only answer review comments", "stop rebasing my prs", "ignore ci failures"],
   },
   {
+    key: "prRerequest",
+    scope: "config",
+    group: "prs",
+    label: "Ask reviewers to look again",
+    kind: "choice",
+    summary: "Whether Radar re-requests a reviewer's review once everything they asked to change is addressed.",
+    detail:
+      "A reviewer who requested changes isn't told when the fixes are in, so the pull request waits on them. On, once each of their threads is fixed or answered and a round has pushed what their review asked for, Radar re-requests their review with a short comment listing the fixes, once per review of theirs. Needs Radar to be allowed to reply on pull requests.",
+    choices: [
+      { value: "on", label: "Ask them", detail: "Their review is re-requested, with what changed." },
+      { value: "off", label: "Leave it to me", detail: "The pull request shows it waits on them; you ask." },
+    ],
+    asks: ["re-request reviews", "ping reviewers when fixes are in", "don't re-request reviews"],
+  },
+  {
     key: "prReviews",
     scope: "config",
     group: "prs",

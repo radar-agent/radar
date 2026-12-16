@@ -107,6 +107,7 @@ import prPushFastForward from "./pr/push-fast-forward.ts";
 import prPushRebased from "./pr/push-rebased.ts";
 import prReady from "./pr/ready.ts";
 import prReply from "./pr/reply.ts";
+import prRerequest from "./pr/rerequest.ts";
 import prRerun from "./pr/rerun.ts";
 import prResolve from "./pr/resolve.ts";
 import prReview from "./pr/review.ts";
@@ -317,6 +318,7 @@ export const COMMANDS: Command[] = [
   prPushRebased,
   prReady,
   prReply,
+  prRerequest,
   prRerun,
   prResolve,
   prReview,

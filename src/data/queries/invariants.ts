@@ -36,6 +36,12 @@ export const stepbackSeqs = (db: Db, pr: string): number[] =>
     (r) => r.seq,
   );
 
+/** The seqs where a PR started waiting only on people or the merge queue (`pr_waiting`). */
+export const waitingSeqs = (db: Db, pr: string): number[] =>
+  (stmt(db, "SELECT seq FROM events WHERE kind = 'pr_waiting' AND json_extract(payload, '$.pr') = ?").all(pr) as { seq: number }[]).map(
+    (r) => r.seq,
+  );
+
 /** The seqs where a PR's step-back tickets were decided or cancelled. */
 export const stepbackDecidedSeqs = (db: Db, pr: string): number[] =>
   (

@@ -128,8 +128,8 @@ export class ForgeRouter implements Forge {
     return out;
   }
 
-  mergeability(prs: PrRef[]): Map<string, { mergeable: string; mergeState: string }> {
-    const out = new Map<string, { mergeable: string; mergeState: string }>();
+  mergeability(prs: PrRef[]): Map<string, { mergeable: string; mergeState: string; queued?: boolean }> {
+    const out = new Map<string, { mergeable: string; mergeState: string; queued?: boolean }>();
     for (const [r, list] of this.group(prs, (p) => `${p.owner}/${p.name}`)) for (const [k, v] of r.forge.mergeability(list)) out.set(k, v);
     return out;
   }
@@ -172,6 +172,12 @@ export class ForgeRouter implements Forge {
   }
   rerunFailed(pr: PrRef, failed: Check[], beyondSha?: string): string[] {
     return this.forRepo(pr.owner, pr.name).rerunFailed(pr, failed, beyondSha);
+  }
+  /** Through the PR's own forge; one that can't re-request a review says so. */
+  requestReview(pr: PrRef, logins: string[]): void {
+    const f = this.forRepo(pr.owner, pr.name);
+    if (!f.requestReview) throw new ForgeError(`${f.host} can't re-request a review from Radar`);
+    f.requestReview(pr, logins);
   }
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void {
     this.forRepo(pr.owner, pr.name).label(pr, o);
@@ -306,6 +312,7 @@ function unreachable(r: { kind: ForgeRepo["kind"]; host: string }, why: string):
     comment: fail,
     review: fail,
     rerunFailed: fail,
+    requestReview: fail,
     label: fail,
     repoForPr: fail,
     openPr: fail,

@@ -287,6 +287,11 @@ export class GiteaForge implements Forge {
     return rerun;
   }
 
+  /** A review request to someone who already reviewed asks them again. */
+  requestReview(pr: PrRef, logins: string[]): void {
+    this.api("POST", `/repos/${pr.owner}/${pr.name}/pulls/${pr.number}/requested_reviewers`, { reviewers: logins });
+  }
+
   /** The issue-labels API takes ids: the repo's labels are read once, and a missing name is refused. */
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void {
     const all = ((this.api("GET", `/repos/${pr.owner}/${pr.name}/labels?limit=200`) as J[] | null) ?? []) as J[];

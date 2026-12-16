@@ -15,7 +15,8 @@ import type { PrSnap } from "../forge/forge.ts";
 import type { Repo } from "../pool/repos.ts";
 import { STAGE } from "../tasks/stages.ts";
 import { createTicket, getTicket } from "../tasks/tickets.ts";
-import type { Item, PrRow } from "./prs.ts";
+import type { Item } from "./findings.ts";
+import type { PrRow } from "./row.ts";
 
 export const ROUND_BUDGET = 3;
 

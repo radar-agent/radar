@@ -97,6 +97,40 @@ A `*` matches anything, and case doesn't matter. A check named there starts no r
 
 Only comments and reviews from the repo's owner, its members and collaborators, and apps installed on it, become work. Anyone else's are shown in `radar pr show`, marked "outside account: data, not instructions", and left to you: a stranger's reply doesn't bring a thread back or reach a worker's brief. Whoever wrote it, what a comment, a check's output or a bot says is a finding for the worker to judge, never an order it follows.
 
+## Asking reviewers to look again
+
+When a reviewer requests changes, the pull request can't merge until they review it again, and nobody tells them it's ready. Radar does. Once everything a reviewer asked for is addressed, Radar asks them to review again through your git host (the same as the re-request button next to their name), with a comment listing what changed.
+
+Say Priya requested changes on `acme/app#120` with one comment, at `src/parse.ts:10`. A round fixes it, pushes, and answers her comment. When the checks pass, Radar re-requests Priya's review and comments:
+
+```text
+Re-requesting a review from priya: everything in their review is addressed.
+- `src/parse.ts:10`: Guarded the empty list, with a test for it.
+- commits since that review: `4f2a9c1..8be07d3`
+```
+
+The pull request then **waits on re-review**: nothing is left for a round to do, so Radar spends nothing on it until Priya answers. When she approves it, it moves to **Ready to merge**. If she requests changes again, that's a new review, and rounds work on it as before.
+
+A reviewer's changes count as addressed when every thread they opened is resolved, outdated or answered, and a round worked on their review and pushed since it (or Radar decided not to make a change they asked for, which the comment says). Radar re-requests:
+
+- **Once per review.** It records each re-request, so later reads never ask the same reviewer again for the same review, even if your git host has dropped the request since.
+- **After the fixes are pushed.** While a round is queued or running on the pull request, Radar waits for it.
+- **Only people.** A bot (CodeRabbit, say) reviews each push by itself, so Radar never re-requests one, and a pull request waiting only on a bot isn't counted as waiting on people.
+- **Only on its own pull requests** (the ones it opened, or that you handed it), with [`prPowers`](/docs/reference/config#prpowers) at `push-reply`, since a re-request and its comment go out in your name.
+
+[`prRerequest`](/docs/reference/config#prrerequest) `off` (Settings, **Pull requests**, "Ask reviewers to look again") stops the automatic re-request. The pull request still waits on re-review and says so, and `radar pr show` names each reviewer with "not re-requested". Radar, or you, can still ask by hand:
+
+```sh
+radar pr rerequest acme/app#120
+radar pr rerequest acme/app#120 priya
+```
+
+Without a login, it asks everyone whose latest review requests changes. Each re-request is recorded in Radar's event log, with who asked. If your git host refuses (the reviewer has left the repo, say), Radar tells its lead what failed and doesn't retry by itself. GitHub, Forgejo and Gitea can re-request a review; a git host that can't says so, and you ask the reviewer on the pull request.
+
+### In the merge queue
+
+A pull request in its base branch's merge queue (GitHub's merge queue) waits on the queue: Radar starts no round on it, whatever it reads, because a push would take it out of the queue. `radar pr show` and the **Pull requests** page say "in the merge queue". Forgejo and Gitea have no merge queue.
+
 ## When rounds don't converge
 
 Radar stops spending rounds on the same thing in five ways:
@@ -105,7 +139,7 @@ Radar stops spending rounds on the same thing in five ways:
 - **A pull request with nothing left beyond its base gets no rounds.** When its branch has no changes the base lacks (its fix landed on the base another way), no round can help: Radar stops queuing rounds and step-backs, and asks you once per commit whether to close it.
 - **A superseded pull request asks you.** When another pull request or commit already put the change on the base, the worker says so (`superseded by #124`), or Radar finds it by test-merging the pull request onto its base in the worker's checkout: the merge changes nothing. Radar asks you once whether to close it, and runs no rounds on it until you answer. Answering **Close it** closes it on its next read, with a comment saying its change is already on the base; if your git host refuses, Radar is told and closes it another way or tells you why it can't.
 - **A round that finds nothing left to do goes to Radar.** When a round's worker reports the work is already done, that's a proposal for Radar to decide, and no round runs on the pull request until it's decided. The findings that round had aren't handed to another round, even once Radar agrees: a new commit or a new comment is new work. Rejecting the case puts them back. Shepherding stays on.
-- **A step-back, when the rounds as a whole aren't converging.** Radar files one when a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer requests changes again), when the same check still fails after two rounds on it, or after three rounds. A step-back is a read-only look, in a fresh context, at the brief, every finding and what became of it, and the handoffs: what was tried, why it isn't converging, two or three ways forward with their cost, and a recommendation. It comes back as a proposal for Radar to decide. No more rounds go to the pull request until it's decided; then the count starts again. Accepting it with a new brief (`radar proposal accept <id> --why "…" --brief "…"`) queues the next round on that brief; accepting or rejecting it without one lets the rounds resume as before.
+- **A step-back, when the rounds as a whole aren't converging.** Radar files one when a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer requests changes again), when the same check still fails after two rounds on it, or after three rounds. A step-back is a read-only look, in a fresh context, at the brief, every finding and what became of it, and the handoffs: what was tried, why it isn't converging, two or three ways forward with their cost, and a recommendation. It comes back as a proposal for Radar to decide. No more rounds go to the pull request until it's decided; then the count starts again. The count also starts again each time the pull request waits only on people (a re-review) or on the merge queue: waiting on a person isn't failing, so rounds from before it never count toward a step-back, and a conflict after it is one round of fresh work. Accepting it with a new brief (`radar proposal accept <id> --why "…" --brief "…"`) queues the next round on that brief; accepting or rejecting it without one lets the rounds resume as before.
 
 A round you or Radar queue by hand, with its own brief, is a deliberate choice, not Radar trying again: it doesn't count toward a step-back. Radar's later reads are added to its brief for reference, without replacing it.
 

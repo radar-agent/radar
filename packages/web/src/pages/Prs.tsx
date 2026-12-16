@@ -37,6 +37,10 @@ export type Pr = {
   /** Failing checks its base doesn't require. Absent from a server older than this page. */
   optional_failing?: string[];
   review_requested: boolean;
+  /** Settled, waiting only on people's re-review or on the merge queue. Absent from a server older than this page. */
+  awaits?: "rereview" | "merge-queue" | null;
+  /** Reviewers whose requested changes are all addressed, and whether their review is requested again. */
+  rereview?: { reviewer: string; requested: boolean }[];
   /** The hold on the stream its work is in (src/prs/hold.ts); stops: held with --all, so its rounds wait. */
   hold: (HeldView & { stream: string; stops: boolean; line: string }) | null;
 };
@@ -303,6 +307,18 @@ export function Prs() {
                         <Badge variant="outline">{p.author}'s PR</Badge>
                       ) : null}
                       {p.draft ? <Badge variant="outline">draft</Badge> : null}
+                      {p.awaits === "merge-queue" ? (
+                        <Badge variant="signal" title="In its base's merge queue: no round touches it">
+                          in merge queue
+                        </Badge>
+                      ) : p.rereview?.length ? (
+                        <Badge
+                          variant="outline"
+                          title={`Every change they requested is addressed. ${p.rereview.map((r) => `${r.reviewer}: ${r.requested ? "review re-requested" : "not re-requested yet"}`).join("; ")}`}
+                        >
+                          awaiting re-review · {p.rereview.map((r) => r.reviewer).join(", ")}
+                        </Badge>
+                      ) : null}
                       {p.hold ? (
                         <HoldBadge
                           held={p.hold}
