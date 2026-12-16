@@ -15,7 +15,6 @@ import { RESOURCE_FIELDS, ResourceError } from "../resources/registry.ts";
 import { DIFFICULTY_FACETS, WORK_KINDS } from "../tasks/rubric.ts";
 import { FIT_COMMANDS, scoringOf } from "./cli.ts";
 import * as profiles from "./data/fit-profiles.ts";
-import { FIT_MIGRATIONS } from "./data/schema.ts";
 import { plansDone } from "./data/work.ts";
 import { FIT_INVARIANTS } from "./invariants.ts";
 import { FACETS, KINDS } from "./kinds.ts";
@@ -40,7 +39,7 @@ export default {
   id: "fit",
   doc: "each ticket's kind, difficulty and size, and how its work went: the record matching work to configurations learns from",
   register() {
-    MODULE_SCHEMA.add(FIT_MIGRATIONS);
+    MODULE_SCHEMA.add(new URL("./data/migrations/", import.meta.url));
     INVARIANT_RULES.add(...FIT_INVARIANTS);
     WORK_KINDS.add(...KINDS);
     DIFFICULTY_FACETS.add(...FACETS);

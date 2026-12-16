@@ -1,4 +1,4 @@
-// The `fit_reference` table (src/fit/data/schema.ts): the reference set, finished tickets frozen with their profile,
+// The `fit_reference` table (src/fit/data/migrations/): the reference set, finished tickets frozen with their profile,
 // brief, accepted change and outcome, that the difficulty scale is held to.
 
 import { type Static, Type } from "typebox";

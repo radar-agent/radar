@@ -1,4 +1,4 @@
-// The `fit_outcomes` table (src/fit/data/schema.ts): the graded outcome of each ticket's work, one row per version of
+// The `fit_outcomes` table (src/fit/data/migrations/): the graded outcome of each ticket's work, one row per version of
 // the label it was graded with.
 
 import { type Static, Type } from "typebox";

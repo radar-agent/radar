@@ -1,4 +1,4 @@
-// The `fit_profiles` table (src/fit/data/schema.ts): every time a ticket was scored. A ticket's profile is its newest
+// The `fit_profiles` table (src/fit/data/migrations/): every time a ticket was scored. A ticket's profile is its newest
 // row; the older ones are its history.
 
 import { type Static, Type } from "typebox";

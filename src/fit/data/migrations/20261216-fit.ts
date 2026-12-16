@@ -1,10 +1,6 @@
-// The fit module's own tables (MODULE_SCHEMA, src/data/schema.ts): each ticket's profile, every time it was scored; the
-// graded outcome of each ticket's work, per version of the label; and the frozen reference set. Each migration runs
-// once, in order.
-
-export const FIT_MIGRATIONS: string[] = [
-  // 1: profiles, outcomes, the reference set.
-  `
+// The fit module's tables: each ticket's profile, every time it was scored; the graded outcome of each ticket's work,
+// per version of the label; and the frozen reference set.
+export default `
   CREATE TABLE fit_profiles (
     id          INTEGER PRIMARY KEY,
     ticket      TEXT NOT NULL,
@@ -52,5 +48,4 @@ export const FIT_MIGRATIONS: string[] = [
     pass        INTEGER NOT NULL,
     label       TEXT NOT NULL
   );
-  `,
-];
+`;
