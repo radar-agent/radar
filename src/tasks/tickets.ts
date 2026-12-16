@@ -33,6 +33,7 @@ import { nowMs } from "../lib/time.ts";
 import { roundRan } from "../prs/rounds.ts";
 import { clearLive } from "../usage/live-context.ts";
 import { STAGE } from "./stages.ts";
+import { getStream, type StreamTicket, streamOf } from "./streams.ts";
 
 export const STATUSES = ["backlog", "todo", "in_progress", "review", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -120,6 +121,8 @@ function newId(db: Db): string {
   }
 }
 
+/** A ticket to file. Left out (undefined), `repo`, `stream` and `base` take the defaults of where it's filed
+ *  (ticketDefaults); null says none. */
 export type NewTicket = {
   title: string;
   type?: TicketType;
@@ -144,6 +147,8 @@ export type NewTicket = {
   discoveredFrom?: string | null;
   /** Why it waits in backlog. The lead must give one to file there. */
   backlogWhy?: string | null;
+  /** The fields ticketDefaults filled in, and where each came from (recorded with its `created` event). */
+  defaults?: Record<string, string>;
 };
 
 /** A ticket's `model` is a route; a bad one is refused when it's set, not when a worker would start. */
@@ -172,7 +177,55 @@ export const LEAD_BACKLOG_NEEDS_WHY =
 export const epicNotWork = (id: string) =>
   `${id} is an epic: a container, not work, so it stays in backlog and never starts; queue its children instead (radar status <child> todo)`;
 
-export function createTicket(db: Db, actor: Actor, t: NewTicket): Ticket {
+/** A ticket not filed yet, as streamOf reads it. */
+export const unfiled = (t: NewTicket): StreamTicket => ({
+  id: "",
+  title: t.title,
+  labels: t.labels ?? [],
+  base: t.base ?? null,
+  repo: t.repo ?? null,
+  stream: t.stream ?? null,
+  parent: t.parent ?? null,
+});
+
+/** The defaults a new ticket takes from where it's filed, for each field its filer left out: every path that files
+ *  one (radar new, proposals, follow-ups, plan passes, flows, Radar's own) gets them here, in createTicket.
+ *  - repo: a follow-up (discoveredFrom) with no role is in its source's repo: work a worker turns up is usually code
+ *    in the repo it's working in;
+ *  - stream: a follow-up that matches no stream of its own joins its source's (kept as its `stream`);
+ *  - base: a ticket in a repo, in a stream with a default base, starts from it.
+ *  A field given, null included, is kept; `defaults` says where each one filled in came from. Applying it twice
+ *  changes nothing. */
+export function ticketDefaults(db: Db, t: NewTicket): NewTicket {
+  const out = { ...t };
+  const from: Record<string, string> = { ...t.defaults };
+  const source = t.discoveredFrom ? getTicket(db, t.discoveredFrom) : null;
+  if (out.repo === undefined) {
+    out.repo = source && out.role == null ? source.repo : null;
+    if (out.repo) from.repo = `ticket ${source?.id}`;
+  }
+  if (out.stream === undefined) {
+    const own = streamOf(db, unfiled({ ...out, stream: null })).stream;
+    out.stream = !own && source ? streamOf(db, source).stream : null;
+    if (out.stream) from.stream = `ticket ${source?.id}`;
+  }
+  if (out.base == null && out.repo) {
+    const s = streamOf(db, unfiled(out)).stream;
+    const base = s ? getStream(db, s)?.default_base : null;
+    out.base = base ?? null;
+    if (base) from.base = `stream ${s}`;
+  }
+  return Object.keys(from).length ? { ...out, defaults: from } : out;
+}
+
+/** The base a stream gives a ticket that joins it (its default base), or null. */
+const streamBase = (db: Db, t: StreamTicket): string | null => {
+  const s = streamOf(db, t).stream;
+  return s ? (getStream(db, s)?.default_base ?? null) : null;
+};
+
+export function createTicket(db: Db, actor: Actor, filed: NewTicket): Ticket {
+  let t = ticketDefaults(db, filed);
   // An epic is a container, not work: it lives in backlog, whatever status it's filed with.
   if (t.type === "epic") t = { ...t, status: "backlog" };
   if (!canQueue(actor) && (t.status ?? "todo") === "todo")
@@ -215,6 +268,7 @@ export function createTicket(db: Db, actor: Actor, t: NewTicket): Ticket {
       status: t.status ?? "todo",
       priority,
       ...(t.status === "backlog" && t.backlogWhy?.trim() ? { why: t.backlogWhy.trim() } : {}),
+      ...(t.defaults ? { defaults: t.defaults } : {}),
     });
     for (const b of t.blockedBy ?? []) relateIn(db, actor, b, id, "blocks");
     if (t.parent) relateIn(db, actor, t.parent, id, "parent_of");
@@ -419,6 +473,12 @@ export function patchTicket(db: Db, actor: Actor, id: string, patch: TicketPatch
     if (fields.land !== undefined && fields.land !== null && fields.land !== "pr" && fields.land !== "local")
       throw new TicketError("land is pr or local (empty: its epic's, stream's or repo's)");
     if (fields.stream) checkStream(db, fields.stream);
+    // Put in a stream by hand before it starts: it takes the stream's default base, unless it has a base of its own
+    // (one it took as a default from the stream it was in isn't its own).
+    if (fields.stream && fields.stream !== t.stream && !t.branch && !("base" in fields) && ("repo" in fields ? fields.repo : t.repo)) {
+      const was = streamBase(db, t);
+      if (t.base === null || t.base === was) fields.base = streamBase(db, { ...t, stream: fields.stream, base: null });
+    }
     if (t.branch && "repo" in fields && fields.repo !== t.repo)
       throw new TicketError(`${id} already has branch ${t.branch} in ${t.repo}; its repo is fixed`);
     if (fields.repo && !repos.exists(db, { name: fields.repo })) throw new TicketError(`no repo named ${fields.repo}`);

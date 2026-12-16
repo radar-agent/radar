@@ -68,10 +68,10 @@ Or set it once for more than one ticket:
 | On | How | Covers |
 |---|---|---|
 | an epic | `radar patch ticket <epic> --land local` | every ticket under it |
-| a [workstream](/docs/automation/workstreams) | `radar stream new experiments --base trunk --land local` | tickets in it |
+| a [workstream](/docs/automation/workstreams) | `radar stream new experiments --base trunk --default-base trunk --land local` | tickets in it |
 | the repo | `radar patch repo my-app --land local` | everything in the repo |
 
-The ticket's own setting wins, then its epic's, its stream's, then the repo's.
+The ticket's own setting wins, then its epic's, its stream's, then the repo's. A stream's `--default-base` makes every ticket filed into it without `--base` start from the trunk too, so work filed by `--stream`, under its epic, by a plan pass or as a worker's follow-up lands on the trunk, not on `main`.
 
 </Step>
 <Step>

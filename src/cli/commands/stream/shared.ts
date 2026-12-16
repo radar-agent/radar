@@ -41,7 +41,9 @@ export function streamInput(a: Args, base: Stream | null): Record_ {
   if (a.flags.has("cap")) i.cap = flag(a, "cap") === "none" ? "" : flag(a, "cap");
   if (a.flags.has("land")) i.land = flag(a, "land") === "none" ? "" : flag(a, "land");
   if (a.flags.has("land-by")) i.land_by = flag(a, "land-by") === "none" ? "" : flag(a, "land-by");
+  if (a.flags.has("default-base")) i.default_base = flag(a, "default-base") === "none" ? "" : flag(a, "default-base");
   if (a.flags.has("lend")) i.lend = String(bool(a, "lend"));
+  if (a.flags.has("on-demand")) i.on_demand = String(bool(a, "on-demand"));
   const match: StreamMatch = { ...(base?.match ?? {}) };
   let matched = false;
   for (const [f, k] of [
@@ -101,8 +103,8 @@ export function printStreams(c: Ctx, only?: string[]): number {
       ...(s.goal ? [`  goal: ${s.goal}`] : []),
       ...(s.milestone ? [`  milestone: ${s.milestone}${s.done_when ? ` · done when ${s.done_when}` : ""}`] : []),
       `  autonomy: ${autonomyLine(autonomyOf(c.cfg, s))}`,
-      `  workers: ${n.running} running · reserve ${s.reserve}${s.cap !== null ? ` · cap ${s.cap}` : ""}${s.lend ? " · lends when idle" : ""}${s.priority ? ` · priority ${s.priority}` : ""}`,
-      `  checkouts: ${co.length ? `${co.join(", ")} in use` : "none reserved"}${s.land ? ` · lands ${s.land}` : ""}`,
+      `  workers: ${n.running} running · reserve ${s.reserve}${s.cap !== null ? ` · cap ${s.cap}` : ""}${s.lend ? " · lends when idle" : ""}${s.priority ? ` · priority ${s.priority}` : ""}${s.on_demand ? " · on demand (never planned)" : ""}`,
+      `  checkouts: ${co.length ? `${co.join(", ")} in use` : "none reserved"}${s.default_base ? ` · new work from ${s.default_base}` : ""}${s.land ? ` · lands ${s.land}` : ""}`,
       `  tickets: ${n.open} open, ${n.ready} ready · matches ${matches.join(", ")}`,
       ...(st?.starved ? [`  starved: ${starvedText(st, c.cfg)}`] : []),
     );

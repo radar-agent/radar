@@ -288,6 +288,25 @@ test("invariant starved-is-reported: a stream with nothing going and no report b
   assert.deepEqual(ids("starved-is-reported"), [], "a held stream isn't starved");
 });
 
+test("an on-demand stream never asks to be planned, and still runs its work when it arrives", async () => {
+  perform(ctx(PERSON), "stream", "patch", { id: "ui", input: { on_demand: "true", milestone: "Header live" } });
+  assert.equal(getStream(sim.db, "ui")?.on_demand, true);
+  await sim.run("3h");
+  assert.deepEqual(
+    kinds("stream_starved").filter((e) => e.stream === "ui"),
+    [],
+    "no starved news, at any level, however long it waits (a milestone doesn't change that)",
+  );
+  assert.deepEqual(ids("starved-is-reported"), [], "and the invariant doesn't expect any");
+  const a = ui("review the header");
+  assert.deepEqual(await sim.run("2m"), [a], "work that arrives runs");
+  perform(ctx(PERSON), "stream", "patch", { id: "ui", input: { on_demand: "false" } });
+  sim.end(a, { done: true });
+  setStatus(sim.db, PERSON, a, "done");
+  await sim.run("15m");
+  assert.equal(kinds("stream_starved").filter((e) => e.stream === "ui").length, 1, "off again: it's news when it runs dry");
+});
+
 test("a dead chain: todo tickets behind a blocker waiting on the person for a day", () => {
   const gate = ui("design sign-off");
   sim.work(gate); // its worker hands it back for the person's review

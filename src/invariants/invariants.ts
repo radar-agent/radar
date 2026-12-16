@@ -25,7 +25,7 @@ import { landedOn, unlandedCommits } from "../pool/land.ts";
 import { findRepo, landing } from "../pool/repos.ts";
 import { leftovers } from "../prs/closeout.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
-import { REPEAT_MS, STARVED_MS, streamStates } from "../tasks/drive.ts";
+import { REPEAT_MS, STARVED_MS, streamStates, workReason } from "../tasks/drive.ts";
 import { STAGE } from "../tasks/stages.ts";
 import { GENERAL, getStream, listStreams, streamOf } from "../tasks/streams.ts";
 import { canQueue, getTicket, isLead, quickFailuresOnly, readyTickets, stepBackTarget, waitsOnStepBack } from "../tasks/tickets.ts";
@@ -630,12 +630,12 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "starved-is-reported",
-    says: "A stream that isn't held, has a reason to be working (workers it reserves, or a milestone), has open work that isn't all waiting on the person, and has had nothing of its own ready or running for its window is reported (a stream_starved event) within a tick of the window, or of the 30 minutes since its last report.",
+    says: "A stream that isn't held, has a reason to be working (workers it reserves, or a milestone; an on-demand stream has none), has open work that isn't all waiting on the person, and has had nothing of its own ready or running for its window is reported (a stream_starved event) within a tick of the window, or of the 30 minutes since its last report.",
     incident:
       "2026-12-03: three workers sat free all day while the catalog and ui streams had nothing going; nothing reported it, and the lead's news was all PR rounds",
     check(db) {
       const now = nowMs();
-      const streams = listStreams(db).filter((s) => s.held_since === null && (s.reserve > 0 || s.milestone));
+      const streams = listStreams(db).filter((s) => s.held_since === null && workReason(s) !== null);
       if (!streams.length) return [];
       const ready = new Set(readyTickets(db, now).map((t) => t.id));
       const rows = q.openOrRecentTickets(db, now - 2 * 86_400_000).map((r) => ({ ...r, s: streamOf(db, r).stream }));

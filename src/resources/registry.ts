@@ -82,6 +82,8 @@ import {
   type Ticket,
   TicketError,
   TYPES,
+  ticketDefaults,
+  unfiled,
   unrelate,
 } from "../tasks/tickets.ts";
 import { ask } from "./asks.ts";
@@ -375,57 +377,41 @@ const ticket: Resource = {
     // In a stream at autonomy 0 (off) only the person queues work: what the lead files there is a proposal, the
     // person's to queue (src/tasks/autonomy.ts).
     // An epic is a container: it's filed in backlog (src/tasks/tickets.ts).
-    let status = (i.status as "backlog" | "todo" | undefined) ?? (i.type === "epic" ? "backlog" : "todo");
-    let labels = i.labels as string[] | undefined;
-    let assignee = (i.assignee as string | null | undefined) ?? null;
-    let backlogWhy = (i.backlog_why as string | null | undefined) ?? null;
-    if (status === "todo") {
-      const name = streamOf(c.db, {
-        id: "",
-        title: String(i.title ?? ""),
-        labels: labels ?? [],
-        base: (i.base as string | null) ?? null,
-        repo: (i.repo as string | null) ?? null,
-        stream: (i.stream as string | null) ?? null,
-        parent: (i.parent as string | null) ?? null,
-      }).stream;
-      const held = queueHeld(c.cfg, c.actor, name ? getStream(c.db, name) : null);
-      if (held) throw new ResourceError(held);
-      const off = leadQueueBlocked(c.cfg, c.actor, name ? getStream(c.db, name) : null);
-      if (off) {
-        status = "backlog";
-        labels = [...new Set([...(labels ?? []), PROPOSED])];
-        assignee = null;
-        backlogWhy = `${name ? `stream ${name}` : "General"} is at autonomy 0 (off): the person queues its work`;
-      }
-    }
-    const t = createTicket(c.db, c.actor, {
+    // What it's filed with, and the defaults of where it's filed (its stream's base, a follow-up's repo and stream:
+    // ticketDefaults), so the checks below read the stream it will be in. `--repo none` (or a role) says it's not code.
+    const filed = ticketDefaults(c.db, {
       title: i.title as string,
       type: i.type as Ticket["type"] | undefined,
-      status,
-      backlogWhy,
+      status: (i.status as "backlog" | "todo" | undefined) ?? (i.type === "epic" ? "backlog" : "todo"),
+      backlogWhy: (i.backlog_why as string | null | undefined) ?? null,
       priority: i.priority as number | undefined,
-      // Work a worker turns up is usually in the repo it's working in: a follow-up filed without a repo or a role
-      // inherits its parent's, or it would run as read-only research and come back for a second trip. `--repo none`
-      // (or a role) says it's not code.
-      repo:
-        i.repo === "none"
-          ? null
-          : ((i.repo as string | null | undefined) ??
-            (i.role === undefined && i.discovered_from ? (getTicket(c.db, i.discovered_from as string)?.repo ?? null) : null)),
-      base: (i.base as string | null | undefined) ?? null,
+      repo: i.repo === "none" ? null : (i.repo as string | null | undefined),
+      base: i.base as string | null | undefined,
       land: (i.land as "pr" | "local" | null | undefined) ?? null,
-      stream: (i.stream as string | null | undefined) ?? null,
+      stream: i.stream as string | null | undefined,
       model: (i.model as string | null | undefined) ?? null,
       role: (i.role as string | null | undefined) ?? null,
       brief: i.brief as string | undefined,
       acceptance: acceptance?.map((a) => (typeof a === "string" ? a : a.text)),
-      labels,
-      assignee,
+      labels: i.labels as string[] | undefined,
+      assignee: (i.assignee as string | null | undefined) ?? null,
       blockedBy: i.blocked_by as string[] | undefined,
       parent: (i.parent as string | undefined) ?? null,
       discoveredFrom: (i.discovered_from as string | undefined) ?? null,
     });
+    if (filed.status === "todo") {
+      const name = streamOf(c.db, unfiled(filed)).stream;
+      const held = queueHeld(c.cfg, c.actor, name ? getStream(c.db, name) : null);
+      if (held) throw new ResourceError(held);
+      const off = leadQueueBlocked(c.cfg, c.actor, name ? getStream(c.db, name) : null);
+      if (off) {
+        filed.status = "backlog";
+        filed.labels = [...new Set([...(filed.labels ?? []), PROPOSED])];
+        filed.assignee = null;
+        filed.backlogWhy = `${name ? `stream ${name}` : "General"} is at autonomy 0 (off): the person queues its work`;
+      }
+    }
+    const t = createTicket(c.db, c.actor, filed);
     if (i.status && i.status !== "todo" && i.status !== "backlog") throw new ResourceError("a new ticket starts in todo or backlog");
     if (typeof i.context === "string" && i.context) writeContext(c.home, t, i.context);
     if (i.handoff || i.defer_until !== undefined) patchTicket(c.db, c.actor, t.id, pick(i, ["handoff", "defer_until"]));
@@ -1263,7 +1249,19 @@ const streamView = (s: Stream, cfg?: Config) => {
 };
 const streamInput = (i: Record_): StreamInput => {
   const out: StreamInput = {};
-  for (const k of ["title", "match", "reserve", "checkouts", "lend", "cap", "priority", "land", "land_by"] as const)
+  for (const k of [
+    "title",
+    "match",
+    "reserve",
+    "checkouts",
+    "lend",
+    "cap",
+    "priority",
+    "land",
+    "land_by",
+    "default_base",
+    "on_demand",
+  ] as const)
     if (k in i) (out as Record<string, unknown>)[k] = i[k] === "" ? null : i[k];
   for (const k of ["goal", "milestone", "done_when"] as const) if (k in i) out[k] = i[k] === null ? "" : String(i[k]);
   return out;
@@ -1334,6 +1332,17 @@ const stream: Resource = {
       values: LAND_BY,
       nullable: true,
       doc: "who takes its local work once the review passes: lead (lands it on its trunk) or person (waits in your inbox). Empty: the repo's",
+    },
+    default_base: {
+      type: "string",
+      access: "rw",
+      nullable: true,
+      doc: "the branch a ticket filed into it without a base of its own starts from (its trunk), whichever way it joins: --stream, a match, a plan pass, a follow-up. Taken once, when it's filed or put in the stream by hand before it starts. Empty: the repo's",
+    },
+    on_demand: {
+      type: "bool",
+      access: "rw",
+      doc: "it runs work as it arrives (review requests, say) and has none of its own to plan: never reported starved, never given a plan pass",
     },
     goal: { type: "string", access: "rw", doc: "what it's for, in one line (shown in the lead's briefing)" },
     milestone: {

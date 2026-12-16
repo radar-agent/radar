@@ -37,6 +37,10 @@ export const StreamRow = Type.Object({
   /** 1: the hold stops everything, PR follow-through included; 0: new work only. */
   held_all: Type.Integer(),
   held_by: Nullable(Type.String()),
+  /** The branch a ticket filed into it without a base of its own starts from; null: the repo's. */
+  default_base: Nullable(Type.String()),
+  /** 1: it runs work as it arrives, and is never reported starved or planned. */
+  on_demand: Type.Integer(),
 });
 export type StreamRow = Static<typeof StreamRow>;
 export type StreamInsert = InsertOf<StreamRow, "name" | "created_at" | "updated_at">;
@@ -74,16 +78,18 @@ export function upsert(
     | "goal"
     | "milestone"
     | "done_when"
+    | "default_base"
+    | "on_demand"
     | "created_at"
     | "updated_at"
   >,
 ): void {
   stmt(
     db,
-    `INSERT INTO streams (name, title, match, reserve, checkouts, lend, cap, priority, land, land_by, goal, milestone, done_when, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO streams (name, title, match, reserve, checkouts, lend, cap, priority, land, land_by, goal, milestone, done_when, default_base, on_demand, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(name) DO UPDATE SET title=excluded.title, match=excluded.match, reserve=excluded.reserve, checkouts=excluded.checkouts, lend=excluded.lend,
        cap=excluded.cap, priority=excluded.priority, land=excluded.land, land_by=excluded.land_by, goal=excluded.goal, milestone=excluded.milestone,
-       done_when=excluded.done_when, updated_at=excluded.updated_at`,
+       done_when=excluded.done_when, default_base=excluded.default_base, on_demand=excluded.on_demand, updated_at=excluded.updated_at`,
   ).run(
     s.name,
     s.title,
@@ -98,6 +104,8 @@ export function upsert(
     s.goal,
     s.milestone,
     s.done_when,
+    s.default_base,
+    s.on_demand,
     s.created_at,
     s.updated_at,
   );

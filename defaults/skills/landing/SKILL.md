@@ -13,7 +13,7 @@ When the person wants work built up locally and pushed only when it's all in:
 - one ticket: `radar new … --base <trunk> --land local`;
 - an epic: `--land local` on the epic (its tickets follow; give each the trunk as `--base`);
 - a repo: `radar patch repo R --land local`;
-- a workstream: `radar stream set <name> --land local`.
+- a workstream: `radar stream set <name> --land local --default-base <trunk>` (every ticket filed into it without `--base` starts from the trunk).
 
 A local ticket is never pushed and opens no PR. It starts from the local trunk, passes review, and its worker lands it on the trunk at once (and fast-forwards the remote's trunk when the repo's trunk_push allows), unless its repo or stream says the person lands it (`land_by person`). One that doesn't apply goes back to its worker to rebase, twice. Only one that couldn't be landed comes to you, with why: `radar trunk land <id> [--push]` (or `radar land <id>`) cherry-picks its commits onto the trunk; a conflict changes nothing and names the files. `radar patch ticket <id> --land pr` turns one back into a PR.
 

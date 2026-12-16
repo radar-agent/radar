@@ -27,6 +27,7 @@ A few words, as Radar uses them:
 A **workstream** (stream, for short) is a named group of tickets, plus what you set aside for them and what they're for:
 
 - which tickets are in it: by branch, epic, repo, title or label;
+- where its new work starts (a default base branch) and how it lands;
 - workers and checkouts reserved for it, that nothing else may use;
 - a goal, a milestone and how to tell the milestone is met;
 - an [autonomy level](/docs/automation/autonomy), and a hold when you want it stopped.
@@ -45,7 +46,7 @@ Everything that no stream matches is **General**. General gets whatever workers 
 Say every ticket on the `radar/catalog--trunk` branch is one project, and you want one worker and one checkout of `my-app` always free for it:
 
 ```sh
-radar stream new catalog --title "Catalog wave 2" --base radar/catalog--trunk --reserve 1 --checkouts my-app=1
+radar stream new catalog --title "Catalog wave 2" --base radar/catalog--trunk --default-base radar/catalog--trunk --reserve 1 --checkouts my-app=1
 ```
 
 <Output>
@@ -54,11 +55,13 @@ radar stream new catalog --title "Catalog wave 2" --base radar/catalog--trunk --
 catalog  Catalog wave 2
   autonomy: 3 (plan), ceiling 3
   workers: 0 running · reserve 1
-  checkouts: my-app 0/1 in use
+  checkouts: my-app 0/1 in use · new work from radar/catalog--trunk
   tickets: 0 open, 0 ready · matches base radar/catalog--trunk, label stream:catalog
 ```
 
 </Output>
+
+`--base` puts tickets on that branch in the stream. `--default-base` makes every ticket filed into the stream without a base of its own start from it ([below](#where-its-new-work-starts)). Leave it out and Radar warns you, because a ticket filed into the stream another way would start from the repo's main branch.
 
 </Step>
 <Step>
@@ -76,7 +79,7 @@ radar show rd-h1dfgg
 
 ```text
 rd-h1dfgg  Catalog filters
-status todo · P2 · task · repo my-app
+status todo · P2 · task · repo my-app · base radar/catalog--trunk
 stream catalog (base radar/catalog--trunk)
 ```
 
@@ -129,6 +132,25 @@ A `stream:<name>` label always puts a ticket in, and `radar new … --stream <na
 
 When more than one could apply, the first match wins, in this order: the ticket's own `--stream`; for a pull request's rounds, the PR's branches; its epic (and the epics above it); a `stream:<name>` label; a title match; its base branch; its repo; else General. When two streams match by the same rule, the one with the higher `--priority` wins. It's worked out each time it's read, never stored, so a stream you add or change applies to tickets already filed.
 
+A task an agent turns up while working on another (`radar new … --discovered-from <id>`, which a worker's filings are) joins the stream of the task it came from, unless it matches a stream of its own. That stream is kept as its `--stream`.
+
+## Where its new work starts
+
+A stream that builds on a trunk wants all its work to start there, however it was filed. `--default-base <branch>` says so: a task filed into the stream without `--base`, in a repo, starts from that branch. That covers a task filed with `--stream`, one under the stream's epic or matching its title, a task a [plan pass](/docs/automation/autonomy#when-a-stream-runs-dry-plan-passes) files, a worker's follow-up, and a flow's step.
+
+```sh
+radar stream set catalog --default-base radar/catalog--trunk
+radar new "Catalog sort order" --repo my-app --stream catalog
+```
+
+The new task starts from `radar/catalog--trunk`, and `radar show` lists `base radar/catalog--trunk`. A few rules:
+
+- A `--base` given on the task always wins.
+- The base is set once, when the task is filed, because it decides the branch the work is built on. A task filed before you set the default, or one that comes to match the stream later, keeps its base: change it with `radar patch ticket <id> --base <branch>` before it starts.
+- Putting a task in the stream by hand before it starts (`radar patch ticket <id> --stream catalog`) gives it the stream's default base, unless it already has a base of its own.
+- How a task lands is read each time instead (`--land`, [below](#reserve-cap-and-lend)), so it follows whichever stream the task is in now.
+- `--default-base none` clears it: new tasks start from the repo's base.
+
 An **epic** is a ticket that groups others under it. It's a container, not work: it's always filed in backlog, never starts, and closes once its children are done. Moving an epic to todo is refused, with the children to queue instead.
 
 ## Give it a goal
@@ -154,7 +176,8 @@ These decide how much of your machine a stream gets, and whether it shares:
 - `--cap N`: the most workers it may use at once, its reserve included, on every machine. Without a cap it may also use General's free workers.
 - `--lend`: other work may use its idle workers and checkouts while it has nothing ready. A borrowed worker finishes its run and comes back when that run ends. Opening another task's pull request may also borrow an idle checkout for the moment the push takes, whether or not the stream has work ready.
 - `--priority N`: when streams compete for General's workers, the higher number starts first.
-- `--land local`: its work lands on its trunk instead of opening a pull request per ticket ([Keep work local](/docs/automation/land-locally)). `--land-by person` sends its reviewed local work to your inbox, instead of Radar landing it.
+- `--land local`: its work lands on its trunk instead of opening a pull request per ticket ([Keep work local](/docs/automation/land-locally)). Set `--default-base` to the trunk with it, so its new work starts there too. `--land-by person` sends its reviewed local work to your inbox, instead of Radar landing it.
+- `--on-demand`: it runs work as it arrives and has none of its own to plan ([below](#a-stream-that-only-runs-what-arrives)).
 
 Radar refuses settings that leave General no worker, or no checkout in a repo:
 
@@ -169,6 +192,18 @@ radar: the streams reserve 4 of 3 workers: leave General at least one (fewer res
 Reserves count this machine's workers. A [worker machine](/docs/scaling/worker-machine) takes any ticket it can run, whatever its stream, up to the stream's cap.
 
 When a ticket can't start, the conductor's log says why, such as "stream catalog is at its cap (2 running)": `radar logs --task <id>`.
+
+## A stream that only runs what arrives
+
+Some streams have no backlog to work through. A `reviews` stream with a worker set aside for the reviews people ask Radar for fills only when a request comes in. Between requests it has nothing ready, so Radar would report it as stalled and ask for its next batch to be planned. Holding it would quiet that, but it would also stop the review requests themselves.
+
+Mark it on demand instead:
+
+```sh
+radar stream set reviews --on-demand
+```
+
+An on-demand stream is never reported as starved and never gets a plan pass, whatever its milestone or reserve. Its work still runs the moment it arrives, on its own workers. `radar stream` shows `on demand (never planned)` beside its workers, and Radar's briefing says it runs only what arrives. `radar stream set reviews --on-demand false` turns it off.
 
 ## Decide how far it goes on its own
 
@@ -195,7 +230,7 @@ The **Work graph** page shows every ticket, or one stream's (`#/graph?scope=stre
 
 The conductor watches for work that has stalled, and says so. It's plain code, with no agent woken to look. It reports four things:
 
-- **Starved**: a stream with workers reserved or a milestone not met has had nothing of its own ready or running for 10 minutes, and isn't held. What its lent workers are doing for General doesn't count. General is starved when it has nothing ready or running, isn't held, and a worker is idle. A stream whose open work all waits on you (PRs handed back for your review or merge, questions to you) isn't starved: there's nothing for Radar to start. The news says what the stream has to work with: planned tickets in its backlog, proposals, blocked tickets, its milestone.
+- **Starved**: a stream with workers reserved or a milestone not met has had nothing of its own ready or running for 10 minutes, and isn't held. An [on-demand](#a-stream-that-only-runs-what-arrives) stream never is. What its lent workers are doing for General doesn't count. General is starved when it has nothing ready or running, isn't held, and a worker is idle. A stream whose open work all waits on you (PRs handed back for your review or merge, questions to you) isn't starved: there's nothing for Radar to start. The news says what the stream has to work with: planned tickets in its backlog, proposals, blocked tickets, its milestone.
 - **Dead chain**: todo tickets wait on a blocker that isn't moving, because it's in backlog or has waited on you for over a day. Only tickets it still holds up count: a chain through a done or cancelled ticket ends there.
 - **Parked planned work**: tickets Radar filed that have sat in backlog for a day with no blocker and no reason.
 - **A hold past its date**: past its `--until`, or a week old without one.
