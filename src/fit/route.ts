@@ -317,7 +317,7 @@ export function adviseFit(q: RouteQuestion): RouteAdvice | null {
 /** Work fit filed to plan or split a ticket nothing cleared: the strongest configurations first, by ability at
  *  planning where one of them has planning runs, else at the kind of the work it plans, with no draw. */
 function strongestFirst(q: RouteQuestion, node: tree.NodeRow, all: AbilityRow[]): RouteAdvice | null {
-  const runnable = q.runnable ?? (() => true);
+  const runnable = (r: Route) => !q.blocked?.(r);
   const rootKind = profiles.latest(q.db, node.parent ?? node.root)?.kind;
   const at = (kind: string | undefined) => all.filter((r) => r.kind === kind && q.routes.some((x) => routeText(x) === r.route));
   const planned = at("planning");
