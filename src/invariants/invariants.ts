@@ -332,6 +332,24 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
+    id: "landing-is-local-work",
+    says: "Radar's own landing step (after a passed review) runs only on work that lands locally: never on a PR's rounds, whose work is the PR's.",
+    incident: "2026-12-14: PR rounds on the PR's own branch were reported to the lead as local work Radar couldn't land",
+    check(db, since) {
+      return events(db, ["landed", "land_conflict", "land_failed"], since).flatMap((e) => {
+        // Relabelled since (radar patch ticket --land): how it lands now isn't how it landed then.
+        if (e.actor !== "radar" || !e.ticket || q.landChangedAfter(db, e.ticket, e.seq)) return [];
+        const t = getTicket(db, e.ticket);
+        const repo = t?.repo ? findRepo(db, t.repo) : null;
+        if (!t || !repo) return [];
+        const l = landing(db, repo, t);
+        return l.land === "local"
+          ? []
+          : [v(this.id, e, `Radar tried to land ${t.id} (${e.kind}), which lands as a pull request (${l.from})`)];
+      });
+    },
+  },
+  {
     id: "local-done-is-landed",
     says: "Work that lands locally is done only once it landed: a ticket that went done never strands commits of its own off its base.",
     incident: "2026-12: accepting an already-done proposal on a local-trunk ticket closed it, its commits neither reviewed nor landed",

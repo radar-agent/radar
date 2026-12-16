@@ -74,13 +74,16 @@ export type Repo = {
   updated_at: number | null;
 };
 
-/** How a ticket's work lands, and who said so: the ticket's own `land`, else the nearest epic above it (parent_of)
- *  that has one, else its stream's (src/tasks/streams.ts), else the repo's. */
+/** How a ticket's work lands, and who said so. A ticket whose base is its own branch (a PR's rounds) has nothing to
+ *  land on: its work is the PR's. Otherwise the ticket's own `land`, else the nearest epic above it (parent_of) that
+ *  has one, else its stream's (src/tasks/streams.ts), else the repo's. Everything that asks whether work lands locally
+ *  (pushing, opening a PR, the landing step, the worker's instructions, the invariants) asks this. */
 export function landing(
   db: Db,
   repo: Pick<Repo, "land" | "name">,
-  t: StreamTicket & { land?: string | null },
+  t: StreamTicket & { land?: string | null; branch?: string | null },
 ): { land: Land; from: string } {
+  if (t.branch && t.base === t.branch) return { land: "pr", from: `its own branch, ${t.branch}` };
   if (t.land === "pr" || t.land === "local") return { land: t.land, from: `ticket ${t.id}` };
   let id = t.id;
   for (let i = 0; i < 8; i++) {

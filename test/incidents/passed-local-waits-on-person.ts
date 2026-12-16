@@ -123,5 +123,17 @@ export default {
 
     // A ticket someone assigned by hand stays theirs.
     assert.equal((await passedLocal(sim, "Order history: sort order", { assignee: "sam" })).assignee, "sam");
+
+    // Anything else that stops it landing (its trunk gone) is the lead's, and the lead hears why, once.
+    const y = await passedLocal(sim, "Order history: export", { meanwhile: () => g(sim.w.clone, "branch", "-D", TRUNK) });
+    assert.equal(y.status, "review");
+    assert.equal(y.assignee, "lead");
+    const told = leadEvents(sim.db, 0).items.filter((i) => i.text.includes(y.id));
+    assert.deepEqual(
+      told.map((i) => i.kind),
+      ["land_failed"],
+      `one line, from the failure itself: ${JSON.stringify(told.map((i) => i.text))}`,
+    );
+    assert.match(told[0]?.text ?? "", /couldn't land it \(.+\): yours to land \(radar trunk land/);
   },
 } satisfies Incident;

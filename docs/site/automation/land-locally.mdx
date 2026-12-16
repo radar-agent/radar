@@ -120,7 +120,7 @@ radar trunk push-fast-forward trunk
 radar trunk open-pr trunk
 ```
 
-A fast-forward push only ever adds to the remote's trunk. If someone else pushed to it, Radar says so and stops (`radar trunk pull-fast-forward trunk` brings their commits in), and if the two have diverged it stops and says by how many commits. The repo's pre-push hook runs in a checkout of the trunk, and a refusal keeps everything it printed. `open-pr` opens the trunk's one pull request into the base (or finds the open one), and Radar follows it like its own ([Pull requests](/docs/automation/pull-requests)).
+A fast-forward push only ever adds to the remote's trunk. If someone else pushed to it, Radar says so and stops (`radar trunk pull-fast-forward trunk` brings their commits in), and if the two have diverged it stops and says by how many commits. The repo's pre-push hook runs in a checkout of the trunk, and a refusal keeps everything it printed. `open-pr` opens the trunk's one pull request into the base (or finds the open one), and Radar follows it like its own ([Pull requests](/docs/automation/pull-requests)). A round on that pull request (a rebase, a failing check) works on the trunk's branch and goes out with the pull request: it's never landed anywhere, even though the repo or stream lands its other work locally.
 
 By default, Radar pushes a trunk after each landing that passes review (the repo's `trunk_push` is `fast-forward-after-land`): a fast-forward only adds commits, so nothing on the remote is lost. To keep trunk pushes yours, set **Pushing its trunks** to "Only you push them" on the web UI's Repos page, or:
 
