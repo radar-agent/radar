@@ -117,7 +117,7 @@ writer             4    $2.65       0       0      –     –        –       
 
 ## Checks on Radar itself
 
-Radar runs for hours without you watching, so it also checks its own behaviour against a list of rules about the event log, called **invariants**. Each is named for a mistake it once made, such as `hold-means-no-starts` (while a usage limit holds work back, nothing starts) or `local-stays-local` (work set to stay on your machine is never pushed). The conductor checks them every hour and tells Radar when one breaks; a broken one also shows on **Home** until you acknowledge it.
+Radar runs for hours without you watching, so it also checks its own behaviour against a list of rules about the event log, called **invariants**. Each is named for a mistake it once made, such as `hold-means-no-starts` (while a usage limit holds work back, nothing starts) or `local-stays-local` (work set to stay on your machine is never pushed). The conductor checks them every hour and tells Radar when one breaks; a broken one also shows on **Home** until you acknowledge it. A module's rules hold from when the module came into your Radar (its first table), so work started before an update that added it never counts against them.
 
 ```sh
 radar eval invariants                 # the last 24 hours

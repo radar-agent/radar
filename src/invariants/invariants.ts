@@ -938,12 +938,19 @@ export const INVARIANTS: Invariant[] = [
 /** Radar's own invariants, then each loaded module's. */
 export const allInvariants = (): Invariant[] => [...INVARIANTS, ...INVARIANT_RULES.list()];
 
-/** Every violation since `since` (epoch ms), oldest first. */
+/** Every violation since `since` (epoch ms), oldest first. A module's invariants hold from when the module came into
+ *  this database (`moduleArrived`): what it checks for wasn't recorded before, so earlier events can't break them. */
 export function checkInvariants(db: Db, since = 0, only?: string[], settings: InvariantSettings = DEFAULT_SETTINGS): Violation[] {
   const s = { tabGraceMs: settings.tabGraceMs, failedTabGraceMs: settings.failedTabGraceMs };
-  return allInvariants()
-    .filter((i) => !only?.length || only.includes(i.id))
-    .flatMap((i) => i.check(db, since, s))
+  const arrived = new Map<string, number>();
+  const from = (module: string | null) => {
+    if (!module) return since;
+    if (!arrived.has(module)) arrived.set(module, q.moduleArrived(db, module) ?? 0);
+    return Math.max(since, arrived.get(module) ?? 0);
+  };
+  return [...INVARIANTS.map((item) => ({ module: null, item })), ...INVARIANT_RULES.owned()]
+    .filter(({ item }) => !only?.length || only.includes(item.id))
+    .flatMap(({ module, item }) => item.check(db, from(module), s))
     .sort((a, b) => a.seq - b.seq || a.at - b.at);
 }
 

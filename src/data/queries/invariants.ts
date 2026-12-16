@@ -13,6 +13,15 @@ const CLAIM_ACCOUNT = `COALESCE(json_extract(events.payload, '$.account'), (SELE
 const CLAIM_ROUTE = `COALESCE(json_extract(events.payload, '$.route'), (SELECT w.route FROM workers w WHERE w.ticket = events.ticket AND w.epoch = json_extract(events.payload, '$.epoch')))`;
 const EXIT_ACCOUNT = ACCOUNT_SQL;
 
+/** When `module` came into this database: when the first of its named migrations ran (`<module>/<name>` in
+ *  `schema_migrations`), or null when it has none. */
+export const moduleArrived = (db: Db, module: string): number | null =>
+  (
+    stmt(db, "SELECT MIN(at) AS at FROM schema_migrations WHERE substr(name, 1, length(?) + 1) = ? || '/'").get(module, module) as {
+      at: number | null;
+    }
+  ).at;
+
 export const InvariantEvent = Type.Object({
   seq: Type.Integer(),
   at: Type.Integer(),
