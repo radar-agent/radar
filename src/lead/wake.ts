@@ -17,9 +17,8 @@ import {
   answersInSince,
   askQuestion,
   LEAD_NEWS_KINDS,
-  landedSince,
+  landingAfter,
   lastEventSeq,
-  lastLandFailedPayload,
   leadNewsEvents,
   type NewsEvent,
   ticketOutcome,
@@ -121,8 +120,6 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
   const title = (id: string | null) => (id ? (ticketTitle(db, id) ?? "") : "");
   const ticketRow = (id: string | null) => (id ? ticketState(db, id) : undefined);
   const items: LeadItem[] = [];
-  const lastLandFailure = (id: string | null) =>
-    id ? (JSON.parse(lastLandFailedPayload(db, id) ?? "{}") as { why?: string }).why : undefined;
   const denied = new Map<string, { n: number; last: string; seq: number; at: number }>();
   for (const r of rows) {
     const byPersonOrLead = r.actor.startsWith("human:") || r.actor === "agent:lead";
@@ -144,14 +141,8 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
           at: r.at,
           text: `${name}'s worker says ${outcome === "propose" ? "the brief should change" : "it's already done"}: ${first(t?.handoff)}. Check it against the code, then radar proposal accept|reject ${r.ticket} --why "…"`,
         });
-      else if (to === "review" && t?.status === "review" && t.assignee === "lead")
-        items.push({
-          seq: r.seq,
-          at: r.at,
-          text: `${name} passed review and lands locally, but Radar couldn't land it (${first(String(lastLandFailure(r.ticket) ?? "see its handoff"), 160)}): yours to land (radar trunk land ${r.ticket}; --push when the repo's trunk_push allows)`,
-        });
-      else if (to === "review" && t?.status !== "review" && landedSince(db, r.ticket as string, r.seq)) {
-        // It passed and Radar landed it, or sent it back to rebase: the landed or land_conflict line says which.
+      else if (to === "review" && landingAfter(db, r.ticket as string, r.seq)) {
+        // It passed and Radar tried to land it: the landed, land_conflict or land_failed line says how that went.
       } else if (to === "review" && (t?.outcome === "asked" || /^Asked: /.test(t?.handoff ?? "")))
         items.push({
           seq: r.seq,
@@ -196,6 +187,20 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         seq: r.seq,
         at: r.at,
         text: `${r.ticket} ${quote(title(r.ticket))} passed review and Radar landed it on ${p.onto} (${n} commit${n === 1 ? "" : "s"}); nothing to do`,
+      });
+    } else if (r.kind === "land_failed") {
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        text: `${r.ticket} ${quote(title(r.ticket))} passed review and lands locally, but Radar couldn't land it (${first(String(p.why ?? "see its handoff"), 160)}): yours to land (radar trunk land ${r.ticket}; --push when the repo's trunk_push allows)`,
+      });
+    } else if (r.kind === "script_failed") {
+      // The next role in line takes the work: nothing for the lead to do now, but a script that keeps failing is its to fix.
+      items.push({
+        seq: r.seq,
+        at: r.at,
+        quiet: true,
+        text: `${r.ticket} ${quote(title(r.ticket))}: its ${p.role} script failed (${first(String(p.why ?? ""), 200)}), so the next role in line takes it, no attempt spent; what it printed is in its handoff`,
       });
     } else if (r.kind === "land_conflict") {
       items.push({

@@ -47,6 +47,8 @@ export const LEAD_NEWS_KINDS = [
   "ask_escalated",
   "landed",
   "land_conflict",
+  "land_failed",
+  "script_failed",
   "trunk_push_failed",
   "machine_offline",
   "machine_online",
@@ -93,17 +95,15 @@ export const ticketState = (db: Db, id: string) =>
 export const ticketOutcome = (db: Db, id: string) =>
   (stmt(db, "SELECT outcome FROM tickets WHERE id = ?").get(id) as { outcome: string | null } | undefined)?.outcome;
 
-/** The payload of a ticket's last land_failed event, as stored. */
-export const lastLandFailedPayload = (db: Db, ticket: string) =>
+/** Whether Radar tried to land the ticket (landed, land_conflict or land_failed) after event `seq`, before its next run
+ *  claimed it. */
+export const landingAfter = (db: Db, ticket: string, seq: number) =>
   (
-    stmt(db, "SELECT payload FROM events WHERE kind = 'land_failed' AND ticket = ? ORDER BY seq DESC LIMIT 1").get(ticket) as
-      | { payload: string }
-      | undefined
-  )?.payload;
-
-/** Whether the ticket landed (or hit a land conflict) after event `seq`. */
-export const landedSince = (db: Db, ticket: string, seq: number) =>
-  stmt(db, "SELECT 1 FROM events WHERE kind IN ('landed', 'land_conflict') AND ticket = ? AND seq > ?").get(ticket, seq) !== undefined;
+    stmt(
+      db,
+      "SELECT kind FROM events WHERE ticket = ? AND seq > ? AND kind IN ('landed', 'land_conflict', 'land_failed', 'claimed') ORDER BY seq LIMIT 1",
+    ).get(ticket, seq) as { kind: string } | undefined
+  )?.kind.startsWith("land") === true;
 
 /** Whether the ticket's answers came in (it went back on the queue) after event `seq`. */
 export const answersInSince = (db: Db, ticket: string, seq: number) =>

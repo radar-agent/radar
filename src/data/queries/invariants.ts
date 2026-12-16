@@ -404,3 +404,10 @@ export const askedWithRef = (db: Db, ref: string, at: number, graceMs: number): 
     `SELECT 1 FROM asks, json_each(asks.context) c
        WHERE c.value = ? AND asks.created_at <= ? AND (asks.answered_at IS NULL OR asks.answered_at >= ?) LIMIT 1`,
   ).get(ref, at + graceMs, at) !== undefined;
+
+/** Whether someone changed how the ticket lands (`land`) after event `seq`. */
+export const landChangedAfter = (db: Db, ticket: string, seq: number): boolean =>
+  stmt(
+    db,
+    "SELECT 1 FROM events WHERE ticket = ? AND seq > ? AND kind = 'updated' AND json_extract(payload, '$.changes.land') IS NOT NULL LIMIT 1",
+  ).get(ticket, seq) !== undefined;

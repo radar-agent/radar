@@ -287,6 +287,12 @@ export function finishRun(
   // twice in a row, src/tasks/stage-roles.ts), with what it printed. Not the ticket's fault, so no attempt is spent.
   if (e.script && !e.stopped && e.code !== 0) {
     const role = workers.get(c.db, { ticket: id, epoch })?.role ?? "script";
+    event(c.db, `agent:worker-${id}`, "script_failed", id, {
+      epoch,
+      role,
+      why: e.why.slice(0, 1000),
+      printed: e.lastWords.trim().slice(-1500),
+    });
     const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", {
       error: `the ${role} script failed: ${e.why}`,
       agentDown: true,

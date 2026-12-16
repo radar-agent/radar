@@ -67,6 +67,10 @@ test("a ticket says how it lands; its epic, its lane or the repo answer when it 
   deleteStream(w.db, "t", "ui");
   const whole = updateRepo(w.pc, repo.name, { land: "local" }).repo;
   assert.deepEqual(landing(w.db, whole, createTicket(w.db, "t", { title: "x", repo: repo.name })), { land: "local", from: "repo clone" });
+  // A ticket whose base is its own branch (a PR's rounds) has nothing to land on, whatever anything above it says.
+  const round = createTicket(w.db, "t", { title: "PR #7: a fix", repo: repo.name, base: "radar/a-fix", land: "local" });
+  w.db.prepare("UPDATE tickets SET branch = 'radar/a-fix' WHERE id = ?").run(round.id);
+  assert.deepEqual(landing(w.db, whole, get(round.id)), { land: "pr", from: "its own branch, radar/a-fix" });
   assert.throws(() => patchTicket(w.db, "t", child.id, { land: "remote" as never }), /land is pr or local/);
 });
 
@@ -174,6 +178,23 @@ test("invariant local-stays-local: a push or a PR for local work is flagged", ()
   const v = checkInvariants(w.db, 0, ["local-stays-local"]);
   assert.equal(v.length, 1);
   assert.match(v[0]?.what ?? "", /opened acme\/app#112 though it lands locally \(stream ui\)/);
+});
+
+test("invariant landing-is-local-work: Radar's landing step on a PR's round is flagged; a relabelled ticket isn't", () => {
+  const repo = updateRepo(w.pc, setup().name, { land: "local" }).repo;
+  const round = createTicket(w.db, "conductor", { title: "PR #7: a fix", repo: repo.name, base: "radar/a-fix" });
+  w.db.prepare("UPDATE tickets SET branch = 'radar/a-fix' WHERE id = ?").run(round.id);
+  event(w.db, "radar", "land_failed", round.id, { why: "radar/a-fix has no commits that radar/a-fix doesn't already have" });
+  const local = createTicket(w.db, "agent:lead", { title: "Design system: header", repo: repo.name, base: TRUNK });
+  event(w.db, "radar", "landed", local.id, { onto: TRUNK, commits: ["abc"] });
+  const later = createTicket(w.db, "agent:lead", { title: "Design system: footer", repo: repo.name, base: TRUNK });
+  event(w.db, "radar", "landed", later.id, { onto: TRUNK, commits: ["def"] });
+  patchTicket(w.db, "agent:lead", later.id, { land: "pr" });
+  const v = checkInvariants(w.db, 0, ["landing-is-local-work"]);
+  assert.deepEqual(
+    v.map((x) => x.what),
+    [`Radar tried to land ${round.id} (land_failed), which lands as a pull request (its own branch, radar/a-fix)`],
+  );
 });
 
 test("invariant local-done-is-landed: a ticket landed on a trunk other than its base is landed, not stranded", () => {
