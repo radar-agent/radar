@@ -2,7 +2,7 @@
 // script on a copy, in a temp folder, so the repo's own package.json and CHANGELOG.md are never touched.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -97,5 +97,47 @@ test("the first release can be the version package.json already names, and the c
     assert.ok(!r.run("patch").ok, "an empty [Unreleased] has nothing to release");
   } finally {
     r.done();
+  }
+});
+
+test("a release folds each change's file in changes/ into its sections, in Keep a Changelog's order, and removes them", () => {
+  const r = repo("0.1.0", "0.1.0");
+  try {
+    writeFileSync(
+      join(r.dir, "CHANGELOG.md"),
+      "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- An old fix.\n\n## [0.1.0] - 2026-01-01\n\nBefore.\n",
+    );
+    mkdirSync(join(r.dir, "changes"));
+    writeFileSync(join(r.dir, "changes", "README.md"), "How to write one.\n");
+    writeFileSync(join(r.dir, "changes", "b-fix.md"), "### Fixed\n\n- A new fix.\n");
+    writeFileSync(join(r.dir, "changes", "a-feature.md"), "### Added\n\n- A feature.\n\n### Fixed\n\n- Its fix.\n");
+    const out = r.run("patch");
+    assert.ok(out.ok, out.err);
+    assert.match(
+      out.changelog,
+      /## \[0\.1\.1\] - \d{4}-\d{2}-\d{2}\n\n### Added\n\n- A feature\.\n\n### Fixed\n\n- An old fix\.\n- Its fix\.\n- A new fix\.\n\n## \[0\.1\.0\]/,
+    );
+    assert.deepEqual(readdirSync(join(r.dir, "changes")), ["README.md"], "the folded files are gone, the README stays");
+  } finally {
+    r.done();
+  }
+});
+
+test("a release refuses a change file with a section Keep a Changelog doesn't have, or text outside a section", () => {
+  for (const [body, why] of [
+    ["### Improved\n\n- Something.\n", /### Improved isn't a changelog section/],
+    ["- Something.\n", /text before its first ### section/],
+  ] as const) {
+    const r = repo("0.1.0", "0.1.0");
+    try {
+      mkdirSync(join(r.dir, "changes"));
+      writeFileSync(join(r.dir, "changes", "x.md"), body);
+      const out = r.run("patch");
+      assert.ok(!out.ok);
+      assert.match(out.err, why);
+      assert.equal(out.version, "0.1.0", "nothing is written");
+    } finally {
+      r.done();
+    }
   }
 });

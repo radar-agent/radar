@@ -106,7 +106,7 @@ The simulator drives the same functions production uses (`tick`, `syncPrs`, `rec
 
 ## Writing comments
 
-A comment says what the code can't: what a symbol does when its name leaves it ambiguous, a contract or invariant another module relies on, or why non-obvious code is deliberate, stated as a present-tense fact. Write for a reader long after this change: no history ("before", "used to", "once", dates, incident stories), no restating the code, no defending your choices. The story of a change goes in its commit, PR and `CHANGELOG.md`; an incident goes in its replay and its invariant. Keep each to one to three lines.
+A comment says what the code can't: what a symbol does when its name leaves it ambiguous, a contract or invariant another module relies on, or why non-obvious code is deliberate, stated as a present-tense fact. Write for a reader long after this change: no history ("before", "used to", "once", dates, incident stories), no restating the code, no defending your choices. The story of a change goes in its commit, PR and its `changes/` file; an incident goes in its replay and its invariant. Keep each to one to three lines.
 
 ## Writing Markdown
 
@@ -118,4 +118,4 @@ The pages at radar-agent.dev live in `docs/site/`, so a change and its docs land
 
 ## Done means
 
-`pnpm check` passes (lint, typecheck, tests and the docs snippet check; `pnpm format` fixes formatting), and new behaviour has a test. No runtime dependencies beyond TypeBox (the database contracts) without a strong reason (see `CONTRIBUTING.md`). No SQL outside `src/data/` and modules' own `data/`, no import cycles, no import up a layer, no import of a module from outside its folder (`test/architecture.test.ts`), and every module removable (`pnpm check:removable`). A user-visible change updates `docs/site/` and `CHANGELOG.md`, and `node scripts/docs/check-snippets.ts` passes.
+`pnpm check` passes (lint, typecheck, tests and the docs snippet check; `pnpm format` fixes formatting), and new behaviour has a test. No runtime dependencies beyond TypeBox (the database contracts) without a strong reason (see `CONTRIBUTING.md`). No SQL outside `src/data/` and modules' own `data/`, no import cycles, no import up a layer, no import of a module from outside its folder (`test/architecture.test.ts`), and every module removable (`pnpm check:removable`). A user-visible change updates `docs/site/` and adds its own file to `changes/` (`changes/README.md`; never edit `CHANGELOG.md` directly, so pull requests merge in any order), and `node scripts/docs/check-snippets.ts` passes.

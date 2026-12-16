@@ -117,7 +117,7 @@ The folders form five layers, lowest first: `lib`, `data`, the domain (records, 
 
 - `pnpm check` passes. CI runs the same on every pull request, and the `gate` check must pass before it can merge.
 - New behaviour has a test.
-- User-visible changes update the docs and [CHANGELOG.md](CHANGELOG.md) under *Unreleased*. The pages at [radar-agent.dev](https://radar-agent.dev) are in `docs/site/`; the command and config reference are generated from the code, and `node scripts/docs/check-snippets.ts` checks every command and setting the pages use. Changes are released from the changelog by the release workflow, so write the entry for the person reading it.
+- User-visible changes update the docs and add a file to [changes/](changes/README.md) for the changelog (never `CHANGELOG.md` itself, so pull requests don't conflict). The pages at [radar-agent.dev](https://radar-agent.dev) are in `docs/site/`; the command and config reference are generated from the code, and `node scripts/docs/check-snippets.ts` checks every command and setting the pages use. `node scripts/release.ts` folds those files into `CHANGELOG.md`, and changes are released from it by the release workflow, so write the entry for the person reading it.
 - Keep it focused: one change per pull request.
 
 By contributing, you agree your work is licensed under the project's [Apache License 2.0](LICENSE), including its patent grant (section 3), as section 5 of the license says. There's no CLA.

@@ -1,5 +1,6 @@
-// Prepares a release: sets the version in package.json and moves CHANGELOG.md's [Unreleased] section under that
-// version with today's date, leaving a fresh [Unreleased] above it. Run it on a branch and open a pull request; once
+// Prepares a release: sets the version in package.json and moves CHANGELOG.md's [Unreleased] section, together with
+// every entry waiting in changes/ (one file per change, removed here), under that version with today's date, leaving a
+// fresh [Unreleased] above it. Run it on a branch and open a pull request; once
 // it's merged, .github/workflows/release.yml stages the version main names. No dependencies.
 //
 //   node scripts/release.ts <version> [--notes <file>]
@@ -7,7 +8,7 @@
 // <version> is x.y.z or a prerelease (0.2.0-beta.3), or a keyword from the version in package.json: patch, minor, major,
 // or alpha, beta, rc to count up a prerelease (see bump). --notes also writes the section's text to a file. Refuses an
 // empty [Unreleased], a version that isn't newer (by semver: 0.2.0-beta.3 < 0.2.0-rc.1 < 0.2.0), and a malformed one.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -80,8 +81,43 @@ if (start < 0) fail("CHANGELOG.md has no ## [Unreleased] section");
 const bodyStart = changelog.indexOf("\n", start) + 1;
 const following = changelog.slice(bodyStart).search(/^## \[/m);
 const bodyEnd = following < 0 ? changelog.length : bodyStart + following;
-const notes = changelog.slice(bodyStart, bodyEnd).trim();
-if (!notes) fail("CHANGELOG.md's [Unreleased] section is empty: nothing to release");
+/** Keep a Changelog's section order; a section not named here sorts after these. */
+const ORDER = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"];
+/** Splits a changelog body into its `### Section` parts, each trimmed; text before the first heading is under "". */
+const sections = (text: string): Map<string, string> => {
+  const out = new Map<string, string[]>();
+  let at = "";
+  for (const line of text.split("\n")) {
+    const h = line.match(/^### (.+?)\s*$/);
+    if (h) at = h[1] as string;
+    else out.set(at, [...(out.get(at) ?? []), line]);
+  }
+  return new Map([...out].map(([k, v]) => [k, v.join("\n").trim()]).filter(([, v]) => v) as [string, string][]);
+};
+const changesDir = join(ROOT, "changes");
+const fragments = (() => {
+  try {
+    return readdirSync(changesDir)
+      .filter((f) => f.endsWith(".md") && f !== "README.md")
+      .sort();
+  } catch {
+    return [];
+  }
+})();
+const merged = new Map([...sections(changelog.slice(bodyStart, bodyEnd))].map(([k, v]) => [k, [v]]));
+for (const f of fragments) {
+  for (const [name, body] of sections(readFileSync(join(changesDir, f), "utf8"))) {
+    if (!name) fail(`changes/${f} has text before its first ### section`);
+    if (!ORDER.includes(name)) fail(`changes/${f}: ### ${name} isn't a changelog section (${ORDER.join(", ")})`);
+    merged.set(name, [...(merged.get(name) ?? []), body]);
+  }
+}
+const rank = (name: string) => (name === "" ? -1 : ORDER.includes(name) ? ORDER.indexOf(name) : ORDER.length);
+const notes = [...merged]
+  .sort(([a], [b]) => rank(a) - rank(b))
+  .map(([name, bodies]) => (name ? `### ${name}\n\n${bodies.join("\n")}` : bodies.join("\n")))
+  .join("\n\n");
+if (!notes) fail("CHANGELOG.md's [Unreleased] section and changes/ are empty: nothing to release");
 
 const rest = changelog.slice(bodyEnd).replace(/^\n+/, "");
 const date = Temporal.Now.plainDateISO().toString();
@@ -92,4 +128,7 @@ writeFileSync(
 pkg.version = version;
 writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 if (notesAt) writeFileSync(notesAt, `${notes}\n`);
-console.log(`release: ${version} (${date}); CHANGELOG.md and package.json updated${notesAt ? `, notes in ${notesAt}` : ""}`);
+for (const f of fragments) rmSync(join(changesDir, f));
+console.log(
+  `release: ${version} (${date}); CHANGELOG.md and package.json updated${notesAt ? `, notes in ${notesAt}` : ""}${fragments.length ? `, ${fragments.length} entries from changes/ folded in` : ""}`,
+);

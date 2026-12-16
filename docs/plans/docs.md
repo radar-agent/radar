@@ -87,7 +87,7 @@ Only one real constraint: the worker-machine guide must say what's set on the hu
 ## 3. Where the plan departs from the brief (agreed in review)
 
 1. **GitHub is out of the quickstart.** The demo needs no git host.
-2. **The changelog stays hand-written.** `CHANGELOG.md` explains changes to users in plain language; commit subjects don't. The release step (product work 5) stamps *Unreleased* with a version, tags, publishes and makes the GitHub release from that section, and the site renders the file.
+2. **The changelog stays hand-written.** `CHANGELOG.md` explains changes to users in plain language; commit subjects don't. Each change adds its own file to `changes/`, and the release step (product work 5) folds them and *Unreleased* under a version, tags, publishes and makes the GitHub release from that section, and the site renders the file.
 3. **"Five minutes" starts after the prerequisites.** Node 26 and a logged-in agent (and no longer Herdr) come first, shown as a checklist with one command each.
 4. **A small launch.** Nine pages, not twenty. Every page is something to keep true in a project that changes weekly.
 5. **The code work comes first and is product work.** Herdr-less runs, the command table and the config schema are worth doing for Radar itself; the docs are one of their consumers.
@@ -233,7 +233,7 @@ docs/plans/                     repo only
 
 GitHub Actions builds (generation needs Node 26 and Radar's code); Cloudflare serves.
 
-- `.github/workflows/docs.yml`, on PRs touching `docs/**`, `site/**`, `scripts/docs/**`, `src/**`, `CHANGELOG.md`, `SECURITY.md`, `README.md`, and on pushes to `main`:
+- `.github/workflows/docs.yml`, on PRs touching `docs/**`, `site/**`, `scripts/docs/**`, `src/**`, `CHANGELOG.md`, `changes/**`, `SECURITY.md`, `README.md`, and on pushes to `main`:
   1. `node scripts/docs/generate.ts`, `node scripts/docs/check-snippets.ts`
   2. in `site/`: `pnpm install --frozen-lockfile`, `pnpm build` (its `postbuild` step), link check
   3. on a PR: `wrangler versions upload --preview-alias pr-<n>` and a comment with the preview URL; on `main`, `wrangler deploy` to `radar-agent.dev`. (Cloudflare's newer `wrangler preview` would do the same; the spike picks whichever works on the free plan.)

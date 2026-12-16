@@ -2,7 +2,7 @@
 #
 # main is protected, so this workflow never commits. A release starts as a pull request that bumps the version:
 #   node scripts/release.ts patch      # or minor, major, x.y.z; a prerelease: 0.2.0-beta.1, then beta, rc (see the script)
-# which sets package.json and moves CHANGELOG's [Unreleased], merged like any other change. Then run this on main:
+# which sets package.json and moves CHANGELOG's [Unreleased] and the files in changes/, merged like any other change. Then run this on main:
 #   release   releases the version package.json names. It checks the code, shows what the package would contain and,
 #             with "stage" ticked, stages it on npm, tags the commit vX.Y.Z and drafts a GitHub release from the
 #             changelog. A release (0.2.0) goes to npm's latest; a prerelease (0.2.0-beta.3) to the dist-tag its name
