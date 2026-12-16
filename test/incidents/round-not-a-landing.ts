@@ -52,6 +52,9 @@ export default {
   start: { start: new Date().toISOString() },
   async run(sim) {
     const restore = radarOnPath(sim);
+    // A script runs with the agent's environment, which drops the tests' GIT_* identity: give the repo its own.
+    g(sim.w.clone, "config", "user.name", "t");
+    g(sim.w.clone, "config", "user.email", "t@t");
     try {
       mkdirSync(sim.w.home.roles, { recursive: true });
       writeFileSync(
