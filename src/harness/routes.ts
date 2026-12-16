@@ -69,8 +69,13 @@ export type RouteQuestion = {
   /** Radar's home, for an advisor that reads files there (the plugins module: a ticket's skills). */
   home?: Home;
   role: string;
+  /** The stage the run is (src/tasks/stages.ts), when the asker knows it. */
+  stage?: string;
   ticket: { id: string; title: string; labels: string[]; repo: string | null };
   routes: Route[];
+  /** Why a configuration can't start this run now (a layer switched off, its harness missing, its connection held),
+   *  or null: the same check the pick makes, so an advisor can pass over what wouldn't run. */
+  blocked?: (r: Route) => string | null;
 };
 /** An advisor's answer: the configurations to try instead, best first, and why, in a line. `tag`: what the advisor
  *  needs to find this run again (an experiment's arm), kept on the run's `route_advised` event. */

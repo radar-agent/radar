@@ -110,6 +110,7 @@ test("every quoted value a command's help shows is text to the policy, or named 
     "role new --script",
     "role new --models",
     "role set --models",
+    "improve try --models",
     "repo step <command>",
     "google json --fields",
     "google sheet --range",

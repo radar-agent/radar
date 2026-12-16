@@ -3,7 +3,8 @@
 // runs nothing. It's confounded: configurations got different tickets, so its numbers point at what's worth testing,
 // they don't prove a configuration better.
 import type { Db } from "../data/db.ts";
-import { defaultRole } from "../tasks/stages.ts";
+import { type KindQuestion, taskKind } from "../tasks/kinds.ts";
+import { allStages, defaultRole, STAGE, stageOf } from "../tasks/stages.ts";
 import { type ScoredRun, scoredRuns, ticketEventCounts } from "./data/runs.ts";
 
 /** A run handed its ticket back (to the person, or as done). */
@@ -15,22 +16,41 @@ export const failed = (r: Pick<ScoredRun, "outcome" | "error">) =>
 /** What happened to a ticket after its work, counted against the configuration that did its first run. */
 const TICKET_SIGNS = { rounds: "pr_round", stepBacks: "review_stepback", escalations: "escalated" } as const;
 
-/** The kind of work a ticket is: its labels first, then a conventional prefix on its title, then research for work
- *  outside a repo. Results are kept per type because which configuration suits depends on the work. */
-export function taskType(t: { repo: string | null; labels: string[]; title: string }): string {
-  const by: [RegExp, string][] = [
-    [/^(docs?|documentation)$/i, "docs"],
-    [/^tests?$/i, "tests"],
-    [/^(bug|fix)$/i, "fix"],
-    [/^(feature|feat)$/i, "feature"],
-    [/^refactor$/i, "refactor"],
-    [/^research$/i, "research"],
-  ];
-  for (const l of t.labels) for (const [re, type] of by) if (re.test(l)) return type;
+/** Labels that name a kind of a ticket's own work. */
+const LABEL_TYPES: [RegExp, string][] = [
+  [/^(docs?|documentation)$/i, "docs"],
+  [/^tests?$/i, "tests"],
+  [/^(bug|fix)$/i, "fix"],
+  [/^(feature|feat)$/i, "feature"],
+  [/^refactor$/i, "refactor"],
+  [/^research$/i, "research"],
+];
+const TITLE_TYPES: Record<string, string> = { doc: "docs", docs: "docs", test: "tests", tests: "tests", feat: "feature" };
+
+/** The kind of work a run is, which results are kept by because which configuration suits depends on the work: what a
+ *  module that knows the ticket's kind says (TASK_KINDS), else the stage when it isn't the ticket's own work (a PR
+ *  round, a plan, a step-back; without a stage, the one whose role the run is), else the labels, then a conventional
+ *  prefix on the title, then the stage itself (build in a repo, research outside one). */
+export function taskType(t: KindQuestion): string {
+  const known = taskKind(t);
+  if (known) return known;
+  const stage = t.stage ?? (t.role ? allStages().find((s) => s.role === t.role)?.id : undefined) ?? stageOf(t);
+  if (stage !== STAGE.build && stage !== STAGE.research) return stage;
+  for (const l of t.labels) for (const [re, type] of LABEL_TYPES) if (re.test(l)) return type;
   const prefix = /^(fix|docs?|tests?|feat|refactor|chore)\b/i.exec(t.title.trim())?.[1]?.toLowerCase();
-  if (prefix) return { doc: "docs", docs: "docs", test: "tests", tests: "tests", feat: "feature" }[prefix] ?? prefix;
-  return t.repo ? "other" : "research";
+  if (prefix) return TITLE_TYPES[prefix] ?? prefix;
+  return stage;
 }
+
+/** A run as a question about its kind of work. */
+export const kindQuestion = (r: Pick<ScoredRun, "ticket" | "title" | "labels" | "repo" | "stage" | "role">): KindQuestion => ({
+  id: r.ticket,
+  title: r.title,
+  labels: r.labels,
+  repo: r.repo,
+  stage: r.stage,
+  role: r.role,
+});
 
 export type ScoreRow = {
   role: string;
@@ -76,7 +96,7 @@ export function scorecard(db: Db, since: number, o: { role?: string } = {}): Sco
   const signs = ticketEventCounts(db, [...firstRoute.keys()], Object.values(TICKET_SIGNS));
   const groups = new Map<string, ScoredRun[]>();
   for (const r of runs) {
-    const key = [roleOf(r), taskType(r), r.route].join("\u0000");
+    const key = [roleOf(r), taskType(kindQuestion(r)), r.route].join("\u0000");
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   const rows: ScoreRow[] = [];
