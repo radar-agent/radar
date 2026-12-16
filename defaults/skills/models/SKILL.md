@@ -23,7 +23,7 @@ The brief says whether each provider may train on what it's sent. Never send the
 
 Small models (tagged `small`, or a model on the person's own server) are fine at bounded work and poor at judgement, and every miss costs frontier review. Give them work with a clear, bounded answer: lookups, code searches, docs, small planned fixes. Not design calls or changes across many files.
 
-The conductor and the review gate guard their code work: a frontier planner writes the spec first (a `Plan:` ticket blocks the code ticket); commits off the ticket's branch or outside the plan are sent back before any review; a run past `smallRunMinutes`, a second failed check or one blocked review moves the ticket to a frontier model (labelled `escalated`). For a change too small to be worth a planning run, write the spec into the brief yourself (`Files: a.ts, a.test.ts` and `Lines: 6`): the gate checks against it and files no plan.
+The conductor and the review gate guard their code work: a frontier planner writes the spec first (a `Plan:` ticket blocks the code ticket); commits off the ticket's branch or outside the plan are sent back before any review; a run past `smallRunMinutes`, a second failed check or one blocked review moves the ticket to a frontier model (labelled `escalated`). For a change too small to be worth a planning run, write the spec into the brief yourself (`Files: a.ts, a.test.ts`, or a list under `Files:`, and `Lines: 6`): the gate checks against it and files no plan.
 
 ## Limits and caps
 
