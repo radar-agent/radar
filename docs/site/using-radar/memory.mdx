@@ -277,7 +277,11 @@ planning-2026-12-03.md: stored as src-plt22e; the conductor reads it next (or ra
 
 </Output>
 
-Files saved to `~/.radar/drop`, or dropped anywhere on the web UI, are read the same way, and so are Gemini meeting notes in Google Drive once Google is connected (on the schedule set on the **Services** page). A meeting that couldn't be read can be tried again with `radar ingest --retry <src-id>`. What comes out:
+Files saved to `~/.radar/drop`, or dropped anywhere on the web UI, are read the same way, and so are Gemini meeting notes in Google Drive once Google is connected (on the schedule set on the **Services** page). A meeting that couldn't be read can be tried again with `radar ingest --retry <src-id>`.
+
+Each meeting is read once, however it arrives. If you run `radar ingest` on a file while Radar's own pass is already reading it, the second one says the meeting is being read and leaves it, so nothing is recorded twice. An edited file has different words, so it's a new meeting to read; the same file again is recognised and skipped. If a pass crashes partway, the meeting is read on the next pass (at once if the crashed process is gone, otherwise after an hour).
+
+What comes out:
 
 - **Commitments**, quoting the line: `radar get commitments --status open`, and the web UI's **Meetings** page (yours first, then others'). Radar hears about each one the day before it's due and again once it's overdue, and turns yours into tickets or reminders before they slip. `radar patch commitment <id> --status done` closes one.
 - **Decisions**, in the journal.
