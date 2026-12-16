@@ -10,17 +10,22 @@ export default defineCommand({
   help: 'radar proposal accept <id> --why "…" [--brief "…"] | reject <id> --why "…"   (the lead) decide a worker\'s proposal',
   context: { proc: "cli", console: "off" },
   run: (c, a) => {
-    const brief = flag(a, "brief");
-    const { ticket: t, pr, round, noRound } = acceptWithRound(c.db, c.actor, need(a.pos[0], "ticket id"), flag(a, "why") ?? "", brief);
+    const {
+      ticket: t,
+      pr,
+      round,
+      noRound,
+      rebriefed,
+    } = acceptWithRound(c.db, c.actor, need(a.pos[0], "ticket id"), flag(a, "why") ?? "", flag(a, "brief"));
     const target = stepBackTarget(t);
     const how = pr
       ? round
         ? `; ${round.id} runs the next round on ${pr} on the revised brief`
         : `; rounds on ${pr} resume${noRound ? ` (no round queued: ${noRound})` : ""}`
       : target
-        ? `; ${target} is back on the queue${brief ? " on the revised brief" : ""}`
+        ? `; ${target} is back on the queue${rebriefed ? " on the revised brief" : ""}`
         : t.status === "todo"
-          ? brief
+          ? rebriefed
             ? " on the revised brief"
             : ": its commits land locally, so it hands back once more through review, then lands"
           : "";

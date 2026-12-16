@@ -22,6 +22,17 @@ export function approvedSince(db: Db, id: string, after: number): boolean {
   );
 }
 
+/** Whether `id`'s brief was changed after its last hand-back with an outcome (`outcome`): false when it has none. */
+export function briefChangedSinceOutcome(db: Db, id: string): boolean {
+  return Boolean(
+    stmt(
+      db,
+      `SELECT 1 FROM events WHERE ticket = ? AND kind = 'updated' AND json_extract(payload, '$.changes.brief') IS NOT NULL
+          AND seq > (SELECT MAX(seq) FROM events WHERE ticket = ? AND kind = 'outcome')`,
+    ).get(id, id),
+  );
+}
+
 /** Proposals accepted and rejected since `since` (nulls when there were none). */
 export function proposalDecisions(db: Db, since: number): { a: number | null; r: number | null } {
   return stmt(
