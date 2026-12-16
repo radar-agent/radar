@@ -92,6 +92,8 @@ export type RunEnd = {
   /** The checkout step that failed before the agent started (src/pool/steps.ts), with what it printed. */
   setup?: { step: string; output: string };
   lastWords: string;
+  /** The agent's final message, as its harness's stream reports it (StreamFold's text); absent when it has none. */
+  reply?: string;
   /** Its last steps, for a stopped run's handoff. */
   steps: string[];
   usage: Usage;

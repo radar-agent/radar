@@ -21,6 +21,8 @@ The review gate runs on code a worker hands back from a checkout (a working copy
 
 Rounds on a pull request aren't gated: the PR's own checks and reviewers are their gate ([Pull requests](/docs/automation/pull-requests)). Nor is work from read-only roles.
 
+**A hand-back written instead of run.** Smaller models sometimes end their run with the `radar done` command typed in their last message, never run. When that message holds exactly one `radar done` for the worker's own task, and nothing else would have to run with it, Radar applies it as if the worker had run it: the same checks, then the gate. The task's history marks it `handback_from_reply`. Radar never runs anything else from the message. If the message holds two such commands, one for another task, one that needs a shell (a `$(…)` or a pipe), or one that isn't ready (uncommitted changes, no pull request draft), the task waits in your inbox as before, with the reason in its handoff.
+
 <Flow
   title="One hand-back through the gate"
   steps={[

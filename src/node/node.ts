@@ -37,6 +37,7 @@ import { discover } from "../harness/registry.ts";
 import { Herdr, herdrRunning } from "../herdr/client.ts";
 import { HerdrLauncher } from "../herdr/launcher.ts";
 import { endOrphanViewers, endViewer } from "../herdr/panes.ts";
+import { parse } from "../lib/argv.ts";
 import { loadConfig } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
@@ -62,6 +63,7 @@ export function nodeOffers(d: Discovery): NodeOffers {
   return { harnesses: d.harnesses.filter((h) => h.installed).map((h) => h.name), connections };
 }
 
+import { doneRequest, LEAD_DECIDES } from "../conductor/handback.ts";
 import { runAgent, type WorkerCtx } from "../conductor/worker.ts";
 import type { Beat, RunEnd, StartInfo, WorkerApi } from "../conductor/worker-api.ts";
 import type { Ledger } from "../harness/harness.ts";
@@ -783,10 +785,10 @@ export async function forwardCli(argv: string[], c: WorkerCtx | null): Promise<n
     if (t?.branch && slot) {
       const g = (...args: string[]) => git(slot.path, args);
       const base = `refs/heads/radar-start/${id}`;
-      // As cmdDone decides: a code hand-back goes to review unless --status says otherwise, and the lead decides an
-      // already-done or a proposal before anything is checked.
-      const opt = (name: string) => (argv.includes(`--${name}`) ? argv[argv.indexOf(`--${name}`) + 1] : undefined);
-      const wantsReview = (opt("status") ?? "review") === "review" && !["already-done", "propose"].includes(opt("outcome") ?? "");
+      // As `radar done` reads it (doneRequest): a code hand-back goes to review unless --status says otherwise, and the
+      // lead decides an already-done or a proposal before anything is checked.
+      const req = doneRequest(c.db, parse(argv.slice(1)));
+      const wantsReview = !("why" in req) && req.to === "review" && !(req.outcome && LEAD_DECIDES.includes(req.outcome));
       if (wantsReview && g("status", "--porcelain", "--untracked-files=normal").stdout.trim()) {
         process.stderr.write(
           "radar: not ready to hand back: there are uncommitted changes: commit what belongs in the change, and remove the rest\n",

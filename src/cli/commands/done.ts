@@ -1,10 +1,8 @@
 // `radar done <id>`: hand a ticket and its checkout back (src/conductor/handback.ts).
 import { Type } from "typebox";
-import { handBack } from "../../conductor/handback.ts";
-import type { Outcome } from "../../conductor/worker.ts";
-import { FINISH_TO, type FinishTo } from "../../tasks/finish.ts";
+import { doneRequest, handBack } from "../../conductor/handback.ts";
 import { mustGet } from "../../tasks/tickets.ts";
-import { bool, flag, need, UsageError } from "../args.ts";
+import { UsageError } from "../args.ts";
 import { defineCommand } from "../command.ts";
 import { out, stopMessage } from "../output.ts";
 
@@ -32,19 +30,17 @@ export default defineCommand({
   },
   context: { proc: "cli", console: "info" },
   run: (c, a) => {
-    const id = need(a.pos[0], "ticket id");
+    const req = doneRequest(c.db, a);
+    if ("why" in req) throw new UsageError(req.why);
+    const { id } = req;
     const t = mustGet(c.db, id);
-    // Code tickets go to review by default (someone looks at the branch); others to done.
-    const to = (flag(a, "status") ?? (bool(a, "review") ? "review" : t.repo ? "review" : "done")) as FinishTo;
-    if (!FINISH_TO.includes(to)) throw new UsageError(`--status is one of ${FINISH_TO.join(", ")}`);
     // A worker passes its own epoch; anyone else hands back the current run.
     const own = process.env.RADAR_TICKET === id && Boolean(process.env.RADAR_EPOCH);
     const remote = own ? process.env.RADAR_REMOTE_RUN || null : null;
-    const handoff = flag(a, "handoff");
     const r = handBack(c, id, {
-      to,
-      ...(handoff !== undefined ? { handoff } : {}),
-      outcome: (flag(a, "outcome") ?? null) as Outcome | null,
+      to: req.to,
+      ...(req.handoff !== undefined ? { handoff: req.handoff } : {}),
+      outcome: req.outcome,
       own,
       ...(own ? { epoch: Number(process.env.RADAR_EPOCH) } : {}),
       remote,
