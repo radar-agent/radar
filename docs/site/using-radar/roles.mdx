@@ -79,7 +79,7 @@ What each part means:
 
 | Part | What it is |
 |---|---|
-| **Tools** | What the agent may use: read files, search, run commands, edit, the web. **Read-only** means it may run only commands that change nothing. **Commits** says whether it keeps what it changes (a reviewer doesn't). |
+| **Tools** | What the agent may use: read files, search, run commands, edit, the web. **Read-only** means it may run only commands that change nothing: it writes only to temp folders, and of git it runs only reads (`log`, `diff`, `show`, `status`, `merge-base`, `fetch`, `stash list`), never one that changes its files, the index or a branch. **Commits** says whether it keeps what it changes (a reviewer doesn't); a role that doesn't commit never moves its branch (no commits, merges, rebases, resets, stashes, switches or new branches). |
 | **MCP servers** | The connected tools it may call beyond the code: a [service](/docs/integrations/tools-and-services)'s, or a server you added with `radar mcp add`. |
 | **Services** | The services whose read commands it may run (`radar <service> <verb>`). |
 | **Tier** | `frontier` or `small`: the size of model the role needs, used when it has no models of its own. |

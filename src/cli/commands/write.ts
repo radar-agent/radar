@@ -6,6 +6,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "write",
+  text: { pos: 0 },
   help: 'radar write "<brief>" [--kind email|chat|support|social|github|doc|release-notes|readme] [--audience customer|teammate|leadership|buyer|public] [--voice v] [--context file]',
   context: { proc: "cli", console: "info" },
   run: (c, a) => {

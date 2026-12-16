@@ -6,6 +6,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "handoff",
+  text: { pos: 1 },
   help: 'radar handoff <id> "<text>"   replace the ticket\'s handoff note',
   context: { proc: "cli" },
   run: (c, a) => {

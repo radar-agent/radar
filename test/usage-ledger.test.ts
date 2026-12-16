@@ -11,7 +11,7 @@ import { foldTranscript } from "../src/harness/claude/transcript.ts";
 import { recordUsage } from "../src/harness/index.ts";
 import { checkInvariants } from "../src/invariants/invariants.ts";
 import { DEFAULT_CONFIG } from "../src/lib/config.ts";
-import { program } from "../src/policy/shell.ts";
+import { program } from "../src/policy/text.ts";
 import { addRepo } from "../src/pool/pool.ts";
 import { createStream } from "../src/tasks/streams.ts";
 import { claim, createTicket } from "../src/tasks/tickets.ts";

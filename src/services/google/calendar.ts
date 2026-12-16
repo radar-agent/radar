@@ -99,6 +99,7 @@ export const calendarActions: Action[] = [
   },
   {
     verb: "events",
+    text: { flags: ["search"] },
     access: "read",
     help: 'radar google events [--from <date>] [--to <date>] [--search "<words>"] [--calendar <id>]   events (the next 7 days by default)',
     async run(c, a) {
@@ -112,6 +113,7 @@ export const calendarActions: Action[] = [
   },
   {
     verb: "event",
+    text: { flags: ["where", "notes"] },
     access: "write",
     help: [
       'radar google event --title "<t>" --start <when> [--end <when> | --minutes 30 | --date <day>] [--where "…"] [--notes "…"] [--meet]',
@@ -128,6 +130,7 @@ export const calendarActions: Action[] = [
   },
   {
     verb: "invite",
+    text: { flags: ["where", "notes"] },
     access: "write",
     help: 'radar google invite --with <emails> --title "<t>" --start <when> [--end <when> | --minutes 30] [--where "…"] [--notes "…"] [--meet]   Google emails each guest',
     send: {

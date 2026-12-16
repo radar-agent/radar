@@ -84,6 +84,7 @@ export const docsActions: Action[] = [
   },
   {
     verb: "edit",
+    text: { flags: ["replace", "with"] },
     access: "write",
     help: [
       'radar google edit <doc> [--append <file|->] [--prepend <file|->] [--replace "<old>" --with "<new>"] [--fill key=value]…',

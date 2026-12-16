@@ -5,6 +5,7 @@ import { change, MODELS_CONTEXT } from "./shared.ts";
 
 export default defineCommand({
   name: "models note",
+  text: { pos: 1 },
   help: 'radar models note <target> "<text>" [--tag fast]...   your notes on a model or connection (the lead reads them)',
   context: MODELS_CONTEXT,
   run: (c, a) => {

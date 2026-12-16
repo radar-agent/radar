@@ -7,6 +7,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "classify",
+  text: { pos: 0 },
   help: 'radar classify "<message>"       how Radar reads a message: ruling, instruction, suggestion, question',
   context: { proc: "cli", console: "info" },
   run: (_c, a) => {

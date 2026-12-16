@@ -178,7 +178,20 @@ export function normalizeCommand(cmd: string): { code: string; flat: string } {
 }
 
 /** Wrappers that run the command after them: `sudo`, `env A=b`, `nohup`, `timeout 60`, `xargs -0` … */
-const WRAPPERS = new Set(["sudo", "time", "env", "nice", "nohup", "exec", "command", "builtin", "xargs", "stdbuf", "caffeinate", "doas"]);
+export const WRAPPERS = new Set([
+  "sudo",
+  "time",
+  "env",
+  "nice",
+  "nohup",
+  "exec",
+  "command",
+  "builtin",
+  "xargs",
+  "stdbuf",
+  "caffeinate",
+  "doas",
+]);
 /** A segment's words with environment assignments and wrappers dropped: the program first. */
 export function programWords(seg: string): string[] {
   const w = words(seg.replace(/^[({\s]+|[)}\s]+$/g, ""));
@@ -245,9 +258,9 @@ export function touches(code: string, cwd: string): { touches: Touch[]; named: {
   const named: { path: string; prog: string }[] = [];
   let unknown = false;
   let here = cwd;
-  const add = (word: string | undefined, how: Touch["how"]) => {
+  const add = (word: string | undefined, how: Touch["how"], at = here) => {
     if (!word || /^&\d*$|^-$/.test(word)) return;
-    const p = expandPath(word, here);
+    const p = expandPath(word, at);
     if (p) out.push({ path: p, how });
     else unknown = true;
   };
@@ -333,6 +346,17 @@ export function touches(code: string, cwd: string): { touches: Touch[]; named: {
         if (!args.includes("-readonly") && !reads) add(pos[0], "write");
         break;
       }
+      case "git": {
+        // Relative to the directory `git -C` runs in.
+        const g = splitGit(args);
+        const at = g.opts.indexOf("-C");
+        const dir = at < 0 ? here : expandPath(g.opts[at + 1] ?? "", here);
+        for (const f of gitFiles(g)) {
+          if (dir) add(f, "write", dir);
+          else unknown = true;
+        }
+        break;
+      }
       case "curl":
       case "wget": {
         // curl -o FILE; wget -O FILE (wget's -o is its log, also a file it writes).
@@ -391,11 +415,11 @@ export function netProblem(seg: string): string | null {
 
 // --------------------------------------------------------------------------------------------- git config
 const GIT_OPTS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
-/** A git segment's subcommand and its arguments, past git's own options. */
-export function gitArgs(seg: string): { sub: string; args: string[]; opts: string[] } | null {
-  const w = programWords(seg);
-  if (base(w[0] ?? "") !== "git") return null;
-  let i = 1;
+export type GitCall = { sub: string; args: string[]; opts: string[] };
+/** A git command's words after `git`: its own options (`-C dir`, `-c a=b`, `--no-pager`), its subcommand and that's
+ *  arguments. */
+export function splitGit(w: string[]): GitCall {
+  let i = 0;
   const opts: string[] = [];
   while (i < w.length && /^-/.test(w[i] as string)) {
     opts.push(w[i] as string);
@@ -403,6 +427,36 @@ export function gitArgs(seg: string): { sub: string; args: string[]; opts: strin
     i++;
   }
   return { sub: w[i] ?? "", args: w.slice(i + 1), opts };
+}
+/** A git segment's subcommand and its arguments, past git's own options. */
+export function gitArgs(seg: string): GitCall | null {
+  const w = programWords(seg);
+  return base(w[0] ?? "") === "git" ? splitGit(w.slice(1)) : null;
+}
+
+/** The files a git command writes beside the repository's own state: a diff's or log's `--output`, an archive, a
+ *  bundle, patches (into `-o <dir>`, else the directory it runs in). */
+function gitFiles(g: GitCall): string[] {
+  const values = (...names: string[]) =>
+    g.args.flatMap((a, i) => {
+      if (names.includes(a)) return [g.args[i + 1] ?? ""];
+      const eq = /^(--[\w-]+)=(.*)$/s.exec(a);
+      return eq && names.includes(eq[1] as string) ? [eq[2] as string] : [];
+    });
+  const out = values("--output");
+  if (g.sub === "archive") out.push(...values("-o"));
+  if (g.sub === "bundle" && g.args[0] === "create")
+    out.push(
+      ...g.args
+        .slice(1)
+        .filter((a) => !a.startsWith("-"))
+        .slice(0, 1),
+    );
+  if (g.sub === "format-patch" && !g.args.includes("--stdout")) {
+    const dir = values("-o", "--output-directory");
+    out.push(...(dir.length ? dir : ["."]));
+  }
+  return out.filter(Boolean);
 }
 
 const CONFIG_READ_FLAGS =
@@ -416,59 +470,4 @@ export function gitConfigWrites(args: string[]): boolean {
   if (args.some((a) => /^(--get|--get-all|--get-regexp|--get-urlmatch|-l|--list)$/.test(a))) return false;
   const rest = args.filter((a, i) => !CONFIG_READ_FLAGS.test(a) && !/^(--type|--default|-f|--file|--blob)$/.test(args[i - 1] ?? ""));
   return rest.length >= 2;
-}
-
-/** Flags whose value is prose: a note's body, a brief, a commit message, a reason. */
-const TEXT_FLAG =
-  /(^|\s)(--body|--brief|--title|--why|--message|--text|--note|--description|--summary|--handoff|--question|--answer|-m)(=|\s+)$/;
-const blank = (s: string) => s.replace(/[^\n]/g, " ");
-
-/** Programs that read a heredoc as code in a language other than the shell's. */
-const INTERPRETER = /^(python[\d.]*|node|deno|bun|ruby|perl|php|lua)$/;
-
-/** `cmd` with the prose it carries blanked out, so the rules judge only what runs. Blanked: the body of a heredoc fed to `cat` or `tee` (writing a file, or
- *  `$(cat <<'EOF' …)` as a flag's value), and the quoted value of a prose flag (--body, --brief, -m …). A heredoc fed to
- *  another language (`python3 - <<EOF`) keeps its words but loses its `<` and `>`. Never blanked: a heredoc fed to a
- *  shell or anything else (`bash <<EOF` is code), or text the shell would expand (`$(…)` or backticks in
- *  double quotes or under an unquoted delimiter), so text can't hide a command. */
-export function withoutText(cmd: string): string {
-  const heredocs = cmd.replace(
-    /<<-?[ \t]*(['"]?)([A-Za-z_][\w-]*)\1([^\n]*)\n([\s\S]*?)\n([ \t]*)\2[ \t]*(?=\n|$)/g,
-    (whole: string, q: string, tag: string, rest: string, body: string, indent: string, at: number) => {
-      const line = cmd.slice(cmd.lastIndexOf("\n", at - 1) + 1, at);
-      const fedTo = (line.split(/\|\||&&|[|;]|\$\(/).at(-1) ?? "").trim().split(/\s+/)[0] ?? "";
-      const text = fedTo === "cat" || fedTo === "tee";
-      if (!text && !INTERPRETER.test(fedTo)) return whole;
-      if (!q && /\$\(|`/.test(body)) return whole;
-      // Another language's code isn't shell: its `<` and `>` (`if i>0:`) aren't redirections. Its words stay.
-      const kept = text ? blank(body) : body.replace(/[<>]/g, " ");
-      return `<<${q}${tag}${q}${rest}\n${kept}\n${indent}${tag}`;
-    },
-  );
-  return heredocs.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, (quoted: string, at: number) => {
-    if (!TEXT_FLAG.test(heredocs.slice(Math.max(0, at - 40), at))) return quoted;
-    if (quoted.startsWith('"') && /\$\(|`/.test(quoted)) return quoted;
-    return quoted[0] + blank(quoted.slice(1, -1)) + quoted[0];
-  });
-}
-
-/** The first program a shell command runs (git, pnpm, docker), for the usage ledger: past `cd`, environment
- *  assignments and wrappers (`sudo`, `time`, `timeout 60`, `env`), with its directory dropped. Null when there's none. */
-export function program(cmd: string): string | null {
-  for (const seg of segments(withoutText(cmd))) {
-    const words = seg
-      .replace(/^[({\s]+/, "")
-      .split(/\s+/)
-      .filter(Boolean);
-    while (words.length) {
-      const w = words[0] as string;
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || ["sudo", "time", "env", "nice", "exec", "command"].includes(w)) words.shift();
-      else if (w === "timeout") words.splice(0, /^\d/.test(words[1] ?? "") ? 2 : 1);
-      else break;
-    }
-    const first = words[0];
-    if (!first || first === "cd" || first === "pushd" || first === "popd" || first === "export" || first === "set") continue;
-    return first.replace(/^.*\//, "") || null;
-  }
-  return null;
 }

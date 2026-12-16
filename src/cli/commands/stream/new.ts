@@ -6,6 +6,7 @@ import { said, streamInput } from "./shared.ts";
 
 export default defineCommand({
   name: "stream new",
+  text: { flags: ["goal", "milestone", "done-when", "title-match"] },
   aliases: ["stream create"],
   help: `radar stream new <name> [--title "…"] [--base <trunk>] [--epic <id>] [--repo R] [--title-match "regex"]
           [--reserve N] [--checkouts repo=N,…] [--cap N] [--lend] [--priority N] [--land local|pr]

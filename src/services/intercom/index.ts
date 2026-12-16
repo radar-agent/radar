@@ -120,6 +120,7 @@ export const intercomService: Service = {
   actions: [
     {
       verb: "search",
+      text: { pos: 0 },
       access: "read",
       help: 'radar intercom search "<words>" [--state open|closed] [--since <date>]   conversations that mention them, newest first',
       async run(c, a) {

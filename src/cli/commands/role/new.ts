@@ -7,6 +7,7 @@ import { afterChange, patchOf, ROLE_CONTEXT } from "./shared.ts";
 
 export default defineCommand({
   name: "role new",
+  text: { flags: ["prompt"] },
   aliases: ["role create"],
   help: `radar role new <name> --description "…" [--from <role>] [--prompt "…" | --script "<commands>"] [--tier frontier|small]
                                [--skills a,b] [--domains a,b] [--budget N] [--models "<configuration> …"]

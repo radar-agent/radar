@@ -117,6 +117,7 @@ export const slidesActions: Action[] = [
   },
   {
     verb: "slides-fill",
+    text: { flags: ["replace", "with"] },
     access: "write",
     help: 'radar google slides-fill <deck> --fill key=value… [--replace "<old>" --with "<new>"]   fill {{key}} or replace text across the deck',
     async run(c, a) {

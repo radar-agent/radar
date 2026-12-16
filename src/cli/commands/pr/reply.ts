@@ -8,6 +8,7 @@ import { mediaBase, PR_CONTEXT, prCtx, scoped } from "./shared.ts";
 
 export default defineCommand({
   name: "pr reply",
+  text: { pos: 1 },
   help: 'radar pr reply <thread> "<text>" | --file f     radar pr resolve <thread>     radar pr comment "<text>"',
   context: PR_CONTEXT,
   run: (c, a) => {

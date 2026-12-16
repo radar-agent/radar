@@ -11,6 +11,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "new",
+  text: { pos: 0, flags: ["accept"] },
   help: [
     `radar new "<title>" [--repo R] [--priority 0-4] [--type task|bug|epic|chore] [--brief "..."]
           [--accept "..."]... [--blocked-by id,id] [--parent id] [--discovered-from id]

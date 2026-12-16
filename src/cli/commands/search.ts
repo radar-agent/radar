@@ -7,6 +7,7 @@ import { out } from "../output.ts";
 
 export default defineCommand({
   name: "search",
+  text: { pos: 0 },
   help: 'radar search "<words>" [--kind note,belief,rule,journal,source,ticket] [--limit 10]',
   tool: {
     doc: "Search Radar's memory: notes, beliefs, rules, the journal, sources and tickets.",

@@ -68,6 +68,7 @@ export function serviceCommands(services: Service[]): Command[] {
         defineCommand({
           name: `${s.id} ${act.verb}`,
           help: act.help,
+          ...(act.text ? { text: act.text } : {}),
           group: "services",
           context: { proc: "cli", console: "off" },
           run: async (c, a) => out(await asUsage(() => runAction(serviceCtx(c), s, act.verb, a))),

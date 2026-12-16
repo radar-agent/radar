@@ -20,7 +20,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { nowMs } from "../../lib/time.ts";
-import { program } from "../../policy/shell.ts";
+import { program } from "../../policy/text.ts";
 import { blockTokens, type Category, type Cats, zeroCats } from "../../usage/categories.ts";
 import type { Ledger, LedgerRequest, LedgerTool } from "../harness.ts";
 
