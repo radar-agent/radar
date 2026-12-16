@@ -1,25 +1,83 @@
-// The schema: core's migrations in order, each module's own (MODULE_SCHEMA), and the repair that adds what an edited
-// migration left out. Only src/data/db.ts applies them (openDb); `radar doctor` reports and repairs drift.
+// The schema: core's migrations, each module's own (MODULE_SCHEMA), and the repair that adds what an edited migration
+// left out. A migration is either positional (MIGRATIONS and a module's list, frozen: run by number) or named (a file
+// of its own, run once by name: src/data/migrations/README.md). Only src/data/db.ts applies them (openDb); `radar
+// doctor` reports and repairs drift.
 
 import { createHash } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { point } from "../lib/modules.ts";
 import type { Db } from "./db.ts";
 
-/** A module's tables: its migrations in order, each run once (`module_migrations` keeps how far each module got). A
- *  module's tables are its own: no core table refers to them, and a removed module's stay, unread. */
-export const MODULE_SCHEMA = point<string[]>("schema");
+/** A migration that runs once by name: `name` is its file's, `<YYYYMMDD>-<slug>`, and `sql` what the file exports. */
+export type Named = { name: string; sql: string };
+
+const NAME = /^\d{8}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** `.ts` run from src/, `.js` from dist/: a folder's migrations are compiled with the code that reads them. */
+const EXT = extname(fileURLToPath(import.meta.url));
+const load = createRequire(import.meta.url);
+
+/** The named migrations in `dir`, in name order. A folder that isn't there has none: tsc makes no dist/ folder for an
+ *  empty one. A file of this tree's kind that isn't named `<YYYYMMDD>-<slug>` or doesn't export SQL is refused. */
+export function namedMigrations(dir: URL): Named[] {
+  const path = fileURLToPath(dir);
+  if (!existsSync(path)) return [];
+  return readdirSync(path)
+    .filter((f) => extname(f) === EXT)
+    .sort()
+    .map((f) => {
+      const name = f.slice(0, -EXT.length);
+      if (!NAME.test(name)) throw new Error(`${join(path, f)}: a migration's file is named <YYYYMMDD>-<slug>${EXT}`);
+      const sql = (load(join(path, f)) as { default?: unknown }).default;
+      if (typeof sql !== "string" || !sql.trim()) throw new Error(`${join(path, f)}: a migration's file exports its SQL as default`);
+      return { name, sql };
+    });
+}
+
+/** Core's named migrations, applied after MIGRATIONS. */
+export const CORE_MIGRATIONS = new URL("./migrations/", import.meta.url);
+
+/** Where `schema_migrations` records each named migration that ran: core's by name, a module's as `<module>/<name>`.
+ *  openDb makes it before the first named migration runs; it's in every fresh build too. */
+export const LEDGER = `
+  CREATE TABLE IF NOT EXISTS schema_migrations (
+    name TEXT PRIMARY KEY,
+    at   INTEGER NOT NULL
+  );
+  `;
+
+/** A module's tables: its positional migrations (a list, run once each in order, `module_migrations` keeping how far
+ *  it got; frozen) and its folder of named ones (`new URL("./data/migrations/", import.meta.url)`, run after them).
+ *  A module's tables are its own: no core table refers to them, and a removed module's stay, unread. */
+export const MODULE_SCHEMA = point<string[] | URL>("schema");
+
+export type ModuleMigrations = { positional: string[]; named: Named[] };
 
 /** Each loaded module's migrations, by module id, in load order. */
-export function moduleMigrations(): [string, string[]][] {
-  const by = new Map<string, string[]>();
-  for (const o of MODULE_SCHEMA.owned()) by.set(o.module, [...(by.get(o.module) ?? []), ...o.item]);
+export function moduleMigrations(): [string, ModuleMigrations][] {
+  const by = new Map<string, ModuleMigrations>();
+  for (const o of MODULE_SCHEMA.owned()) {
+    const m = by.get(o.module) ?? { positional: [], named: [] };
+    if (o.item instanceof URL) m.named.push(...namedMigrations(o.item));
+    else m.positional.push(...o.item);
+    by.set(o.module, m);
+  }
   return [...by];
 }
 
-/** Every migration a fresh database gets: core's, then each loaded module's. */
-const allMigrations = () => [...MIGRATIONS, ...moduleMigrations().flatMap(([, m]) => m)];
+/** Every migration a fresh database gets, in the order openDb applies them: core's positional, the ledger, core's
+ *  named, then each loaded module's positional and named. */
+const allMigrations = () => [
+  ...MIGRATIONS,
+  LEDGER,
+  ...namedMigrations(CORE_MIGRATIONS).map((m) => m.sql),
+  ...moduleMigrations().flatMap(([, m]) => [...m.positional, ...m.named.map((n) => n.sql)]),
+];
 
+/** Frozen: a new core migration is a file of its own in src/data/migrations/ (test/named-migrations.test.ts). */
 export const MIGRATIONS: string[] = [
   // 1: tickets, relations, events, repos, slots.
   `

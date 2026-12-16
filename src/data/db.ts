@@ -5,11 +5,20 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { redactValue } from "../lib/redact.ts";
 import { nowMs } from "../lib/time.ts";
-import { MIGRATIONS, moduleMigrations, repairSchema, schemaHash } from "./schema.ts";
+import { CORE_MIGRATIONS, LEDGER, MIGRATIONS, moduleMigrations, type Named, namedMigrations, repairSchema, schemaHash } from "./schema.ts";
 
 export type Db = DatabaseSync;
 
-export { type Drift, MIGRATIONS, MODULE_SCHEMA, repairSchema, schemaDrift } from "./schema.ts";
+export {
+  type Drift,
+  MIGRATIONS,
+  MODULE_SCHEMA,
+  moduleMigrations,
+  type Named,
+  namedMigrations,
+  repairSchema,
+  schemaDrift,
+} from "./schema.ts";
 
 const statements = new WeakMap<Db, Map<string, StatementSync>>();
 
@@ -44,26 +53,32 @@ export function openDb(path: string): Db {
 }
 
 function migrate(db: Db): void {
-  const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-  for (let v = version; v < MIGRATIONS.length; v++) {
+  // Positional migrations by number. Each step checks again under the write lock, as another process may have run it.
+  const version = () => (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+  for (let v = version(); v < MIGRATIONS.length; v++)
     tx(db, () => {
+      if (version() !== v) return;
       db.exec(MIGRATIONS[v] as string);
       db.exec(`PRAGMA user_version = ${v + 1}`);
     });
-  }
-  for (const [module, steps] of moduleMigrations()) {
-    const at =
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get()) db.exec(LEDGER);
+  const ran = new Set((db.prepare("SELECT name FROM schema_migrations").all() as { name: string }[]).map((r) => r.name));
+  applyNamed(db, ran, "", namedMigrations(CORE_MIGRATIONS));
+  for (const [module, { positional, named }] of moduleMigrations()) {
+    const at = () =>
       (db.prepare("SELECT version FROM module_migrations WHERE module = ?").get(module) as { version: number } | undefined)?.version ?? 0;
-    for (let v = at; v < steps.length; v++)
+    for (let v = at(); v < positional.length; v++)
       tx(db, () => {
-        db.exec(steps[v] as string);
+        if (at() !== v) return;
+        db.exec(positional[v] as string);
         db.prepare(
           "INSERT INTO module_migrations (module, version) VALUES (?, ?) ON CONFLICT(module) DO UPDATE SET version = excluded.version",
         ).run(module, v + 1);
       });
+    applyNamed(db, ran, `${module}/`, named);
   }
-  // Each migration runs once by number, so one edited after it ran leaves the database short of what the code expects.
-  // When the migrations' text changes (by hash), compare with a fresh build and add what's missing.
+  // A migration runs once (by number or by name), so one edited after it ran leaves the database short of what the code
+  // expects. When the migrations' text changes (by hash), compare with a fresh build and add what's missing.
   const hash = schemaHash();
   const seen = db.prepare("SELECT seq FROM cursors WHERE name = 'schema'").get() as { seq: number } | undefined;
   if (seen?.seq === hash) return;
@@ -71,6 +86,20 @@ function migrate(db: Db): void {
     repairSchema(db);
     db.prepare("INSERT INTO cursors (name, seq) VALUES ('schema', ?) ON CONFLICT(name) DO UPDATE SET seq = excluded.seq").run(hash);
   });
+}
+
+/** Runs each named migration not in `ran`, in order, each in its own transaction with its record in `schema_migrations`
+ *  (`prefix` + its name). Checked again under the write lock, as another process may have run it. */
+function applyNamed(db: Db, ran: Set<string>, prefix: string, named: Named[]): void {
+  for (const m of named) {
+    const name = prefix + m.name;
+    if (ran.has(name)) continue;
+    tx(db, () => {
+      if (db.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(name)) return;
+      db.exec(m.sql);
+      db.prepare("INSERT INTO schema_migrations (name, at) VALUES (?, ?)").run(name, nowMs());
+    });
+  }
 }
 
 let savepoints = 0;

@@ -1,0 +1,3 @@
+### Changed
+
+- For contributors: every database change is now a migration in a file of its own (`src/data/migrations/<YYYYMMDD>-<slug>.ts`, or a module's `data/migrations/`), run once by name after the existing ones and recorded in a new `schema_migrations` table, so pull requests that each add one never conflict and merge in any order. The numbered lists (`MIGRATIONS`, and each module's) are frozen as they shipped, and a test says where a new migration goes. Nothing changes for an existing database: it keeps its version and picks up named migrations as they arrive, whether Radar runs from source, from `dist/` or from the npm package. `src/data/migrations/README.md` has the rules.

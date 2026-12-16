@@ -34,7 +34,7 @@ export default {
   id: "plugins",
   doc: "Plugins in Claude Code's format: their skills, roles, MCP servers and commands, checked against what each needs",
   register() {
-    MODULE_SCHEMA.add(PLUGINS_MIGRATIONS);
+    MODULE_SCHEMA.add(PLUGINS_MIGRATIONS, new URL("./data/migrations/", import.meta.url));
     LAYER_SOURCES.add(pluginLayers);
     MODULE_COMMANDS.add(...COMMANDS);
     HELP_SECTIONS.add(HELP);

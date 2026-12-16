@@ -1,5 +1,6 @@
 // The plugins module's own tables (MODULE_SCHEMA, src/data/schema.ts): where each plugin came from and what it's pinned
-// to, and the plugins' settings that aren't secrets (those are in the vault). Each migration runs once, in order.
+// to, and the plugins' settings that aren't secrets (those are in the vault). Each migration runs once, in order. The
+// list is frozen: a new migration is a file of its own in data/migrations/ (src/data/migrations/README.md).
 
 export const PLUGINS_MIGRATIONS: string[] = [
   // 1: installed plugins' sources, and their settings.
