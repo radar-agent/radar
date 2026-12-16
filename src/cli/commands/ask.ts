@@ -43,7 +43,7 @@ export default defineCommand({
     // Only a ticket's own run asking pauses it (askFromWorker); anyone else's question is only linked to it.
     const waits = !!ticket && process.env.RADAR_TICKET === ticket && getTicket(c.db, ticket)?.outcome === "asked";
     return out(
-      `${ask.id}: asked${ticket ? (waits ? ` (ticket ${ticket} waits on the answer)` : ` (linked to ${ticket}, which carries on as it is: it isn't paused for the answer)`) : ""}`,
+      `${ask.id}: asked${ticket ? (waits ? ` (ticket ${ticket} waits on the answer: stop now and end your turn; the next run starts from your branch with the answer)` : ` (linked to ${ticket}, which carries on as it is: it isn't paused for the answer)`) : ""}`,
     );
   },
 });

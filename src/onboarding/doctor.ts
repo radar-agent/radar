@@ -104,7 +104,10 @@ export function doctor(c: AttendedCtx, fix: boolean, write: (line: string) => vo
     }
     for (const idx of h.orphaned) {
       const s = slotsOf(c.db, r.name).find((x) => x.idx === idx);
-      say(true, `${r.name}/slot-${idx}: leased to ${s?.ticket}, which isn't in progress`);
+      say(
+        true,
+        `${r.name}/slot-${idx}: leased to ${s?.ticket}, which nothing runs in any more (radar pool repair ${r.name} ${idx} gives it back; the conductor does within a tick)`,
+      );
       if (fix && s?.ticket) releaseSlot(pc, s.ticket);
     }
   }

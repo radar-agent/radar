@@ -170,6 +170,10 @@ A finished worker's pane closes a minute after a clean hand-back, and a quarter 
 
 `radar doctor --fix` repairs clean ones, ending a merge, rebase or cherry-pick left in progress (a checkout can't switch branches until it's ended). For one with uncommitted changes, `radar pool repair <repo> <n> --save` commits them to a salvage ref (`refs/radar/salvage/slot-<repo>-<n>/<time>`, on no branch), then cleans and frees the checkout. It prints the ref; `git log -p <ref>` shows what was kept. Radar runs it too.
 
+### A checkout stays leased to a task that isn't running
+
+`radar doctor` lists it as `leased to rd-…, which nothing runs in any more`. That task's run ended without giving the checkout back, so the repo has one fewer working copy and tasks wait for it. Radar gives it back on its own within a tick, with any uncommitted work saved as a commit on the task's branch. To do it now, run `radar pool repair <repo> <n>`. Radar can run it too. It refuses while something still works in the checkout: the task is running (`radar status <id> todo` stops it), a push or PR has it borrowed, or the agent of a run that stopped to ask may still be writing there (its pane is open). That last case ends when the agent exits or its pane closes, and after an hour at most.
+
 ## Services and tools
 
 ### A service "isn't working"

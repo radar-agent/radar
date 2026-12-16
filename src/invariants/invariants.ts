@@ -704,6 +704,52 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
+    id: "asked-checkout-returns",
+    says: "A checkout kept by a run that stopped to ask goes back to the pool once that run's agent has gone (it exited, or its pane closed), or passes to the ticket's next run: it never stays leased to a ticket nothing runs in.",
+    incident:
+      "2026-12-15: three of a repo's four checkouts stayed leased for hours, one for two days, to tickets whose runs had stopped to ask: an answer or a move before the agent exited skipped the release at its exit, a pane closed under its agent skipped it altogether, and the repo ran one ticket at a time",
+    check(db, since) {
+      // After its agent's exit the release is immediate; with no exit seen (its pane was closed under it), the
+      // conductor's sweep frees it within the hour a kept run may count as present (KEPT_MAX_MS), plus a few ticks.
+      const AFTER_EXIT = 10 * 60_000;
+      const NO_EXIT = 70 * 60_000;
+      const out: Violation[] = [];
+      const by = new Map<string, Ev[]>();
+      for (const e of events(db, ["claimed", "slot_leased", "slot_released", "outcome", "agent_exit"], since))
+        if (e.ticket) by.set(e.ticket, [...(by.get(e.ticket) ?? []), e]);
+      for (const [ticket, evs] of by) {
+        let leased = false;
+        let asked: Ev | null = null;
+        let exited: Ev | null = null;
+        const settle = (at: number) => {
+          if (!asked) return;
+          const due = exited ? exited.at + AFTER_EXIT : asked.at + NO_EXIT;
+          if (at > due)
+            out.push(
+              v(
+                this.id,
+                asked,
+                `${ticket} kept its checkout ${Math.round((at - (exited ?? asked).at) / 60_000)} min after its run stopped to ask${exited ? " and its agent exited" : ""}`,
+              ),
+            );
+          asked = null;
+          exited = null;
+        };
+        for (const e of evs) {
+          if (e.kind === "slot_leased") leased = true;
+          else if (e.kind === "slot_released" && !e.p.borrowed) {
+            settle(e.at);
+            leased = false;
+          } else if (e.kind === "claimed") settle(e.at);
+          else if (e.kind === "outcome" && e.p.outcome === "asked" && leased) asked = e;
+          else if (e.kind === "agent_exit" && asked && !exited) exited = e;
+        }
+        settle(nowMs());
+      }
+      return out;
+    },
+  },
+  {
     id: "ready-once-per-head",
     says: "A PR is announced settled (ready to merge, or waiting for a review) at most once for the same head commit and state: mergeability being worked out again, or a check re-run, is no news.",
     incident:

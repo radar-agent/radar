@@ -62,10 +62,12 @@ import {
   freeCheckouts,
   type Groups,
   heldComposeProjects,
+  lastRunStillIn,
   lease,
   PoolFull,
   reclaimBorrowed,
   releaseSlot,
+  releaseStuck,
   SlotBroken,
   slotEnv,
   slotOfTicket,
@@ -249,6 +251,9 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   // 1b. Checkouts borrowed for a push or a PR whose process died mid-way (a restart during a pre-push hook): its
   // `finally` never ran, so give them back here, or the pool is a checkout short for good.
   reclaimBorrowed(pc, undefined, now);
+  // 1c. Checkouts still leased to a ticket nothing runs any more: its run stopped to ask and its agent has gone
+  // without the release at its exit (its pane closed first, or the process died).
+  releaseStuck(pc, undefined, now);
   // The person's asks for a lost login or a machine that can't set up, whose problem went away without an answer.
   settlePersonAsks(c.db);
 
@@ -407,6 +412,11 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     // This machine's checkout pool limits only the work that runs here; a worker machine keeps its own.
     let key = "";
     const groups = t.repo ? streams.groups(stream, t.repo) : [];
+    // The checkout its last run kept (it stopped to ask) still has that run's agent in it: it resumes once it's gone.
+    if (t.repo && hubRoom && slotOfTicket(c.db, t.id) && lastRunStillIn(c.db, t.id, now)) {
+      hubRoom = false;
+      why.push("its last run is still finishing in its checkout");
+    }
     if (t.repo && hubRoom) {
       const r = findRepo(c.db, t.repo);
       key = `${t.repo}\u0000${groups.join("\u0001")}`;
@@ -638,7 +648,8 @@ async function startOne(
       env = slotEnv(slot, t.id);
     } catch (e) {
       if (e instanceof PoolFull) {
-        // capacity() said there was room, so a race: give the claim back without counting an attempt.
+        // capacity() said there was room, so a race (or its own checkout's last run is still in it): give the claim
+        // back without counting an attempt.
         release(c.db, actor, t.id, epoch, { to: "todo" }, policy, now);
         log.info("conductor.wait", e.message);
         return false;

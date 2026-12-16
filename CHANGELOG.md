@@ -43,6 +43,9 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 - Pull requests are sorted by what your git host would do. A failing check the base branch doesn't require no longer shows an approved pull request as blocked, and one GitHub blocks (a required check that never reported, a branch rule) no longer shows as ready to merge.
 - A check that finishes while another is red, or a review thread resolved on GitHub, shows on the next read. Until now such a check could show as running for hours. Radar also reads up to 100 checks per pull request instead of 50, so failures further down the list are named.
+- A checkout kept by a worker that stopped to ask a question comes back once that worker has gone. It stayed leased when the answer came (or the task moved) before the agent exited, or when the agent's pane was closed under it, so a repo could run one task at a time with its other checkouts held for days. The task's next run now waits for the asking agent to finish instead of starting a second agent in the same checkout, and a worker is told to stop once it has asked.
+- `radar pool repair <repo> <n>` gives back a checkout still leased to a task nothing runs in, saving its uncommitted work on the task's branch, and says why when it can't. Radar gives such checkouts back on its own each tick, and `radar doctor` says how to free one.
+- Radar no longer logs "answer wasn't usable: undefined" for every answer that was fine, from the review gate or any other role that replies in a fixed shape.
 
 ### Changed
 

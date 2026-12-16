@@ -167,9 +167,12 @@ export function finishRun(
   beat: (ms?: number) => void = () => {},
 ): void {
   const log = c.log.with({ task: id });
-  // A run that asked about its own ticket kept its checkout until now; once the ticket runs again it's that run's.
-  const asked = getTicket(c.db, id);
-  if (asked?.outcome === "asked" && asked.status !== "in_progress" && slotOfTicket(c.db, id))
+  // A run that handed its ticket back while its agent ran on (it stopped to ask) kept its checkout until now, whatever
+  // the ticket has done since (answered, moved, closed): it goes back now, unless the ticket runs again and it's that
+  // run's, or a process borrowed it.
+  const cur = getTicket(c.db, id);
+  const kept = slotOfTicket(c.db, id);
+  if (cur && cur.status !== "in_progress" && kept && kept.holder_pid === null)
     releaseSlot({ db: c.db, home: c.home, log, actor: `agent:worker-${id}`, budget: c.cfg.budget }, id);
   const pending = lastHandback(c.db, id, epoch);
   // An agent stopped for lingering after it handed back still handed back: its hand-back goes on.
@@ -606,7 +609,7 @@ export function howTo(
     `- Record what you learn: radar note ${t.id} "…"`,
     `- Found other work? Propose it: radar new "<title>" --discovered-from ${t.id} --brief "<what, where, and why it matters>" (it's in ${t.repo ?? "no repo"} unless you say --repo R, or --repo none for research). It goes to the lead as a proposal, not onto the queue: the lead runs what moves the product forward. So say why it matters (what breaks, for whom), set --priority honestly (a security hole or data loss is 0-1; polish is 3-4), and don't propose style nits or things the review called optional. Stay on your own ticket either way.`,
     `- Finished: radar done ${t.id} --handoff "<what you did, what's left, what surprised you>"${inSlot ? " (add --outcome narrow if you built less than the brief asked, on purpose, and say why)" : ""}. Run it with your shell tool, as your last step: writing it in your reply does nothing.`,
-    `- Need the person's decision? Don't guess: radar ask "<question>" --why "<why it's theirs>" --option "<choice> | <cost> | <risk>" (one per option) --recommend <n>. Your ticket waits for the answer, which comes back in its handoff.`,
+    `- Need the person's decision? Don't guess: radar ask "<question>" --why "<why it's theirs>" --option "<choice> | <cost> | <risk>" (one per option) --recommend <n>. Your ticket waits for the answer, so stop once you've asked: end your turn. The next run starts from your branch, with the answer in its handoff.`,
   ].join("\n");
 }
 
