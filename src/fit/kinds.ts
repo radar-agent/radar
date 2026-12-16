@@ -1,11 +1,12 @@
 // The kinds of work and facets of difficulty this module brings (docs/plans/matching.md, "Scoring a task"). Each kind's
 // anchors place work of that kind on the 1–100 difficulty scale; another module adds its own kinds and facets to the
-// same points (src/tasks/rubric.ts).
+// same points (src/tasks/rubric.ts). Every kind but writing reads code or the web as it works, so it needs tool calls.
 import type { DifficultyFacet, WorkKind } from "../tasks/rubric.ts";
 
 export const KINDS: WorkKind[] = [
   {
     id: "code",
+    needs: { tools: true },
     doc: "changing a repository's code, tests or config",
     anchors: [
       [10, "the change and the file are named in the brief and a test exists (a rename, a config value, a message)"],
@@ -17,6 +18,7 @@ export const KINDS: WorkKind[] = [
   },
   {
     id: "research",
+    needs: { tools: true },
     doc: "finding out: reading code, documents or the web and saying what's true",
     anchors: [
       [10, "find a documented fact (a setting's default, where a function is called)"],
@@ -39,6 +41,7 @@ export const KINDS: WorkKind[] = [
   },
   {
     id: "review",
+    needs: { tools: true },
     doc: "judging someone else's work: a diff, a plan, a document",
     anchors: [
       [10, "check a small change against a clear rule (a lint, a naming convention)"],
@@ -50,6 +53,7 @@ export const KINDS: WorkKind[] = [
   },
   {
     id: "planning",
+    needs: { tools: true },
     doc: "deciding how work is done: a spec, a split into tickets, a design",
     anchors: [
       [10, "write the spec for a change already decided, files and test named"],

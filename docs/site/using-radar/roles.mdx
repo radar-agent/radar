@@ -83,6 +83,7 @@ What each part means:
 | **MCP servers** | The connected tools it may call beyond the code: a [service](/docs/integrations/tools-and-services)'s, or a server you added with `radar mcp add`. |
 | **Services** | The services whose read commands it may run (`radar <service> <verb>`). |
 | **Tier** | `frontier` or `small`: the size of model the role needs, used when it has no models of its own. |
+| **Effort** | Set in the role's file only (`effort: high` in its front matter): every run of the role thinks at that level, whatever its models' list, the task's risk or [Radar's choice](/docs/automation/task-profiles#let-radar-choose-the-model) says. Left out, those decide. |
 | **Budget** | How many tokens of starting context Radar may hand it: its instructions, your rules, its task and what memory has on it ([what an agent starts with](/docs/using-radar/memory#what-an-agent-starts-with)). |
 | **Skills** | The how-to guides it can load ([below](#skills)). |
 | **Rule domains** | Which of your [rules](/docs/using-radar/memory#rules) reach it: a coder gets `code` and `process` rules, a writer `comms` and `docs`. |

@@ -14,6 +14,9 @@ export type Logged = {
   difficulty: number | null;
   size: number | null;
   pass: 0 | 1;
+  /** The chance fit's own way of choosing gave each configuration at this decision, as its advisor logged it (in shadow
+   *  or on); absent when it gave none. */
+  fit?: Record<string, number>;
 };
 /** A policy: for a decision, the chance it gives each configuration (missing ones get 0). */
 export type Policy = (d: Logged) => Record<string, number>;
@@ -83,3 +86,6 @@ export const best =
     }
     return { [top ?? d.route]: 1 };
   };
+
+/** Fit's own way of choosing, as its advisor logged it at each decision; as logged where it gave no chances. */
+export const asFitLogged: Policy = (d) => d.fit ?? { [d.route]: 1 };

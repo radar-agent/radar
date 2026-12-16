@@ -9,13 +9,13 @@ import { stageDef } from "../tasks/stages.ts";
 import { layerOff } from "./catalog.ts";
 import { modelInfo } from "./registry.ts";
 import {
-  accountOf,
   advise,
   parseRoute,
   pickRoute,
   type Route,
   type RouteChoice,
   type RouteQuestion,
+  routeBlocker,
   routeChoice,
   routesFor,
   routeText,
@@ -40,7 +40,9 @@ export function isSmall(cfg: Pick<Config, "catalog">, route: Route | string): bo
 export type Work = { role: string; stage?: string; model?: string | null; labels?: string[] };
 
 /** The configuration `w` starts on now, or why none can. `installed`: whether a harness is on this machine; `held`:
- *  why a configuration's connection, or its model there, can't start work now, or null; `fits` and `ownServer`: what a worker machine adds. */
+ *  why a configuration's connection, or its model there, can't start work now, or null; `fits` and `ownServer`: what a
+ *  worker machine adds. A role that pins its effort (`effort:` in its file) runs every configuration at it, whatever an
+ *  advisor or the ticket's risk says. */
 export function routeForWork(
   cfg: Config,
   home: Home,
@@ -55,35 +57,58 @@ export function routeForWork(
     advise?: Omit<RouteQuestion, "routes" | "blocked">;
   },
 ):
-  | { route: Route; account: string; index: number; advice: ReturnType<typeof advise>["advice"]; choice: RouteChoice }
+  | {
+      route: Route;
+      account: string;
+      index: number;
+      advice: ReturnType<typeof advise>["advice"];
+      steps: ReturnType<typeof advise>["steps"];
+      choice: RouteChoice;
+    }
   | { route: null; why: string } {
   let tier: "frontier" | "small" = "frontier";
+  let effort: Route["effort"] = null;
   try {
-    tier = loadRole(home, w.role).tier;
+    const role = loadRole(home, w.role);
+    tier = role.tier;
+    effort = role.effort;
   } catch {}
   const r = routesFor(cfg, w.role, tier, o.installed, w.model ?? null);
+  const listed = effort && !w.model ? r.routes.map((x) => (x.connection && x.model ? { ...x, effort } : x)) : r.routes;
   const legacy = r.from.startsWith("harness ");
-  const available = (h: HarnessName) => legacy || o.installed(h);
-  const blocked = (x: Route) => {
-    const info = modelInfo(x);
-    const frontier = Boolean(w.stage && stageDef(w.stage)?.frontier);
-    if ((frontier || w.labels?.includes(ESCALATED)) && isSmall(cfg, x))
-      return frontier ? `${w.stage} runs on a frontier model` : "moved off small models";
-    return layerOff(cfg, x, { custom: info.custom || Boolean(o.ownServer?.(x)), supported: info.efforts }) ?? o.fits?.(x) ?? null;
+  const can = {
+    available: (h: HarnessName) => legacy || o.installed(h),
+    held: o.held,
+    blocked: (x: Route) => {
+      const info = modelInfo(x);
+      const frontier = Boolean(w.stage && stageDef(w.stage)?.frontier);
+      if ((frontier || w.labels?.includes(ESCALATED)) && isSmall(cfg, x))
+        return frontier ? `${w.stage} runs on a frontier model` : "moved off small models";
+      return layerOff(cfg, x, { custom: info.custom || Boolean(o.ownServer?.(x)), supported: info.efforts }) ?? o.fits?.(x) ?? null;
+    },
   };
-  const cannot = (x: Route) => (available(x.harness) ? null : `${x.harness} isn't installed`) ?? blocked(x) ?? o.held(accountOf(x), x);
+  const whyNot = routeBlocker(can);
+  // A pinned effort is the role's: an advisor's other effort for the same configuration is set back to it.
+  const pin = (x: Route): Route => (effort && x.connection && x.model ? { ...x, effort } : x);
   const a =
     o.advise && !w.model
-      ? advise({ ...o.advise, ...(w.stage ? { stage: w.stage } : {}), routes: r.routes, blocked: cannot })
-      : { routes: r.routes, advice: null };
-  const p = pickRoute(a.routes, { available, held: o.held, blocked });
+      ? (() => {
+          const got = advise({ ...o.advise, ...(w.stage ? { stage: w.stage } : {}), routes: listed, blocked: whyNot });
+          const seen = new Set<string>();
+          const routes = got.routes.map(pin).filter((x) => !seen.has(routeText(x)) && Boolean(seen.add(routeText(x))));
+          return { ...got, routes };
+        })()
+      : null;
+  const routes = a?.routes ?? listed;
+  const p = pickRoute(routes, can);
   if (p.route)
     return {
       route: p.route,
       account: p.account,
       index: p.index,
-      advice: a.advice,
-      choice: routeChoice({ role: w.role, stage: w.stage, from: r.from }, a.routes, p, a.advice),
+      advice: a?.advice ?? null,
+      steps: a?.steps ?? [],
+      choice: routeChoice({ role: w.role, stage: w.stage, from: r.from }, routes, p, a),
     };
   return { route: null, why: `no route for ${w.role} can run now (${r.from}): ${p.skipped.map((x) => `${x.route}: ${x.why}`).join("; ")}` };
 }

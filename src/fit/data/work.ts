@@ -88,15 +88,63 @@ export const runsWithoutChoice = (db: Db, since: number, within: number) =>
   ).all(since, within) as { ticket: string; epoch: number; route: string; started_at: number; seq: number }[];
 
 /** A routing decision as `route_chosen` records it (src/harness/routes.ts, RouteChoice): what the fit reads of it. */
-export type LoggedChoice = { route: string; p: number | null; candidates: { route: string; estimate?: number; skipped?: string }[] };
+export type LoggedChoice = {
+  route: string;
+  p: number | null;
+  candidates: { route: string; estimate?: number; skipped?: string }[];
+  advisors?: { by: string; note?: string; changed?: boolean; tag?: Record<string, unknown>; log?: Record<string, unknown> }[];
+};
 /** The routing decisions logged since `since` (`route_chosen`), oldest first: each with its ticket and payload. */
-export const routeChoices = (db: Db, since: number): { ticket: string; at: number; choice: LoggedChoice }[] =>
+export const routeChoices = (db: Db, since: number): { ticket: string; at: number; seq: number; choice: LoggedChoice }[] =>
   (
-    stmt(db, "SELECT ticket, at, payload FROM events WHERE kind = 'route_chosen' AND ticket IS NOT NULL AND at >= ? ORDER BY seq").all(
+    stmt(db, "SELECT ticket, at, seq, payload FROM events WHERE kind = 'route_chosen' AND ticket IS NOT NULL AND at >= ? ORDER BY seq").all(
       since,
     ) as {
       ticket: string;
       at: number;
+      seq: number;
       payload: string;
     }[]
-  ).map((r) => ({ ticket: r.ticket, at: r.at, choice: JSON.parse(r.payload) as LoggedChoice }));
+  ).map((r) => ({ ticket: r.ticket, at: r.at, seq: r.seq, choice: JSON.parse(r.payload) as LoggedChoice }));
+
+/** Ticket runs per configuration and effort since `since` from the usage log: how many, their mean cost, and their mean
+ *  tokens in (input and cache writes, then cache reads) and out. */
+export type RunCost = {
+  config: string;
+  effort: string | null;
+  harness: string;
+  n: number;
+  usd: number;
+  input: number;
+  cached: number;
+  output: number;
+};
+export const runCosts = (db: Db, since: number): RunCost[] =>
+  stmt(
+    db,
+    `SELECT config, effort, MIN(harness) AS harness, COUNT(*) AS n, AVG(cost_usd) AS usd, AVG(input + cache_write) AS input,
+            AVG(cache_read) AS cached, AVG(output) AS output
+       FROM usage WHERE at >= ? AND config IS NOT NULL AND ticket IS NOT NULL GROUP BY config, effort`,
+  ).all(since) as RunCost[];
+
+/** What failed work of each kind cost in all since `since`: every run on each ticket whose outcome (graded with
+ *  `label`) is a final fail, by the kind of its profile now; the number of tickets and their mean. */
+export const failureCosts = (db: Db, label: string, since: number): { kind: string; n: number; usd: number }[] =>
+  stmt(
+    db,
+    `SELECT p.kind AS kind, COUNT(*) AS n, AVG(u.usd) AS usd
+       FROM fit_outcomes o
+       JOIN (SELECT ticket, SUM(cost_usd) AS usd FROM usage WHERE ticket IS NOT NULL GROUP BY ticket) u ON u.ticket = o.ticket
+       JOIN fit_profiles p ON p.ticket = o.ticket AND p.id = (SELECT MAX(q.id) FROM fit_profiles q WHERE q.ticket = o.ticket)
+      WHERE o.label = ? AND o.pass = 0 AND o.pending = 0 AND o.ended_at >= ?
+      GROUP BY p.kind`,
+  ).all(label, since) as { kind: string; n: number; usd: number }[];
+
+/** A ticket's routing decisions (`route_chosen`), oldest first. */
+export const choicesOf = (db: Db, ticket: string): { at: number; choice: LoggedChoice }[] =>
+  (
+    stmt(db, "SELECT at, payload FROM events WHERE kind = 'route_chosen' AND ticket = ? ORDER BY seq").all(ticket) as {
+      at: number;
+      payload: string;
+    }[]
+  ).map((r) => ({ at: r.at, choice: JSON.parse(r.payload) as LoggedChoice }));

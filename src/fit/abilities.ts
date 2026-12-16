@@ -28,6 +28,7 @@ import * as sources from "./data/fit-sources.ts";
 import { routeChoices } from "./data/work.ts";
 import { best, type Logged, type Policy, snips } from "./ips.ts";
 import { CEILING_GAP, type Config, type Gauss, learn, type Obs, sdOfWeight } from "./learn.ts";
+import { fitLogOf } from "./log.ts";
 import { LABEL } from "./outcome.ts";
 
 const DAY = 86_400_000;
@@ -310,8 +311,10 @@ export function loggedDecisions(db: Db, since: number): Logged[] {
     const o = graded.get(c.ticket);
     if (!o) return [];
     const p = prof.get(c.ticket);
+    const log = fitLogOf(c.choice);
     return [
       {
+        ...(log ? { fit: Object.fromEntries(log.candidates.filter((x) => x.share > 0).map((x) => [x.route, x.share])) } : {}),
         ticket: c.ticket,
         route: c.choice.route,
         p: c.choice.p,
