@@ -236,11 +236,11 @@ export class Sim {
   }
 
   /** The running worker on `id` hands back itself (`radar done` from its run): the real hand-back, checks and all. */
-  handBack(id: string, o: { handoff: string; outcome?: "already-done" | "propose" }) {
+  handBack(id: string, o: { handoff: string; outcome?: "already-done" | "propose" | "blocked"; to?: "review" | "todo" }) {
     const t = this.get(id);
     recordExit(this.wc, id, { code: 0, ms: 300_000, usd: 0.5, why: "" });
     return handBack({ ...this.wc, actor: `agent:worker-${id}` }, id, {
-      to: "review",
+      to: o.to ?? "review",
       handoff: o.handoff,
       outcome: o.outcome ?? null,
       own: true,
