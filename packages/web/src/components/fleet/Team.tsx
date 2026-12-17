@@ -100,7 +100,7 @@ export function TeamView({
         {tickets.length ? (
           <div>
             <div
-              className="flex h-3 gap-[2px]"
+              className="grid auto-rows-[0.75rem] grid-cols-[repeat(auto-fit,minmax(3px,1fr))] gap-[2px]"
               role="img"
               aria-label={TONES.map((t) => `${byTone(t)} ${TONE_LABEL[t].toLowerCase()}`).join(", ")}
             >
@@ -122,7 +122,7 @@ export function TeamView({
                     onMouseLeave={() => onLit(null)}
                     aria-label={`${n.id}: ${TONE_LABEL[n.tone]}`}
                     className={cn(
-                      "min-w-[3px] flex-1 rounded-[2px] transition-[opacity,transform] first:rounded-l-[4px] last:rounded-r-[4px]",
+                      "rounded-[2px] transition-[opacity,transform] first:rounded-l-[4px] last:rounded-r-[4px]",
                       lit && lit !== n.id && "opacity-35",
                       lit === n.id && "scale-y-125",
                     )}
