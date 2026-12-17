@@ -16,10 +16,17 @@ const prOf = (db: Db, ticket: string) => prs.keyOfOwnTicket(db, ticket);
 export const roundsRun = (db: Db, pr: string): number => roundsRunQuery(db, pr);
 
 /** A worker's run of `ticket` (claim `epoch`) ended: if it's a PR's ticket, that was a round on the PR's pending
- *  findings. A model's run that didn't fail (`failed`) used the PR's round guidance. A script role's run leaves the
+ *  findings. A model's run that handed its work on (`handedOver`: to review or done, not back to the queue) used the
+ *  PR's round guidance; one that failed or went back to the queue leaves it for the next. A script role's run leaves the
  *  guidance waiting; when the PR is open, returns why the round goes back on the queue at once, for the next role in
  *  line (a script never runs twice in a row on a ticket). */
-export function roundRan(db: Db, actor: Actor, ticket: string, now: number, o: { epoch?: number; failed?: boolean } = {}): string | null {
+export function roundRan(
+  db: Db,
+  actor: Actor,
+  ticket: string,
+  now: number,
+  o: { epoch?: number; failed?: boolean; handedOver?: boolean } = {},
+): string | null {
   const pr = prOf(db, ticket);
   if (!pr) return null;
   const items = prItems.pendingItems(db, pr);
@@ -30,7 +37,7 @@ export function roundRan(db: Db, actor: Actor, ticket: string, now: number, o: {
   event(db, actor, "pr_round", ticket, { pr, round: roundsRun(db, pr) + 1, items, ...(hand ? { hand: true } : {}) });
   const run = o.epoch !== undefined ? workers.find(db, { ticket, epoch: o.epoch }) : workers.latest(db, ticket);
   if (!run || !isScriptRoute(run.route)) {
-    if (!o.failed) useGuidance(db, actor, pr, ticket, `${ticket}#${run?.epoch ?? o.epoch ?? 0}`, now);
+    if (!o.failed && o.handedOver !== false) useGuidance(db, actor, pr, ticket, `${ticket}#${run?.epoch ?? o.epoch ?? 0}`, now);
     return null;
   }
   const waiting = pendingGuidance(db, pr);

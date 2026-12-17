@@ -13,6 +13,7 @@ import { clearHeartbeat, writeHeartbeat } from "../context/situation.ts";
 import { type Actor, type Db, event, tx } from "../data/db.ts";
 import { budgetReachedNoted, runningAway, runsOnAccount } from "../data/queries/conductor.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
+import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
 import type { Forge } from "../forge/forge.ts";
@@ -474,7 +475,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
         t,
         onMachine,
         c.cfg.maxWorkers,
-        (m) => (t.repo ? unhealthy(c.db, m.name, t.repo, now) : null) ?? placementRuledOut(c.home, t, m),
+        (m) => hubOnly(c.db, t, m) ?? (t.repo ? unhealthy(c.db, m.name, t.repo, now) : null) ?? placementRuledOut(c.home, t, m),
       );
       if (!place.machine) {
         if (!chosen && place.why && (hubRoom || candidates.length)) why.push(place.why);
@@ -750,6 +751,13 @@ export function runSpendLimit(c: Pick<ConductorCtx, "db" | "cfg">, account: stri
   if (!left.length) return null;
   const runs = runsOnAccount(c.db, account);
   return Math.min(...left) / Math.max(1, runs);
+}
+
+/** Why `t` can't run on worker machine `m`, or null: a PR's ticket (its rounds, its review) acts through `radar pr`,
+ *  which runs only on the hub (src/cli/dispatch.ts). */
+function hubOnly(db: ConductorCtx["db"], t: Ticket, m: { name: string; kind: string }): string | null {
+  if (m.kind !== "node" || !prs.find(db, { ticket: t.id })) return null;
+  return `${m.name} is a worker machine, and a pull request's work runs where radar pr does: on this machine`;
 }
 
 /** Hands a ticket to a worker machine: claims it as for a worker here, then records the assignment its node picks up

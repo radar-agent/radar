@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import { withNodeServers } from "../src/harness/models-view.ts";
 import { parseRoute } from "../src/harness/routes.ts";
 import { getMachine, listMachines, needsOf, nodeCanRun, nodeModels, patchMachine, placeTicket } from "../src/machines/machines.ts";
-import { createTicket } from "../src/tasks/tickets.ts";
+import { createTicket, patchTicket } from "../src/tasks/tickets.ts";
 import { Sim } from "./sim.ts";
 
 let sim: Sim;
@@ -187,4 +187,26 @@ test("a model only a worker machine's server has joins the Models page, role lis
   );
   assert.equal(both.d.harnesses[0]?.connections.filter((cn) => cn.key === "pi/llamacpp").length, 1);
   assert.equal(both.on.size, 0);
+});
+
+test("a pull request's work stays on this machine: radar pr runs only here, so a worker machine never takes a round", async () => {
+  sim = new Sim({ start: "2026-12-17T07:50:00Z", maxWorkers: 1 });
+  const offers = { harnesses: ["pi"], connections: { "pi/llamacpp": { ready: true, why: null, custom: true, models: ["local"] } } };
+  sim.db
+    .prepare(
+      "INSERT INTO machines (name, kind, enabled, max_workers, labels, notes, created_at, updated_at, token_hash, last_seen, offers) VALUES ('box', 'node', 1, 2, '[]', '', ?, ?, 'h', ?, ?)",
+    )
+    .run(sim.now(), sim.now(), sim.now(), JSON.stringify(offers));
+  const busy = sim.ticket("Order history: gate the clear button");
+  sim.pr(150, { checks: [{ name: "lint", state: "fail", url: null }] });
+  sim.sync();
+  const round = sim.prTicket(150) as string;
+  patchTicket(sim.db, "human:me", round, { model: "pi/llamacpp/local" });
+  const other = createTicket(sim.db, "human:me", { title: "Docs: tidy the glossary", repo: "clone", model: "pi/llamacpp/local" });
+
+  const started = await sim.tick();
+  assert.ok(started.includes(busy.id) && started.includes(other.id), "this machine's one worker, and box's");
+  assert.ok(!started.includes(round), "the round waits for this machine");
+  assert.equal(sim.get(round).status, "todo");
+  assert.equal(sim.db.prepare("SELECT 1 FROM workers WHERE ticket = ? AND machine = 'box'").get(round), undefined);
 });
