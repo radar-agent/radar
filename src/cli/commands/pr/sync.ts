@@ -2,7 +2,7 @@
 
 import type { Forge } from "../../../forge/forge.ts";
 import { forgeFor } from "../../../forge/router.ts";
-import { dryRunSync, prStatus, syncPrs } from "../../../prs/prs.ts";
+import { askForReviews, dryRunSync, prStatus, syncPrs } from "../../../prs/prs.ts";
 import { type Args, bool } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import type { Ctx } from "../../context.ts";
@@ -25,8 +25,9 @@ export function prSync(c: Ctx, a: Args, gh: Forge = forgeFor(c)): number {
     );
   }
   const r = syncPrs(pc);
+  const asked = askForReviews(pc);
   return out(
-    `Read ${r.read} PR(s) (${r.detailed} in full). Queued ${r.queued.length} for work, ${r.reviews.length} to review; ${r.settled.length} ready for you, ${r.closed.length} closed, ${r.escalated.length} escalated.${r.rate ? ` GitHub budget left this hour: ${r.rate.remaining}/${r.rate.limit}.` : ""}`,
+    `Read ${r.read} PR(s) (${r.detailed} in full). Queued ${r.queued.length} for work, ${r.reviews.length} to review; ${r.settled.length} ready for you, ${r.closed.length} closed, ${r.escalated.length} escalated.${asked.length ? ` Requested your review on ${asked.join(", ")}.` : ""}${r.rate ? ` GitHub budget left this hour: ${r.rate.remaining}/${r.rate.limit}.` : ""}`,
   );
 }
 

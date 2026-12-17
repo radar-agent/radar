@@ -143,6 +143,21 @@ export const CORE_CAPABILITIES: Capability[] = [
     ),
   },
   {
+    id: "request-reviews",
+    area: "Pull requests",
+    title: "Request the person's review on other people's PRs that nobody is reviewing",
+    means: "The person is added as a reviewer where their team sees it, and a review is drafted for them.",
+    control: "prUnreviewed: yours to set",
+    events: ["config_updated"],
+    keys: ["prUnreviewed"],
+    state: setting(
+      "prUnreviewed",
+      (cfg) => cfg.prUnreviewed === "request",
+      (cfg) => `prUnreviewed ${cfg.prUnreviewed}`,
+      "request",
+    ),
+  },
+  {
     id: "post-reviews",
     area: "Pull requests",
     title: "Post the reviews you write when the person is asked to review",

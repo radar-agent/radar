@@ -104,6 +104,7 @@ const READ_ONLY = new Set([
   "radar events",
   "radar pr show",
   "radar pr list",
+  "radar pr order",
   "radar peek",
   "radar models brief",
   "radar models list",

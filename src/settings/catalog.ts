@@ -270,6 +270,21 @@ export const SETTINGS: Setting[] = [
     asks: ["review prs assigned to me", "review my review requests automatically", "stop drafting reviews"],
   },
   {
+    key: "prUnreviewed",
+    scope: "config",
+    group: "prs",
+    label: "PRs nobody is reviewing",
+    kind: "choice",
+    summary: "Whether Radar requests your review on pull requests other people open that no person is reviewing.",
+    detail:
+      "Your team sees you added as a reviewer, and the pull request then gets a review drafted like any that asks for yours. Radar waits 15 minutes for the author to name someone, asks once per pull request, and starts with ones opened after you switch this on. A bot or a team as reviewer doesn't count as a person. Drafts, bots' pull requests and ones from people with no standing in the repo are left alone.",
+    choices: [
+      { value: "request", label: "Request my review", detail: "You're added as a reviewer, and a review is drafted for you." },
+      { value: "off", label: "Leave them", detail: "Radar asks only when you or it runs radar pr request-review." },
+    ],
+    asks: ["review prs nobody is reviewing", "add me as reviewer on my team's prs", "request my review on other people's prs"],
+  },
+  {
     key: "prPowers",
     scope: "config",
     group: "prs",

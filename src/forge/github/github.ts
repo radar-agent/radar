@@ -14,6 +14,7 @@ import {
   ForgeError,
   fitToDiff,
   type MergeBuild,
+  type OthersPr,
   outOfDiff,
   type PollResult,
   type PrRef,
@@ -89,6 +90,21 @@ export function searchQuery(q: { pages: SearchPage[]; first: number; viewer: boo
 }
 ${LIGHT}`;
 }
+
+/** A page of other people's open PRs, newest first, with who is asked to review each and who has. A requested reviewer
+ *  with no login here is a team or an app. */
+export const othersQuery = (q: { repos: string[]; since?: string; first: number; after: string | null }) => {
+  const search = `is:pr is:open draft:false -author:@me archived:false sort:created-desc${q.since ? ` created:>=${q.since}` : ""} ${q.repos.map((r) => `repo:${r}`).join(" ")}`;
+  return `query {
+  viewer { login }
+  search(query: ${str(search)}, type: ISSUE, first: ${q.first}${q.after ? `, after: ${str(q.after)}` : ""}) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest {
+    number url title isDraft createdAt author { __typename login } authorAssociation headRepositoryOwner { login }
+    repository { name owner { login } }
+    reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
+    latestReviews(first: 50) { nodes { author { __typename login } } }
+  } } }
+}`;
+};
 
 /** The light read of PRs Radar follows that the searches didn't return (closed, merged, or not the person's). */
 export const trackedQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "L")}\n}\n${LIGHT}`;
@@ -181,6 +197,29 @@ function countsOf(n: Node): string {
     .map((x: Node) => `${x.state}:${x.count}`);
   const open = (n.openThreads?.nodes ?? []).filter((t: Node) => !t.isResolved && !t.isOutdated).length;
   return [...checks, `threads:${open}`].join(",");
+}
+
+/** One of `othersQuery`'s PRs, as Radar reads it. */
+export function toOthersPr(n: Node, viewer: string): OthersPr {
+  const who = (a: Node | null | undefined) => ({ login: (a?.login as string | undefined) ?? "", bot: a?.__typename === "Bot" });
+  const author = who(n.author);
+  const on = [
+    ...(n.reviewRequests?.nodes ?? []).map((r: Node) => who(r.requestedReviewer)),
+    ...(n.latestReviews?.nodes ?? []).map((r: Node) => who(r.author)),
+  ].filter((r) => r.login && r.login !== author.login);
+  return {
+    owner: n.repository.owner.login,
+    name: n.repository.name,
+    number: n.number,
+    url: n.url,
+    title: n.title,
+    author,
+    trusted: trustedAuthor(n) || n.headRepositoryOwner?.login === n.repository.owner.login,
+    isDraft: n.isDraft,
+    createdAt: n.createdAt,
+    viewer,
+    reviewers: [...new Map(on.map((r) => [r.login, r])).values()],
+  };
 }
 
 /** Whether a comment's author has standing in the repo: its owner, a member or collaborator, or an app installed on it. */
@@ -577,6 +616,26 @@ export class GhCli implements Forge {
   /** GitHub's "re-request review" is a review request to someone who already reviewed. */
   requestReview(pr: PrRef, logins: string[]): void {
     this.rest("POST", `repos/${pr.owner}/${pr.name}/pulls/${Math.trunc(pr.number)}/requested_reviewers`, { reviewers: logins });
+  }
+  othersPrs(repos: string[], o: { since?: string } = {}): OthersPr[] {
+    const out: OthersPr[] = [];
+    let after: string | null = null;
+    let first = SEARCH_PAGE;
+    for (let read = 0; repos.length && read < SEARCH_PAGES; ) {
+      let d: Node;
+      try {
+        d = this.graphql(othersQuery({ repos, since: o.since, first, after }));
+      } catch (e) {
+        if (first <= MIN_PAGE || !isGateway(e)) throw e;
+        first = Math.max(MIN_PAGE, Math.ceil(first / 2));
+        continue;
+      }
+      read++;
+      out.push(...(d.search?.nodes ?? []).filter((n: Node) => n?.number).map((n: Node) => toOthersPr(n, d.viewer.login)));
+      after = d.search?.pageInfo?.hasNextPage ? (d.search.pageInfo.endCursor as string) : null;
+      if (!after) break;
+    }
+    return out;
   }
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void {
     const env = this.env();

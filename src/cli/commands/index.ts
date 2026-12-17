@@ -104,10 +104,12 @@ import prDrop from "./pr/drop.ts";
 import prEdit from "./pr/edit.ts";
 import prLabel from "./pr/label.ts";
 import prList from "./pr/list.ts";
+import prOrder from "./pr/order.ts";
 import prPushFastForward from "./pr/push-fast-forward.ts";
 import prPushRebased from "./pr/push-rebased.ts";
 import prReady from "./pr/ready.ts";
 import prReply from "./pr/reply.ts";
+import prRequestReview from "./pr/request-review.ts";
 import prRerequest from "./pr/rerequest.ts";
 import prRerun from "./pr/rerun.ts";
 import prResolve from "./pr/resolve.ts";
@@ -317,8 +319,10 @@ export const COMMANDS: Command[] = [
   prList,
   prPushFastForward,
   prPushRebased,
+  prOrder,
   prReady,
   prReply,
+  prRequestReview,
   prRerequest,
   prRerun,
   prResolve,

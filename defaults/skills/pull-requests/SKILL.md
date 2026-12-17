@@ -18,6 +18,14 @@ Each PR has a stage (`radar pr list --stage <s>`):
 
 `radar pr list --review` lists the PRs asking for the person's review now.
 
+`radar pr request-review` lists other people's open PRs that no person is reviewing (apps and teams don't count); with `<o/r#n>` it requests the person's review on one, and a review is drafted at the next read. Their team sees the request, so run it when they ask, or want unreviewed PRs covered. With `prUnreviewed` at `request` (the person's setting) Radar does it by itself for new ones (news `pr_review_requested`).
+
+To request anyone else's review, name them: `radar pr request-review <o/r#n> <login>` (any open PR, within `prPowers`; it notifies them, so on the person's word).
+
+## Merge order
+
+When the person asks what to merge first, run `radar pr order <owner/repo> [--base dev] [--author me]`: ready PRs in the order to merge them, which need a rebase after which, which need approval, and what blocks the rest. It test-merges them in the clone from your last read, so don't rebuild it from `gh` and file lists. It can't see two PRs that merge cleanly and still fail together: say so when they touch the same rules or tests.
+
 ## Shepherding
 
 Each PR has a shepherd switch. On, a round runs whenever it needs work of a kind that starts rounds on it, and a review is drafted when the person's is requested; it stays on until the PR is merged and the build of its merge on the base is green (Radar never switches it off). What starts a round is `prShepherdOn` (the person's setting: reviews, checks, conflicts), or the PR's own `radar pr shepherd on <o/r#n> --on reviews,conflicts` (`--on default` to follow the setting); findings of other kinds are shown and left to the person. Off, it isn't followed: it's only read and shown, nothing is spent, a queued round or step-back goes back to the backlog, and you hear nothing about it (no ready-to-merge news, no asks, no news when it merges). Switch off when the budget is better spent elsewhere: `radar pr shepherd off <o/r#n>…` (or `--all [--repo R]`), and `on` later. New PRs start at `prShepherd` (Radar's own) and `prReviews` (review requests): the person's settings.

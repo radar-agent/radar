@@ -12,7 +12,17 @@ import { unwrapProse } from "../lib/prose.ts";
 import { iso, nowMs } from "../lib/time.ts";
 import { listRepos } from "../pool/repos.ts";
 import { readSecret } from "../secrets/vault.ts";
-import { type Check, type Forge, ForgeError, type MergeBuild, type PollResult, type PrRef, type PrSnap, prKey } from "./forge.ts";
+import {
+  type Check,
+  type Forge,
+  ForgeError,
+  type MergeBuild,
+  type OthersPr,
+  type PollResult,
+  type PrRef,
+  type PrSnap,
+  prKey,
+} from "./forge.ts";
 import { type ForgeHost, type ForgeRepo, forgeRepo, normalForgeHost } from "./hosts.ts";
 import { outbound } from "./outbound.ts";
 import { defaultForge, forgeAdapter, publicForge } from "./registry.ts";
@@ -179,6 +189,25 @@ export class ForgeRouter implements Forge {
     if (!f.requestReview) throw new ForgeError(`${f.host} can't re-request a review from Radar`);
     f.requestReview(pr, logins);
   }
+  /** Every forge's that can say; one that can't be read leaves the others' results, and when none could, its error is
+   *  thrown. */
+  othersPrs(repos: string[], o: { since?: string } = {}): OthersPr[] {
+    this.refresh();
+    const out: OthersPr[] = [];
+    let read = 0;
+    let first: Error | null = null;
+    for (const [r, slugs] of this.group(repos, (s) => s)) {
+      if (!r.forge.othersPrs) continue;
+      try {
+        out.push(...r.forge.othersPrs(slugs, o));
+        read++;
+      } catch (e) {
+        first ??= e as Error;
+      }
+    }
+    if (!read && first) throw first;
+    return out;
+  }
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void {
     this.forRepo(pr.owner, pr.name).label(pr, o);
   }
@@ -313,6 +342,7 @@ function unreachable(r: { kind: ForgeRepo["kind"]; host: string }, why: string):
     review: fail,
     rerunFailed: fail,
     requestReview: fail,
+    othersPrs: fail,
     label: fail,
     repoForPr: fail,
     openPr: fail,

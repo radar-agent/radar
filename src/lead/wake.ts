@@ -314,6 +314,21 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
           at: r.at,
           text: `Radar couldn't re-request ${whose} review on ${p.pr}: ${first(String(p.why ?? ""), 200)}. Ask them on the PR, or retry: radar pr rerequest ${p.pr}`,
         });
+    } else if (r.kind === "pr_review_requested") {
+      // The lead's own request isn't news to it.
+      if (!p.by)
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `Radar requested the person's review on ${p.pr} by ${p.author} ("${first(String(p.title ?? ""), 100)}"): nobody was reviewing it (${p.url})`,
+        });
+    } else if (r.kind === "pr_review_request_failed") {
+      if (!p.by)
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `Radar couldn't request the person's review on ${p.pr}: ${first(String(p.why ?? ""), 200)}. It won't retry by itself: radar pr request-review ${p.pr}`,
+        });
     } else if (r.kind === "pr_reviewed") {
       items.push({ seq: r.seq, at: r.at, text: `Radar's review of ${p.pr} is posted: ${p.url}` });
     } else if (r.kind === "rule_departed" && !byPersonOrLead) {

@@ -199,6 +199,11 @@ export type Config = {
    *  reviews costs one run per PR, fix rounds on your own PRs cost many. Unset in config.json: off when prShepherd is
    *  off. */
   prReviews: "draft" | "off";
+  /** What Radar does about a PR someone else opens that no person is asked to review or has reviewed (apps and teams
+   *  don't count): request, it requests your review, so it's drafted like any that asks for yours (prReviews); off,
+   *  nothing. Only PRs opened after it's switched on, by authors with standing in the repo, 15 minutes after they open,
+   *  once each. `radar pr request-review` asks by hand either way. */
+  prUnreviewed: "request" | "off";
   /** Reviews Radar writes for PRs you were asked to review: posted under your GitHub account (true), or kept as a
    * draft in your inbox until you choose "Post it" (false). */
   postReviews: boolean;
@@ -261,6 +266,7 @@ export const DEFAULT_CONFIG: Config = {
   prShepherdOn: ["reviews", "checks", "conflicts"],
   prRerequest: "on",
   prReviews: "draft",
+  prUnreviewed: "off",
   postReviews: false,
   prPollMs: 60_000,
   serviceHours: { days: [1, 2, 3, 4, 5], from: 8, to: 18 },
@@ -441,6 +447,7 @@ function validate(c: Config, where: string): Config {
   c.prShepherdOn = shepherdTriggers(c.prShepherdOn, `${where}: prShepherdOn`);
   if (!["on", "off"].includes(c.prRerequest)) throw new ConfigError(`${where}: prRerequest is on or off`);
   if (!["draft", "off"].includes(c.prReviews)) throw new ConfigError(`${where}: prReviews is draft or off`);
+  if (!["request", "off"].includes(c.prUnreviewed)) throw new ConfigError(`${where}: prUnreviewed is request or off`);
   if (!["ready", "draft", "off"].includes(c.prOpen)) throw new ConfigError(`${where}: prOpen is ready, draft or off`);
   if (typeof c.postReviews !== "boolean") throw new ConfigError(`${where}: postReviews is true or false`);
   if ((c.leadWake as string) === "nudge") c.leadWake = "watch";

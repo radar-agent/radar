@@ -972,6 +972,12 @@ const config: Resource = {
       access: "rw",
       doc: "what starts a round on a shepherded PR, one or more of: reviews (unresolved threads, requested changes), checks (failing CI), conflicts (merge conflicts, behind a base that must be up to date). Other findings are shown, and nothing is spent on them. Each PR may have its own list (radar pr shepherd on <pr> --on …)",
     },
+    prUnreviewed: {
+      type: "enum",
+      access: "rw",
+      values: ["request", "off"],
+      doc: "request: on a PR someone else opens (after this is switched on) that no person is reviewing, Radar requests your review, so one is drafted for you (prReviews); apps and teams don't count as a person; off, only by hand (radar pr request-review)",
+    },
     prReviews: {
       type: "enum",
       access: "rw",
