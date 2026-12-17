@@ -35,7 +35,7 @@ Rounds go on until the pull request is green and approved, or until they stop co
 Radar reads your git host once a minute ([`prPollMs`](/docs/reference/config#prpollms)): a light read of every open pull request, page by page, plus full reads only for pull requests that changed. Every read is paged or batched, and one the host doesn't answer in time is asked for again in smaller pieces, so a long list of pull requests doesn't time out. A webhook makes it read as soon as one changes ([GitHub](/docs/integrations/github) sets one up). It follows:
 
 - **Its own**: pull requests from its branches (`radar/…`) in your repos.
-- **Ones you hand it**: `radar pr adopt <url>`, for a pull request on any branch, yours included.
+- **Ones you hand it**: `radar pr adopt <url>`, for a pull request on any branch, yours included. `radar pr drop <url>` takes it back: its queued round is cancelled, and if it asks for your review, Radar reviews it like any other.
 - **Ones that ask for your review**: it reads them, and drafts a review for you ([below](#reviews-youre-asked-for)).
 
 [`prWatch`](/docs/reference/config#prwatch) `off` stops all of it: Radar opens pull requests but never reads them again.
@@ -173,11 +173,72 @@ A shepherded pull request's ticket stays open after the merge, waiting on the bu
 
 When a pull request is merged or closed, everything Radar holds open for it closes too: its own ticket and any ticket working its branch (done if it merged, cancelled if it closed), its step-backs and Radar's reviews of it (cancelled, saying why), and any question about it still in your inbox or Radar's (withdrawn). A worker still running finishes first. Follow-up work that a ticket turned up (related to it, or discovered from it) stays. Radar checks this on every read, so nothing is left behind even when a read of your git host fails half-way.
 
+## What order to merge them in
+
+With several pull requests approved at once, merging one can put another in conflict. `radar pr order` works out an order that avoids that:
+
+```sh
+radar pr order acme/app
+radar pr order acme/app --base dev --author me
+```
+
+```text
+Merge now, in this order
+  1. #141  Explain the export settings  · docs only
+  2. #142  Upgrade the date library
+  3. #143  Add CSV export  · shares package.json with #142, merges cleanly
+
+Needs a rebase once others merge
+  #144  Rework the export page  · after #143
+
+Needs approval
+  #145  Show the last sync time
+
+Blocked
+  #96   Move billing to its own service  · conflicts with dev
+```
+
+Radar takes what it last read about each pull request, then adds the ready ones to the base one at a time with real test merges in your clone. Two that touch the same file but merge cleanly aren't called a conflict. It makes no request to your git host's API, changes no checkout and merges nothing; it only fetches branches.
+
+Pull requests already in GitHub's merge queue are listed first, and the rest are tested on top of them. Stacked ones go next, from the bottom up. Then come ones that share no file with another, smallest first, and last the rest, smallest first, so when two conflict the bigger one is left to rebase. `--base` is the branch they merge into (default: the repo's base), `--author` is `me`, a login or `all` (the default), and `--json` prints the same as JSON.
+
+It covers the pull requests Radar follows, not every open one. Two that merge cleanly can still break each other, so let the checks run after each merge.
+
 ## Reviews you're asked for
 
 When a pull request asks for your review, Radar's `pr-reviewer` reads the change against its purpose, runs what proves it, and writes one review: what must change (with file and line), what's worth a look, and what's good. It works on a throwaway branch of its own, so nothing lands on the author's branch, and it reviews again when new commits arrive.
 
 With `prReviews` at `draft` (the default), the review waits in your inbox, where you post it, edit it or drop it. [`postReviews`](/docs/reference/config#postreviews) `true` posts it under your account instead, except an approval, which always waits for you. Reviewing never starts rounds of fixes on someone else's pull request. To have Radar take one over the line, hand it over with `radar pr takeover <url>`.
+
+### Pull requests nobody is reviewing
+
+Say a teammate opens a pull request and forgets to ask anyone to look at it. Radar can request your review on it, so it gets a drafted review like any other that asks for yours. It's off by default, because your team sees you added as a reviewer. To switch it on (or Settings, **Pull requests**, "PRs nobody is reviewing"):
+
+```sh
+radar patch config config --prUnreviewed request
+```
+
+From then on, after each read, Radar requests your review on a pull request when all of these hold:
+
+- **No person is on it.** Nobody is asked by name to review it, and nobody has reviewed it. Apps (Copilot, CodeRabbit) don't count, and neither does a requested team, since no one in particular was asked.
+- **Someone with standing in the repo opened it**: an owner, member or collaborator, or anyone whose branch is in the repo itself. Reviewing runs the pull request's code on your machine, so a stranger's is left alone. Forgejo and Gitea don't say what standing an author has, so there only a branch in the repo counts.
+- **It's ready**: not a draft, not a bot's, and open for at least 15 minutes, so its author can name a reviewer first.
+- **It's new**: opened after you switched the setting on, and within the last 7 days.
+
+Radar asks once per pull request. Take yourself off and it doesn't put you back. If your git host refuses (requesting a reviewer on GitHub needs triage or write access to the repo), Radar is told and doesn't retry.
+
+For older ones, or with the setting off, you or Radar can ask by hand. With no pull request named, it lists the ones nobody is reviewing:
+
+```sh
+radar pr request-review
+radar pr request-review acme/app#131
+```
+
+Add a login to request someone else's review instead, on any open pull request in your repos, Radar's own included. It needs `prPowers` at `push-reply`, since it notifies them in your name:
+
+```sh
+radar pr request-review acme/app#131 priya
+```
 
 ## Screenshots and recordings
 

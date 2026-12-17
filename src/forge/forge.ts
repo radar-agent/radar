@@ -74,6 +74,20 @@ export type PollResult = {
   errors?: string[];
 };
 export type PrRef = { owner: string; name: string; number: number };
+/** An open PR someone other than `viewer` wrote, and who is on it: `reviewers`, everyone asked by name to review it or
+ *  who already has (not its author; a requested team isn't a person, so it isn't listed). `bot`: the forge says the
+ *  account is an app. `trusted`: the author has standing in the repo, by what the forge says or because the branch is
+ *  in the repo itself. */
+export type OthersPr = PrRef & {
+  url: string;
+  title: string;
+  author: { login: string; bot?: boolean };
+  trusted: boolean;
+  isDraft: boolean;
+  createdAt: string;
+  viewer: string;
+  reviewers: { login: string; bot?: boolean }[];
+};
 /** A merged PR's commit on its base, and the checks reported on it so far (none yet: the build hasn't reported). */
 export type MergeBuild = { sha: string; checks: Check[] };
 
@@ -125,6 +139,9 @@ export interface Forge {
   /** Asks these reviewers (logins) to review the PR again: a reviewer who already reviewed gets the forge's own
    *  re-request. Optional: a forge without it can't, and Radar says so. */
   requestReview?(pr: PrRef, logins: string[]): void;
+  /** Open PRs in these repos that someone else wrote, newest first, with who is on each (`since`: only those opened at or
+   *  after this ISO time). Optional: a forge without it can't find PRs nobody is reviewing. */
+  othersPrs?(repos: string[], o?: { since?: string }): OthersPr[];
   /** Adds and removes labels on a PR, by name (a label that doesn't exist on the repo is an error, never created). */
   label(pr: PrRef, o: { add: string[]; remove: string[] }): void;
   /** The repository's id and default branch, and an open PR from `head` if there is one: one read before opening. */

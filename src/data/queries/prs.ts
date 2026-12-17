@@ -65,6 +65,13 @@ export const rerequestedFor = (db: Db, pr: string, reviewer: string, review: str
                    WHERE json_extract(j.value, '$.reviewer') = ? AND json_extract(j.value, '$.review') = ?) LIMIT 1`,
   ).get(pr, reviewer, review) !== undefined;
 
+/** Whether the person's review was requested on the PR by Radar already, or tried and refused. */
+export const reviewAsked = (db: Db, pr: string): boolean =>
+  stmt(
+    db,
+    "SELECT 1 FROM events WHERE kind IN ('pr_review_requested', 'pr_review_request_failed') AND json_extract(payload, '$.pr') = ? LIMIT 1",
+  ).get(pr) !== undefined;
+
 /** Rounds the follower ran on a PR since `since` (a round queued by hand, `hand`, isn't counted). */
 export const followerRoundsSince = (db: Db, pr: string, since: number): number =>
   (

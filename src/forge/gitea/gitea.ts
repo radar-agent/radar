@@ -20,6 +20,7 @@ import {
   type ForgeCaps,
   ForgeError,
   type MergeBuild,
+  type OthersPr,
   type PollResult,
   type PrRef,
   type PrSnap,
@@ -290,6 +291,37 @@ export class GiteaForge implements Forge {
   /** A review request to someone who already reviewed asks them again. */
   requestReview(pr: PrRef, logins: string[]): void {
     this.api("POST", `/repos/${pr.owner}/${pr.name}/pulls/${pr.number}/requested_reviewers`, { reviewers: logins });
+  }
+
+  /** The API doesn't say what standing an author has, so only a branch in the repo itself (its author can push there)
+   *  counts as trusted. Each PR costs a request for its reviews. */
+  othersPrs(repos: string[], o: { since?: string } = {}): OthersPr[] {
+    const me = this.who();
+    const since = o.since ? Temporal.Instant.from(o.since).epochMilliseconds : 0;
+    return repos.flatMap((slug) => {
+      const [owner, name] = split(slug);
+      return this.list(`/repos/${owner}/${name}/pulls?state=open&sort=newest`).flatMap((p): OthersPr[] => {
+        const s = this.snap(owner, name, p);
+        if (s.author === me || s.isDraft || Temporal.Instant.from(p.created_at).epochMilliseconds < since) return [];
+        const reviews = this.list(`/repos/${owner}/${name}/pulls/${s.number}/reviews`).filter((x) => x.state !== "PENDING");
+        const on = [...s.reviewRequested, ...reviews.map((x) => String(x.user?.login ?? ""))].filter((l) => l && l !== s.author);
+        return [
+          {
+            owner,
+            name,
+            number: s.number,
+            url: s.url,
+            title: s.title,
+            author: { login: s.author },
+            trusted: s.headOwner?.toLowerCase() === owner.toLowerCase(),
+            isDraft: s.isDraft,
+            createdAt: p.created_at,
+            viewer: me,
+            reviewers: [...new Set(on)].map((login) => ({ login })),
+          },
+        ];
+      });
+    });
   }
 
   /** The issue-labels API takes ids: the repo's labels are read once, and a missing name is refused. */

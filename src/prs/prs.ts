@@ -77,6 +77,7 @@ import { roundsRun } from "./rounds.ts";
 import { ledgerOf, needPowers, nodeOf, ownPr, type PrRow, type PrStatus, prStatus, rereadAfterWrite } from "./row.ts";
 import { stepBack } from "./stepback.ts";
 import { askToClose, closesAnswered, noteSuperseded, openCloseAsk, SUPERSEDED_BY } from "./superseded.ts";
+import { requestUnreviewed } from "./unreviewed.ts";
 
 export {
   type Actionable,
@@ -335,13 +336,17 @@ const upsert = (
 
 const handled = ledgerOf;
 
+/** Radar's repos whose PRs live on a forge, each with its `owner/name` there. */
+export const repoSlugs = (c: Pick<PrCtx, "db" | "cfg" | "slugOf">): { r: Repo; slug: string }[] =>
+  listRepos(c.db)
+    .map((r) => ({ r, slug: (c.slugOf ?? ((x: Repo) => forgeRepo(x, c.cfg)?.slug ?? null))(r) }))
+    .filter((x): x is { r: Repo; slug: string } => !!x.slug);
+
 /** Reads GitHub once (plus one batched full read for PRs that changed) and brings tickets in line with it. */
 export function syncPrs(c: PrCtx): SyncReport {
   const actor = c.actor ?? "conductor";
   const report: SyncReport = { read: 0, detailed: 0, queued: [], closed: [], settled: [], escalated: [], reviews: [], rate: null };
-  const repos = listRepos(c.db)
-    .map((r) => ({ r, slug: (c.slugOf ?? ((x: Repo) => forgeRepo(x, c.cfg)?.slug ?? null))(r) }))
-    .filter((x): x is { r: Repo; slug: string } => !!x.slug);
+  const repos = repoSlugs(c);
   const bySlug = new Map(repos.map((x) => [x.slug.toLowerCase(), x.r]));
   // PRs the person (or the lead) said to close: closed here, where the forge is, then closed out below.
   for (const { row, ask } of closesAnswered(c.db, (key) => getPr(c.db, key) ?? undefined)) {
@@ -777,6 +782,15 @@ export function lastPoll(db: Db): { at: number | null; failed: { at: number; why
   return { at: ok?.at ?? null, failed: bad && bad.at > (ok?.at ?? 0) ? { at: bad.at, why: bad.note ?? "" } : null };
 }
 
+/** After a read: requests the person's review on PRs nobody is reviewing (prUnreviewed). Apart from syncPrs, which a dry
+ *  run drives against the real forge. */
+export const askForReviews = (c: PrCtx): string[] =>
+  requestUnreviewed(
+    c,
+    c.actor ?? "conductor",
+    repoSlugs(c).map((x) => x.slug),
+  );
+
 /** Runs syncPrs on its own schedule from the conductor's loop, backing off when GitHub's budget runs low. */
 export class PrWatcher {
   private next = 0;
@@ -798,7 +812,7 @@ export class PrWatcher {
       if (r.rate && r.rate.remaining < r.rate.limit * 0.1) {
         this.next = Math.max(this.next, Temporal.Instant.from(r.rate.resetAt).epochMilliseconds);
         this.c.log.warn("pr.rate_low", `GitHub budget low (${r.rate.remaining}/${r.rate.limit}); next read at ${local(this.next, "time")}`);
-      }
+      } else askForReviews(this.c);
       jobRuns.insert(this.c.db, {
         job: "pr-poll",
         at: now,
@@ -1417,9 +1431,23 @@ export function adoptPr(db: Db, actor: Actor, p: { owner: string; name: string; 
   return getPr(db, prKey(p)) as PrRow;
 }
 
-/** `radar pr drop`: Radar stops following the PR. */
-export function dropPr(db: Db, key: string): void {
-  prs.patch(db, key, { state: "DROPPED" });
+/** `radar pr drop`: Radar stops following the PR. One handed to it (adopted) goes back to being someone else's, so a
+ *  request for the person's review on it is reviewed like any other: its queued round is cancelled, and the next read
+ *  that finds it is a full one, with a ticket of its own. */
+export function dropPr(db: Db, cfg: Pick<Config, "prReviews">, actor: Actor, key: string): void {
+  const row = getPr(db, key);
+  if (!row) return;
+  const adopted = row.kind === "ours" && row.adopted_by !== null;
+  prs.patch(db, key, {
+    state: "DROPPED",
+    ...(adopted
+      ? { kind: "review" as const, adopted_by: null, ticket: null, fingerprint: null, shepherd: cfg.prReviews === "off" ? 0 : 1 }
+      : {}),
+  });
+  const t = adopted && row.ticket ? getTicket(db, row.ticket) : null;
+  if (t && (t.status === "todo" || t.status === "backlog"))
+    setStatus(db, actor, t.id, "cancelled", { reason: `dropped: Radar no longer works on ${key}` });
+  event(db, actor, "pr_dropped", row.ticket, { pr: key, adopted });
 }
 
 /** `radar pr sync --dry-run`: every decision made for real against a throwaway copy of the database, so nothing is filed
