@@ -13,36 +13,48 @@ import { followerRoundsSince, openStepBack, stepBackSince } from "../data/querie
 import * as prItems from "../data/tables/pr-items.ts";
 import type { PrSnap } from "../forge/forge.ts";
 import type { Repo } from "../pool/repos.ts";
+import { decide, LOOP_DEFAULTS } from "../tasks/loop.ts";
 import { STAGE } from "../tasks/stages.ts";
 import { createTicket, getTicket } from "../tasks/tickets.ts";
 import type { Item } from "./findings.ts";
 import type { PrRow } from "./row.ts";
 
-export const ROUND_BUDGET = 3;
+export const ROUND_BUDGET = LOOP_DEFAULTS["step-back"].rounds;
 
-/** Why this PR should step back now, or null. */
-export function stepBackTrigger(db: Db, pr: string, items: Item[]): string | null {
+/** Why this PR should step back now, or null. `ticket` is the PR's, for whoever observes the decision. */
+export function stepBackTrigger(db: Db, pr: string, items: Item[], ticket: string | null = null): string | null {
   // Counted from the last step-back, the decision on it, or its cancelling: after that the PR starts afresh.
   const since = stepBackSince(db, pr);
   // Only findings a worker has run a round on (rounds counts runs, not queuings), and not the item itself.
   const prior = (fp: string, key: string) => prItems.priorRounds(db, pr, fp, key, since);
+  const p = LOOP_DEFAULTS["step-back"];
+  let findingRounds = 0;
+  let checkRounds = 0;
+  // The first item that steps back, in the order read: its words are the step-back's why.
+  let first: string | null = null;
   for (const i of items) {
     if (!i.fp) continue;
-    if ((i.kind === "thread" || i.kind === "review") && prior(i.fp, i.key) >= 1)
-      return `the same review finding came back after a round (${i.fp})`;
-    if (i.kind === "check" && prior(i.fp, i.key) >= 2) return `${i.fp.slice("check:".length)} is still failing after two rounds on it`;
+    const n = prior(i.fp, i.key);
+    if (i.kind === "thread" || i.kind === "review") {
+      findingRounds = Math.max(findingRounds, n);
+      if (n >= p.findingBack) first ??= `the same review finding came back after a round (${i.fp})`;
+    } else if (i.kind === "check") {
+      checkRounds = Math.max(checkRounds, n);
+      if (n >= p.checkFailing) first ??= `${i.fp.slice("check:".length)} is still failing after two rounds on it`;
+    }
   }
   // Rounds the follower ran; a round queued by hand (`hand`) is the lead's or the person's own call.
   const rounds = followerRoundsSince(db, pr, since);
-  if (rounds >= ROUND_BUDGET) return `${rounds} rounds without converging`;
-  return null;
+  const chose = decide(db, "step-back", ticket, { findingRounds, checkRounds, rounds });
+  if (chose === "round") return null;
+  return chose === "budget" ? `${rounds} rounds without converging` : first;
 }
 
 /** Files the step-back for a PR that isn't converging (once), and returns its ticket id; null when rounds may go on. */
 export function stepBack(db: Db, actor: Actor, row: PrRow, snap: PrSnap, items: Item[], repo: Repo): string | null {
   const open = openStepBack(db, row.key);
   if (open) return open;
-  const why = stepBackTrigger(db, row.key, items);
+  const why = stepBackTrigger(db, row.key, items, row.ticket);
   if (!why) return null;
   const ledger = prItems.ledger(db, row.key);
   const ticket = row.ticket ? getTicket(db, row.ticket) : null;

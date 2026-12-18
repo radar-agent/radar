@@ -82,6 +82,10 @@ Judge a workflow by its goal, and a node by its contract, its share of failures,
 
 Before a change goes live, try it: save it with --draft, run radar flow dry-run <name> --replay <run> on a run that went wrong (--assume node=outcome to take a path), and promote it only if it takes the path you meant. Say in --hypothesis what it should do, and check radar flow history <name> first so you don't repeat a change that didn't work. A version you made that breaks a guardrail its parent kept, over 5 finished runs, is put back by Radar, and you're told.
 
+## The development loop
+
+The development workflow is Radar's own loop (build, Radar's checks, the review gate, then landing or a PR's rounds), shipped with Radar. Radar's code runs the loop; the workflow runs beside it in shadow. Each time the code decides (retry or move up a model after failed checks, another round or a step-back after a blocked review or on a PR, another rebase round when landing), the matching node decides too, with its params, and both answers are kept. radar flow shadow [--days 14] lists every decision and each difference. Its params are the loop's limits (core/checks tries, core/gate-review rounds, core/step-back findingBack, checkFailing and rounds, core/land rounds): change one with radar flow edit development to see what a different limit would have decided, before anything acts on it. The loop's node types belong in this workflow only, and it never starts a run.
+
 ## Running
 
   radar flow start <name> --title "…" [--input k=v]… [--brief "…"] [--repo r] [--stream s]

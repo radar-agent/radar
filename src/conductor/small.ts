@@ -25,13 +25,14 @@ import { point } from "../lib/modules.ts";
 import { run } from "../lib/run.ts";
 import { excluded } from "../review/gate.ts";
 import { loadRole } from "../roles/roles.ts";
+import { LOOP_DEFAULTS } from "../tasks/loop.ts";
 import { filePlan } from "../tasks/plans.ts";
 import { chooseRole } from "../tasks/stage-roles.ts";
 import { STAGE } from "../tasks/stages.ts";
 import { getTicket, patchTicket, type Ticket } from "../tasks/tickets.ts";
 
 /** Failed code checks a small model gets before the ticket moves to a frontier model. */
-export const CHECK_TRIES = 2;
+export const CHECK_TRIES = LOOP_DEFAULTS.checks.tries;
 
 /** The configuration a ticket's run used (its workers row), or null. */
 export function routeOfRun(db: Db, id: string, epoch: number): string | null {

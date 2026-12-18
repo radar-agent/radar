@@ -63,6 +63,7 @@ import { pushFastForward } from "../pool/trunk.ts";
 import { openTicketPr, PUSH_TIMEOUT_MS } from "../prs/prs.ts";
 import { loadRole } from "../roles/roles.ts";
 import { endWorker, finish, stopRequest, type WorkerCtx } from "../tasks/finish.ts";
+import { decide, LOOP_DEFAULTS } from "../tasks/loop.ts";
 import { riskOf } from "../tasks/risk.ts";
 import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
 import { LiveTracker } from "../usage/live-context.ts";
@@ -71,7 +72,7 @@ import { doneInReply, handBackFromReply } from "./handback.ts";
 import { askSetup } from "./person-asks.ts";
 import { runScript } from "./script.ts";
 import { silence } from "./silence.ts";
-import { CHECK_TRIES, checkChange, escalate, movesUp, routeOfRun, specOf } from "./small.ts";
+import { checkChange, escalate, movesUp, routeOfRun, specOf } from "./small.ts";
 import type { Beat, RunEnd, WorkerApi } from "./worker-api.ts";
 
 export type { WorkerCtx };
@@ -384,7 +385,9 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
     event(c.db, "radar", "check_failed", id, { epoch, problems });
     const misses = eventCount(c.db, "check_failed", id);
     const moved =
-      up && ran && misses >= CHECK_TRIES ? escalate(c.db, id, ran, `its change failed Radar's checks ${misses} times`, { small }) : "";
+      up && ran && decide(c.db, "checks", id, { misses }) === "move-up"
+        ? escalate(c.db, id, ran, `its change failed Radar's checks ${misses} times`, { small })
+        : "";
     process.stdout.write(
       `\x1b[33m! the change failed Radar's checks: back to the worker\x1b[0m\n${problems.map((p) => `  - ${p}`).join("\n")}\n`,
     );
@@ -451,7 +454,7 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
     // work that moves up does on its second failure, checks and blocked reviews counted together.
     const failures = eventCount(c.db, "check_failed", id) + r.round;
     const moved =
-      ran && (small || (up && failures >= CHECK_TRIES))
+      ran && (small || (up && decide(c.db, "checks", id, { misses: failures }) === "move-up"))
         ? escalate(c.db, id, ran, `its change was blocked in review (round ${r.round})`, { small })
         : "";
     finish(c, actor, id, epoch, "todo", { handoff: [handoff, roundBrief(r, id), moved].filter(Boolean).join("\n\n"), handedBack: true });
@@ -471,7 +474,7 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
 }
 
 /** Rebase rounds a ticket gets when its passed work doesn't apply on its trunk, before the lead takes it. */
-export const LAND_ROUNDS = 2;
+export const LAND_ROUNDS = LOOP_DEFAULTS.land.rounds;
 
 /** Local work that passed review, where land_by is the lead's: Radar lands it on its trunk at once, and fast-forwards
  *  the remote's trunk when the repo's trunk_push allows. Work that doesn't apply goes back to its worker to rebase,
@@ -494,7 +497,7 @@ export function landPassed(c: WorkerCtx, id: string, repo: Repo, from: string): 
   } catch (e) {
     const why = (e as Error).message;
     const rounds = eventCount(c.db, "land_conflict", id);
-    if (e instanceof LandError && /doesn't apply cleanly/.test(why) && rounds < LAND_ROUNDS) {
+    if (e instanceof LandError && /doesn't apply cleanly/.test(why) && decide(c.db, "land", id, { rounds }) === "rebase-round") {
       const onto = getTicket(c.db, id)?.base ?? repo.base;
       event(c.db, "radar", "land_conflict", id, { onto, why: why.slice(0, 1000), round: rounds + 1 });
       patchTicket(

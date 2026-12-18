@@ -8,7 +8,7 @@ import { bool, flag, need, UsageError } from "../cli/args.ts";
 import { defineCommand } from "../cli/command.ts";
 import { out } from "../cli/output.ts";
 import { isPerson } from "../lib/actor.ts";
-import { local } from "../lib/time.ts";
+import { local, nowMs } from "../lib/time.ts";
 import { DocError, parseDoc } from "../lib/workflow-doc.ts";
 import { problemText } from "../nodes/check.ts";
 import { eventType, eventTypes } from "../nodes/events.ts";
@@ -24,6 +24,7 @@ import { syncInbox } from "./events.ts";
 import { guideText, typeJson, typesText, typeText } from "./guide.ts";
 import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
 import { resumeRun, runNow, startRun, stopRun } from "./run.ts";
+import { shadowReport, shadowText } from "./shadow.ts";
 import {
   checkDoc,
   editWorkflow,
@@ -407,6 +408,23 @@ export const flowWhy = defineCommand({
   },
 });
 
+export const flowShadow = defineCommand({
+  name: "flow shadow",
+  group: G,
+  flags: ["days", "json"],
+  help: "radar flow shadow [--days 14] [--json]          the development loop's decisions beside what the development workflow would choose",
+  context: CTX,
+  tool: {
+    doc: "The development loop in shadow: each decision Radar's code made (checks, the review gate, a PR's step-back, landing) beside what the live development workflow's params would have chosen, with every difference. Use before changing the development workflow, and to see what a changed limit would have done.",
+    params: Type.Object({ days: Type.Optional(Type.String()) }),
+  },
+  run: (c, a) => {
+    const days = num(flag(a, "days"), "--days") ?? 14;
+    const r = shadowReport(c.db, nowMs() - days * 86_400_000);
+    return out(bool(a, "json") ? JSON.stringify(r, null, 2) : shadowText(r, days));
+  },
+});
+
 export const flowDryRun = defineCommand({
   name: "flow dry-run",
   group: G,
@@ -659,6 +677,7 @@ export const FLOW_COMMANDS = [
   flowNumbers,
   flowWhy,
   flowDryRun,
+  flowShadow,
   flowStart,
   flowRuns,
   flowRun,

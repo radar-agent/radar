@@ -34,6 +34,7 @@ import { nowMs } from "../lib/time.ts";
 import type { Repo } from "../pool/repos.ts";
 import { stackBase } from "../prs/prs.ts";
 import { loadRole } from "../roles/roles.ts";
+import { decide } from "../tasks/loop.ts";
 import { riskOf } from "../tasks/risk.ts";
 import { chooseRole } from "../tasks/stage-roles.ts";
 import { STAGE } from "../tasks/stages.ts";
@@ -243,7 +244,7 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
   const back = blocking.find((f) =>
     findings.list(c.db, { ticket: t.id, fingerprint: f.fingerprint, outcome: "fixed" }).some((x) => x.created_at >= since),
   );
-  if (blockedBefore >= 2 || back) {
+  if (decide(c.db, "gate", t.id, { blockedBefore, back: Boolean(back) }) === "step-back") {
     const why = back
       ? `a blocking finding came back where a round fixed it (${back.file}:${back.line}: ${back.summary})`
       : "a third review still has blocking findings";

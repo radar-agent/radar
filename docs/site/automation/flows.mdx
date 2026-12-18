@@ -354,13 +354,34 @@ Each change is one of the operations `radar flow edit` takes, applied and checke
 
 <Screenshot src="flows-compose.webp" alt="The ship-feature workflow: Build, then a group box holding the docs-update workflow, a phone check and a switch, with exits ready and dropped, then an ask, Ship it?, leading to the ends shipped and held." />
 
+## Radar's own development loop, in shadow
+
+Every task Radar builds goes through the same loop: an agent builds it, Radar's checks run, the review gate reads it, then it lands or a pull request follows through rounds until it merges. Some limits in that loop decide what happens next: how many failed checks before the work moves to a stronger model, how many blocked reviews before Radar steps back, how many rounds on a pull request before it stops and asks why it isn't converging.
+
+Radar ships that loop as a workflow named `development`, with those limits as its nodes' settings. Radar's code still runs the loop. The workflow runs beside it in **shadow**: each time the code makes one of those decisions, the workflow's matching node decides too, with its own settings, and Radar keeps both answers. Change a limit in the workflow and `radar flow shadow` shows what it would have decided on real work, before anything acts on it.
+
+```sh
+radar flow show development
+radar flow edit development --ops '[{"op":"set","path":"review.params.rounds","value":3}]' --why "one more round before a step-back"
+radar flow shadow --days 14
+```
+
+| Node | Setting | The loop's value | What it decides |
+|---|---|---|---|
+| `checks` (`core/checks`) | `tries` | 2 | failed checks (and blocked reviews) before work that moves up goes to a stronger model |
+| `review` (`core/gate-review`) | `rounds` | 2 | blocked reviews before the next one steps back instead |
+| `decide` (`core/step-back`) | `findingBack`, `checkFailing`, `rounds` | 1, 2, 3 | on a pull request: rounds on a review finding before its coming back steps back, rounds on a failing check, rounds in all |
+| `land` (`core/land`) | `rounds` | 2 | rebase rounds for work that doesn't apply when it lands |
+
+The development workflow never starts a run, and its node types can't be used in another workflow. Radar saves it once, the first time the conductor runs; a workflow of yours already named `development` is left alone, and then nothing is compared.
+
 ## Flows written before workflows
 
 Flows saved in the older step format become workflows the first time the conductor runs after the update: each step becomes a node, exits become `after`s and `ends`, and parallel steps become groups. Runs of the old format still under way are stopped, and Radar hears which. A flow that loops back to an earlier step can't be converted (loops are `core/loop` now). Radar is told so, and its old version stays until it's rewritten.
 
 ## What workflows don't do yet
 
-- Radar's own development loop (build, review gate, PR rounds) isn't a workflow yet: stage rules still choose its roles.
+- Radar's own development loop runs from its code, with the `development` workflow beside it in shadow: changing that workflow changes what `radar flow shadow` reports, not what Radar does. Stage rules still choose the loop's roles.
 - Events come from Radar's own records. A service's webhook, or a workflow's own URL to call, isn't there yet: Slack and Intercom messages arrive when Radar next reads the service (each service's schedule is on the **Services** page).
 - The canvas lays itself out: you can't move nodes by hand, and positions aren't saved.
 
