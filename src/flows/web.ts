@@ -16,6 +16,7 @@ import * as runs from "./data/wf-runs.ts";
 import { typeJson } from "./guide.ts";
 import { numbersOf } from "./numbers.ts";
 import { resumeRun, startRun, stopRun } from "./run.ts";
+import { STARTERS } from "./starters.ts";
 import {
   checkDoc,
   editWorkflow,
@@ -151,6 +152,8 @@ const docOf = (v: unknown) => (typeof v === "string" ? parseDoc(v) : shapeOf(str
 
 export const FLOW_ROUTES: UiRoute[] = [
   { method: "GET", path: "/api/flows", handle: ({ c }) => flows(c) },
+  /** The starter workflows a new one can begin from (`radar flow starters`). */
+  { method: "GET", path: "/api/flows/starters", handle: () => ({ starters: STARTERS }) },
   {
     method: "GET",
     path: "/api/flows/types",

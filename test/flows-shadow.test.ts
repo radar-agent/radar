@@ -101,6 +101,26 @@ test("each decision the code makes is answered by the live development workflow;
   assert.equal(LOOP_DEFAULTS.gate.rounds, 2);
 });
 
+test("a limit the person's settings change (stepBackSkip) is the one the workflow compares with, until its node sets its own", () => {
+  const s = fresh();
+  shipDevelopment(s.db, s.w.home);
+  const held = { findingRounds: 0, checkRounds: 2, rounds: 4, labels: ["blocked-upstream"] };
+  assert.equal(decide(s.db, "step-back", "rd-b", held, { skip: ["blocked-upstream"] }), "round", "the label holds the step-back");
+  assert.equal(decide(s.db, "step-back", "rd-c", held), "check-failing", "without the setting it doesn't");
+  assert.deepEqual(
+    shadows(s).map((x) => [x.chose, x.graph, x.same]),
+    [
+      ["round", "round", true],
+      ["check-failing", "check-failing", true],
+    ],
+    "a node that doesn't set skip agrees with the code either way",
+  );
+  editWorkflow(s.db, s.w.home, ME, DEVELOPMENT, [{ op: "set", path: "decide.params.skip", value: [] }], { why: "try it without" });
+  decide(s.db, "step-back", "rd-d", held, { skip: ["blocked-upstream"] });
+  const last = shadows(s).at(-1);
+  assert.deepEqual([last?.chose, last?.graph, last?.same], ["round", "check-failing", false], "its own skip shows the difference");
+});
+
 test("a decision asked again with nothing new is kept once; the report lists each, and the numbers count them per node", () => {
   const s = fresh();
   shipDevelopment(s.db, s.w.home);

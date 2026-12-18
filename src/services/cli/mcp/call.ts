@@ -1,6 +1,7 @@
 // `radar mcp tools <server>` and `radar mcp call <server> <tool> [key=value …]`: a connected MCP server's tools, from a
 // script or a terminal, signed in as Radar signs agents in (src/services/mcp-client.ts). Who may: the person, any; an
 // agent, a server its role is given (changes as the lead only); a plugin's command, what the person approved for it.
+import { readFileSync } from "node:fs";
 import { bool, flag, need, UsageError } from "../../../cli/args.ts";
 import { defineCommand } from "../../../cli/command.ts";
 import { out } from "../../../cli/output.ts";
@@ -24,12 +25,13 @@ function allowed(c: ServiceCtx, name: string): { s: Service; mayWrite: boolean }
   return { s, mayWrite: access === "write" };
 }
 
-/** A key=value argument: the value as JSON when it reads as JSON (numbers, true, lists), else as text. */
+/** A key=value argument: the value as JSON when it reads as JSON (numbers, true, lists), else as text. `--args -`
+ *  reads the JSON object from stdin. */
 function argsOf(words: string[], raw: string | undefined): Record<string, unknown> {
   const args: Record<string, unknown> = {};
   if (raw) {
     try {
-      Object.assign(args, JSON.parse(raw));
+      Object.assign(args, JSON.parse(raw === "-" ? readFileSync(0, "utf8") : raw));
     } catch {
       throw new UsageError('--args is a JSON object: --args \'{"team": "ENG"}\'');
     }
@@ -86,7 +88,7 @@ export const mcpToolsCommand = defineCommand({
 
 export const mcpCallCommand = defineCommand({
   name: "mcp call",
-  help: "radar mcp call <server> <tool> [key=value …] [--args '{…}'] [--json]   call one of its tools, signed in as Radar; --json prints what it returned as data",
+  help: "radar mcp call <server> <tool> [key=value …] [--args '{…}'|-] [--json]   call one of its tools, signed in as Radar (--args - reads the arguments from stdin); --json prints what it returned as data",
   flags: ["args", "json"],
   context: MCP_CONTEXT,
   run: (c, a) =>

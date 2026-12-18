@@ -2,6 +2,7 @@
 // module.
 
 import type { NodeType } from "../../nodes/types.ts";
+import { commandNode } from "./command.ts";
 import { emitNode, groupNode, loopNode, mapNode, raceNode, switchNode, waitNode, workflowNode } from "./control.ts";
 import { computeNode, textNode } from "./pure.ts";
 import { scriptNode } from "./script.ts";
@@ -15,6 +16,7 @@ export const CORE_NODE_TYPES: NodeType[] = [
   webhookNode,
   agentNode,
   scriptNode,
+  commandNode,
   askNode,
   waitNode,
   switchNode,

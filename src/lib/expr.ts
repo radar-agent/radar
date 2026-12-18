@@ -213,6 +213,25 @@ export function pathsOf(e: Expr): string[][] {
   }
 }
 
+/** The paths read outside any `coalesce(…)`: one read inside it may be missing, since the fallback fills it. */
+export function unguardedPaths(e: Expr): string[][] {
+  switch (e.k) {
+    case "path":
+      return [e.p];
+    case "list":
+      return e.items.flatMap(unguardedPaths);
+    case "not":
+    case "neg":
+      return unguardedPaths(e.e);
+    case "bin":
+      return [...unguardedPaths(e.a), ...unguardedPaths(e.b)];
+    case "call":
+      return e.fn === "coalesce" ? [] : e.args.flatMap(unguardedPaths);
+    default:
+      return [];
+  }
+}
+
 /** Reads a value by its path; undefined when there's nothing there. */
 export type Lookup = (path: string[]) => unknown;
 

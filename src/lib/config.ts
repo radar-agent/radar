@@ -215,6 +215,12 @@ export type Config = {
   /** on: a worker's code is reviewed (by the first two runnable configurations in the code-reviewer's routes; every finding verified) before it reaches
    * the person, and blocking findings go back as a round. off: it goes straight to review. */
   gate: "on" | "off";
+  /** What the review gate reads on a hand-back after its first: the branch's whole change (`branch`), or only what
+   *  changed since its last pass, with that pass's findings (`since-last-pass`). */
+  gateScope: "branch" | "since-last-pass";
+  /** PR labels that hold its step-back (blocked-upstream): while one is on, no step-back fires, and rounds count again
+   *  from when it comes off. */
+  stepBackSkip: string[];
 };
 
 export const DEFAULT_CONFIG: Config = {
@@ -271,6 +277,8 @@ export const DEFAULT_CONFIG: Config = {
   prPollMs: 60_000,
   serviceHours: { days: [1, 2, 3, 4, 5], from: 8, to: 18 },
   gate: "on",
+  gateScope: "branch",
+  stepBackSkip: [],
 };
 
 export class ConfigError extends Error {
@@ -538,6 +546,9 @@ function validate(c: Config, where: string): Config {
   if (!Number.isInteger(c.workerToolMinutes) || c.workerToolMinutes < 0)
     throw new ConfigError(`${where}: workerToolMinutes is a whole number of minutes (0: never stop a long tool call)`);
   if (!["on", "off"].includes(c.gate)) throw new ConfigError(`${where}: gate is on or off`);
+  if (!["branch", "since-last-pass"].includes(c.gateScope)) throw new ConfigError(`${where}: gateScope is branch or since-last-pass`);
+  if (!Array.isArray(c.stepBackSkip) || !c.stepBackSkip.every((l) => typeof l === "string" && l.trim() !== ""))
+    throw new ConfigError(`${where}: stepBackSkip is a list of PR labels`);
   const sh = c.serviceHours as Config["serviceHours"];
   if (
     !sh ||

@@ -7,12 +7,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, test } from "node:test";
+import { argvOf, tooled, toolName } from "../src/cli/tooled.ts";
 import { mcpFor } from "../src/harness/mcp.ts";
 import { BIN } from "../src/lib/self.ts";
 import { type Call, decide, normalizeAll } from "../src/policy/policy.ts";
 import { loadRole } from "../src/roles/roles.ts";
 import { createTicket, getTicket } from "../src/tasks/tickets.ts";
-import { answer, argvOf, asShell, type Fresh, judgeCall, serve, tooled, toolName } from "../src/tools/cli.ts";
+import { answer, asShell, type Fresh, judgeCall, serve } from "../src/tools/cli.ts";
 import { type World, world } from "./helpers.ts";
 
 let w: World;

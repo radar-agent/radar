@@ -3,7 +3,7 @@
 // document; errors stop a save, warnings (an outcome nothing handles, a value that may be missing) don't.
 
 import { Value } from "typebox/value";
-import { type Expr, type ExprError, parseExpr, pathsOf, templatePaths } from "../lib/expr.ts";
+import { type Expr, type ExprError, parseExpr, pathsOf, templatePaths, unguardedPaths } from "../lib/expr.ts";
 import { type Doc, FORMAT, ID, type Metric, type Node, type Problem, RESERVED, splitPort, walk } from "../lib/workflow-doc.ts";
 import {
   assignable,
@@ -442,12 +442,17 @@ const isInside = (id: string, scope: string, info: Map<string, Info>): boolean =
   return false;
 };
 
-function refProblems(where: string, paths: string[][], i: Info, info: Map<string, Info>, doc: Doc): Problem[] {
+/** `bare`: the paths that may not be missing (those read outside a coalesce(…)); all of them unless given. */
+function refProblems(where: string, paths: string[][], i: Info, info: Map<string, Info>, doc: Doc, bare = paths): Problem[] {
   const out: Problem[] = [];
+  const warned = new Set(bare.map((p) => p.join(".")));
+  const seen = new Set<string>();
   for (const p of paths) {
+    if (seen.has(p.join("."))) continue;
+    seen.add(p.join("."));
     const r = fromProblem(p.join("."), i, info, doc);
     if (r.error) out.push({ path: where, code: r.code, message: r.error, level: "error", ...(r.fix ? { fix: r.fix } : {}) });
-    else if (r.maybe)
+    else if (r.maybe && warned.has(p.join(".")))
       out.push({
         path: where,
         code: "maybe-missing",
@@ -462,7 +467,7 @@ function refProblems(where: string, paths: string[][], i: Info, info: Map<string
 function exprProblems(where: string, src: string, i: Info, info: Map<string, Info>, doc: Doc): Problem[] {
   try {
     const e = parseExpr(src);
-    return [...refProblems(where, pathsOf(e), i, info, doc), ...comparisonProblems(where, e, doc)];
+    return [...refProblems(where, pathsOf(e), i, info, doc, unguardedPaths(e)), ...comparisonProblems(where, e, doc)];
   } catch (e) {
     return [{ path: where, code: "expr", message: (e as ExprError).message, level: "error" }];
   }

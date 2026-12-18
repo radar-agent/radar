@@ -2,6 +2,7 @@
 // `run`. One per file under src/cli/commands/, at the path its name spells (`radar pr list` is commands/pr/list.ts; a
 // noun on its own, `radar pr`, is commands/pr.ts); commands/index.ts lists them all.
 import type { TObject } from "typebox";
+import { isFlag } from "../lib/argv.ts";
 import type { Level } from "../lib/log.ts";
 import { point } from "../lib/modules.ts";
 import type { Args } from "./args.ts";
@@ -113,10 +114,11 @@ export function textWords(commands: readonly Command[], argv: string[]): boolean
       for (let j = i + 1; j < argv.length; j++) pos.push(j);
       break;
     }
-    if (a.startsWith("--")) {
+    if (isFlag(a)) {
       const flag = a.slice(2).split("=")[0] as string;
+      const next = argv[i + 1];
       if (a.includes("=")) values.push({ flag, at: i });
-      else if (argv[i + 1] !== undefined && !(argv[i + 1] as string).startsWith("--")) values.push({ flag, at: ++i });
+      else if (next !== undefined && !isFlag(next) && next !== "--") values.push({ flag, at: ++i });
     } else if (a === "-p" && argv[i + 1]) i++;
     else if (a !== "-f") pos.push(i);
   }

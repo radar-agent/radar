@@ -9,7 +9,8 @@ import { type Actor, type Db, openDb } from "../data/db.ts";
 import type { Home } from "../lib/home.ts";
 import type { Node, Problem } from "../lib/workflow-doc.ts";
 import { errorsOf } from "../nodes/check.ts";
-import { type Ended, type ExecCtx, type NodeType, nodeType, outcomesOf, outputsOf } from "../nodes/types.ts";
+import { eventType } from "../nodes/events.ts";
+import { type Ended, type ExecCtx, itemType, type NodeType, nodeType, outcomesOf, outputsOf } from "../nodes/types.ts";
 import * as aliases from "./data/wf-aliases.ts";
 import * as execs from "./data/wf-execs.ts";
 import * as runs from "./data/wf-runs.ts";
@@ -30,9 +31,30 @@ export type DryResult = {
   problems: Problem[];
 };
 
-/** A value for an output nobody recorded, by its type: one a template can show. */
-const stand = (type: string, name: string): unknown =>
-  type === "number" ? 0 : type === "bool" ? false : type === "list" ? [] : type === "json" ? {} : `(${name})`;
+/** A value for an output nobody recorded, by its type: one a template can show. A list holds one stand-in item, so a
+ *  map over it walks its graph once. */
+function stand(type: string, name: string): unknown {
+  const item = itemType(type);
+  if (item !== null) return [stand(item, `${name} 1`)];
+  return type === "number" ? 0 : type === "bool" ? false : type === "json" ? {} : `(${name})`;
+}
+
+/** A trigger's outputs nobody recorded: each by its type, and for a typed event one with every field its type
+ *  declares, so the nodes after it read a value. */
+function standTrigger(n: Node): Record<string, unknown> {
+  const t = nodeType(n.type);
+  if (!t) return {};
+  const outs = Object.fromEntries(outputsOf(t, n).map((p) => [p.name, stand(p.type, p.name)]));
+  const ev = eventType(String((n.params as { event?: unknown } | undefined)?.event ?? ""));
+  if (!ev || !("event" in outs)) return outs;
+  const field = (k: string, sc: { type?: unknown }): unknown =>
+    sc.type === "array" ? [] : sc.type === "number" || sc.type === "integer" ? 0 : sc.type === "boolean" ? false : `(event.data.${k})`;
+  const data = Object.fromEntries(Object.entries(ev.data.properties).map(([k, sc]) => [k, field(k, sc as { type?: unknown })]));
+  return {
+    ...outs,
+    event: { id: "(event.id)", source: "(event.source)", type: ev.type, subject: "(event.subject)", time: "(event.time)", data },
+  };
+}
 
 const MAX_PASSES = 50;
 
@@ -83,7 +105,7 @@ export function dryRun(
     const trigger = replayed?.trigger
       ? { node: replayed.trigger, outputs: execs.ofRun(c.db, replayed.id).find((e) => e.node === replayed.trigger)?.outputs ?? {} }
       : !manual && first
-        ? { node: first, outputs: o.input ?? {} }
+        ? { node: first, outputs: { ...standTrigger(doc.nodes[first] as Node), ...(o.input ?? {}) } }
         : null;
     const r = startRun(mc, actor, name, {
       ...(trigger ? { trigger } : {}),

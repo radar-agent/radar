@@ -21,8 +21,15 @@ import type { PrRow } from "./row.ts";
 
 export const ROUND_BUDGET = LOOP_DEFAULTS["step-back"].rounds;
 
-/** Why this PR should step back now, or null. `ticket` is the PR's, for whoever observes the decision. */
-export function stepBackTrigger(db: Db, pr: string, items: Item[], ticket: string | null = null): string | null {
+/** Why this PR should step back now, or null. `ticket` is the PR's, for whoever observes the decision. `labels`: the PR's
+ *  at this read; `skip`: the labels that hold it (stepBackSkip). */
+export function stepBackTrigger(
+  db: Db,
+  pr: string,
+  items: Item[],
+  ticket: string | null = null,
+  o: { labels?: string[]; skip?: string[] } = {},
+): string | null {
   // Counted from the last step-back, the decision on it, or its cancelling: after that the PR starts afresh.
   const since = stepBackSince(db, pr);
   // Only findings a worker has run a round on (rounds counts runs, not queuings), and not the item itself.
@@ -45,16 +52,22 @@ export function stepBackTrigger(db: Db, pr: string, items: Item[], ticket: strin
   }
   // Rounds the follower ran; a round queued by hand (`hand`) is the lead's or the person's own call.
   const rounds = followerRoundsSince(db, pr, since);
-  const chose = decide(db, "step-back", ticket, { findingRounds, checkRounds, rounds });
+  const chose = decide(
+    db,
+    "step-back",
+    ticket,
+    { findingRounds, checkRounds, rounds, ...(o.labels?.length ? { labels: o.labels } : {}) },
+    o.skip?.length ? { skip: o.skip } : {},
+  );
   if (chose === "round") return null;
   return chose === "budget" ? `${rounds} rounds without converging` : first;
 }
 
 /** Files the step-back for a PR that isn't converging (once), and returns its ticket id; null when rounds may go on. */
-export function stepBack(db: Db, actor: Actor, row: PrRow, snap: PrSnap, items: Item[], repo: Repo): string | null {
+export function stepBack(db: Db, actor: Actor, row: PrRow, snap: PrSnap, items: Item[], repo: Repo, skip: string[] = []): string | null {
   const open = openStepBack(db, row.key);
   if (open) return open;
-  const why = stepBackTrigger(db, row.key, items, row.ticket);
+  const why = stepBackTrigger(db, row.key, items, row.ticket, { labels: snap.labels ?? [], skip });
   if (!why) return null;
   const ledger = prItems.ledger(db, row.key);
   const ticket = row.ticket ? getTicket(db, row.ticket) : null;

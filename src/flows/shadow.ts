@@ -38,7 +38,8 @@ export function shadowDecision(db: Db, d: LoopDecision): void {
   const typeOf = (t: string) => t.replace(/@\d+$/, "");
   if (!nodes.some((x) => typeOf(x.node.type) === ticketReadyNode.id)) return;
   const node = nodes.find((x) => typeOf(x.node.type) === LOOP_NODE[d.at]);
-  const params = { ...LOOP_DEFAULTS[d.at], ...(node?.node.params ?? {}) };
+  // A limit the node doesn't set is the one the code ran with: the default, or the person's setting.
+  const params = { ...LOOP_DEFAULTS[d.at], ...(d.set ?? {}), ...(node?.node.params ?? {}) };
   const graph = node ? (LOOP_RULES[d.at] as (f: unknown, p: unknown) => string)(d.facts, params) : null;
   // The code asks again on each read of a PR with nothing new: one decision is one set of facts, kept once.
   const last = shadowRows.lastOf(db, d.ticket, d.at);

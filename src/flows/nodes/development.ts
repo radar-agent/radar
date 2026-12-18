@@ -4,7 +4,7 @@
 // the live version's params, and both answers are kept (src/flows/shadow.ts). So these types never start: the one
 // trigger fires nothing, and they belong in the development workflow only.
 
-import { Type } from "typebox";
+import { type TSchema, Type } from "typebox";
 import { type Doc, FORMAT } from "../../lib/workflow-doc.ts";
 import { NODE_API, type NodeType, type OutcomeSpec } from "../../nodes/types.ts";
 import { LOOP_DEFAULTS, type LoopAt } from "../../tasks/loop.ts";
@@ -31,10 +31,10 @@ function decision(
   at: LoopAt,
   id: string,
   meta: { title: string; summary: string; keywords: string[] },
-  params: Record<string, string>,
+  params: Record<string, string | TSchema>,
   outcomes: OutcomeSpec[],
 ): NodeType {
-  const defaults = LOOP_DEFAULTS[at] as Record<string, number>;
+  const defaults = LOOP_DEFAULTS[at] as Record<string, unknown>;
   return {
     id,
     version: 1,
@@ -46,15 +46,24 @@ function decision(
     keywords: ["development", "loop", ...meta.keywords],
     use: "Only in the development workflow: change its params to change the limit it stands for.",
     avoid: "Anywhere else: it's never started, only compared with what the code decided.",
-    examples: [{ about: "at today's limits", node: { type: `${id}@1`, params: { ...defaults } } }],
-    params: Type.Object(Object.fromEntries(Object.entries(params).map(([k, about]) => [k, count(`${about} (today ${defaults[k]})`)])), {
-      additionalProperties: false,
-    }),
+    examples: [{ about: "at today's limits", node: { type: `${id}@1`, params: limits(at) } }],
+    // A param described in words is a count; any other is its own schema.
+    params: Type.Object(
+      Object.fromEntries(
+        Object.entries(params).map(([k, about]) => [k, typeof about === "string" ? count(`${about} (today ${defaults[k]})`) : about]),
+      ),
+      { additionalProperties: false },
+    ),
     outcomes,
     effects: ["writes"],
     validate: (_n, c) => ONLY_HERE(c),
   };
 }
+
+/** A decision's counted limits at today's values, as the shipped workflow sets them. The rest (skip, scope) stay unset,
+ *  so they follow the person's settings until an edit sets them. */
+const limits = (at: LoopAt): Record<string, number> =>
+  Object.fromEntries(Object.entries(LOOP_DEFAULTS[at]).filter(([, v]) => typeof v === "number")) as Record<string, number>;
 
 /** Which node type stands for each decision. */
 export const LOOP_NODE: Record<LoopAt, string> = {
@@ -88,7 +97,15 @@ export const gateReviewNode = decision(
     summary: "Reviewers read the change and a verifier checks what they found; blocking findings go back for a round, or step back.",
     keywords: ["review", "gate", "findings", "verify"],
   },
-  { rounds: "blocked reviews before the next one steps back instead" },
+  {
+    rounds: "blocked reviews before the next one steps back instead",
+    scope: Type.Optional(
+      Type.Union([Type.Literal("branch"), Type.Literal("since-last-pass")], {
+        description:
+          "what a review after the first reads: the whole change (branch), or only what changed since the last review, with its findings (since-last-pass; the setting gateScope; today branch)",
+      }),
+    ),
+  },
   [
     { name: "pass", about: "nothing blocking" },
     { name: "round", about: "blocking findings: back for a round" },
@@ -108,6 +125,11 @@ export const stepBackNode = decision(
     findingBack: "rounds on a review finding after which its coming back steps back",
     checkFailing: "rounds on a failing check after which it steps back",
     rounds: "rounds in all before it steps back",
+    skip: Type.Optional(
+      Type.Array(Type.String({ minLength: 1 }), {
+        description: "PR labels that hold it: while one is on, another round and never a step-back (the setting stepBackSkip; today none)",
+      }),
+    ),
   },
   [
     { name: "round", about: "another round" },
@@ -195,8 +217,8 @@ export const DEVELOPMENT_DOC: Doc = {
       after: ["ticket.fired"],
       nodes: {
         work: agent("{run.title}", "build"),
-        checks: { type: "core/checks@1", params: { ...LOOP_DEFAULTS.checks }, after: ["work.done"] },
-        review: { type: "core/gate-review@1", params: { ...LOOP_DEFAULTS.gate }, after: ["checks.passed"] },
+        checks: { type: "core/checks@1", params: limits("checks"), after: ["work.done"] },
+        review: { type: "core/gate-review@1", params: limits("gate"), after: ["checks.passed"] },
       },
       exits: {
         passed: ["review.pass"],
@@ -217,7 +239,7 @@ export const DEVELOPMENT_DOC: Doc = {
       params: { max: 3 },
       after: ["deliver.local"],
       nodes: {
-        land: { type: "core/land@1", params: { ...LOOP_DEFAULTS.land } },
+        land: { type: "core/land@1", params: limits("land") },
         rebase: { ...agent("Rebase: {run.title}", "build"), after: ["land.rebase-round"] },
       },
       exits: {
@@ -233,7 +255,7 @@ export const DEVELOPMENT_DOC: Doc = {
       after: ["deliver.pr"],
       nodes: {
         watch: { type: "core/pr-watch@1" },
-        decide: { type: "core/step-back@1", params: { ...LOOP_DEFAULTS["step-back"] }, after: ["watch.findings"] },
+        decide: { type: "core/step-back@1", params: limits("step-back"), after: ["watch.findings"] },
         round: { ...agent("Round on {run.title}", "pr-round"), after: ["decide.round"] },
       },
       exits: {

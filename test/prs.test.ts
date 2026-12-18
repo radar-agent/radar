@@ -770,6 +770,40 @@ test("a PR that isn't converging steps back instead of a third round: a read-onl
   );
 });
 
+test("a PR labelled with a stepBackSkip label never steps back, and rounds count again from when the label comes off", () => {
+  const { gh, c } = setup({ stepBackSkip: ["blocked-upstream"] });
+  let n = 0;
+  const read = (labels: string[]) => {
+    n++;
+    gh.set(
+      snap(7, {
+        headSha: `sha${n}`,
+        updatedAt: `2026-11-27T${String(n).padStart(2, "0")}:00:00Z`,
+        labels,
+        checks: [{ name: "e2e", state: "fail", url: null }],
+      }),
+    );
+    return syncPrs(c);
+  };
+  const roundDone = () => runRound(getPr(w.db, "acme/app#7")?.ticket as string);
+  const stepBacks = () => (w.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE stage = 'stepback'").get() as { n: number }).n;
+  for (let i = 0; i < 4; i++) {
+    assert.deepEqual(read(["blocked-upstream"]).queued, ["acme/app#7"], `held round ${i + 1}: no step-back`);
+    roundDone();
+  }
+  assert.equal(stepBacks(), 0, "four rounds on the same failing check, and no step-back while it's labelled");
+  assert.deepEqual(read([]).queued, ["acme/app#7"], "the label came off: counting starts again");
+  roundDone();
+  assert.deepEqual(read([]).queued, ["acme/app#7"], "one round since it came off");
+  roundDone();
+  assert.deepEqual(read([]).queued, [], "two rounds since it came off: the check is still failing");
+  assert.equal(stepBacks(), 1);
+  const on = (
+    w.db.prepare("SELECT json_extract(payload, '$.on') AS on_ FROM events WHERE kind = 'pr_waiting'").all() as { on_: string }[]
+  ).map((r) => r.on_);
+  assert.ok(on.includes("label") && on.includes("label-off"), "the wait and its end are recorded");
+});
+
 test("a worker's PR opens from its draft; stacked on another ticket's unpushed branch, that one's PR opens first, under it", async () => {
   const { draftPath } = await import("../src/tasks/pr-draft.ts");
   const { repo, gh, c } = setup();

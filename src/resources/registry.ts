@@ -919,6 +919,17 @@ const config: Resource = {
       values: ["on", "off"],
       doc: "review a worker's code (two reviewers, every finding checked) before you see it",
     },
+    gateScope: {
+      type: "enum",
+      access: "rw",
+      values: ["branch", "since-last-pass"],
+      doc: "what a review after the first reads: the whole change (branch), or only the commits since the last review, with its findings (since-last-pass); a rebased branch is read whole again",
+    },
+    stepBackSkip: {
+      type: "list",
+      access: "rw",
+      doc: "PR labels that hold its step-back (e.g. blocked-upstream): while one is on, rounds run and no step-back fires; rounds count again from when it comes off",
+    },
     serviceHours: {
       type: "json",
       access: "rw",

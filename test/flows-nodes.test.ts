@@ -3,6 +3,8 @@
 // nth of its tokens, a race that names its winner, and a map that runs its graph once per item, a few at a time.
 
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { MODULES } from "../src/cli/modules.ts";
 import * as execs from "../src/flows/data/wf-execs.ts";
@@ -298,4 +300,70 @@ test("inputs given as text are read as their declared types, and comparing a typ
   assert.equal(warned.length, 1);
   assert.match(warned[0]?.message ?? "", /input.urgent is a bool, compared here with the text "true": they're never equal/);
   assert.equal(warned[0]?.level, "warning");
+});
+
+test("core/command runs one of Radar's tooled commands as the run's author: arguments checked on save, judged by the policy", async () => {
+  const s = fresh();
+  const was = process.env.RADAR_HOME;
+  // The command runs as a child process: it must open this test's home, never the person's.
+  process.env.RADAR_HOME = s.w.home.root;
+  try {
+    const t = s.ticket("Tidy the importer");
+    const bad = doc(
+      {
+        a: { type: "core/command@1", params: { command: "no such" }, after: ["start.fired"] },
+        b: { type: "core/command@1", params: { command: "note", args: { id: 3 } }, after: ["start.fired"] },
+      },
+      { done: ["a.done", "b.done"], failed: ["a.failed", "b.failed"] },
+    );
+    assert.deepEqual(
+      errorsOf(problems(s, bad)).map((p) => [p.path, p.code]),
+      [
+        ["nodes.a.params.command", "command"],
+        ["nodes.b.params.args", "param"],
+      ],
+    );
+    const d = doc(
+      {
+        say: { type: "core/text@1", params: { template: "Looked at {run.title}" }, after: ["start.fired"] },
+        note: {
+          type: "core/command@1",
+          params: { command: "note", args: { id: t.id } },
+          inputs: { text: { from: "say.text" } },
+          after: ["say.done"],
+        },
+      },
+      { done: ["note.done"], failed: ["note.failed"] },
+    );
+    assert.deepEqual(errorsOf(problems(s, d)), []);
+    save(s, "noting", d);
+    const r = startRun(ctx(s), ME, "noting", { title: "the importer" });
+    for (let i = 0; i < 100 && run(s, r.id).status === "running"; i++) {
+      await new Promise((ok) => setTimeout(ok, 100));
+      advanceAll(ctx(s));
+    }
+    const rows = execs.ofRun(s.db, r.id);
+    assert.equal(run(s, r.id).ended_by, "done", rows.find((e) => e.node === "note")?.error ?? "");
+    assert.equal(rows.find((e) => e.node === "note")?.outputs.text, `noted on ${t.id}`);
+    const notes = s.db.prepare("SELECT actor, payload FROM events WHERE kind = 'note' AND ticket = ?").all(t.id) as {
+      actor: string;
+      payload: string;
+    }[];
+    assert.deepEqual(
+      notes.map((n) => [n.actor.startsWith("human:"), JSON.parse(n.payload).text]),
+      [[true, "Looked at the importer"]],
+      "the person's run notes as the person",
+    );
+
+    // Run by Radar, it's judged as Radar's own shell command: a lead with no shell is refused before anything runs.
+    mkdirSync(s.w.home.roles, { recursive: true });
+    writeFileSync(join(s.w.home.roles, "lead.md"), "---\ndescription: a lead with no shell, for the test\ntools: [write]\n---\nLead.\n");
+    const r2 = startRun(ctx(s), "agent:lead", "noting", { title: "again" });
+    for (let i = 0; i < 5 && run(s, r2.id).status === "running"; i++) advanceAll(ctx(s));
+    assert.equal(run(s, r2.id).ended_by, "failed");
+    assert.match(execs.ofRun(s.db, r2.id).find((e) => e.node === "note")?.error ?? "", /^refused: /);
+  } finally {
+    if (was === undefined) delete process.env.RADAR_HOME;
+    else process.env.RADAR_HOME = was;
+  }
 });

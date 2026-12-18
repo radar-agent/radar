@@ -48,6 +48,15 @@ export const stepBackSince = (db: Db, pr: string): number =>
     ).get(pr, `%"pr:${pr}"%`) as { at: number }
   ).at;
 
+/** The PR's last recorded wait (`pr_waiting`): its seq and what it waited on. */
+export function lastWaiting(db: Db, pr: string): { seq: number; on: string } | null {
+  const r = stmt(
+    db,
+    "SELECT seq, json_extract(payload, '$.on') AS on_ FROM events WHERE kind = 'pr_waiting' AND json_extract(payload, '$.pr') = ? ORDER BY seq DESC LIMIT 1",
+  ).get(pr) as { seq: number; on_: string } | undefined;
+  return r ? { seq: r.seq, on: r.on_ } : null;
+}
+
 /** Whether the PR's wait in this state (`pr_waiting`'s `key`) is already recorded. */
 export const waitingNoted = (db: Db, pr: string, key: string): boolean =>
   stmt(
