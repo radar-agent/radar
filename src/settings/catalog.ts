@@ -118,6 +118,36 @@ export const SETTINGS: Setting[] = [
     asks: ["stop reviewing", "skip the review", "review everything first", "make sure code is checked", "save tokens on reviews"],
   },
   {
+    key: "gateScope",
+    scope: "config",
+    group: "work",
+    label: "What a second review reads",
+    kind: "choice",
+    summary: "When a change comes back after a blocked review: review it all again, or only what changed since that review.",
+    detail:
+      "The whole change is the safest: a fix can break something the first review passed. Since the last review costs far fewer tokens on long back-and-forths: the reviewers read the new commits and the findings they made last time, and check those findings were fixed. The first review of a change always reads all of it.",
+    choices: [
+      { value: "branch", label: "All of it", detail: "Each review reads the whole change against its base." },
+      {
+        value: "since-last-pass",
+        label: "What changed since the last review",
+        detail: "A review after the first reads only the new commits, with the earlier findings.",
+      },
+    ],
+    asks: ["reviews cost too much", "only review the fixes", "review the whole change every time", "cheaper reviews"],
+  },
+  {
+    key: "stepBackSkip",
+    scope: "config",
+    group: "work",
+    label: "Labels that hold a step-back",
+    kind: "list",
+    summary: "Pull request labels that mean the PR can't converge on its own (waiting on its base, say): no step-back while one is on.",
+    detail:
+      "Radar steps back from a pull request whose rounds aren't converging. A PR blocked by something outside it (its base failing the same checks, a PR it waits on) can't converge, so its step-backs only spend. While it carries a label named here no step-back fires, and the rounds run meanwhile never count toward one: counting starts again when the label comes off. For example blocked-upstream.",
+    asks: ["stop stepping back on blocked PRs", "a PR waits on master", "too many step-backs", "blocked upstream"],
+  },
+  {
     key: "maxAttempts",
     scope: "config",
     group: "work",

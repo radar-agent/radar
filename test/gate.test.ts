@@ -363,3 +363,51 @@ test("no reviewer could run: nothing passes, and the same head is reviewed when 
   up = true;
   assert.equal(gate(ctx(), ticket(), repo, w.clone, r).status, "pass", "the head wasn't marked reviewed, so it's reviewed now");
 });
+
+test("gateScope since-last-pass: a review after the first reads only the new commits, with the last review's findings; a rebase reads it all again", () => {
+  const { repo, ticket } = setup();
+  const c = { ...ctx(), cfg: { ...w.cfg, gateScope: "since-last-pass" as const } };
+  const seen: { diff: string; since?: string; found: number }[] = [];
+  const r: Reviewers = {
+    review: ({ diff, since }) => {
+      seen.push({ diff, ...(since ? { since: since.head, found: since.findings.length } : { found: 0 }) });
+      return seen.length === 1 ? [{ source: "claude", findings: [bug] }] : [{ source: "claude", findings: [] }];
+    },
+    verify: () => ({ verdict: "confirmed", reason: "traced it" }),
+  };
+  change("deliver.ts", "export const deliver = () => fetch(url);\n");
+  const first = gate(c, ticket(), repo, w.clone, r);
+  assert.equal(first.status, "blocked", "the first review reads the whole change");
+  assert.equal(seen[0]?.since, undefined);
+  assert.match(seen[0]?.diff ?? "", /fetch\(url\)/);
+
+  change("redirect.ts", "export const manual = { redirect: 'manual' };\n");
+  assert.equal(gate(c, ticket(), repo, w.clone, r).status, "pass");
+  assert.equal(seen[1]?.since, first.head, "the second reads from the head the first reviewed");
+  assert.equal(seen[1]?.found, 1, "with the first review's finding");
+  assert.match(seen[1]?.diff ?? "", /redirect: 'manual'/);
+  assert.doesNotMatch(seen[1]?.diff ?? "", /fetch\(url\)/, "and none of what it already read");
+  const gateEvents = w.db
+    .prepare("SELECT json_extract(payload, '$.since') AS since FROM events WHERE kind = 'gate' ORDER BY seq")
+    .all() as {
+    since: string | null;
+  }[];
+  assert.deepEqual(
+    gateEvents.map((e) => e.since),
+    [null, first.head],
+    "the gate's event says where a review read from",
+  );
+
+  // Rewritten history: the reviewed head is no longer in the branch, so the whole change is read again.
+  g(w.clone, "reset", "-q", "--soft", "HEAD~2");
+  g(w.clone, "commit", "-qm", "squashed");
+  gate(c, ticket(), repo, w.clone, r);
+  assert.equal(seen[2]?.since, undefined);
+  assert.match(seen[2]?.diff ?? "", /fetch\(url\)/);
+
+  // The default reads the whole change every time.
+  change("more.ts", "export const more = 1;\n");
+  gate(ctx(), ticket(), repo, w.clone, r);
+  assert.equal(seen[3]?.since, undefined);
+  assert.match(seen[3]?.diff ?? "", /fetch\(url\)/);
+});

@@ -133,6 +133,7 @@ export class GiteaForge implements Forge {
       reviewRequested: (p.requested_reviewers ?? []).map((u: J) => u.login).filter(Boolean),
       ...(typeof p.changed_files === "number" ? { changedFiles: p.changed_files } : {}),
       ...(typeof p.body === "string" ? { body: p.body } : {}),
+      ...(Array.isArray(p.labels) ? { labels: (p.labels as J[]).map((l) => String(l.name)) } : {}),
     };
   }
 

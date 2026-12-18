@@ -61,6 +61,8 @@ export type PrSnap = {
   body?: string;
   /** In its base's merge queue (with mergeability). Absent when the forge has no merge queue or doesn't say. */
   queued?: boolean;
+  /** Its labels' names, from a full read. Absent when the forge doesn't say. */
+  labels?: string[];
 };
 export type RateLimit = { remaining: number; limit: number; resetAt: string; cost: number };
 /** A PR from the light read: everything but checks, threads and reviews (empty until `details` fills them). `errors`:

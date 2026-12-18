@@ -10,11 +10,13 @@ import { point } from "../lib/modules.ts";
 export const LOOP_DEFAULTS = {
   /** Radar's code checks: failures before work that moves up goes to a stronger model. */
   checks: { tries: 2 },
-  /** The review gate: blocked reviews before the next blocked one steps back instead (a third). */
-  gate: { rounds: 2 },
+  /** The review gate: blocked reviews before the next blocked one steps back instead (a third). `scope`: what a review
+   *  after the first reads (the setting gateScope). */
+  gate: { rounds: 2, scope: "branch" as "branch" | "since-last-pass" },
   /** A PR's rounds: a review finding back after this many rounds on it, a check still failing after this many, or this
-   *  many rounds in all, and the PR steps back. */
-  "step-back": { findingBack: 1, checkFailing: 2, rounds: 3 },
+   *  many rounds in all, and the PR steps back. `skip`: PR labels that hold it (no step-back while one is on; the
+   *  setting stepBackSkip). */
+  "step-back": { findingBack: 1, checkFailing: 2, rounds: 3, skip: [] as string[] },
   /** Landing locally: rebase rounds for a change that doesn't apply cleanly. */
   land: { rounds: 2 },
 };
@@ -25,7 +27,7 @@ export type LoopParams<A extends LoopAt> = (typeof LOOP_DEFAULTS)[A];
 export type LoopFacts = {
   checks: { misses: number };
   gate: { blockedBefore: number; back: boolean };
-  "step-back": { findingRounds: number; checkRounds: number; rounds: number };
+  "step-back": { findingRounds: number; checkRounds: number; rounds: number; labels?: string[] };
   land: { rounds: number };
 };
 
@@ -34,29 +36,45 @@ export const LOOP_RULES: { [A in LoopAt]: (f: LoopFacts[A], p: LoopParams<A>) =>
   checks: (f, p) => (f.misses >= p.tries ? "move-up" : "retry"),
   gate: (f, p) => (f.back || f.blockedBefore >= p.rounds ? "step-back" : "round"),
   "step-back": (f, p) =>
-    f.findingRounds >= p.findingBack
-      ? "finding-back"
-      : f.checkRounds >= p.checkFailing
-        ? "check-failing"
-        : f.rounds >= p.rounds
-          ? "budget"
-          : "round",
+    (f.labels ?? []).some((l) => (p.skip ?? []).includes(l))
+      ? "round"
+      : f.findingRounds >= p.findingBack
+        ? "finding-back"
+        : f.checkRounds >= p.checkFailing
+          ? "check-failing"
+          : f.rounds >= p.rounds
+            ? "budget"
+            : "round",
   land: (f, p) => (f.rounds < p.rounds ? "rebase-round" : "stop"),
 };
 
-/** One decision the loop's code made: where, on which ticket, from what, and what it chose. */
-export type LoopDecision<A extends LoopAt = LoopAt> = { at: A; ticket: string | null; facts: LoopFacts[A]; chose: string };
+/** One decision the loop's code made: where, on which ticket, from what, and what it chose. `set`: the limits the
+ *  person's settings changed from LOOP_DEFAULTS for it. */
+export type LoopDecision<A extends LoopAt = LoopAt> = {
+  at: A;
+  ticket: string | null;
+  facts: LoopFacts[A];
+  chose: string;
+  set?: Partial<LoopParams<A>>;
+};
 
 /** Observers of the loop's decisions, called after each (the flows module compares them with its development
  *  workflow). */
 export const LOOP_DECISIONS = point<(db: Db, d: LoopDecision) => void>("loop-decisions");
 
-/** Decides by the rule with today's limits, and tells every observer. */
-export function decide<A extends LoopAt>(db: Db, at: A, ticket: string | null, facts: LoopFacts[A]): string {
-  const chose = LOOP_RULES[at](facts, LOOP_DEFAULTS[at]);
+/** Decides by the rule with today's limits (and what the person's settings change of them, `set`), and tells every
+ *  observer. */
+export function decide<A extends LoopAt>(
+  db: Db,
+  at: A,
+  ticket: string | null,
+  facts: LoopFacts[A],
+  set: Partial<LoopParams<A>> = {},
+): string {
+  const chose = LOOP_RULES[at](facts, { ...LOOP_DEFAULTS[at], ...set });
   for (const o of LOOP_DECISIONS.list()) {
     try {
-      o(db, { at, ticket, facts, chose } as LoopDecision);
+      o(db, { at, ticket, facts, chose, ...(Object.keys(set).length ? { set } : {}) } as LoopDecision);
     } catch {
       // An observer never changes the loop.
     }

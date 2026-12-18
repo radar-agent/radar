@@ -143,6 +143,16 @@ Radar stops spending rounds on the same thing in five ways:
 
 A round you or Radar queue by hand, with its own brief, is a deliberate choice, not Radar trying again: it doesn't count toward a step-back. Radar's later reads are added to its brief for reference, without replacing it.
 
+### Hold step-backs while a pull request waits on something else
+
+Some pull requests can't converge on their own. Sam's PR fails the same end-to-end check as the base branch and a dozen other PRs: nothing a round does on it will turn that check green, and every step-back says "wait for the base to be fixed". Name a label that marks such a PR, and Radar files no step-back while the PR carries it:
+
+```sh
+radar patch config config --stepBackSkip blocked-upstream
+```
+
+While one of the labels in [`stepBackSkip`](/docs/reference/config#stepbackskip) is on the pull request, rounds still run, and no step-back fires however many there are. When the label comes off, the count starts again from zero: rounds run while it was on never count toward a step-back. Radar reads a pull request's labels on GitHub and Gitea. The label is yours to put on and take off, by hand, with `radar pr label --add blocked-upstream`, or from a script role that checks whether the base fails the same checks. The list is empty by default. It's **Labels that hold a step-back** on the web UI's Settings page.
+
 ## Shepherded or only read
 
 Each pull request has a switch:

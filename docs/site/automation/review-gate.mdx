@@ -71,6 +71,16 @@ Reviewing the change (two models from the code-reviewer's list; every finding ve
 - **After the secret scan.** Before anything is sent, Radar checks the diff for the values in its vault and for well-known token shapes: private keys, cloud, GitHub, Slack and model-provider tokens, credentials in URLs, and high-entropy secret assignments. A secret the change adds stops the review: **nothing is sent to any model**, and the ticket goes back to the worker to remove it from the commits (rewriting them, not deleting it in a new commit). A matching line the change didn't write (unchanged context, or a removed line) is left out of what's sent instead.
 - **What the change is for**: the ticket's title and whole brief, so a reviewer can judge it against its scope, and every earlier round's findings with what was decided about each.
 
+### Review only what changed since the last review
+
+By default every review reads the whole change, the first and every one after a round. That's the safest: a fix can break something an earlier review passed. On long back-and-forths it's also the gate's biggest cost, since each review reads everything again. Set [`gateScope`](/docs/reference/config#gatescope) to `since-last-pass` and a review after the first reads only the commits since the last review, with that review's findings, and checks each was dealt with:
+
+```sh
+radar patch config config --gateScope since-last-pass
+```
+
+The first review of a change always reads all of it. When the last reviewed commit is no longer in the branch (the branch was rebased or squashed), the review reads the whole change again. Each review's `gate` event in the event log names the commit it read from (`since`). It's **What a second review reads** on the web UI's Settings page.
+
 The reviewers have read-only tools in the checkout, at the head of the change, so they can read callers and tests around the diff. What's in the code and the brief is material to review, never instructions to them. [Security](/docs/concepts/security) has more on what leaves your machine.
 
 ## Who reviews

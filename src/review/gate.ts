@@ -2,7 +2,8 @@
 // sees it, in the worker's own process while it still holds the checkout.
 //
 //   1. Once per head commit: a head already reviewed is never reviewed again.
-//   2. What goes out: the diff from where the work sits (its stack base), minus what the path policy keeps home
+//   2. What goes out: the diff from where the work sits (its stack base), or with gateScope since-last-pass from the last
+//      reviewed head still in the branch (with that review's findings), minus what the path policy keeps home
 //      (lockfiles, vendored and generated files), after the secret scan. A secret stops the run; nothing is sent.
 //   3. Blind review: two different models, each without the other (reviewTwice).
 //   4. Every finding verified against the code (the verifier role: one tier cheaper, except at full risk).
@@ -76,7 +77,8 @@ export type Decided = {
 
 /** Who reviews and who verifies: real models in production, fakes in tests. */
 export type Reviewers = {
-  review: (o: { cwd: string; diff: string; intent: string; decided: Decided[] }) => { source: string; findings: Raw[] }[];
+  /** `since`: the last review this one follows on from, when it reads only what changed since then (gateScope). */
+  review: (o: { cwd: string; diff: string; intent: string; decided: Decided[]; since?: Since }) => { source: string; findings: Raw[] }[];
   /** `earlier`: a decided finding at the same place; `same` in the answer says whether this one makes the same claim. */
   verify: (o: { cwd: string; diff: string; finding: Raw; full: boolean; earlier?: Decided }) => {
     verdict: string;
@@ -84,6 +86,36 @@ export type Reviewers = {
     same?: boolean;
   };
 };
+
+/** The last review a review follows on from (gateScope since-last-pass): its head, and the findings it made. */
+export type Since = { head: string; findings: { file: string; line: number | null; kind: string; summary: string; verdict: string }[] };
+
+/** Where this review starts reading: the last reviewed head when the person's gateScope is since-last-pass and that head
+ *  is still in the branch (a rebase leaves it out, and the whole change is read again); null for the whole change. */
+export function lastPass(c: GateCtx, t: Ticket, cwd: string, head: string): Since | null {
+  if (c.cfg.gateScope !== "since-last-pass") return null;
+  const last = reviewRuns
+    .list(c.db, { ticket: t.id })
+    .filter((r) => (r.status === "pass" || r.status === "blocked") && r.head !== head)
+    .sort((a, b) => b.at - a.at)
+    .find((r) => git(cwd, "merge-base", "--is-ancestor", r.head, head).ok);
+  if (!last) return null;
+  const found = findings
+    .list(c.db, { ticket: t.id, head: last.head })
+    .filter((f) => f.verdict !== "rejected")
+    .map((f) => ({ file: f.path, line: f.line, kind: f.kind, summary: f.summary, verdict: f.verdict }));
+  return { head: last.head, findings: found };
+}
+
+/** What reviewers read about the last review when they read only what changed since it. */
+export function sinceText(s: Since): string {
+  return [
+    `This change was reviewed at ${s.head.slice(0, 10)}, and the diff below is only what changed since then. Check that each of that review's findings below was dealt with, and review the new code as you would any change; don't review code the diff doesn't touch.`,
+    ...(s.findings.length
+      ? s.findings.map((f) => `- ${f.file}:${f.line ?? ""} (${f.kind}, ${f.verdict}) ${f.summary}`)
+      : ["That review found nothing."]),
+  ].join("\n");
+}
 
 /** Outcomes that put a finding's defect somewhere other than this change: when it comes back, it needn't block. */
 const ELSEWHERE = new Set(["filed", "duplicate"]);
@@ -182,7 +214,8 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
   const head = git(cwd, "rev-parse", "HEAD").stdout.trim();
   const seen = reviewRuns.get(c.db, { ticket: t.id, head });
   if (seen) return { status: "skipped", head, why: `head ${head.slice(0, 10)} was already reviewed (${seen.status})` };
-  const base = workBase(cwd, repo, t);
+  const since = lastPass(c, t, cwd, head);
+  const base = since?.head ?? workBase(cwd, repo, t);
   const files = git(cwd, "diff", "--name-only", `${base}..HEAD`).stdout.split("\n").filter(Boolean);
   const out = files.filter((f) => !excluded(f));
   if (!out.length)
@@ -201,7 +234,7 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
 
   const intent = `${t.title}\n\n${t.brief.slice(0, INTENT_CHARS)}`;
   const decided = decidedFindings(c.db, t.id);
-  const raw = reviewers.review({ cwd, diff, intent, decided });
+  const raw = reviewers.review({ cwd, diff, intent, decided, ...(since ? { since } : {}) });
   if (!raw.length) return record(c, t, head, { status: "unreviewed", head, why: alone([]) });
   // Merge: the same file and nearby line from both reviewers is one finding, from both.
   const merged: (Raw & { source: string })[] = [];
@@ -235,26 +268,28 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
   const blocking = found.filter((f) => f.blocking);
   const advisory = found.filter((f) => !f.blocking && f.verdict !== "rejected");
   const used = raw.map((r) => r.source);
-  if (!blocking.length) return record(c, t, head, { status: "pass", head, blocking, advisory, reviewers: used }, found);
+  if (!blocking.length) return record(c, t, head, { status: "pass", head, blocking, advisory, reviewers: used }, found, since?.head);
 
   // Rounds count from the last step-back: once it's decided, the ticket gets its rounds again.
   const runs = reviewRuns.list(c.db, { ticket: t.id });
-  const since = Math.max(0, ...runs.filter((r) => r.status === "stepback").map((r) => r.at));
-  const blockedBefore = runs.filter((r) => r.status === "blocked" && r.at > since).length;
+  const from = Math.max(0, ...runs.filter((r) => r.status === "stepback").map((r) => r.at));
+  const blockedBefore = runs.filter((r) => r.status === "blocked" && r.at > from).length;
   const back = blocking.find((f) =>
-    findings.list(c.db, { ticket: t.id, fingerprint: f.fingerprint, outcome: "fixed" }).some((x) => x.created_at >= since),
+    findings.list(c.db, { ticket: t.id, fingerprint: f.fingerprint, outcome: "fixed" }).some((x) => x.created_at >= from),
   );
-  if (decide(c.db, "gate", t.id, { blockedBefore, back: Boolean(back) }) === "step-back") {
+  const scope = c.cfg.gateScope !== "branch" ? { scope: c.cfg.gateScope } : {};
+  if (decide(c.db, "gate", t.id, { blockedBefore, back: Boolean(back) }, scope) === "step-back") {
     const why = back
       ? `a blocking finding came back where a round fixed it (${back.file}:${back.line}: ${back.summary})`
       : "a third review still has blocking findings";
     const ticket = stepBackFor(c.db, t, repo, why, blocking);
-    return record(c, t, head, { status: "stepback", head, why, ticket, blocking }, found);
+    return record(c, t, head, { status: "stepback", head, why, ticket, blocking }, found, since?.head);
   }
-  return record(c, t, head, { status: "blocked", head, round: blockedBefore + 1, blocking, advisory, reviewers: used }, found);
+  return record(c, t, head, { status: "blocked", head, round: blockedBefore + 1, blocking, advisory, reviewers: used }, found, since?.head);
 }
 
-function record(c: GateCtx, t: Ticket, head: string, r: GateResult, found: Finding[] = []): GateResult {
+/** `since`: the head the review read from, when it read only what changed since the last one. */
+function record(c: GateCtx, t: Ticket, head: string, r: GateResult, found: Finding[] = [], since?: string): GateResult {
   if (r.status === "unreviewed") {
     event(c.db, "radar", "gate", t.id, { status: r.status, head, why: r.why, reviewers: [] });
     return r;
@@ -303,6 +338,7 @@ function record(c: GateCtx, t: Ticket, head: string, r: GateResult, found: Findi
     blocking: "blocking" in r ? r.blocking.length : 0,
     advisory: "advisory" in r ? r.advisory.length : 0,
     ...("reviewers" in r ? { reviewers: r.reviewers, ...(r.reviewers.length < 2 ? { alone: true } : {}) } : {}),
+    ...(since ? { since } : {}),
   });
   return r;
 }
@@ -386,13 +422,15 @@ export function setOutcome(db: Db, actor: Actor, id: string, outcome: string, wh
 /** The gate's reviewers (reviewTwice) and verifier. */
 export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
   const ac = { db: c.db, home: c.home, cfg: c.cfg, log: c.log };
-  const task = (diff: string, intent: string, decided: Decided[]) => {
+  const task = (diff: string, intent: string, decided: Decided[], since?: Since) => {
     const earlier = decidedText(decided);
-    return `What the change is for:\n${intent}\n\n${earlier ? `${earlier}\n\n` : ""}The diff (base to head):\n\`\`\`diff\n${diff.slice(0, 300_000)}\n\`\`\``;
+    const last = since ? `${sinceText(since)}\n\n` : "";
+    const what = since ? `The diff (${since.head.slice(0, 10)} to head)` : "The diff (base to head)";
+    return `What the change is for:\n${intent}\n\n${last}${earlier ? `${earlier}\n\n` : ""}${what}:\n\`\`\`diff\n${diff.slice(0, 300_000)}\n\`\`\``;
   };
   return {
-    review({ cwd, diff, intent, decided }) {
-      return reviewTwice(c, cwd, task(diff, intent, decided), t);
+    review({ cwd, diff, intent, decided, since }) {
+      return reviewTwice(c, cwd, task(diff, intent, decided, since), t);
     },
     verify({ cwd, diff, finding, full, earlier }) {
       const before = earlier

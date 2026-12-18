@@ -20,6 +20,7 @@ import {
   lastRoundItems,
   lastRoundQueuedBy,
   lastSettled,
+  lastWaiting,
   openStepBack,
   openTicketsInRepo,
   openTicketsWithBranch,
@@ -501,7 +502,11 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   const { settled, waiting, awaits } = waitingOn(snap, before, a);
   // Not converging: no more rounds of the same; a read-only step back decides what to do instead. Only what a round
   // can act on counts: a PR waiting on a person's re-review or the merge queue has nothing here.
-  const back = items.length ? stepBack(c.db, actor, row, snap, items, repo) : null;
+  // A label that holds it (stepBackSkip, e.g. blocked-upstream): it waits on something outside it, as on people; the
+  // rounds run meanwhile never count toward a step-back once the label comes off.
+  const held = (snap.labels ?? []).filter((l) => c.cfg.stepBackSkip.includes(l));
+  noteHeld(c.db, actor, row, snap, held);
+  const back = items.length ? stepBack(c.db, actor, row, snap, items, repo, c.cfg.stepBackSkip) : null;
   // A round the follower queued that no worker has run has nothing left to work on: back to the backlog.
   if (
     !items.length &&
@@ -691,6 +696,21 @@ function noteWaiting(db: Db, actor: Actor, row: PrRow, snap: PrSnap, awaits: Awa
     head: snap.headSha,
     ...(awaits.on === "rereview" ? { reviews } : {}),
   });
+}
+
+/** Records that the PR waits on something outside it (`labels`, those it carries from stepBackSkip), once per head and
+ *  per round run while it does, and the first read after the last comes off. The step-back window (stepBackSince)
+ *  starts at the last of these, so no round queued or run while held counts toward a step-back. */
+function noteHeld(db: Db, actor: Actor, row: PrRow, snap: PrSnap, labels: string[]): void {
+  if (!labels.length) {
+    const last = lastWaiting(db, row.key);
+    if (last?.on === "label")
+      event(db, actor, "pr_waiting", row.ticket, { pr: row.key, on: "label-off", key: `label-off:${last.seq}`, head: snap.headSha });
+    return;
+  }
+  const key = `held:${[...labels].sort().join(",")}:${snap.headSha}:${roundsRun(db, row.key)}`;
+  if (waitingNoted(db, row.key, key)) return;
+  event(db, actor, "pr_waiting", row.ticket, { pr: row.key, on: "label", key, head: snap.headSha, labels });
 }
 
 /** Open shepherd tickets for this PR that are tied to another branch: back to backlog, with a note, so the PR's own
