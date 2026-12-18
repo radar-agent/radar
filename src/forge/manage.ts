@@ -80,9 +80,12 @@ export function forgeViews(c: Ctx): {
 }
 
 /** Where a host can send webhooks: this machine's network addresses (localhost for a host on this machine). */
-export function hookUrls(port: number, host: string): string[] {
-  const urls = hubAddresses(port).map((u) => `${u.replace(/^https:/, "http:")}/forge/hook/${host}`);
-  return urls.length ? urls : [`http://127.0.0.1:${port}/forge/hook/${host}`];
+export const hookUrls = (port: number, host: string): string[] => hookBases(port).map((u) => `${u}/forge/hook/${host}`);
+
+/** Where this machine's webhook listener can be reached: each of the hub's addresses, or this machine's own. */
+export function hookBases(port: number): string[] {
+  const urls = hubAddresses(port).map((u) => u.replace(/^https:/, "http:"));
+  return urls.length ? urls : [`http://127.0.0.1:${port}`];
 }
 
 /** The vault name a host's token goes under when it's pasted in (the UI), unless one is given. */

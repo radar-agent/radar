@@ -10,11 +10,13 @@ import { afterEach, test } from "node:test";
 import { MODULES } from "../src/cli/modules.ts";
 import * as execs from "../src/flows/data/wf-execs.ts";
 import * as runs from "../src/flows/data/wf-runs.ts";
+import * as tries from "../src/flows/data/wf-tries.ts";
 import { dryRun } from "../src/flows/dry-run.ts";
 import { guardLive, MIN_RUNS } from "../src/flows/guard.ts";
 import { numbersOf } from "../src/flows/numbers.ts";
 import { advanceAll, startRun } from "../src/flows/run.ts";
-import { liveVersion, saveWorkflow } from "../src/flows/store.ts";
+import { liveVersion, promote, saveWorkflow } from "../src/flows/store.ts";
+import { compare, compareText, guardTries, startTry, stopTry, versionFor } from "../src/flows/tries.ts";
 import { FLOW_ROUTES } from "../src/flows/web.ts";
 import { whyRun, whyText } from "../src/flows/why.ts";
 import { loadModules } from "../src/lib/modules.ts";
@@ -201,6 +203,51 @@ test("a version the lead made that broke a guardrail its parent kept is put back
   const [kept] = guardLive(ctx(s));
   assert.equal(kept?.to, null, "the person's version stays live");
   assert.equal(liveVersion(s.db, "triage")?.version, 3);
+});
+
+test("a try sends a share of new runs to a candidate by run id, compares the two, and stops a candidate that breaks a guardrail", () => {
+  const s = fresh();
+  const path = join(s.w.home.root, "config.json");
+  writeFileSync(path, JSON.stringify({ ...(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}), autonomyMax: 4 }));
+  const guarded = (title: string) =>
+    ({ ...TRIAGE, title, goal: { ...TRIAGE.goal, guardrails: [{ name: "bugs", ends: ["fixed"], want: "low", limit: 0.5 }] } }) as Doc;
+  save(s, "triage", guarded("v1"));
+  saveWorkflow(s.db, s.w.home, LEAD, "triage", guarded("v2, by the lead"), { why: "a sharper triage", draft: true });
+  assert.throws(() => startTry(s.db, s.w.home, LEAD, "triage", 2, 60, "x"), /1 to 50/);
+  assert.throws(() => startTry(s.db, s.w.home, LEAD, "triage", 1, 20, "x"), /live already/);
+  startTry(s.db, s.w.home, LEAD, "triage", 2, 50, "a sharper triage finds more bugs");
+  assert.equal(versionFor(s.db, "triage", "wr-abc123"), versionFor(s.db, "triage", "wr-abc123"), "a run id always falls the same way");
+
+  // The candidate's runs find bugs; the live version's answer questions.
+  const by = { live: 0, tried: 0 };
+  for (let i = 0; i < 200 && !(by.live >= MIN_RUNS && by.tried >= MIN_RUNS); i++) {
+    const r = startRun(ctx(s), ME, "triage", { title: `report ${i}` });
+    const v = run(s, r.id).version;
+    const result = v === 2 ? "bug" : "question";
+    handBack(s, ticketOf(s, r.id, "triage"), `Read it.\n\nResult: ${result}`);
+    advanceAll(ctx(s));
+    handBack(s, ticketOf(s, r.id, v === 2 ? "fix" : "answer"), "Done.");
+    advanceAll(ctx(s));
+    by[v === 2 ? "tried" : "live"]++;
+    if (by.live < MIN_RUNS || by.tried < MIN_RUNS) assert.deepEqual(guardTries(ctx(s)), [], "judged only once each side has enough runs");
+  }
+  assert.ok(by.live >= MIN_RUNS && by.tried >= MIN_RUNS, "both versions took runs");
+  const t = tries.open(s.db, "triage") as tries.TryRow;
+  const cmp = compare(s.db, t);
+  assert.deepEqual([cmp.enough, cmp.broke], [true, ["bugs"]]);
+  assert.match(compareText(cmp), /v2 broke bugs, which v1 kept/);
+  const [stopped] = guardTries(ctx(s));
+  assert.equal(stopped?.try.version, 2);
+  assert.equal(tries.open(s.db, "triage"), undefined, "Radar stopped the lead's try");
+  assert.equal(tries.of(s.db, "triage")[0]?.ended, "guardrail");
+  assert.equal(versionFor(s.db, "triage", "wr-abc123"), null, "new runs take live again");
+  assert.equal(liveVersion(s.db, "triage")?.version, 1, "live never moved");
+
+  // Promoting the candidate ends its try as promoted; stopping needs a try.
+  startTry(s.db, s.w.home, ME, "triage", 2, 20, "once more, by the person");
+  promote(s.db, s.w.home, ME, "triage", 2, "it reads better");
+  assert.equal(tries.of(s.db, "triage")[0]?.ended, "promoted");
+  assert.throws(() => stopTry(s.db, LEAD, "triage", "done"), /no try under way/);
 });
 
 test("the editor on the Flow page: each change applied and checked by the server with nothing saved, then saved as one version", async () => {

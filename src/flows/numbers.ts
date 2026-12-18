@@ -130,8 +130,8 @@ function edgesOf(doc: Doc, nodes: NodeNumbers[], rows: execs.ExecRow[]): EdgeNum
 
 /** The numbers of `workflow` over its runs since `days` ago (30 unless it says), and with `version` only that
  *  version's runs. */
-export function numbersOf(db: Db, workflow: string, doc: Doc | null, o: { days?: number; version?: number } = {}): Numbers {
-  const since = nowMs() - (o.days ?? 30) * DAY;
+export function numbersOf(db: Db, workflow: string, doc: Doc | null, o: { days?: number; since?: number; version?: number } = {}): Numbers {
+  const since = o.since ?? nowMs() - (o.days ?? 30) * DAY;
   const all = runs.since(db, workflow, since);
   const rs = o.version !== undefined ? all.filter((r) => r.version === o.version) : all;
   const ids = rs.map((r) => r.id);

@@ -10,6 +10,7 @@ import { eventType } from "../../nodes/events.ts";
 import { NODE_API, type NodeType } from "../../nodes/types.ts";
 import * as execs from "../data/wf-execs.ts";
 import { arrivedAfter, cursorNow, eventProblems } from "../events.ts";
+import { webhookType } from "../webhooks.ts";
 
 const MAX = Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "its most runs a day (default 10)" }));
 const TITLE = Type.String({ minLength: 1, description: "each run's title (a template)" });
@@ -149,6 +150,74 @@ export const eventNode: NodeType = {
         const title = renderTemplate(p.title, lookup);
         if (title.missing.length) continue;
         runs.push({ outputs: { event: a.event }, title: title.text, why: `${p.event} ${a.key}` });
+      }
+      return { runs, state: { ...c.state, seq } };
+    },
+  },
+};
+
+type WebhookP = { where?: string; title: string; max?: number; sensitive?: boolean };
+
+export const webhookNode: NodeType = {
+  id: "core/webhook",
+  version: 1,
+  api: NODE_API,
+  kind: "trigger",
+  title: "On a webhook",
+  summary:
+    "Starts a run for each delivery to the workflow's own URL, signed with its secret (HMAC-SHA256 of the body, as GitHub and Gitea sign). The person sets the secret and gets the URL with `radar flow webhook <workflow> <node>`. A CloudEvents envelope gives the event its id, type, subject and time; any other body is its `data`. The same delivery twice (by its id) starts one run.",
+  category: "triggers",
+  keywords: ["webhook", "http", "post", "url", "cloudevents", "outside", "incoming", "callback"],
+  use: "Starting a run from a system outside Radar that can send a signed webhook: a form, a monitoring alert, a deploy, a CI system.",
+  avoid: "Events Radar already records (radar flow events lists them): use core/event. A git host's webhooks are `forge.hook` events.",
+  examples: [
+    {
+      about: "each alert a monitoring system sends",
+      node: {
+        type: "core/webhook@1",
+        params: { where: "event.data.status == 'firing'", title: "Alert: {event.data.alertname}" },
+      },
+    },
+  ],
+  params: Type.Object(
+    {
+      where: Type.Optional(Type.String({ description: "an expression the delivery must meet, over event.<field>" })),
+      title: TITLE,
+      max: MAX,
+      sensitive: Type.Optional(
+        Type.Boolean({ description: "what it carries is someone else's, forgotten after the workflow's retention (default true)" }),
+      ),
+    },
+    { additionalProperties: false },
+  ),
+  templates: ["title"],
+  roots: ["event"],
+  exprs: (n) => (typeof n.params?.where === "string" ? [{ path: "where", expr: n.params.where as string }] : []),
+  outputs: (n) => [
+    {
+      name: "event",
+      type: "json",
+      about: "the delivery: its id, source, type, subject, time and data (the body, or a CloudEvent's data)",
+      ...(n.params?.sensitive !== false ? { sensitive: true } : {}),
+    },
+  ],
+  outcomes: FIRED,
+  effects: ["reads"],
+  trigger: {
+    fire(c) {
+      const p = c.params as WebhookP;
+      const type = webhookType(c.workflow, c.node);
+      if (c.state.seq === undefined) return { runs: [], state: { seq: cursorNow(c.db, type) } };
+      let seq = Number(c.state.seq);
+      const runs: { outputs: Record<string, unknown>; title: string; why: string }[] = [];
+      for (const a of arrivedAfter(c.db, type, seq)) {
+        seq = a.at;
+        const lookup = (path: string[]) =>
+          path[0] === "event" ? at(a.event, path.slice(1)) : path[0] === "now" ? local(c.now, "date") : undefined;
+        if (p.where && !truthy(evaluate(p.where, lookup, { now: c.now }))) continue;
+        const title = renderTemplate(p.title, lookup);
+        if (title.missing.length) continue;
+        runs.push({ outputs: { event: a.event }, title: title.text, why: `webhook ${a.key}` });
       }
       return { runs, state: { ...c.state, seq } };
     },

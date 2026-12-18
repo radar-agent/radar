@@ -19,6 +19,7 @@ import * as execs from "./data/wf-execs.ts";
 import * as inbox from "./data/wf-inbox.ts";
 import type { RunRow } from "./data/wf-runs.ts";
 import * as runs from "./data/wf-runs.ts";
+import { open as openTry, of as triesOf } from "./data/wf-tries.ts";
 import { dryRun, dryRunText } from "./dry-run.ts";
 import { syncInbox } from "./events.ts";
 import { guideText, typeJson, typesText, typeText } from "./guide.ts";
@@ -41,7 +42,9 @@ import {
   saveWorkflow,
   setLocked,
 } from "./store.ts";
+import { compare, compareText, startTry, stopTry } from "./tries.ts";
 import { triggersOf } from "./triggers.ts";
+import { setWebhook } from "./webhooks.ts";
 import { whyRun, whyText } from "./why.ts";
 
 const G = "roles";
@@ -355,6 +358,67 @@ export const flowRollback = defineCommand({
     const name = need(a.pos[0], "a workflow's name");
     const v = saving(() => rollback(c.db, c.home, c.actor, name, flag(a, "why") ?? ""));
     return out(`${name} v${v.version} is live again.\n`);
+  },
+});
+
+export const flowTry = defineCommand({
+  name: "flow try",
+  group: G,
+  flags: ["version", "share", "why", "stop", "json"],
+  help: 'radar flow try <name> [--version n --share 20 --why "…"] [--stop --why "…"] [--json]   send a share of new runs to a candidate version beside the live one, and compare them',
+  context: CTX,
+  tool: {
+    doc: "Try a candidate version beside a workflow's live one: with version and share (1 to 50 percent of new runs) and why, it starts; with stop and why, the candidate takes no more runs; with neither, it compares the two over the try's runs (goal, guardrails, minutes, cost a run). A candidate that breaks a guardrail the live one keeps is stopped by Radar. Promote the candidate to end the try.",
+    params: Type.Object({
+      name: Type.String(),
+      version: Type.Optional(Type.String()),
+      share: Type.Optional(Type.String()),
+      why: Type.Optional(Type.String()),
+      stop: Type.Optional(Type.Boolean()),
+    }),
+    pos: ["name"],
+  },
+  run: (c, a) => {
+    const name = need(a.pos[0], "a workflow's name");
+    const version = num(flag(a, "version"), "--version");
+    if (bool(a, "stop")) {
+      const t = stopTry(c.db, c.actor, name, flag(a, "why") ?? "");
+      return out(`${name}'s try of v${t.version} stopped: new runs take v${t.against}. Runs under way keep their version.\n`);
+    }
+    if (version !== undefined) {
+      const share = num(need(flag(a, "share"), "--share <percent>"), "--share") as number;
+      const t = saving(() => startTry(c.db, c.home, c.actor, name, version, share, flag(a, "why") ?? ""));
+      return out(
+        `${name} v${t.version} takes ${t.share}% of new runs beside v${t.against}; each run keeps the version it started on. radar flow try ${name} compares them.\n`,
+      );
+    }
+    const t = openTry(c.db, name) ?? triesOf(c.db, name)[0];
+    if (!t) return out(`${name} has no try. radar flow try ${name} --version <n> --share 20 --why "…" starts one.\n`);
+    const cmp = compare(c.db, t);
+    return out(bool(a, "json") ? JSON.stringify(cmp, null, 2) : compareText(cmp));
+  },
+});
+
+export const flowWebhook = defineCommand({
+  name: "flow webhook",
+  group: G,
+  help: "radar flow webhook <name> <node>               the person's: a new secret for a core/webhook node, and the URL to send to",
+  context: { proc: "cli", console: "off" },
+  run: (c, a) => {
+    const name = need(a.pos[0], "a workflow's name");
+    const node = need(a.pos[1], "its core/webhook node's id");
+    const h = setWebhook(c, name, node);
+    return out(
+      [
+        `Send ${name}'s ${node} webhooks to:`,
+        `  URL:          ${h.urls[0]}${h.urls.length > 1 ? `   (or ${h.urls.slice(1).join(", ")}: whichever the sender can reach)` : ""}`,
+        "  Method:       POST, with a JSON body (a CloudEvent, or any JSON)",
+        `  Secret:       ${h.secret}`,
+        "  Signature:    X-Hub-Signature-256: sha256=<HMAC-SHA256 of the body, hex> (as GitHub sends it), or X-Gitea-Signature: <hex>",
+        "",
+        `The secret is shown once (it's in Radar's vault as ${h.vaultName}); running this again makes a new one and the old one stops working. The conductor listens on port ${c.cfg.hookPort} once a webhook is set up (within a minute). Deliveries with the same id (ce-id, X-GitHub-Delivery or X-Request-Id) start one run.`,
+      ].join("\n"),
+    );
   },
 });
 
@@ -673,6 +737,8 @@ export const FLOW_COMMANDS = [
   flowHistory,
   flowRestore,
   flowPromote,
+  flowTry,
+  flowWebhook,
   flowRollback,
   flowNumbers,
   flowWhy,

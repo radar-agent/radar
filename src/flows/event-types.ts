@@ -1,5 +1,6 @@
 // Radar's own events as typed events (EVENT_TYPES), read from its log: tickets filed and moved, PRs opened and closed,
-// questions answered, and workflows' signals and ends. Each is about a ticket (its subject) unless it says otherwise.
+// questions answered, workflows' signals and ends, and git hosts' webhooks. Each is about a ticket (its subject) unless
+// it says otherwise.
 
 import { type TObject, Type } from "typebox";
 import type { Db } from "../data/db.ts";
@@ -157,6 +158,21 @@ export const RADAR_EVENT_TYPES: EventType[] = [
     map: (_db, e) => ({
       subject: str(e.payload.run),
       data: { flow: str(e.payload.flow), run: str(e.payload.run), title: str(e.payload.title), end: str(e.payload.exit) },
+    }),
+  },
+  {
+    type: "forge.hook",
+    about:
+      "a git host sent a webhook with a valid signature: a push, a pull request, a review, a check (only what it's about, never its contents)",
+    from: ["forge_hook"],
+    data: Type.Object({
+      host: S("the git host: github.com, git.example.com"),
+      event: S("the host's name for it: push, pull_request, pull_request_review, check_run"),
+      repo: S("the repo it's about (owner/name), or empty"),
+    }),
+    map: (_db, e) => ({
+      subject: str(e.payload.repo) || str(e.payload.host),
+      data: { host: str(e.payload.host), event: str(e.payload.event), repo: str(e.payload.repo) },
     }),
   },
 ];

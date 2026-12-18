@@ -131,7 +131,7 @@ To see what Radar did, rather than where it keeps it: [The event log](/docs/insi
 |---|---|---|
 | `127.0.0.1:7420` ([`uiPort`](/docs/reference/config#uiport)) | `radar ui` is running | The web UI. This computer only, behind a token traded for a cookie, with Host and Origin checks |
 | every interface, `:7421` ([`hubPort`](/docs/reference/config#hubport)) | `radar hub` is running (only with worker machines) | The hub: HTTPS with its own certificate, which worker machines pin |
-| every interface, `:7422` ([`hookPort`](/docs/reference/config#hookport)) | the conductor is running and a git host has a webhook (`radar forge hook`) | Webhooks from your git hosts, plain HTTP, each delivery checked against that host's secret |
+| every interface, `:7422` ([`hookPort`](/docs/reference/config#hookport)) | the conductor is running and a git host or a workflow has a webhook (`radar forge hook`, `radar flow webhook`) | Webhooks from your git hosts and to your workflows (`/hooks/flow/…`), plain HTTP, each delivery checked against its own secret |
 
 What reaches out:
 

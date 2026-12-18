@@ -32,6 +32,7 @@ import * as execs from "./data/wf-execs.ts";
 import type { RunRow } from "./data/wf-runs.ts";
 import * as runs from "./data/wf-runs.ts";
 import { checkCtx, FlowError, liveVersion, mayRun } from "./store.ts";
+import { versionFor } from "./tries.ts";
 
 export type RunInput = {
   title: string;
@@ -93,7 +94,17 @@ export function startRun(c: Ctx, actor: Actor, name: string, o: RunInput): RunRo
   const refused = mayRun(actor);
   if (refused) throw new FlowError(refused);
   if (!canQueue(actor)) throw new FlowError("only the lead or the person queues work, and a workflow's nodes are work");
-  const v = o.version !== undefined ? liveVersion(c.db, name, o.version) : liveVersion(c.db, name);
+  const id = newRunId(c.db);
+  // A run that names no version takes the live one, or a try's candidate for its share of runs; a candidate that
+  // can't run as it is now (a plugin's node type gone) leaves the run on live.
+  const tried = o.version === undefined ? versionFor(c.db, name, id) : null;
+  const candidate = tried !== null ? liveVersion(c.db, name, tried) : null;
+  const v =
+    o.version !== undefined
+      ? liveVersion(c.db, name, o.version)
+      : candidate && !errorsOf(check(candidate.doc, checkCtx(c.db, c.home, name))).length
+        ? candidate
+        : liveVersion(c.db, name);
   if (!v) throw new FlowError(`no workflow ${name}${o.version !== undefined ? ` at version ${o.version}` : ""} (radar flow)`);
   const d = v.doc;
   if (!o.title.trim()) throw new FlowError('a run needs a title: what it\'s for (--title "…")');
@@ -111,7 +122,6 @@ export function startRun(c: Ctx, actor: Actor, name: string, o: RunInput): RunRo
     trigger = { node: manual[0], outputs: input };
   }
   return tx(c.db, () => {
-    const id = newRunId(c.db);
     runs.insert(c.db, {
       id,
       workflow: name,

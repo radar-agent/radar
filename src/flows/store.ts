@@ -21,6 +21,7 @@ import { streamAutonomy } from "../tasks/autonomy.ts";
 import { isLead } from "../tasks/tickets.ts";
 import * as locks from "./data/flow-locks.ts";
 import * as aliases from "./data/wf-aliases.ts";
+import * as tries from "./data/wf-tries.ts";
 import type { VersionRow } from "./data/wf-versions.ts";
 import * as versions from "./data/wf-versions.ts";
 
@@ -47,6 +48,23 @@ export type Saved = {
 };
 
 const saved = (v: VersionRow): Saved | null => (v.doc ? { ...v, doc: v.doc } : null);
+
+/** Moves `live` to a version. A try under way ends with it: as promoted when its candidate goes live, else as
+ *  replaced, since what it was compared with is no longer what runs. */
+export function setLive(db: Db, actor: Actor, name: string, version: number, why: string): void {
+  aliases.set(db, { name, alias: LIVE, version, by: actor, at: nowMs() });
+  const t = tries.open(db, name);
+  if (t && t.against !== version) endTry(db, name, t.version === version ? "promoted" : "replaced", why);
+}
+
+/** Ends a workflow's open try, if it has one. */
+export function endTry(db: Db, name: string, ended: tries.TryEnd, why: string): tries.TryRow | null {
+  const t = tries.open(db, name);
+  if (!t) return null;
+  tries.end(db, t.id, { ended_at: nowMs(), ended, ended_why: why });
+  event(db, "radar", "flow_try_ended", null, { flow: name, try: t.id, version: t.version, against: t.against, ended, why });
+  return { ...t, ended_at: nowMs(), ended, ended_why: why };
+}
 
 /** A workflow's live version (or the version asked for); null when there's none, or it was removed. */
 export function liveVersion(db: Db, name: string, version?: number): Saved | null {
@@ -174,7 +192,7 @@ export function saveWorkflow(db: Db, home: Home, actor: Actor, name: string, inp
       hypothesis: o.hypothesis?.trim() || null,
       parent: live?.version ?? latest?.version ?? null,
     });
-    if (!o.draft) aliases.set(db, { name, alias: LIVE, version, by: actor, at: nowMs() });
+    if (!o.draft) setLive(db, actor, name, version, o.why.trim());
     event(db, actor, "flow_changed", null, {
       name,
       version,
@@ -215,7 +233,7 @@ export function promote(db: Db, home: Home, actor: Actor, name: string, version:
   const bad = errorsOf(checkDoc(db, home, name, v.doc));
   if (bad.length) throw new DocError(`${name} v${version} can't go live as it is now:\n${problemText(bad)}`, bad);
   tx(db, () => {
-    aliases.set(db, { name, alias: LIVE, version, by: actor, at: nowMs() });
+    setLive(db, actor, name, version, why.trim());
     event(db, actor, "flow_promoted", null, { name, version, was: live?.version ?? null, why: why.trim() });
   });
   return v;
@@ -247,6 +265,7 @@ export function removeWorkflow(db: Db, home: Home, actor: Actor, name: string, w
   tx(db, () => {
     versions.insert(db, { name, version: latest.version + 1, doc: null, by: actor, at: nowMs(), why: why.trim(), parent: latest.version });
     aliases.remove(db, name, LIVE);
+    endTry(db, name, "replaced", "the workflow was removed");
     event(db, actor, "flow_removed", null, { name, version: latest.version + 1, why: why.trim() });
   });
 }
