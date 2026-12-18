@@ -125,7 +125,7 @@ radar pr rerequest acme/app#120
 radar pr rerequest acme/app#120 priya
 ```
 
-Without a login, it asks everyone whose latest review requests changes. Each re-request is recorded in Radar's event log, with who asked. If your git host refuses (the reviewer has left the repo, say), Radar tells its lead what failed and doesn't retry by itself. GitHub, Forgejo and Gitea can re-request a review; a git host that can't says so, and you ask the reviewer on the pull request.
+The pull request can also be just its number (`radar pr rerequest 120 priya`) when Radar follows only one pull request with that number. Without a login, it asks everyone whose latest review requests changes. Each re-request is recorded in Radar's event log, with who asked. If your git host refuses (the reviewer has left the repo, say), Radar tells its lead what failed and doesn't retry by itself. GitHub, Forgejo and Gitea can re-request a review; a git host that can't says so, and you ask the reviewer on the pull request.
 
 ### In the merge queue
 

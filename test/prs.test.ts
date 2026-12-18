@@ -39,6 +39,7 @@ const runRound = (id: string) => {
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { rerequestArgs } from "../src/cli/commands/pr/rerequest.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
 import { g, NO_BUDGET, type World, world } from "./helpers.ts";
 
@@ -1043,4 +1044,14 @@ test("the invariant round-guidance-reaches-a-model: guidance used by a script ro
     inv.check(w.db, 0).map((x) => x.what.replace(/^.*?, /, "")),
     ["a script role's round", "which didn't hand back (agent exited with code 1)"],
   );
+});
+
+test("radar pr rerequest 42 sam asks sam on PR 42, never a reviewer named 42", () => {
+  assert.deepEqual(rerequestArgs(["42", "sam"]), { pr: 42, login: "sam" });
+  assert.deepEqual(rerequestArgs(["#42"]), { pr: 42, login: null });
+  assert.deepEqual(rerequestArgs(["acme/app#9", "sam"]), { pr: "acme/app#9", login: "sam" });
+  assert.deepEqual(rerequestArgs(["sam"]), { pr: null, login: "sam" });
+  assert.deepEqual(rerequestArgs(["@1234"]), { pr: null, login: "@1234" });
+  assert.deepEqual(rerequestArgs(["sam"], "acme/app#9"), { pr: "acme/app#9", login: "sam" });
+  assert.deepEqual(rerequestArgs([]), { pr: null, login: null });
 });
