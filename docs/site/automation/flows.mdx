@@ -17,6 +17,7 @@ A workflow is a graph of **nodes**. Each node has a **type** that says what it d
 |---|---|---|
 | `core/agent` | Files a task for an agent: a title, a brief, and optionally a role, a stage and a repo | `done`, `cancelled`, a result its agent names (`bug`, `noise`), `no-output` |
 | `core/script` | Runs shell commands with no model, each checked like the role's own commands | the outcome its exit code names (`0` is `done`), or `failed` |
+| `core/command` | Runs one of Radar's own commands (add a note, file a task, read a pull request) with no model | `done`, `failed` |
 | `core/ask` | Asks you (or Radar) a question in the Inbox | the option chosen, `answered` (in words), `withdrawn` |
 | `core/switch` | Chooses by a rule written as an expression, no model | the first case that holds, or `otherwise` |
 | `core/wait` | Waits a while, or until an event happens | `done`, `arrived` |
@@ -29,6 +30,7 @@ A workflow is a graph of **nodes**. Each node has a **type** that says what it d
 | `core/loop` | Runs a graph again and again, at most `max` times | its exits; `limit` past its max |
 | `core/workflow` | Runs another workflow | the end that run reached, `stuck`, `stopped` |
 | `core/start`, `core/schedule`, `core/event` | Start runs: by hand, on a schedule, or when something happens | `fired` |
+| `mcp/<server>/<tool>` | Calls one tool of an MCP server you connected, with no agent | `done`, `failed` |
 
 `radar flow types` lists them, and `radar flow type core/agent` shows one in full: its settings, its outcomes and an example.
 
@@ -39,6 +41,25 @@ A run follows a few rules:
 - **`ends`** names how a run finishes, and which outcomes reach each end. A run ends at the first end reached, and anything still running is closed.
 - **An outcome nothing follows stops the run as stuck.** Radar (the agent you talk to) hears about it, and saving warns you of every such outcome first.
 - **No cycles.** Work that repeats goes in a `core/loop`, so every run has a limit.
+
+## Start from a starter
+
+The quickest way in is a starter: a small workflow that works as it is and shows a few parts of the language. None names a repository, a role or a person, so it fits any setup: its tasks run on the stage's roles, and its repository comes from the run.
+
+```sh
+radar flow starters                                   # each one, what it does and what it shows
+radar flow starters triage                            # one in full, as JSON
+radar flow set report-triage --from triage --why "start from the starter" --draft
+```
+
+| Starter | What it does | What it shows |
+|---|---|---|
+| `triage` | Each task labelled `report` is read by a research agent first. A bug goes to a coding agent with its severity in the title, a question gets an answer, and noise is closed. | an event trigger, an agent that names its result, a typed output read later, a goal |
+| `weekly-review` | Every Monday a research agent looks back over the week and names what's worth doing next. You approve in your Inbox, and each suggestion is filed as a task by Radar's own `new` command, with no model. | a schedule, a list output, an approval, a map over a list, a Radar command |
+| `second-opinion` | Three research agents argue a decision side by side (for, against, how others decided). A fourth weighs them and recommends, and you choose. Start it with `--input question="…"`. | an input, agents side by side, a join that waits for all, `coalesce` for a side that didn't finish |
+| `release` | Release notes and a last check run side by side. When both are ready you're asked to release, and a `released` signal goes out for other workflows to start on. Start it with `--input version=1.4.0`. | an input, a rule that combines outcomes, an approval, a signal |
+
+A starter with a trigger (`triage`, `weekly-review`) starts runs by itself once it's live, so save it with `--draft` first and dry-run it (`radar flow dry-run report-triage`) to see the path a run takes. On the Flow page, **New workflow** offers the same starters under **Start from**. Once saved, a starter is a workflow like any other: change it with `radar flow edit`, and its versions start from the one you saved.
 
 ## Write a workflow
 
@@ -253,6 +274,41 @@ A wait reads every event since its run started, so a reply that came before the 
 
 A customer's message is someone else's words, so `service.inbound` is sensitive: a run that reads one forgets it after its retention (30 days unless `limits.retention` says otherwise), and only you see its text in `radar flow events`.
 
+### Run one of Radar's commands
+
+```json
+"note": {
+  "type": "core/command@1",
+  "after": ["summary.done"],
+  "params": { "command": "note", "args": { "id": "rd-42" } },
+  "inputs": { "text": { "from": "summary.text" } }
+}
+```
+
+- **Which commands:** those agents have as typed tools, such as `note`, `new`, `ask`, `done`, `pr show`, `search` and Radar's `flow` commands. `command` names one as you'd type it (`pr show`) or as its tool (`pr_show`).
+- **Its arguments** are the tool's, in `args`, checked when you save. Each argument can also come from the run, as an input of the same name (`text` above), or several at once as a JSON object on `args`.
+- **Who it runs as:** the run's author. A workflow you saved runs the command as you, as your terminal would. One Radar saved runs it as Radar, judged first by the same checks as Radar's own shell command, and a refused command ends the node by `failed` without running.
+- It hands on what the command printed, as `text`.
+
+### Call an MCP server's tools
+
+Each tool of an MCP server you connected (`radar mcp list`) is a node type of its own, named for the server and the tool: `list_issues` on a server named `linear` is `mcp/linear/list-issues@1`. It calls the tool without an agent, so it costs nothing but the call.
+
+```json
+"open": {
+  "type": "mcp/linear/list-issues@1",
+  "after": ["start.fired"],
+  "params": { "team": "ENG", "limit": 50 },
+  "inputs": { "state": { "from": "input.state" } }
+}
+```
+
+- **Its settings are the tool's arguments**, checked against the tool's own description of them when you save. An argument can also come from the run: each top-level argument is an input of the same name, or pass several at once as a JSON object on `args`. What the run gives is laid over the settings, and the whole is checked again when the node starts.
+- **What it hands on:** `result` (what the tool returned, as data), `text`, and one output for each field the tool says it returns, typed (`open.count`, `open.titles`).
+- **Who it calls as:** the run's author, exactly as `radar mcp call` would for them. A workflow you saved calls as you. One Radar saved calls only servers Radar's role is given, and changes things only where **agents may** allows it ([who may call what](/docs/integrations/mcp-servers#use-a-server-from-a-script)). A tool that changes something is recorded like an agent's call.
+- **Where the list comes from:** Radar keeps each server's tools when it lists them (`radar mcp tools <server>`), and the conductor lists each connected server's again once a day. A server you remove offers no nodes. A server that signs in through the AI coding tool itself can't be called from a workflow, so it offers none.
+- A tool whose name can't be a type id (letters other than a to z, say) offers no node, and two tools whose names make the same id offer neither.
+
 ### Let another system start runs
 
 Say your monitoring system can post an alert to a URL, and you'd like each firing alert to become a task. Add a `core/webhook` node, then run the command that gives it an address and a secret:
@@ -428,7 +484,9 @@ radar flow shadow --days 14
 |---|---|---|---|
 | `checks` (`core/checks`) | `tries` | 2 | failed checks (and blocked reviews) before work that moves up goes to a stronger model |
 | `review` (`core/gate-review`) | `rounds` | 2 | blocked reviews before the next one steps back instead |
+| `review` (`core/gate-review`) | `scope` | your [`gateScope`](/docs/reference/config#gatescope) (`branch`) | what a review after the first reads: the whole change, or only what changed since the last review |
 | `decide` (`core/step-back`) | `findingBack`, `checkFailing`, `rounds` | 1, 2, 3 | on a pull request: rounds on a review finding before its coming back steps back, rounds on a failing check, rounds in all |
+| `decide` (`core/step-back`) | `skip` | your [`stepBackSkip`](/docs/reference/config#stepbackskip) (none) | pull request labels that hold the step-back while one is on |
 | `land` (`core/land`) | `rounds` | 2 | rebase rounds for work that doesn't apply when it lands |
 
 A decision is recorded when the code asks its rule, once for each new set of facts (a pull request read again with nothing new isn't a new decision):
@@ -439,6 +497,8 @@ A decision is recorded when the code asks its rule, once for each new set of fac
 - **Landing**: each time work doesn't apply cleanly, whether to run a rebase round.
 
 `radar flow shadow --json` lists every decision: the task, the node, the facts, what the code chose and what the workflow chose. `radar flow numbers development` counts them per node and per outcome, marked as shadow. To see the path a changed limit would take, dry-run it with the outcome you want to test: `radar flow dry-run development --assume checks=move-up`.
+
+`scope` and `skip` are settings today ([Review only what changed since the last review](/docs/automation/review-gate#review-only-what-changed-since-the-last-review), [Hold step-backs while a pull request waits on something else](/docs/automation/pull-requests#hold-step-backs-while-a-pull-request-waits-on-something-else)). The shipped workflow leaves them unset, so its decisions follow your settings; set one on its node to see in the shadow what a different value would do.
 
 On a pull request, only rounds a model ran count toward the round budget. A round run by a script role (a rebase, say) and a round you or Radar queued by hand don't.
 

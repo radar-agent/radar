@@ -845,6 +845,9 @@ export type WfVersion = {
   parent: number | null;
 };
 /** What a save, edit or check answers: a refused one has `ok: false` and every problem. */
+/** A workflow to start from (`radar flow starters`): what it does, the parts of the language it shows, and its document. */
+export type WfStarter = { id: string; title: string; about: string; shows: string[]; doc: unknown };
+
 export type WfSaved = {
   ok: boolean;
   error?: string;

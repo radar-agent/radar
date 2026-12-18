@@ -18,6 +18,7 @@ import {
   type WfProblem,
   type WfRun,
   type WfSaved,
+  type WfStarter,
   type WfVersion,
   type WfView,
 } from "@/lib/api";
@@ -90,6 +91,9 @@ function Editor({ flow, onDone }: { flow: WfFlow | null; onDone: () => void }) {
   const [removes, setRemoves] = useState("");
   const [draft, setDraft] = useState(false);
   const [found, setFound] = useState<{ problems: WfProblem[]; error?: string } | null>(null);
+  const starters = useApi<{ starters: WfStarter[] }>(flow ? null : "/api/flows/starters");
+  const [from, setFrom] = useState("");
+  const picked = starters.data?.starters.find((s) => s.id === from) ?? null;
   const check = useAction(
     () => api<WfSaved>("/api/flows/check", { method: "POST", body: { doc: text, name } }),
     (r) =>
@@ -128,6 +132,35 @@ function Editor({ flow, onDone }: { flow: WfFlow | null; onDone: () => void }) {
             placeholder="report-to-fix"
             className="max-w-xs font-mono"
           />
+          {starters.data?.starters.length ? (
+            <div className="mt-2">
+              <Label htmlFor="flow-from">Start from</Label>
+              <select
+                id="flow-from"
+                className="mt-1 block w-full max-w-md rounded-md border bg-background px-2 py-1 text-sm"
+                value={from}
+                onChange={(e) => {
+                  const s = starters.data?.starters.find((x) => x.id === e.target.value);
+                  setFrom(e.target.value);
+                  setText(s ? JSON.stringify(s.doc, null, 2) : EXAMPLE);
+                  if (s && !name) setName(s.id);
+                  setFound(null);
+                }}
+              >
+                <option value="">A blank outline</option>
+                {starters.data.starters.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title}
+                  </option>
+                ))}
+              </select>
+              {picked ? (
+                <p className="mt-1 max-w-3xl text-xs text-muted-foreground">
+                  {picked.about} Shows: {picked.shows.join(", ")}.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       )}
       <Textarea

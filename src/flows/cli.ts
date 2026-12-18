@@ -27,6 +27,7 @@ import { DEVELOPMENT } from "./nodes/development.ts";
 import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
 import { resumeRun, runNow, startRun, stopRun } from "./run.ts";
 import { shadowByNode, shadowNodesText, shadowReport, shadowText } from "./shadow.ts";
+import { STARTERS, starter } from "./starters.ts";
 import {
   checkDoc,
   editWorkflow,
@@ -152,6 +153,26 @@ export const flowTypes = defineCommand({
   },
 });
 
+export const flowStarters = defineCommand({
+  name: "flow starters",
+  group: G,
+  flags: ["json"],
+  help: "radar flow starters [<starter>] [--json]        workflows to start from, and what each shows; one in full as JSON to save (flow set <name> --from <starter>)",
+  context: CTX,
+  run: (_c, a) => {
+    const id = a.pos[0];
+    if (id) {
+      const s = starter(id);
+      if (!s) throw new FlowError(`no starter ${id} (radar flow starters lists them)`);
+      return out(`${JSON.stringify(s.doc, null, 2)}\n`);
+    }
+    if (bool(a, "json")) return out(JSON.stringify(STARTERS, null, 2));
+    return out(
+      `${STARTERS.map((s) => `${s.id}: ${s.title}\n  ${s.about}\n  Shows: ${s.shows.join(", ")}.`).join("\n\n")}\n\nSave one to change it: radar flow set <name> --from <starter> --why "…". radar flow starters <starter> prints it in full.\n`,
+    );
+  },
+});
+
 export const flowType = defineCommand({
   name: "flow type",
   group: G,
@@ -228,16 +249,21 @@ const saveOpts = (a: Parameters<typeof flag>[0]) => {
 export const flowSet = defineCommand({
   name: "flow set",
   group: G,
-  flags: ["file", ...saveFlags],
+  flags: ["file", "from", ...saveFlags],
   text: { flags: ["hypothesis"] },
   help: [
     'radar flow set <name> --file <path|-> --why "…" [--hypothesis "…"] [--removes a,b] [--base n] [--draft]',
     "                                                  save a whole document as a new version (checked whole; --removes names nodes it drops)",
+    'radar flow set <name> --from <starter> --why "…"  save a starter (radar flow starters) as it is, to change from there',
   ],
   context: CTX,
   run: (c, a) => {
     const name = need(a.pos[0], "a workflow's name");
-    const text = fileText(need(flag(a, "file"), "--file <path> (or - for stdin)"));
+    const from = flag(a, "from");
+    if (from && flag(a, "file")) throw new FlowError("give --file or --from, not both");
+    const begun = from ? starter(from) : null;
+    if (from && !begun) throw new FlowError(`no starter ${from} (radar flow starters lists them)`);
+    const text = begun ? JSON.stringify(begun.doc) : fileText(need(flag(a, "file"), "--file <path> (or - for stdin), or --from <starter>"));
     return out(
       savedText(
         name,
@@ -733,6 +759,7 @@ export const FLOW_COMMANDS = [
   flowList,
   flowGuide,
   flowTypes,
+  flowStarters,
   flowType,
   flowShow,
   flowCheck,

@@ -12,7 +12,7 @@ import { PARAMS_LEVEL, STRUCTURE_LEVEL } from "./store.ts";
 export function guideText(): string {
   return `# Workflows: the language
 
-A workflow is a graph of typed nodes, saved as JSON (format ${FORMAT}). Each node has a type from the catalog (radar flow types), params (its settings), inputs (values read from other nodes), outputs (values it produces) and outcomes (the ways it can end). It ends by exactly one outcome, and every node that names that outcome in its \`after\` starts next. Read one with radar flow show <name> (--json for the document); change one with radar flow edit (operations) or radar flow set (a whole document).
+A workflow is a graph of typed nodes, saved as JSON (format ${FORMAT}). Each node has a type from the catalog (radar flow types), params (its settings), inputs (values read from other nodes), outputs (values it produces) and outcomes (the ways it can end). It ends by exactly one outcome, and every node that names that outcome in its \`after\` starts next. Read one with radar flow show <name> (--json for the document); change one with radar flow edit (operations) or radar flow set (a whole document). radar flow starters lists small workflows to begin from (a triage, a weekly review, a second opinion, a release), and radar flow set <name> --from <starter> saves one to change from there.
 
 ## The document
 
