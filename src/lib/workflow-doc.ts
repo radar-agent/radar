@@ -52,7 +52,8 @@ export type Node = {
   outputs?: Record<string, PortDecl>;
   outcomes?: string[];
   after?: string[];
-  join?: "any" | "all";
+  /** When it starts: on any token (`any`), when every port is decided (`all`), or on the `n`th token (`{ "n": 2 }`). */
+  join?: "any" | "all" | { n: number };
   policy?: Policy;
   contract?: Record<string, string>;
   /** A scope's own graph. */
@@ -73,7 +74,13 @@ const NodeSchema: TSchema = Type.Object(
     outputs: Type.Optional(Type.Record(Type.String(), PortDecl)),
     outcomes: Type.Optional(Type.Array(Type.String())),
     after: Type.Optional(Type.Array(Type.String())),
-    join: Type.Optional(Type.Union([Type.Literal("any"), Type.Literal("all")])),
+    join: Type.Optional(
+      Type.Union([
+        Type.Literal("any"),
+        Type.Literal("all"),
+        Type.Object({ n: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
+      ]),
+    ),
     policy: Type.Optional(Policy),
     contract: Type.Optional(Type.Record(Type.String(), Type.String())),
     nodes: Type.Optional(Type.Record(Type.String(), Type.Object({}, { additionalProperties: true }))),

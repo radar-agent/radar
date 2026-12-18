@@ -69,7 +69,7 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData, "card">>) {
         <span className="truncate">{id}</span>
         <span className="ml-auto shrink-0">
           {typeName(n.type)}
-          {n.join === "all" ? " · all" : ""}
+          {n.join === "all" ? " · all" : typeof n.join === "object" ? ` · ${n.join.n} of ${n.after?.length ?? 0}` : ""}
           {n.policy?.timeout ? ` · ⏱${n.policy.timeout}` : ""}
           {n.policy?.retry ? ` · ↻${n.policy.retry.max}` : ""}
         </span>

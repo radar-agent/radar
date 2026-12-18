@@ -43,6 +43,15 @@ export const FUNCTIONS: Record<string, { args: [number, number]; about: string }
   minutes: { args: [1, 1], about: "n minutes, in ms" },
   hours: { args: [1, 1], about: "n hours, in ms" },
   days: { args: [1, 1], about: "n days, in ms" },
+  if: { args: [3, 3], about: "the second value when the first holds, else the third" },
+  join: { args: [1, 2], about: "a list's items as text, with a separator (default ', ')" },
+  split: { args: [2, 2], about: "text split at a separator, as a list" },
+  first: { args: [1, 1], about: "a list's first item (null when it's empty)" },
+  last: { args: [1, 1], about: "a list's last item (null when it's empty)" },
+  sum: { args: [1, 1], about: "a list's numbers added up" },
+  min: { args: [1, 9], about: "the smallest number: of a list, or of the values given" },
+  max: { args: [1, 9], about: "the largest number: of a list, or of the values given" },
+  round: { args: [1, 2], about: "a number rounded, to a number of decimals (default 0)" },
 };
 
 const MAX_LENGTH = 2000;
@@ -326,12 +335,47 @@ export function evalExpr(e: Expr, lookup: Lookup, o: { now?: number; maxSteps?: 
             return num(a, "hours") * 3_600_000;
           case "days":
             return num(a, "days") * 86_400_000;
+          case "if":
+            return truthy(a) ? b : v[2];
+          case "join":
+            return listOf(a, "join")
+              .map(textOf)
+              .join(b === undefined ? ", " : textOf(b));
+          case "split": {
+            const sep = textOf(b);
+            return a === null ? [] : sep ? textOf(a).split(sep) : [...textOf(a)];
+          }
+          case "first":
+            return listOf(a, "first")[0] ?? null;
+          case "last":
+            return listOf(a, "last").at(-1) ?? null;
+          case "sum":
+            return listOf(a, "sum").reduce((t: number, y) => t + num(y, "sum"), 0);
+          case "min":
+          case "max": {
+            const ns = (v.length === 1 && Array.isArray(a) ? a : v).map((y) => num(y, x.fn));
+            if (!ns.length) return null;
+            return x.fn === "min" ? Math.min(...ns) : Math.max(...ns);
+          }
+          case "round": {
+            const places = b === undefined ? 0 : num(b, "round");
+            if (!Number.isInteger(places) || places < 0 || places > 10) throw new ExprError("round's decimals are 0 to 10", 0);
+            const f = 10 ** places;
+            return Math.round(num(a, "round") * f) / f;
+          }
         }
         throw new ExprError(`no function ${x.fn}`, 0);
       }
     }
   };
   return go(e);
+}
+
+/** A value as a list for a function that takes one: null is an empty list, anything else not a list an error. */
+function listOf(v: unknown, fn: string): unknown[] {
+  if (v === null || v === undefined) return [];
+  if (!Array.isArray(v)) throw new ExprError(`${fn} needs a list, not ${JSON.stringify(v)}`, 0);
+  return v;
 }
 
 /** Whether a value counts as true: anything but false, null, 0, empty text and an empty list. */

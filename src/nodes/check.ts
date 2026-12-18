@@ -8,6 +8,7 @@ import { type Doc, FORMAT, ID, type Metric, type Node, type Problem, RESERVED, s
 import {
   assignable,
   type CheckCtx,
+  itemType,
   type NodeType,
   newestType,
   nodeType,
@@ -37,7 +38,7 @@ const INPUT_NAME = /^[a-z][a-z0-9_-]{0,39}$/;
 export const OUTCOME = "outcome";
 
 /** The roots of a reference: what a `from`, an expression or a template may start with besides a node. */
-const ROOTS = ["input", "run", "now", "event", "loop", "item"];
+const ROOTS = ["input", "run", "now", "event", "loop", "item", "map"];
 
 type Info = { id: string; node: Node; scope: string; path: string; type: NodeType | null };
 
@@ -215,6 +216,13 @@ export function check(doc: Doc, ctx: Omit<CheckCtx, "doc"> = {}): Problem[] {
         );
     }
     if (n.join && (n.after?.length ?? 0) < 2) warn(`${path}.join`, "join", "join only matters with two or more ports in after");
+    if (typeof n.join === "object" && n.join.n > (n.after?.length ?? 0))
+      err(
+        `${path}.join.n`,
+        "join",
+        `${id} would wait for ${n.join.n} tokens and has ${n.after?.length ?? 0} ports in after`,
+        "n is at most the ports in after",
+      );
 
     // Policy and contract.
     if (n.policy?.timeout !== undefined && durationMs(n.policy.timeout) === null)
@@ -406,10 +414,25 @@ function rootProblem(
   }
   if (head === "now") return { code: "", type: "number" };
   if (i.type?.roots?.includes(head)) return { code: "", type: "json" };
-  if (head === "loop" || head === "item") {
+  if (head === "loop") {
     const inLoop = [...ancestors(i.id, info)].some((a) => info.get(a)?.type?.scope === "loop" && isInside(i.id, a, info));
-    if (!inLoop) return { error: `${head} is only inside a core/loop`, code: "no-loop" };
+    if (!inLoop) return { error: "loop is only inside a core/loop", code: "no-loop" };
+    if (second !== "iteration") return { error: "loop has iteration, the round from 1", code: "no-field" };
     return { code: "", type: "number" };
+  }
+  if (head === "item" || head === "map") {
+    // The innermost map around it.
+    let m: Info | undefined;
+    for (let s: string | undefined = i.scope; s && !m; s = info.get(s)?.scope) if (info.get(s)?.type?.scope === "map") m = info.get(s);
+    if (!m) return { error: `${head} is only inside a core/map`, code: "no-map" };
+    if (head === "map") {
+      if (second !== "index") return { error: "map has index, the item's place from 1", code: "no-field" };
+      return { code: "", type: "number" };
+    }
+    const b = m.node.inputs?.items;
+    const of = b && "from" in b ? fromProblem(b.from, m, info, doc).type : undefined;
+    const item = of ? (itemType(of) ?? "json") : "json";
+    return { code: "", type: parts.length === 1 ? item : "json" };
   }
   return { error: `${head} is a trigger's: read the trigger node's outputs instead (<trigger>.<output>)`, code: "no-root" };
 }

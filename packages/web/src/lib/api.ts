@@ -738,7 +738,7 @@ export type WfNode = {
   outputs?: Record<string, { type: string; about?: string }>;
   outcomes?: string[];
   after?: string[];
-  join?: "any" | "all";
+  join?: "any" | "all" | { n: number };
   policy?: { timeout?: string; retry?: { max: number; on?: string[] } };
   contract?: Record<string, string>;
   nodes?: Record<string, WfNode>;

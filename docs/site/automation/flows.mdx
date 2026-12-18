@@ -21,7 +21,11 @@ A workflow is a graph of **nodes**. Each node has a **type** that says what it d
 | `core/switch` | Chooses by a rule written as an expression, no model | the first case that holds, or `otherwise` |
 | `core/wait` | Waits a while, or until an event happens | `done`, `arrived` |
 | `core/emit` | Records a signal another workflow can start or wait on | `done` |
+| `core/compute` | Works out values from what came before (a count, a yes-or-no, items picked from a list), each of a type you name | `done`, `failed` |
+| `core/text` | Writes text from a template, for later nodes to use | `done` |
 | `core/group` | Runs a graph of its own inside one node, side by side | the first of its exits reached |
+| `core/race` | Starts branches together: the first to reach an exit wins, the rest are cancelled, and `winner` names it | the exit the winner reached |
+| `core/map` | Runs a graph once for each item of a list, a few at a time | `done`, or `failed` once more items failed than it allows |
 | `core/loop` | Runs a graph again and again, at most `max` times | its exits; `limit` past its max |
 | `core/workflow` | Runs another workflow | the end that run reached, `stuck`, `stopped` |
 | `core/start`, `core/schedule`, `core/event` | Start runs: by hand, on a schedule, or when something happens | `fired` |
@@ -31,7 +35,7 @@ A workflow is a graph of **nodes**. Each node has a **type** that says what it d
 A run follows a few rules:
 
 - **A node starts after an outcome** it names in `after` (`"after": ["triage.bug"]`). Paths not taken are skipped, so nothing waits on them.
-- **Several `after`s** start a node on the first one (`"join": "any"`, the default), or once all of them have resolved, taken or not (`"join": "all"`).
+- **Several `after`s** start a node on the first one (`"join": "any"`, the default), once all of them have resolved, taken or not (`"join": "all"`), or on the nth to arrive (`"join": {"n": 2}` starts it when any two of its `after`s are taken, and skips it once too few are left).
 - **`ends`** names how a run finishes, and which outcomes reach each end. A run ends at the first end reached, and anything still running is closed.
 - **An outcome nothing follows stops the run as stuck.** Radar (the agent you talk to) hears about it, and saving warns you of every such outcome first.
 - **No cycles.** Work that repeats goes in a `core/loop`, so every run has a limit.
@@ -115,7 +119,7 @@ A node can read what came before it. Titles, briefs and questions are **template
 
 An agent node's `outputs` name values its agent must hand back, each with a type (`text`, `number`, `bool`, `list`, …). Its brief asks for them as one JSON block. If they're missing, the node ends by `no-output`.
 
-Expressions are small on purpose: `and`, `or`, `not`, comparisons, `in`, arithmetic, and a short list of functions (`length`, `contains`, `matches`, `coalesce`, `days` and the rest: `radar flow guide` lists them). They can't call anything outside the workflow.
+Expressions are small on purpose: `and`, `or`, `not`, comparisons, `in`, arithmetic, and a short list of functions (`length`, `contains`, `matches`, `coalesce`, `if`, `join`, `sum`, `days` and the rest: `radar flow guide` lists them). They can't call anything outside the workflow. A value's type is `text`, `number`, `bool`, `json`, or a list of one, written `list<number>`.
 
 Radar refuses to save a workflow that reads a node that doesn't come before the reader on every path. A read that may be missing is a warning, and `coalesce(…)` gives it a fallback. If a value is still missing when a node starts, the run stops as stuck and says which one. Radar never files a task with a blank in its title.
 
