@@ -300,6 +300,37 @@ radar flow numbers report-to-fix            # the last 30 days; --version 4 for 
 radar flow show report-to-fix               # each node with its numbers beside it
 ```
 
+`radar flow numbers` also lists each **edge**: how often an outcome led where it goes. A loop's `again` counts the rounds after the first, so a fix loop that goes round again half the time stands out as rework.
+
+### Find out why a run went wrong
+
+`radar flow why <run>` lists what the run did, then where to look, most certain first: a node whose `contract` failed, then an error or a timeout, then the node it stuck at, then the node that took most of its cost, its time, or its retries and extra rounds. Everything comes from the run's records. No model is asked, so it costs nothing and says the same thing each time.
+
+```sh
+radar flow why wr-4kq2x9
+```
+
+### Try a change before it goes live
+
+`radar flow dry-run` runs a version without anything reaching outside Radar: no task is filed, no question asked, no command run and no message sent. Nodes that only decide (a switch, a group, a loop) run for real. Every other node ends at once:
+
+- with `--replay <run>`, by what it ended by in that run, with the outputs it had then;
+- with `--assume <node>=<outcome>`, by the outcome you give;
+- otherwise by its first declared result, or its first outcome that isn't an error ("guessed").
+
+It runs the newest version, a draft included, unless you give `--version`. Save a change with `--draft`, dry-run it on a run that went wrong, and promote it if it takes the path you meant:
+
+```sh
+radar flow dry-run report-to-fix --replay wr-4kq2x9
+radar flow dry-run report-to-fix --replay wr-4kq2x9 --assume triage=bug
+```
+
+A dry run takes no time: a wait ends at once, so it shows the path, never how long it would take.
+
+### When a change makes things worse
+
+Once a new version has 5 finished runs, Radar compares its guardrails with the version it was made from. If it missed one that version kept, and Radar made the change, Radar puts the old version back live and tells you why. If you made it, or the workflow is locked, it stays live and Radar tells you what broke. Each version is judged once.
+
 ## On the Flow page
 
 Below the stage rules, the **Flow** page draws each workflow: its nodes as cards (type, what it does, and how often it ran and ended which way), each group or loop as a box around its own nodes with its exits inside, an arrow for each outcome, and the ends. A node with a problem has a red or amber border, with the problem in its tooltip. Pick a run to see the nodes it's at and the outcomes it took. Above the graph are the workflow's goal and numbers, its triggers and its problems. Under it are its runs.

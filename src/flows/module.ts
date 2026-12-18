@@ -22,6 +22,7 @@ import { FLOW_COMMANDS } from "./cli.ts";
 import { FLOWS_MIGRATIONS } from "./data/schema.ts";
 import { RADAR_EVENT_TYPES } from "./event-types.ts";
 import { syncInbox } from "./events.ts";
+import { guardLive } from "./guard.ts";
 import { FLOWS_INVARIANTS } from "./invariants.ts";
 import { convertLegacy } from "./legacy.ts";
 import { CORE_NODE_TYPES } from "./nodes/index.ts";
@@ -56,6 +57,7 @@ export default {
         advanceAll(ctx);
         if (nowMs() - forgotAt > HOUR) {
           forgetSensitive(c.db);
+          guardLive(ctx);
           forgotAt = nowMs();
         }
       },
@@ -72,6 +74,11 @@ export default {
           p.parent
             ? null
             : `The ${String(p.flow)} workflow's run ${String(p.run)} (${first(String(p.title ?? ""), 80)}) ended at ${String(p.exit)}.`,
+      },
+      {
+        kind: "flow_guardrail_broken",
+        text: (p) =>
+          `The ${String(p.flow)} workflow's v${String(p.version)} broke a guardrail v${String(p.parent)} kept, over ${String(p.runs)} runs: ${(p.guardrails as string[]).join("; ")}. ${p.rolled_back ? `Radar put v${String(p.parent)} back live. radar flow history ${String(p.flow)}; try the change another way` : `It's the person's version (or locked), so it stays live: tell them what broke`}.`,
       },
       {
         kind: "flow_trigger_limited",
@@ -102,7 +109,7 @@ export default {
       },
     );
     GLANCE.add(
-      '- *Workflows*: `radar flow` (graphs of typed nodes: an agent\'s ticket, a script, a question for the person, a switch, a wait, a loop, a group, another workflow, triggers on a schedule or an event; `radar flow guide` explains the language, `radar flow types` and `radar flow type <type>` the nodes), `radar flow show <name>` (in run order, with each node\'s numbers), `radar flow numbers <name>`, `radar flow runs`, `radar flow run <id>`. Change one by operations with `radar flow edit <name> --ops \'<json>\' --why "…" --hypothesis "…"` or save a whole document with `radar flow set <name> --file <path> --why "…"` (checked whole before it saves; `--removes a,b` to drop nodes on purpose; `--draft` to save without making it live; `radar flow promote|rollback|restore`). You change params and roles at autonomy 3 and the structure at 4 (General\'s ceiling); below that, ask the person. Start one with `radar flow start <name> --title "…" [--input k=v]…` (its work is filed as you), resume a stuck one with `radar flow resume <id> [--at node] [--latest] --why "…"`, stop one with `radar flow stop <id> --why "…"`. A stuck run is news to you. A locked workflow is the person\'s.',
+      '- *Workflows*: `radar flow` (graphs of typed nodes: an agent\'s ticket, a script, a question for the person, a switch, a wait, a loop, a group, another workflow, triggers on a schedule or an event; `radar flow guide` explains the language, `radar flow types` and `radar flow type <type>` the nodes), `radar flow show <name>` (in run order, with each node\'s numbers), `radar flow numbers <name>` (with each edge taken), `radar flow why <run>` (where a run went wrong, most certain first), `radar flow dry-run <name> [--replay <run>] [--assume node=outcome]` (the path a version takes, nothing filed or sent), `radar flow events` (what a trigger or wait can name), `radar flow runs`, `radar flow run <id>`. Change one by operations with `radar flow edit <name> --ops \'<json>\' --why "…" --hypothesis "…"` or save a whole document with `radar flow set <name> --file <path> --why "…"` (checked whole before it saves; `--removes a,b` to drop nodes on purpose; `--draft` to save without making it live; `radar flow promote|rollback|restore`). You change params and roles at autonomy 3 and the structure at 4 (General\'s ceiling); below that, ask the person. Start one with `radar flow start <name> --title "…" [--input k=v]…` (its work is filed as you), resume a stuck one with `radar flow resume <id> [--at node] [--latest] --why "…"`, stop one with `radar flow stop <id> --why "…"`. A stuck run is news to you, and so is a version you made that broke a guardrail (Radar puts its parent back). A locked workflow is the person\'s.',
     );
     // Locking a workflow decides what the lead may change, so it's the person's; setLocked refuses an agent's actor too.
     BASH_RULES.add({

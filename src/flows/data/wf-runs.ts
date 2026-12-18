@@ -71,3 +71,9 @@ export const dueToForget = (db: Db, now: number): RunRow[] =>
       now,
     ) as Record<string, never>[]
   ).map((r) => table.decode(r) as RunRow);
+/** Whether a version's guardrails were already found broken (`flow_guardrail_broken`): each version is judged once. */
+export const judged = (db: Db, workflow: string, version: number): boolean =>
+  stmt(
+    db,
+    "SELECT 1 FROM events WHERE kind = 'flow_guardrail_broken' AND json_extract(payload, '$.flow') = ? AND json_extract(payload, '$.version') = ? LIMIT 1",
+  ).get(workflow, version) !== undefined;

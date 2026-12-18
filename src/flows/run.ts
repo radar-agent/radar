@@ -50,6 +50,12 @@ export type RunInput = {
 /** The ways a run is told apart from its rows, for the engine and for `radar flow run`. */
 export type Ctx = { db: Db; home: Home; wc?: WorkerCtx };
 
+/** In a dry run, how a node ends instead of starting: null runs it for real. Keyed by the dry run's own database, so
+ *  every run in it (a sub-workflow's too) is dry, whoever starts it. */
+export type DryStub = (x: ExecCtx, t: NodeType, n: Node) => Ended | null;
+const DRY = new WeakMap<Db, DryStub>();
+export const setDry = (db: Db, stub: DryStub | null) => void (stub ? DRY.set(db, stub) : DRY.delete(db));
+
 const RETENTION = "30d";
 const MAX_PASSES = 200;
 
@@ -406,7 +412,8 @@ function startNode(c: Ctx, run: RunRow, rows: ExecRow[], id: string, n: Node, sc
     return;
   }
   try {
-    const r = t.start(ctxFor(c, run, e, n, ps.params, resolved.values, handedOnTo(n, rows, scope, run)));
+    const x = ctxFor(c, run, e, n, ps.params, resolved.values, handedOnTo(n, rows, scope, run));
+    const r = DRY.get(c.db)?.(x, t, n) ?? t.start(x);
     if (isEnded(r)) endNode(c, run, e, n, r);
     else execs.patch(c.db, eid, { job: r.job });
   } catch (err) {

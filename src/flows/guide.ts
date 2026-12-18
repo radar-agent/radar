@@ -72,6 +72,16 @@ Every change is a new version; the live one is what new runs take. A save is che
 
 Who changes what: the person always; Radar at autonomy ${PARAMS_LEVEL} (General's ceiling) changes params, titles, timeouts and an agent node's role, and at ${STRUCTURE_LEVEL} the structure too (nodes, edges, ends); below that it asks the person. A locked workflow is the person's alone. Say in --hypothesis what a change should do to the numbers, and read them again after (radar flow numbers <name>).
 
+## Improving one
+
+Judge a workflow by its goal, and a node by its contract, its share of failures, cost and time, and how often its back-edges are taken (radar flow numbers <name> lists each edge: a loop's again taken half the time is the place to look). For a run that missed its goal, radar flow why <run> names where to look, most certain first. Then:
+
+- **Change a node's params** when it's doing the right thing badly: a brief, a timeout, a role, a model.
+- **Insert a node** when a step is missing: a cheap check before an expensive agent (a script, a switch on the triage), or a question before something goes out.
+- **Start again** (a new workflow, or a whole new version with --removes) when its numbers stay off after two or three changes to the same node: the shape is wrong, not a setting.
+
+Before a change goes live, try it: save it with --draft, run radar flow dry-run <name> --replay <run> on a run that went wrong (--assume node=outcome to take a path), and promote it only if it takes the path you meant. Say in --hypothesis what it should do, and check radar flow history <name> first so you don't repeat a change that didn't work. A version you made that breaks a guardrail its parent kept, over 5 finished runs, is put back by Radar, and you're told.
+
 ## Running
 
   radar flow start <name> --title "…" [--input k=v]… [--brief "…"] [--repo r] [--stream s]

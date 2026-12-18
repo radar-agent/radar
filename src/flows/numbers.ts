@@ -5,7 +5,7 @@
 
 import type { Db } from "../data/db.ts";
 import { nowMs } from "../lib/time.ts";
-import type { Doc, Metric } from "../lib/workflow-doc.ts";
+import { type Doc, type Metric, splitPort, walk } from "../lib/workflow-doc.ts";
 import * as execs from "./data/wf-execs.ts";
 import type { RunRow } from "./data/wf-runs.ts";
 import * as runs from "./data/wf-runs.ts";
@@ -23,6 +23,10 @@ export type NodeNumbers = {
   /** The share of its runs whose contract held, when it has one. */
   contract: number | null;
 };
+
+/** One edge: an outcome of a node and where it leads (nodes, `end:<name>`, or a scope's `exit:<name>`), how often it
+ *  was taken, and its share of its node's runs. A loop's `again` counts the rounds after the first. */
+export type EdgeNumbers = { from: string; to: string[]; taken: number; share: number | null };
 
 export type MetricValue = {
   name: string;
@@ -49,6 +53,7 @@ export type Numbers = {
   metric: MetricValue | null;
   guardrails: MetricValue[];
   nodes: NodeNumbers[];
+  edges: EdgeNumbers[];
 };
 
 const median = (xs: number[]): number | null => {
@@ -80,6 +85,49 @@ function metricOf(m: Metric, done: RunRow[], runCost: Map<string, number>): Metr
   };
 }
 
+/** Each outcome something follows, with how often it was taken. */
+function edgesOf(doc: Doc, nodes: NodeNumbers[], rows: execs.ExecRow[]): EdgeNumbers[] {
+  const to = new Map<string, string[]>();
+  const add = (port: string, target: string) => to.set(port, [...(to.get(port) ?? []), target]);
+  for (const w of walk(doc.nodes)) {
+    for (const a of w.node.after ?? []) add(a, w.id);
+    for (const [exit, ports] of Object.entries(w.node.exits ?? {})) for (const p of ports) add(p, `exit:${exit}`);
+  }
+  for (const [end, ports] of Object.entries(doc.ends)) for (const p of ports) add(p, `end:${end}`);
+  const byId = new Map(nodes.map((x) => [x.node, x]));
+  const out: EdgeNumbers[] = [];
+  for (const [port, targets] of to) {
+    const sp = splitPort(port);
+    if (!sp) continue;
+    const n = byId.get(sp.node);
+    if (targets.every((t) => t === "exit:again")) continue;
+    const taken = n?.outcomes[sp.port] ?? 0;
+    out.push({ from: port, to: targets, taken, share: n?.ran ? taken / n.ran : null });
+  }
+  for (const w of walk(doc.nodes)) {
+    if (!w.node.exits?.again) continue;
+    // A loop's rounds are the scopes its nodes ran in: `fix-loop#2`, or `outer#1/fix-loop#2` inside another scope.
+    const mark = new RegExp(`(?:^|/)${w.id}#(\\d+)`);
+    const rounds = new Set<string>();
+    let first = 0;
+    for (const e of rows) {
+      const m = mark.exec(e.scope);
+      if (!m) continue;
+      const key = `${e.run}/${e.scope.slice(0, m.index + m[0].length)}`;
+      if (rounds.has(key)) continue;
+      rounds.add(key);
+      if (m[1] === "1") first++;
+    }
+    out.push({
+      from: `${w.id}.again`,
+      to: [w.id],
+      taken: rounds.size - first,
+      share: rounds.size ? (rounds.size - first) / rounds.size : null,
+    });
+  }
+  return out;
+}
+
 /** The numbers of `workflow` over its runs since `days` ago (30 unless it says), and with `version` only that
  *  version's runs. */
 export function numbersOf(db: Db, workflow: string, doc: Doc | null, o: { days?: number; version?: number } = {}): Numbers {
@@ -100,6 +148,20 @@ export function numbersOf(db: Db, workflow: string, doc: Doc | null, o: { days?:
   for (const e of rows) if (e.status === "ended" || e.status === "cancelled") byNode.set(e.node, [...(byNode.get(e.node) ?? []), e]);
   const order = doc ? Object.keys(doc.nodes) : [];
   const nodeIds = [...new Set([...order.filter((id) => byNode.has(id)), ...byNode.keys()])];
+  const nodes = nodeIds.map((id) => {
+    const es = byNode.get(id) ?? [];
+    const outcomes: Record<string, number> = {};
+    for (const e of es) outcomes[e.outcome ?? "cancelled"] = (outcomes[e.outcome ?? "cancelled"] ?? 0) + 1;
+    const checked = es.filter((e) => e.contract !== null);
+    return {
+      node: id,
+      ran: es.length,
+      outcomes,
+      minutes: median(es.flatMap((e) => (e.ended_at === null ? [] : [(e.ended_at - e.started_at) / 60_000]))),
+      cost: es.reduce((a, e) => a + (cost.get(e.id) ?? 0), 0),
+      contract: checked.length ? checked.filter((e) => (e.contract ?? []).length === 0).length / checked.length : null,
+    };
+  });
   return {
     workflow,
     since,
@@ -113,20 +175,8 @@ export function numbersOf(db: Db, workflow: string, doc: Doc | null, o: { days?:
     versions,
     metric: doc?.goal?.metric ? metricOf(doc.goal.metric, done, runCost) : null,
     guardrails: (doc?.goal?.guardrails ?? []).map((g) => metricOf(g, done, runCost)),
-    nodes: nodeIds.map((id) => {
-      const es = byNode.get(id) ?? [];
-      const outcomes: Record<string, number> = {};
-      for (const e of es) outcomes[e.outcome ?? "cancelled"] = (outcomes[e.outcome ?? "cancelled"] ?? 0) + 1;
-      const checked = es.filter((e) => e.contract !== null);
-      return {
-        node: id,
-        ran: es.length,
-        outcomes,
-        minutes: median(es.flatMap((e) => (e.ended_at === null ? [] : [(e.ended_at - e.started_at) / 60_000]))),
-        cost: es.reduce((a, e) => a + (cost.get(e.id) ?? 0), 0),
-        contract: checked.length ? checked.filter((e) => (e.contract ?? []).length === 0).length / checked.length : null,
-      };
-    }),
+    nodes,
+    edges: doc ? edgesOf(doc, nodes, rows) : [],
   };
 }
 
@@ -157,6 +207,16 @@ const val = (m: MetricValue, v: number) => (m.share ? pct(v) : String(Math.round
 const metricText = (m: MetricValue) =>
   `${m.name}: ${m.value === null ? "no finished runs yet" : val(m, m.value)}${m.target !== undefined ? `, target ${val(m, m.target)}` : ""}${m.limit !== undefined ? `, limit ${val(m, m.limit)}` : ""}${m.ok === null ? "" : m.ok ? " (met)" : " (missed)"}`;
 
+/** Each edge taken, most first: `triage.bug → fix  12 (31%)`; a loop's again is rework. */
+export const edgeLines = (edges: EdgeNumbers[]): string[] =>
+  [...edges]
+    .filter((e) => e.taken)
+    .sort((a, b) => b.taken - a.taken)
+    .map(
+      (e) =>
+        `  ${`${e.from} → ${e.to.join(", ")}`.padEnd(36)} ${e.taken}${e.share !== null ? ` (${pct(e.share)}${e.from.endsWith(".again") ? " of rounds: rework" : ""})` : ""}`,
+    );
+
 export function numbersText(n: Numbers): string {
   const days = Math.round((nowMs() - n.since) / DAY);
   if (!n.runs) return `${n.workflow}: no runs in the last ${days} days.\n`;
@@ -174,5 +234,6 @@ export function numbersText(n: Numbers): string {
     ...n.guardrails.map((g) => `  guardrail ${metricText(g)}`),
     "",
     ...Object.entries(nodeNotes(n)).map(([id, t]) => `  ${id.padEnd(20)} ${t}`),
+    ...(n.edges.some((e) => e.taken) ? ["", "Edges taken:", ...edgeLines(n.edges)] : []),
   ].join("\n")}\n`;
 }

@@ -19,6 +19,7 @@ import * as execs from "./data/wf-execs.ts";
 import * as inbox from "./data/wf-inbox.ts";
 import type { RunRow } from "./data/wf-runs.ts";
 import * as runs from "./data/wf-runs.ts";
+import { dryRun, dryRunText } from "./dry-run.ts";
 import { syncInbox } from "./events.ts";
 import { guideText, typeJson, typesText, typeText } from "./guide.ts";
 import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
@@ -40,6 +41,7 @@ import {
   setLocked,
 } from "./store.ts";
 import { triggersOf } from "./triggers.ts";
+import { whyRun, whyText } from "./why.ts";
 
 const G = "roles";
 const CTX = { proc: "cli", console: "info" } as const;
@@ -375,6 +377,71 @@ export const flowNumbers = defineCommand({
   },
 });
 
+/** `--<what> name=value`, repeated, as a record. */
+const pairs = (a: Parameters<typeof flag>[0], what: string): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const kv of a.flags.get(what) ?? []) {
+    const i = kv.indexOf("=");
+    if (i < 1) throw new UsageError(`--${what} takes name=value, not ${kv}`);
+    out[kv.slice(0, i)] = kv.slice(i + 1);
+  }
+  return out;
+};
+
+export const flowWhy = defineCommand({
+  name: "flow why",
+  group: G,
+  flags: ["json"],
+  help: "radar flow why <run> [--json]                   what a run did and where to look first: a failed contract, an error, then what took its cost, time or rework",
+  context: CTX,
+  tool: {
+    doc: "Explain a run from its records, most certain first: the first contract that failed, errors and timeouts, the node it stuck at, then the node that took most of its cost, time or rework. Use before changing a workflow that missed its goal.",
+    params: Type.Object({ run: Type.String() }),
+    pos: ["run"],
+  },
+  run: (c, a) => {
+    const id = need(a.pos[0], "a run's id (radar flow runs)");
+    const w = whyRun(c.db, id);
+    if (!w) throw new FlowError(`no run ${id} (radar flow runs)`);
+    return out(bool(a, "json") ? JSON.stringify({ ...w, run: { ...w.run, doc: undefined } }, null, 2) : whyText(w));
+  },
+});
+
+export const flowDryRun = defineCommand({
+  name: "flow dry-run",
+  group: G,
+  flags: ["version", "replay", "assume", "input", "title", "json"],
+  help: "radar flow dry-run <name> [--version n] [--replay <run>] [--assume node=outcome]… [--input k=v]…   the path a version takes, with nothing filed, asked, run or sent",
+  context: CTX,
+  tool: {
+    doc: "Run a version (the newest unless given) with every node that reaches outside Radar ended at once: by what it ended by in a replayed run, by an assumed outcome, or by its first result. Shows the path a change would take before it spends anything.",
+    params: Type.Object({
+      name: Type.String(),
+      version: Type.Optional(Type.String()),
+      replay: Type.Optional(Type.String()),
+      assume: Type.Optional(Type.Array(Type.String())),
+    }),
+    pos: ["name"],
+  },
+  run: (c, a) => {
+    const name = need(a.pos[0], "a workflow's name");
+    const version = num(flag(a, "version"), "--version");
+    const replay = flag(a, "replay");
+    const d = saving(() =>
+      dryRun(c, c.actor, name, {
+        ...(version !== undefined ? { version } : {}),
+        ...(replay ? { replay } : {}),
+        assume: pairs(a, "assume"),
+        input: pairs(a, "input"),
+        ...(flag(a, "title") ? { title: flag(a, "title") as string } : {}),
+      }),
+    );
+    return out(
+      bool(a, "json") ? JSON.stringify(d, null, 2) : `${d.problems.length ? `${problemText(d.problems)}\n\n` : ""}${dryRunText(d, replay)}`,
+    );
+  },
+});
+
 export const flowStart = defineCommand({
   name: "flow start",
   group: G,
@@ -383,12 +450,7 @@ export const flowStart = defineCommand({
   context: CTX,
   run: (c, a) => {
     const name = need(a.pos[0], "a workflow's name");
-    const input: Record<string, unknown> = {};
-    for (const kv of a.flags.get("input") ?? []) {
-      const i = kv.indexOf("=");
-      if (i < 1) throw new UsageError(`--input takes name=value, not ${kv}`);
-      input[kv.slice(0, i)] = kv.slice(i + 1);
-    }
+    const input = pairs(a, "input");
     const version = num(flag(a, "version"), "--version");
     const r = saving(() =>
       startRun(c, c.actor, name, {
@@ -595,6 +657,8 @@ export const FLOW_COMMANDS = [
   flowPromote,
   flowRollback,
   flowNumbers,
+  flowWhy,
+  flowDryRun,
   flowStart,
   flowRuns,
   flowRun,
