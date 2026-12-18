@@ -1842,7 +1842,7 @@ const noise = startRun(flowCtx, PERSON, "report-to-fix", {
 at(ago(8 * HOUR));
 flowHandBack(
   noise.id,
-  "The screenshot is from a browser extension that injects a price comparison: the page renders one price.\n\nResult: noise",
+  'The screenshot is from a browser extension that injects a price comparison: the page renders one price.\n\n```json\n{"severity": "none"}\n```\n\nResult: noise',
 );
 at(ago(5 * HOUR));
 const bug = startRun(flowCtx, PERSON, "report-to-fix", {

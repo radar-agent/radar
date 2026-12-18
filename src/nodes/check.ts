@@ -15,6 +15,7 @@ import {
   outputsOf,
   parseTypeRef,
   portsOf,
+  TIMED_OUT,
   valueType,
 } from "./types.ts";
 
@@ -274,7 +275,11 @@ export function check(doc: Doc, ctx: Omit<CheckCtx, "doc"> = {}): Problem[] {
     for (const x of nodes) {
       if (!x.type) continue;
       const loose = outcomesOf(x.type, x.node, c).filter(
-        (o) => !handled.has(`${x.id}.${o.name}`) && !(x.node.policy?.retry?.on ?? []).includes(o.name),
+        // A type's own default timeout is a backstop: its timed-out goes unwarned unless the node sets the timeout.
+        (o) =>
+          !handled.has(`${x.id}.${o.name}`) &&
+          !(x.node.policy?.retry?.on ?? []).includes(o.name) &&
+          !(o.name === TIMED_OUT && !x.node.policy?.timeout),
       );
       if (!loose.length) continue;
       const names = loose.map((o) => o.name);
@@ -320,6 +325,9 @@ function dominators(id: string, info: Map<string, Info>, seen = new Set<string>(
   const each = srcs.map((s) => new Set([s, ...dominators(s, info, new Set(seen))]));
   const [head, ...rest] = each as [Set<string>, ...Set<string>[]];
   for (const x of head) if (rest.some((s) => !s.has(x))) head.delete(x);
+  // `join: all` waits for every port, so a source that always runs (nothing before it) has run by then.
+  if (i.node.join === "all")
+    for (const s of srcs) if (!info.get(s)?.node.after?.length) for (const x of [s, ...dominators(s, info, new Set(seen))]) head.add(x);
   return head;
 }
 
