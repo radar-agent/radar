@@ -15,6 +15,7 @@ import { run } from "../lib/run.ts";
 import { words } from "../policy/shell.ts";
 import { slotOfTicket } from "../pool/pool.ts";
 import { findRepo, landing } from "../pool/repos.ts";
+import { unshipped } from "../pool/ship.ts";
 import { settledRefs } from "../prs/prs.ts";
 import { headAddsNothing, noteSuperseded } from "../prs/superseded.ts";
 import { perform, type Record_ } from "../resources/registry.ts";
@@ -84,10 +85,16 @@ export function handBack(
     const s = perform(c, "ticket", "patch", { id, input: { status: o.to, ...(o.handoff ? { handoff: o.handoff } : {}) } }) as Record_;
     return { done: "moved", status: String(s.status) };
   }
-  const { own, remote, outcome, to } = o;
+  const { own, remote, outcome } = o;
   if (outcome && !OUTCOMES.includes(outcome)) return { done: "refused", why: `--outcome is one of ${OUTCOMES.join(", ")}` };
   // A worker passes its own epoch; a human overrides with the current one.
   const epoch = own ? (o.epoch as number) : t.claim_epoch;
+  // Done means its work shipped (src/pool/ship.ts): a worker's own finished work with commits that haven't goes
+  // through the review gate as a plain hand-back would, which opens its PR or lands it. Anyone else's goes to review
+  // (finish).
+  const ships = own && o.to === "done" && !(outcome && LEAD_DECIDES.includes(outcome)) && !remote && unshipped(c.db, t);
+  if (ships) event(c.db, c.actor, "unshipped_to_review", id, { epoch, commits: ships.commits.length, land: ships.land });
+  const to: FinishTo = ships ? "review" : o.to;
   if (own && to === "review" && !(outcome && LEAD_DECIDES.includes(outcome))) {
     if (remote) raiseRisk(c, t, o.remoteFiles);
     const problem = remote ? null : handBackProblem(c, t, o.cwd);

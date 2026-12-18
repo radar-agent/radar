@@ -23,8 +23,8 @@ import { isScriptRoute } from "../harness/routes.ts";
 import { CLEAN_OUTCOMES, dueAt, OVERDUE_SLACK_MS } from "../herdr/panes.ts";
 import { DEFAULT_CONFIG } from "../lib/config.ts";
 import { local, nowMs } from "../lib/time.ts";
-import { landedOn, unlandedCommits } from "../pool/land.ts";
 import { findRepo, landing } from "../pool/repos.ts";
+import { unshipped } from "../pool/ship.ts";
 import { leftovers } from "../prs/closeout.ts";
 import { ROUND_BUDGET } from "../prs/stepback.ts";
 import { REPEAT_MS, STARVED_MS, streamStates, workReason } from "../tasks/drive.ts";
@@ -352,19 +352,19 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
-    id: "local-done-is-landed",
-    says: "Work that lands locally is done only once it landed: a ticket that went done never strands commits of its own off its base.",
-    incident: "2026-12: accepting an already-done proposal on a local-trunk ticket closed it, its commits neither reviewed nor landed",
+    id: "done-is-shipped",
+    says: "A ticket goes done only once its work shipped: no ticket that went done strands commits of its own that were never landed (local work) or put in a pull request (PR work), unless whoever closed it said why.",
+    incident:
+      "2026-12: accepting already-done and propose proposals closed finished code as done; local work had a special case, PR work none, so its PRs never opened",
     check(db, since) {
       return events(db, ["status", "released"], since).flatMap((e) => {
-        if (e.p.to !== "done" || !e.ticket) return [];
+        if (e.p.to !== "done" || !e.ticket || e.p.merged || (typeof e.p.unshipped === "string" && e.p.unshipped.trim())) return [];
         const t = getTicket(db, e.ticket);
         if (t?.status !== "done") return [];
-        const left = unlandedCommits(db, t);
-        const onto = landedOn(db, t.id) ?? t.base ?? "its base";
-        return left.length
-          ? [v(this.id, e, `${t.id} went done with ${left.length} commit(s) of its own not on ${onto} (it lands locally)`)]
-          : [];
+        const left = unshipped(db, t);
+        if (!left) return [];
+        const where = left.land === "local" ? `not on ${left.onto} (it lands locally)` : "in no pull request (it goes out as one)";
+        return [v(this.id, e, `${t.id} went done with ${left.commits.length} commit(s) of its own on ${left.branch} ${where}`)];
       });
     },
   },

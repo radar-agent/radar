@@ -38,9 +38,10 @@ import { nowMs } from "../lib/time.ts";
 import { adoptPr, forgePush, prOpening } from "../prs/prs.ts";
 import { getTicket, listTickets, type Ticket } from "../tasks/tickets.ts";
 import { git, refExists } from "./git.ts";
-import { checkedOutAt, LandError, type Landed, landCommits, landTicket, remotesFor, ticketCommits } from "./land.ts";
+import { checkedOutAt, LandError, type Landed, landCommits, landTicket } from "./land.ts";
 import { withCommitCheckout } from "./pool.ts";
 import { findRepo, listRepos, type Repo } from "./repos.ts";
+import { remotesFor, ticketCommits } from "./ship.ts";
 
 export class TrunkError extends Error {
   override name = "TrunkError";

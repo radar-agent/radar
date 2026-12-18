@@ -15,6 +15,7 @@ import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
 import { releaseSlot, withCheckout } from "../pool/pool.ts";
 import { pushTicketBranch } from "../pool/repos.ts";
+import { unshipped, unshippedHelp } from "../pool/ship.ts";
 import { closeUnfollowedHandBack } from "../prs/closeout.ts";
 import { forgePush } from "../prs/prs.ts";
 import { mustGet, release, type Ticket } from "./tickets.ts";
@@ -29,13 +30,14 @@ export const FINISH_TO = ["review", "done", "todo", "cancelled"] as const;
 export type FinishTo = (typeof FINISH_TO)[number];
 
 /** Hands a claimed ticket back: saves and frees its slot, moves the ticket to `to`, then pushes its branch when the
- * repo's push_on policy covers `to`. Safe to call twice: a ticket no longer claimed under `epoch` is left alone. */
+ * repo's push_on policy covers `to`. Asked for done with work that hasn't shipped, it goes to review instead. Safe to
+ * call twice: a ticket no longer claimed under `epoch` is left alone. */
 export function finish(
   c: WorkerCtx,
   actor: Actor,
   id: string,
   epoch: number,
-  to: FinishTo,
+  asked: FinishTo,
   o: {
     handoff?: string;
     error?: string;
@@ -52,7 +54,18 @@ export function finish(
   const log = c.log.with({ task: id });
   const pc = { db: c.db, home: c.home, log, actor, budget: c.cfg.budget };
   const { wip } = o.keepSlot ? { wip: null } : releaseSlot(pc, id);
-  const handoff = [o.handoff, wip ? `(Radar saved uncommitted work as ${wip} on ${t.branch}.)` : ""].filter(Boolean).join("\n");
+  // Done means its work shipped (src/pool/ship.ts): handed straight to done with commits of its own that never did, it
+  // goes to review instead, where the person or the lead sends it through the review gate.
+  const left = asked === "done" ? unshipped(c.db, t) : null;
+  if (left) event(c.db, actor, "unshipped_to_review", id, { epoch, commits: left.commits.length, land: left.land });
+  const to: FinishTo = left ? "review" : asked;
+  const handoff = [
+    o.handoff,
+    wip ? `(Radar saved uncommitted work as ${wip} on ${t.branch}.)` : "",
+    left ? `(Handed back as done, but ${unshippedHelp(id, left)}. It waits in review.)` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
   const out =
     to === "todo"
       ? {
@@ -70,13 +83,14 @@ export function finish(
   endWorker(c.db, id, epoch, to === "todo" && o.error ? "failed" : to);
   log.info("worker.finish", `${id} -> ${after.status}`, { epoch });
   if (to === "review") noteHandback(c.db, actor, after);
-  // A PR's own ticket whose PR Radar doesn't shepherd closes once its work is handed back.
-  if (after.status === "review") closeUnfollowedHandBack(c.db, actor, id);
   if (to === "review" || to === "done")
     pushTicketBranch(pc, after, to, (remote, refspec) =>
       withCheckout(pc, id, (s) => forgePush({ db: c.db, home: c.home, cfg: c.cfg }, s.path, [remote, refspec], t.branch ?? id)),
     );
-  return after;
+  // A PR's own ticket whose PR Radar doesn't shepherd closes once its work is handed back: after the push, so its
+  // round's commits are on the PR.
+  if (after.status === "review") closeUnfollowedHandBack(c.db, actor, id);
+  return mustGet(c.db, id);
 }
 
 /** How long a stop asked of a running worker may take before it's handed on without it (its worker may be gone). */

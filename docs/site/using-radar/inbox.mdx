@@ -215,14 +215,14 @@ A code change reaches you only once the review gate has passed it, and work Rada
 
 Any of them you can send back with a note (`t` in the pane, or the reply box in the web UI): the note goes in its handoff and the ticket goes back on the queue. Whether Radar opens PRs itself once review passes, without waiting for you, is the **Open pull requests as** setting ([`prOpen`](/docs/reference/config#propen)). PRs that need you once they're open (approved and green, your review requested, Radar stepping back) are on the home page and the **Pull requests** page ([pull requests](/docs/automation/pull-requests)).
 
-From a terminal, `radar status <id> done` approves one, and `radar status <id> todo` sends it back.
+From a terminal, `radar status <id> done` approves one, and `radar status <id> todo` sends it back. Radar refuses `done` for a task whose own commits haven't shipped yet (they're in no pull request, or not landed), and says how to ship them. When the work reached its base some other way, say where: `radar status <id> done --unshipped "cherry-picked into #42"`. The reason is kept with the task's history.
 
 ## Proposals
 
 Workers can't put work on the queue themselves. Two things they hand Radar instead:
 
 - **A follow-up they found** (`radar new … --discovered-from <ticket>`) lands in the backlog labelled `proposed`, and is Radar's to triage: it queues what moves the work forward, folds small fixes into other tickets, and cancels nits with a reason. You see proposals on the Board's **Backlog** column; to queue one yourself, `radar status <id> todo`.
-- **A ticket handed back as already done, or with a different plan** (`--outcome already-done` or `propose`) is Radar's to decide after checking it against the code: `radar proposal accept <id> --why "…"` (with `--brief "…"`, or after editing the ticket's brief, to run it again on the revised brief; with neither, it closes) or `radar proposal reject <id> --why "…"` (back to the queue with the reason). Each decision goes in the journal. If one changes what you asked for, Radar asks you. One Radar hasn't decided within a day comes to your inbox as a review, where **done** accepts it the same way. Work that lands locally is never closed with its commits left off its base: accepting it sends it back for one hand-back through the review gate, and it lands once that passes.
+- **A ticket handed back as already done, or with a different plan** (`--outcome already-done` or `propose`) is Radar's to decide after checking it against the code: `radar proposal accept <id> --why "…"` (with `--brief "…"`, or after editing the ticket's brief, to run it again on the revised brief; with neither, it closes) or `radar proposal reject <id> --why "…"` (back to the queue with the reason). Each decision goes in the journal. If one changes what you asked for, Radar asks you. One Radar hasn't decided within a day comes to your inbox as a review, where **done** accepts it the same way. Finished code is never closed before it ships: if the worker committed work that's in no PR (or, for work that lands locally, not on its base), accepting sends it back for one hand-back through the review gate, and its PR opens, or it lands, once that passes.
 
 ## In a terminal, and in the web UI
 

@@ -40,9 +40,10 @@ import { getEntry } from "../memory/journal.ts";
 import { getBelief, getNote, listBeliefs, patchNote, trace } from "../memory/notes.ts";
 import { getRule, patchRule } from "../memory/rules.ts";
 import { git } from "../pool/git.ts";
-import { landTicket, unlandedCommits } from "../pool/land.ts";
+import { landTicket } from "../pool/land.ts";
 import { borrowGroups, capacity, type Groups, slotOfTicket } from "../pool/pool.ts";
 import { findRepo } from "../pool/repos.ts";
+import { unshipped } from "../pool/ship.ts";
 import { createPr, settledRefs, stackBase } from "../prs/prs.ts";
 import { type Ctx, perform } from "../resources/registry.ts";
 import { readContext } from "../tasks/context.ts";
@@ -233,17 +234,21 @@ function allItems(c: Ctx): Item[] {
     const opening = w.kind === "code" ? openingState(c, x.id) : null;
     // A worker's proposal is decided like the lead decides it (src/tasks/proposals.ts); work that lands locally lands.
     const proposal = isProposal(x);
-    const local = w.kind === "code" && !proposal ? unlandedCommits(c.db, x) : [];
-    const done = (label: string, msg: string, confirm?: string): Action => ({
+    const left = w.kind === "code" && !proposal ? unshipped(c.db, x) : null;
+    const local = left?.land === "local" ? left.commits : [];
+    // `leave`: the person's reason for closing it though its own commits never ship (src/pool/ship.ts).
+    const done = (label: string, msg: string, confirm?: string, leave?: string): Action => ({
       key: "a",
       label,
       ...(confirm ? { confirm } : {}),
       run: (cc) => {
         if (proposal) {
           const after = acceptProposal(cc.db, cc.actor, x.id, "the person marked it done in the inbox");
-          return after.status === "done" ? msg : `${x.id} goes back for one hand-back through review: its commits land locally`;
+          return after.status === "done"
+            ? msg
+            : `${x.id} goes back for one hand-back through review: its commits haven't shipped, and review opens its PR or lands it`;
         }
-        patchT(cc, x.id, { status: "done" });
+        patchT(cc, x.id, { status: "done", ...(leave ? { unshipped: leave } : {}) });
         return msg;
       },
     });
@@ -294,6 +299,7 @@ function allItems(c: Ctx): Item[] {
                   "done without a PR",
                   `${x.id} done; ${x.branch} stays a local branch`,
                   `Mark ${x.id} done without a PR? Nothing is pushed: its ${w.commits} commit(s) stay on the local branch ${x.branch}.`,
+                  "the person marked it done without a PR in the inbox",
                 ),
               ]
             : [done("done", `${x.id} done`)];

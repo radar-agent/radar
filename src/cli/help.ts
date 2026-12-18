@@ -29,6 +29,7 @@ export const SECTIONS: Section[] = [
       "show",
       "status",
       "status#2",
+      "status#3",
       "block",
       "relate",
       "note",

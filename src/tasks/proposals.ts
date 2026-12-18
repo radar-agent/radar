@@ -2,8 +2,9 @@
 // The lead decides each one: accept (the ticket closes, or starts again on a revised brief) or reject (back to the
 // queue with the reason). Every decision is an event, and rejected proposals are counted next to accepted ones.
 //
-// Two kinds close differently. Work that lands locally and has commits of its own never closes unlanded: accepting it
-// sends it back for one hand-back through the review gate, which lands it. A review step-back (role stepback) closes
+// Two kinds close differently. Work with commits of its own that haven't shipped never closes (src/pool/ship.ts):
+// accepting it sends it back for one hand-back through the review gate, which opens its PR, or lands it when it lands
+// locally. A review step-back (role stepback) closes
 // either way, and closing it puts its parked target back on the queue (setStatus, src/tasks/tickets.ts). A PR's
 // step-back closes either way too, and the follower's rounds on the PR resume; a revised brief for it is the next
 // round's, which the caller queues (`radar proposal accept`: queueRound), never the read-only step-back's own.
@@ -13,7 +14,7 @@ import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import { createEntry } from "../memory/journal.ts";
-import { unlandedCommits } from "../pool/land.ts";
+import { unshipped } from "../pool/ship.ts";
 import { STAGE } from "./stages.ts";
 import { getTicket, patchTicket, setStatus, stepBackPr, stepBackTarget, type Ticket, TicketError } from "./tickets.ts";
 
@@ -33,15 +34,16 @@ const firstLines = (s: string, n = 600) => (s.length > n ? `${s.slice(0, n - 1)}
 const append = (handoff: string, note: string) => [handoff.trim(), note].filter(Boolean).join("\n\n");
 
 /** Accepts a proposal. With a revised brief the ticket starts again on it; without one it closes (already done, or the
- * proposal needs no further work here), unless it lands locally with commits of its own: those go through review
- * first, so it goes back for a plain hand-back. A step-back closes either way; its brief is its target's new brief. */
+ * proposal needs no further work here), unless it has commits of its own that haven't shipped: those go through review
+ * first, so it goes back for a plain hand-back, which opens its PR or lands it. A step-back closes either way; its
+ * brief is its target's new brief. */
 export function acceptProposal(db: Db, actor: Actor, id: string, why: string, brief?: string): Ticket {
   if (!why.trim()) throw new TicketError("say why (--why): it's what the journal keeps");
   const t = pending(db, id);
   const target = t.stage === STAGE.stepback ? stepBackTarget(t) : null;
   const pr = target ? null : stepBackPr(t);
   const rebrief = brief?.trim() ?? "";
-  const stranded = rebrief || t.stage === STAGE.stepback ? [] : unlandedCommits(db, t);
+  const left = rebrief || target || pr ? null : unshipped(db, t);
   createEntry(db, actor, {
     type: "decision",
     title: `Accepted ${id}'s ${t.outcome}: ${t.title}`.slice(0, 200),
@@ -54,15 +56,15 @@ export function acceptProposal(db: Db, actor: Actor, id: string, why: string, br
         ? `closed; rounds on ${pr} resume${rebrief ? ", the next on a revised brief" : ""}`
         : rebrief
           ? "re-briefed and requeued"
-          : stranded.length
-            ? "requeued for review: its commits land locally"
+          : left
+            ? `requeued for review: its commits ${left.land === "local" ? "land locally" : "go out as a PR"}`
             : "closed",
   });
   event(db, actor, "proposal_decided", id, {
     outcome: t.outcome,
     accepted: true,
     rebriefed: Boolean(rebrief),
-    ...(stranded.length ? { review: stranded.length } : {}),
+    ...(left ? { review: left.commits.length, land: left.land } : {}),
   });
   if (target || pr) {
     if (target && rebrief && getTicket(db, target)) patchTicket(db, actor, target, { brief: rebrief });
@@ -71,15 +73,16 @@ export function acceptProposal(db: Db, actor: Actor, id: string, why: string, br
     if (rebrief !== t.brief.trim()) patchTicket(db, actor, id, { brief: rebrief });
     tickets.patch(db, id, { outcome: null });
     setStatus(db, actor, id, "todo", { reason: "proposal accepted: revised brief" });
-  } else if (stranded.length) {
+  } else if (left) {
+    const how = left.land === "local" ? "they land" : "its PR opens";
     patchTicket(db, actor, id, {
       handoff: append(
         t.handoff,
-        `## Accepted; its commits go through review\nYour ${t.outcome} was accepted (${why.trim()}). The ${stranded.length} commit(s) on ${t.branch} land locally, and nothing lands unreviewed: hand back with \`radar done\` (no --outcome) so the review gate reads them and they land. Change nothing unless the review asks. If they shouldn't land, say so in your handoff and leave the branch alone.`,
+        `## Accepted; its commits go through review\nYour ${t.outcome} was accepted (${why.trim()}). The ${left.commits.length} commit(s) on ${t.branch} ${left.land === "local" ? `land locally on ${left.onto}` : "go out as a pull request"}, and nothing ships unreviewed: hand back with \`radar done\` (no --outcome) so the review gate reads them and ${how}. Keep the pull request draft true to them. Change nothing else unless the review asks. If they shouldn't ship, say so in your handoff and leave the branch alone.`,
       ),
     });
     tickets.patch(db, id, { outcome: null });
-    setStatus(db, actor, id, "todo", { reason: "proposal accepted: its commits go through review before they land" });
+    setStatus(db, actor, id, "todo", { reason: `proposal accepted: its commits go through review before ${how}` });
   } else setStatus(db, actor, id, "done", { reason: `proposal accepted: ${why.trim().slice(0, 120)}` });
   return getTicket(db, id) as Ticket;
 }

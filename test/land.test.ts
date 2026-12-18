@@ -8,9 +8,10 @@ import { event } from "../src/data/db.ts";
 import { checkInvariants } from "../src/invariants/invariants.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { decide } from "../src/policy/policy.ts";
-import { landTicket, unlandedCommits } from "../src/pool/land.ts";
+import { landTicket } from "../src/pool/land.ts";
 import { addRepo, lease, releaseSlot, updateRepo } from "../src/pool/pool.ts";
 import { landing, pushTicketBranch } from "../src/pool/repos.ts";
+import { unshipped } from "../src/pool/ship.ts";
 import { createPr, openTicketPr } from "../src/prs/prs.ts";
 import { loadRole } from "../src/roles/roles.ts";
 import { createStream, deleteStream } from "../src/tasks/streams.ts";
@@ -197,7 +198,7 @@ test("invariant landing-is-local-work: Radar's landing step on a PR's round is f
   );
 });
 
-test("invariant local-done-is-landed: a ticket landed on a trunk other than its base is landed, not stranded", () => {
+test("invariant done-is-shipped: a ticket landed on a trunk other than its base is landed, not stranded", () => {
   const repo = setup();
   // Filed without --base (its base is main), but its branch sits on the trunk, where it lands.
   const t = createTicket(w.db, "agent:lead", { title: "Design system: a refused output", repo: repo.name, land: "local" });
@@ -209,10 +210,10 @@ test("invariant local-done-is-landed: a ticket landed on a trunk other than its 
   g(slot.path, "commit", "-qm", "fix(ui): a harvest closes on its added plant");
   releaseSlot(w.pc, t.id);
   w.db.prepare("UPDATE tickets SET status = 'review', claimed_by = NULL WHERE id = ?").run(t.id);
-  assert.ok(unlandedCommits(w.db, get(t.id)).length > 1, "before it lands: its commit and the trunk's, measured from main");
+  assert.ok((unshipped(w.db, get(t.id))?.commits.length ?? 0) > 1, "before it lands: its commit and the trunk's, measured from main");
   landTicket(w.db, "agent:lead", t.id, { onto: TRUNK });
-  assert.deepEqual(unlandedCommits(w.db, get(t.id)), [], "measured against the trunk it landed on");
-  assert.deepEqual(checkInvariants(w.db, 0, ["local-done-is-landed"]), []);
+  assert.equal(unshipped(w.db, get(t.id)), null, "landed is shipped");
+  assert.deepEqual(checkInvariants(w.db, 0, ["done-is-shipped"]), []);
 });
 
 test("landing works on a machine with no git identity (a fresh worker machine, a CI runner): Radar commits as itself", () => {

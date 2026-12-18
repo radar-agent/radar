@@ -8,6 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, test } from "node:test";
+import { gateReviewers } from "../src/conductor/worker.ts";
 import { runWorker } from "../src/conductor/worker-api.ts";
 import { nowMs } from "../src/lib/time.ts";
 import { noteCall } from "../src/policy/stuck.ts";
@@ -76,6 +77,8 @@ test("a script role runs its commands instead of an agent, commits in the checko
       "git add client.ts",
       // A script gets an agent's environment, which leaves the tests' GIT_AUTHOR_* out: it names its own author.
       'git -c user.name=t -c user.email=t@t commit -qm "chore: regenerate the API client"',
+      // Committed work opens a PR, which needs a draft; done with it unshipped goes through the review gate.
+      `printf '# Regenerate the API client\\n\\nRan the generator.\\n' > "$RADAR_PR_DRAFT"`,
       'radar done "$RADAR_TICKET" --status done --handoff "regenerated the client"',
       "```",
     ].join("\n"),
@@ -84,6 +87,7 @@ test("a script role runs its commands instead of an agent, commits in the checko
     'echo "export const client = 2;" > client.ts',
     "git add client.ts",
     'git -c user.name=t -c user.email=t@t commit -qm "chore: regenerate the API client"',
+    `printf '# Regenerate the API client\\n\\nRan the generator.\\n' > "$RADAR_PR_DRAFT"`,
     'radar done "$RADAR_TICKET" --status done --handoff "regenerated the client"',
   ]);
   const t = sim.ticket("Regenerate the API client");
@@ -92,12 +96,30 @@ test("a script role runs its commands instead of an agent, commits in the checko
   const epoch = sim.get(t.id).claim_epoch;
   assert.deepEqual(runOf(sim, t.id, epoch), { role: "regen", route: "script", account: "script/default" }, "no model picked");
   const slot = sim.get(t.id);
-  assert.equal(await runWorker(sim.wc, t.id, epoch), 0);
+  // The gate's reviewers, faked: no findings (no reviewer's harness runs in a test).
+  const real = gateReviewers.make;
+  gateReviewers.make = () => ({
+    review: () => [{ source: "claude/subscription/opus", findings: [] }],
+    verify: () => ({ verdict: "plausible", reason: "" }),
+  });
+  try {
+    assert.equal(await runWorker(sim.wc, t.id, epoch), 0);
+  } finally {
+    gateReviewers.make = real;
+  }
   const after = sim.get(t.id);
-  assert.equal(after.status, "done");
+  // Its commit hasn't shipped, so its done went through the review gate, which passed it. This repo has no git host to
+  // open the PR on, so it waits in review, never done without one.
+  assert.equal(after.status, "review");
   assert.match(after.handoff ?? "", /regenerated the client/);
+  assert.match(after.handoff ?? "", /No PR: .*git host/);
+  assert.equal(sim.db.prepare("SELECT COUNT(*) AS n FROM events WHERE ticket = ? AND kind = 'gate'").get(t.id)?.n, 1);
   assert.equal(exitOf(sim, t.id).quick, false);
-  assert.equal(sim.db.prepare("SELECT COUNT(*) AS n FROM run_context WHERE ticket = ?").get(t.id)?.n, 0, "no starting context: no agent");
+  assert.equal(
+    sim.db.prepare("SELECT COUNT(*) AS n FROM run_context WHERE ticket = ? AND role = 'regen'").get(t.id)?.n,
+    0,
+    "no starting context: no agent (the gate's reviewers are agents)",
+  );
   assert.ok(slot.branch);
   assert.match(g(sim.w.clone, "log", "-1", "--format=%s", `refs/heads/${slot.branch}`), /regenerate the API client/);
 });

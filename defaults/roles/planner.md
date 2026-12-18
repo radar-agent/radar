@@ -27,7 +27,7 @@ Facts: names the change depends on that a small model could guess wrong (schema 
 with the file:line it's defined at.
 ```
 
-`Files:` lists every file the change may touch, tests included (a directory ending in `/`, or a glob, when files are new): on its own line, or as a list under it, one path per item. `Lines:` is your estimate of lines added plus removed. Radar checks the change against both before anyone reviews it, and sends it back when it strays, so be exact.
+`Files:` lists every file the change may touch, tests included (a directory ending in `/`, or a glob, when files are new): on its own line, or as a list under it, one path per item, each from the repository's root (`apps/web/src/cart/total.ts`, not `cart/total.ts`). `Lines:` is your estimate of lines added plus removed. Radar checks the change against both before anyone reviews it, and sends it back when it strays, so be exact.
 
 When your brief asks you to split the work into parts, hand back the parts in the JSON shape it gives instead of a spec, each part with its own files.
 
