@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { event } from "../../../data/db.ts";
-import { PoolFull, slotOfTicket, withCheckout } from "../../../pool/pool.ts";
+import { PoolFull, slotOfTicket, withCheckout, withCommitCheckout } from "../../../pool/pool.ts";
 import { listRepos } from "../../../pool/repos.ts";
 import { createPr, PrError, type PushFrom } from "../../../prs/prs.ts";
 import { perform } from "../../../resources/registry.ts";
@@ -55,9 +55,16 @@ export default defineCommand({
       // A worker pushes from its own checkout. Anyone else reads the branch in the clone and, only if it isn't pushed
       // yet, pushes from a checkout of it borrowed from the pool, so the repo's pre-push hook checks that branch's code
       // with its packages (never the clone's checkout). An already-pushed branch's PR opens with no checkout at all.
-      r = own
-        ? open(slotOfTicket(c.db, id)?.path ?? process.cwd())
-        : open(repo.path, (fn) => withCheckout(poolCtx(c), id, (s) => fn(s.path)));
+      // A run on a worker machine pushed its commit to the clone here: it goes out from this machine's pool, at that
+      // commit (pushCheckout).
+      const commit = process.env.RADAR_REMOTE_RUN ? process.env.RADAR_PUSH_COMMIT : undefined;
+      if (own && process.env.RADAR_REMOTE_RUN && !commit)
+        throw new PrError("the worker machine didn't send the commit to push: run the command again");
+      r = commit
+        ? open(repo.path, (fn) => withCommitCheckout(poolCtx(c), repo.name, commit, (s) => fn(s.path)))
+        : own
+          ? open(slotOfTicket(c.db, id)?.path ?? process.cwd())
+          : open(repo.path, (fn) => withCheckout(poolCtx(c), id, (s) => fn(s.path)));
     } catch (e) {
       // Only the pool was full: the conductor opens it again from the draft once a checkout frees (retryPrOpenings).
       const retry = !own && fromDraft && e instanceof PoolFull ? { draft: bool(a, "draft") } : undefined;

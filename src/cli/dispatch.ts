@@ -35,7 +35,7 @@ export async function dispatch(argv: string[]): Promise<number> {
           local,
         );
       }
-      // Pull requests, landing and the rest live on the hub, which a worker here doesn't reach directly.
+      // The rest (landing, the person's and the lead's commands) are the hub's, and a worker here has no use for them.
       if (!["hook", "deps", "node", "help", "--help"].includes(cmd))
         throw new UsageError(`radar ${cmd} isn't available on a worker machine: hand back, and say in your handoff what's needed`);
     }

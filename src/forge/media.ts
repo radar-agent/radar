@@ -144,6 +144,25 @@ export function stageMedia(text: string, base: string, dir: string): string {
   });
 }
 
+/** `text` with each local media file it links to taken out for sending to another machine: the links point at bare
+ *  names (`<hash>.<ext>`), which resolve once the files are written beside the text there. Checked as for sending to a
+ *  forge (only media, under the size cap); throws when any can't go. */
+export function packMedia(text: string, base: string): { text: string; files: { name: string; bytes: Buffer }[] } {
+  const refs = mediaRefs(text, base);
+  if (!refs.length) return { text, files: [] };
+  const loaded = loadAll(refs);
+  const files = new Map<string, Buffer>();
+  for (const f of loaded.values()) files.set(`${f.hash}.${f.ext}`, f.bytes);
+  const out = rewrite(text, refs, (r) => {
+    const f = loaded.get(r.path) as Loaded;
+    return `${r.image ? "!" : ""}[${r.label}](${f.hash}.${f.ext})`;
+  });
+  return { text: out, files: [...files].map(([name, bytes]) => ({ name, bytes })) };
+}
+
+/** A name `packMedia` gives a file: its content's hash and a media extension, nothing that could name a path. */
+export const isPackedName = (name: string) => /^[0-9a-f]{16}\.[a-z0-9]{2,4}$/.test(name) && isMediaName(name);
+
 /** `text` with its local media hosted on `repo` by the forge and linked from there: a picture as an image, a video as a
  *  link (forges play only their own uploads inline). Nothing is uploaded unless every file can go out. */
 export function attachMedia(forge: Pick<Forge, "attach">, repo: { owner: string; name: string }, text: string, base: string): string {

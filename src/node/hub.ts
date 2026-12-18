@@ -37,10 +37,14 @@ import { nowMs } from "../lib/time.ts";
 import { NODE_PROTOCOL, RADAR_VERSION } from "../lib/version.ts";
 import { hubCert, machineOf, redeemJoin, runOf } from "../machines/trust.ts";
 import { cleanVitals, recordVitals } from "../machines/vitals.ts";
-import { writeDraft } from "../tasks/pr-draft.ts";
+import { git } from "../pool/git.ts";
+import { findRepo } from "../pool/repos.ts";
+import { draftPath } from "../tasks/pr-draft.ts";
+import { getTicket } from "../tasks/tickets.ts";
 import { recordLedger, usageTags } from "../usage/ledger.ts";
 import { type LiveSnapshot, recordLive } from "../usage/live-context.ts";
 import { pickUp, salvageRef, stale } from "./assign.ts";
+import { type Carried, layOut, PR_PUSHES, writeCarriedDraft } from "./forward.ts";
 import { serveGit } from "./git-http.ts";
 import { serveRegistry } from "./registry-proxy.ts";
 
@@ -67,6 +71,8 @@ export const FORWARDED = new Set([
   "now",
   "metrics",
   "peek",
+  "events",
+  "pr",
 ]);
 
 class HttpError extends Error {
@@ -192,7 +198,7 @@ export function startHub(c: HubCtx, o: { port: number; host?: string }): Promise
           const prior = apiRequests.get(c.db, idem);
           if (prior) return json(res, 200, prior.response);
         }
-        const b = await body(req);
+        const b = await body(req, 80_000_000); // a command from a node carries its files (src/node/forward.ts)
         const answer = await runCall(c, wc(), machine, run, path.slice(5), b);
         // A live-context update replaces the last one: nothing to replay, so nothing kept.
         if (idem && path !== "/run/live") apiRequests.remember(c.db, idem, JSON.stringify(answer), nowMs());
@@ -321,24 +327,62 @@ async function runCall(
       const argv = (b.argv as string[]) ?? [];
       if (!FORWARDED.has(argv[0] ?? ""))
         return { code: 2, stdout: "", stderr: `radar ${argv[0] ?? ""} isn't available to a worker on another machine\n` };
-      // A hand-back from a node: the node checked its checkout and pushed its branch; its PR draft comes along.
-      if (argv[0] === "done" && typeof b.draft === "string" && b.draft.trim()) writeDraft(c.home, ticket, b.draft);
-      return await runCli(c.home, argv, {
-        RADAR_TICKET: ticket,
-        RADAR_EPOCH: String(epoch),
-        RADAR_ROLE: String(b.role ?? ""),
-        RADAR_REMOTE_RUN: machine,
-        ...(Array.isArray(b.files) ? { RADAR_REMOTE_FILES: JSON.stringify(b.files) } : {}),
-      });
+      let laid: ReturnType<typeof layOut>;
+      try {
+        laid = layOut(argv, b.carried as Partial<Carried> | undefined);
+      } catch (e) {
+        return { code: 2, stdout: "", stderr: `radar: ${(e as Error).message}\n` };
+      }
+      try {
+        const pr = argv[0] === "pr" ? (argv[1] ?? "") : "";
+        // A hand-back from a node (the node checked its checkout and pushed its branch), or a PR it opens: its draft,
+        // and the pictures the draft links to, come along.
+        if ((argv[0] === "done" || pr === "create") && typeof b.draft === "string" && b.draft.trim())
+          writeCarriedDraft(draftPath(c.home, ticket), b.draft, laid.media);
+        const env: Record<string, string> = {
+          RADAR_TICKET: ticket,
+          RADAR_EPOCH: String(epoch),
+          RADAR_ROLE: String(b.role ?? ""),
+          RADAR_REMOTE_RUN: machine,
+          ...(Array.isArray(b.files) ? { RADAR_REMOTE_FILES: JSON.stringify(b.files) } : {}),
+        };
+        if (PR_PUSHES.has(pr)) {
+          const why = unpushedHead(c.db, ticket, b.head);
+          if (why) return { code: 1, stdout: "", stderr: `radar: ${why}\n` };
+          env.RADAR_PUSH_COMMIT = String(b.head);
+        }
+        return await runCli(c.home, argv, env, laid.cwd);
+      } finally {
+        laid.cleanup();
+      }
     }
   }
   throw new HttpError(404, `no run call ${call}`);
 }
 
+/** Why the hub won't push `head` for a run of `ticket` on a node, or null: the node pushes the commit to the hub's copy
+ *  of the ticket's branch first, so that branch must be at it. Only then is it the run's own work. */
+export function unpushedHead(db: Db, ticket: string, head: unknown): string | null {
+  if (typeof head !== "string" || !/^[0-9a-f]{40,64}$/.test(head))
+    return "the worker machine didn't send the commit to push: run the command again";
+  const t = getTicket(db, ticket);
+  const repo = t?.repo ? findRepo(db, t.repo) : null;
+  if (!t?.branch || !repo) return `${ticket} has no branch here to push`;
+  const at = git(repo.path, ["rev-parse", "--verify", "-q", `refs/heads/${t.branch}^{commit}`]).stdout.trim();
+  if (at !== head) return `the hub's ${t.branch} is at ${at.slice(0, 10) || "nothing"}, not ${head.slice(0, 10)}: run the command again`;
+  return null;
+}
+
 /** Runs a radar command on the hub as the run's worker. Its identity comes from the run's token, never the request. */
-function runCli(home: Home, argv: string[], env: Record<string, string>): Promise<{ code: number; stdout: string; stderr: string }> {
+function runCli(
+  home: Home,
+  argv: string[],
+  env: Record<string, string>,
+  cwd: string | null = null,
+): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn("sh", ["-c", `${RADAR_CMD} "$@"`, "radar", ...argv], {
+      ...(cwd ? { cwd } : {}),
       env: { ...process.env, RADAR_HOME: home.root, RADAR_NODE_URL: "", RADAR_RUN_TOKEN: "", ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });

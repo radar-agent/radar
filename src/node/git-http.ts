@@ -9,9 +9,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Db } from "../data/db.ts";
 import type { Home } from "../lib/home.ts";
+import { safeGitEnv } from "../lib/run.ts";
 import { hubDir } from "../machines/trust.ts";
 import { commonDir } from "../pool/git.ts";
-import { findRepo } from "../pool/repos.ts";
+import { findRepo, type Repo } from "../pool/repos.ts";
 import { pushableRefs } from "./assign.ts";
 
 const PRE_RECEIVE = `#!/bin/sh
@@ -35,6 +36,36 @@ function hooksDir(home: Home): string {
   return dir;
 }
 
+/** When each repo last fetched from its forge for a node. */
+const fetchedAt = new Map<string, number>();
+/** How often a node's fetch has the hub fetch from the forge first. */
+export const NODE_FETCH_EVERY_MS = 60_000;
+
+/** Fetches `repo` from its forge (its fetch remote) when that's more than NODE_FETCH_EVERY_MS ago: a node's origin/*
+ *  are the hub's copies of the forge's branches (src/node/node.ts, nodeRepo). Never fails the node's request: on an
+ *  error or after a minute, the node gets what the hub has. */
+async function refreshFromForge(repo: Repo): Promise<void> {
+  if (!repo.fetch) return;
+  const now = Date.now();
+  if (now - (fetchedAt.get(repo.name) ?? 0) < NODE_FETCH_EVERY_MS) return;
+  fetchedAt.set(repo.name, now);
+  await new Promise<void>((resolve) => {
+    const child = spawn("git", ["-C", repo.path, "fetch", "--quiet", "--end-of-options", repo.fetch_remote], {
+      stdio: "ignore",
+      env: { ...safeGitEnv(process.env), GIT_TERMINAL_PROMPT: "0" },
+    });
+    const timer = setTimeout(() => child.kill(), 60_000);
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 /** Serves /git/<repo>/<rest> for a machine. Returns false when the path isn't a repo it can reach. */
 export async function serveGit(
   c: { db: Db; home: Home },
@@ -48,6 +79,8 @@ export async function serveGit(
   const repo = m ? findRepo(c.db, m[1] as string) : null;
   const gitDir = repo ? commonDir(repo.path) : null;
   if (!m || !gitDir) return false;
+  // A node fetching (its start, or the base to rebase onto) gets the forge's branches as the hub has them: fresh.
+  if (repo && m[2] === "/info/refs" && /(^|&)service=git-upload-pack(&|$)/.test(query)) await refreshFromForge(repo);
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     GIT_PROJECT_ROOT: gitDir,
