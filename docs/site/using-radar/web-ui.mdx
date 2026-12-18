@@ -3,9 +3,11 @@ title: The web UI
 description: A tour of every page in Radar's web UI, what each is for, and when you'd open it.
 ---
 
+The web UI is Radar in your browser: one place to see what's waiting on you, what the agents are doing, and every setting.
+
 **Assumes** the [quickstart](/docs/quickstart). **Needs** a browser on the machine Radar runs on.
 
-The web UI is Radar in your browser. It shows everything Radar is doing on pages you can scan: what's waiting for your decision, what the agents are working on and why, what Radar knows, what it spent, and every setting with what it does. You'd look at it first thing in the morning (Home, then the inbox), in the middle of a project (a workstream's page, the work graph), and when something seems slow or costly (Insights, Activity).
+It shows everything Radar is doing on pages you can scan: what's waiting for your decision, what the agents are working on and why, what Radar knows, what it spent, and every setting with what it does. You'd look at it first thing in the morning (Home, then the inbox), in the middle of a project (a workstream's page, the work graph), and when something seems slow or costly (Insights, Activity).
 
 Every page reads and changes the same records as Radar's terminal commands, through the same rules, so you can start a change in one and finish it in the other.
 
@@ -61,9 +63,11 @@ The pages, in the sidebar's order:
 | [Board, Work graph, Workstreams](#the-work-board-work-graph-workstreams-tickets) | See every task and where it stands |
 | [Meetings, Memory, Rules, Voices](#what-radar-knows-meetings-memory-rules-voices) | See and change what Radar knows |
 | [Pull requests](#pull-requests) | See every PR Radar follows, and choose which it works on |
-| [Repos, Roles, Models, Machines, Git hosts, Services](#setting-up-repos-roles-models-machines-git-hosts-services-settings) | Set up where and how the agents work |
+| [Repos, Roles](#setting-up-repos-roles-flow-models-machines-git-hosts-services-plugins-settings) | Set up where and how the agents work |
+| [Flow](#setting-up-repos-roles-flow-models-machines-git-hosts-services-plugins-settings) | See and change your workflows, and which role does each stage of the work |
+| [Models, Machines, Git hosts, Services, Plugins](#setting-up-repos-roles-flow-models-machines-git-hosts-services-plugins-settings) | Choose what agents run on, where, and what they can reach |
 | [Insights, Activity](#looking-back-insights-activity-all-records) | See where the time and tokens went, and what happened |
-| [Settings](#setting-up-repos-roles-models-machines-git-hosts-services-settings) | Change how Radar works for you |
+| [Settings](#setting-up-repos-roles-flow-models-machines-git-hosts-services-plugins-settings) | Change how Radar works for you |
 | [All records](#looking-back-insights-activity-all-records) | Read or edit any record Radar keeps |
 
 ## Home and the inbox
@@ -106,14 +110,16 @@ The pages, in the sidebar's order:
 
 <Screenshot src="prs-feedback.webp" alt="The Pull requests page on its Feedback tab: a PR with two things to fix, and its Rounds on boxes for reviews, checks and conflicts" caption="The Feedback tab: what's asked of each PR, and what starts its next round." />
 
-## Setting up: Repos, Roles, Models, Machines, Git hosts, Services, Settings
+## Setting up: Repos, Roles, Flow, Models, Machines, Git hosts, Services, Plugins, Settings
 
 - **Repos**: each repo, its pool of checkouts (working copies of your code, reused from task to task) and their state, and its settings (everyday ones first, the rest under Advanced): its base, how its work lands, who lands local work, when its trunks are pushed. **Add a repo** adds one.
 - **Roles**: the kinds of agent Radar runs, each with what it's for, its prompt, skills, tools and models. Change any of them, make your own, and undo any change. See [roles](/docs/using-radar/roles).
+- **Flow**: your workflows, each drawn as a graph with how often each step ran and how it turned out, against the goal you gave it; start one from a starter, change it on the graph, and see its versions. Below them, the stage rules: which role does each stage of the work. See [workflows](/docs/automation/flows#on-the-flow-page) and [stage rules](/docs/automation/workflows).
 - **Models**: the four layers that decide what an agent runs on (harness, connection, model, effort): what's switched on, what each role runs on with its fallbacks, API keys and model servers, and what's held or over its cap. See [models](/docs/concepts/models).
 - **Machines**: where workers run and how each machine is doing (CPU, memory, disk, Docker's disk), what it's running, and its settings. **Add a worker machine** prints a join code. See [add a worker machine](/docs/scaling/worker-machine).
 - **Git hosts**: where your repos' pull requests live: GitHub through the GitHub CLI's login, and the Forgejo and Gitea servers you connect here. See [self-hosted git](/docs/integrations/self-hosted-git).
 - **Services**: each service Radar can connect to (Google, Slack, Intercom, Linear and the rest), whether it's connected and working, and a **Check** button. For one Radar reads from, when it reads (days, hours and how often, in your time zone), when it last read, what it found this week, and **Read now**. Connecting one is a terminal step (`radar connect <service>`), and credentials stay in your vault, where agents never see them. See [tools and services](/docs/integrations/tools-and-services).
+- **Plugins**: every plugin as a card, whether it's on and ready here, and the first thing to do when it isn't; open one for its skills, settings, what it may reach and its page. See [plugins](/docs/using-radar/plugins#the-plugins-page).
 - **Settings**: how Radar works for you, grouped and explained (hover a **?**), the rest under **Advanced**, and a search that finds a setting by what you want it to do ("drafts", "docker"). Changes save as you make them. `radar settings <words>` finds the same from a terminal.
 
 <Screenshot src="machines.webp" alt="The Machines page: a Mac mini and this machine, both online, with CPU, memory, disk and Docker use" caption="Machines: where workers run and how each is doing." />

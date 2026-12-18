@@ -139,9 +139,10 @@ The list shows every connection your installed tools have. One marked `setting`,
 - **Your model server**, if it isn't on this computer (a machine with a graphics card elsewhere on your network).
 - **Installs.** A repo's install command (`pnpm install`, say) fetches packages as it would for you.
 - **Fetching your repo's base.** Before each ticket, Radar fetches the base branch from the repo's remote, if it has one (`radar repo add … --no-fetch` turns it off).
+- **Public model data.** Once a day Radar downloads public lists of AI models and their benchmark scores (from Epoch AI, OpenRouter and models.dev), to learn which model suits which work; those requests carry nothing of yours. Offline, the download fails and is tried again the next day.
 - **Anything you connect.** A git host, Google, Slack, Intercom, Linear or an MCP server talks to its service ([Tools and services](/docs/integrations/tools-and-services), [Use GitHub](/docs/integrations/github)). This recipe connects none.
 
-Radar itself sends nothing anywhere: no telemetry, no update checks. [Where your data goes](/docs/insights/your-data) lists who receives what in any setup.
+Radar itself sends none of your data anywhere: no telemetry, no update checks. [Where your data goes](/docs/insights/your-data) lists who receives what in any setup.
 
 ## How this recipe is kept working
 

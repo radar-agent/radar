@@ -257,7 +257,10 @@ export const FLOWS: Record<string, Flow> = {
   },
 };
 
-export const NO_TELEMETRY = "Radar itself sends nothing anywhere: no telemetry.";
+export const NO_TELEMETRY = "Radar itself sends none of your data anywhere: no telemetry.";
+/** The fit module's daily read of public model data (src/fit/sources/). */
+export const PUBLIC_DATA_NOTE =
+  "Once a day Radar downloads public lists of AI models and their benchmark scores (Epoch AI, OpenRouter, models.dev); those requests carry nothing of yours.";
 export const INSTALLS_NOTE = "Installing a repo's dependencies in a working copy reaches your package registry, as it would for you.";
 
 // The Markdown each explainer becomes for agents (asMarkdown in its component).
@@ -313,7 +316,7 @@ export function dataFlowMarkdown(): string {
     "",
     ...[FLOWS.cloud, FLOWS.local, FLOWS.git, FLOWS.slack, FLOWS.intercom, FLOWS.google, FLOWS.linear].map((f) => flow(f as Flow)),
     "",
-    `${NO_TELEMETRY} ${INSTALLS_NOTE}`,
+    `${NO_TELEMETRY} ${PUBLIC_DATA_NOTE} ${INSTALLS_NOTE}`,
   ].join("\n");
 }
 

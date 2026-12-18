@@ -1,4 +1,4 @@
-// A stream's team: Radar as captain, a progress bar with one segment per ticket, the members by role (each with its
+// A stream's team: Radar as lead, a progress bar with one segment per ticket, the members by role (each with its
 // configuration, what it's doing, and the tickets handed to it as chips), and the dependency graph beside them.
 // Pointing at a segment or a chip lights that ticket's chain in the graph; clicking a running one opens its worker.
 import { lazy, Suspense } from "react";

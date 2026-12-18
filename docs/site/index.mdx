@@ -70,7 +70,7 @@ Radar is open source (Apache 2.0), runs on your machine, and drives the AI codin
 |---|---|
 | Leave the juggling to you: which task is next, what's blocked, what failed | Keeps a **work graph**: tasks with priorities and blockers, and a scheduler in plain code (no model) that starts what's ready, retries what fails, and parks it for you after three tries instead of looping. |
 | Make a fresh copy of your repo, and reinstall its dependencies, for every task | Keeps a **fixed pool of working copies** per repo and reuses them. Dependencies reinstall only when your lockfile changes. |
-| Ask you about everything, or nothing | Lets you set **how far each workstream may decide for itself**, from asking about every batch to planning its own next work, and holds back anything that goes out to other people until you say yes. |
+| Ask you about everything, or nothing | Lets you set **how far each workstream may decide for itself**, from asking about every batch to planning its own next work, and lets you choose, per kind of message, whether what goes out to other people waits for your yes. Radar can't widen these limits itself. |
 | Agree with you | Restates what you asked, raises its **strongest concern once, with evidence**, then does it your way. It changes its mind on evidence, not pressure, and a test checks that. |
 | Forget everything when the chat ends | **Remembers**: notes and beliefs, each with its evidence. When a fact goes stale, everything that rested on it is flagged. Rules are learned from your edits, and only you accept them. |
 | Tie you to one agent, model or machine | Runs each kind of work on a **list of models** with fallbacks, across your other computers too, with the **same guardrails** on each. When one hits a usage limit, the work moves to the next. |
@@ -89,7 +89,7 @@ Every action an agent takes goes through a guardrail in plain code first: agents
 
 ## Your data
 
-Radar sends nothing anywhere itself: no telemetry. What it knows stays in `~/.radar`, and your agents talk only to the model providers and services you set up. [Where your data goes](/docs/insights/your-data) lists who receives what, and how to control each.
+Radar sends none of your data anywhere itself: no telemetry. Once a day it downloads public lists of AI models and their benchmark scores (from Epoch AI, OpenRouter and models.dev), to learn which model suits which work; those requests carry nothing of yours. What it knows stays in `~/.radar`, and your agents talk only to the model providers and services you set up. [Where your data goes](/docs/insights/your-data) lists who receives what, and how to control each.
 
 ## Find your way
 

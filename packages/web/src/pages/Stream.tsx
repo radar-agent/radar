@@ -1,5 +1,5 @@
 // Workstreams: the list (#/streams) and one stream's page (#/streams/<name>): its driving facts and counts, its team
-// (Radar as captain, the members by role, the dependency graph), its agent network, the lanes of who did what with
+// (Radar as lead, the members by role, the dependency graph), its agent network, the lanes of who did what with
 // whom, and where its tokens went. Any running ticket, wherever it shows, opens its worker panel (live stream and a
 // message box); a lane's event opens beside it too.
 import { ArrowRightIcon, FlagIcon, GaugeIcon, TargetIcon, TriangleAlertIcon, WorkflowIcon } from "lucide-react";
