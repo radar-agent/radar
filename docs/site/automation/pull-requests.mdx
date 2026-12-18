@@ -177,7 +177,7 @@ While **Shepherd PRs opened from now on** is off, new pull requests are only wat
 
 ### After it merges
 
-A shepherded pull request's ticket stays open after the merge, waiting on the build of the merge commit on the base. Green, the ticket is done. Red, it goes to Radar's backlog, naming the failing checks and the commit, to file a fix or a revert: no rounds run on a merged pull request. A build that hasn't passed or failed within 24 hours (no checks reported, or still running) closes the ticket anyway, saying so.
+A shepherded pull request's ticket stays open after the merge, waiting on the build of the merge commit on the base. Green, the ticket is done. Red, it goes to Radar's backlog, naming the failing checks and the commit, to file a fix or a revert: no rounds run on a merged pull request. When every failure happened before your code ran (GitHub couldn't start the job, or the job failed checking the code out or setting up), Radar runs the failed jobs again once for that commit instead, and waits on that run. A second such failure goes to the backlog like any other, saying it was run again. A build that hasn't passed or failed within 24 hours (no checks reported, or still running) closes the ticket anyway, saying so.
 
 ### Merged or closed
 
