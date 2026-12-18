@@ -188,6 +188,22 @@ const SHOTS: Shot[] = [
     crop: { selectors: ['section[aria-label="Workflows"]'], pad: 12 },
   },
   {
+    name: "flows-edit",
+    shows:
+      "Editing report-to-fix on the canvas: the palette of node types, the graph with each node's handles, and Triage picked in the inspector",
+    route: "/flow",
+    waitFor: ".react-flow__node",
+    steps: [
+      { wait: 1200 },
+      { scroll: 'section[aria-label="Workflows"]' },
+      { click: 'section[aria-label="Workflows"] button:text-is("Edit")' },
+      { wait: 2000 },
+      { click: '[aria-label="Workflow editor"] .react-flow__node[data-id="triage"]' },
+      { wait: 800 },
+    ],
+    crop: { selectors: ['section[aria-label="Workflows"]'], pad: 12 },
+  },
+  {
     name: "flow-rules",
     shows: "Editing a stage's rules on the Flow page: PR rounds in the checkout workflow, a rule per failing check",
     route: "/flow?stream=checkout",

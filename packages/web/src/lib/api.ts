@@ -785,7 +785,10 @@ export type WfNumbers = {
   metric: WfMetricValue | null;
   guardrails: WfMetricValue[];
   nodes: WfNodeNumbers[];
+  /** How often each outcome (`<node>.<outcome>`) led on, as a count and a share of the node's ends. */
+  edges: WfEdgeNumbers[];
 };
+export type WfEdgeNumbers = { from: string; to: string[]; taken: number; share: number };
 export type WfTrigger = { node: string; type: string; today: number; max: number; state: Record<string, unknown> };
 export type WfFlow = {
   name: string;

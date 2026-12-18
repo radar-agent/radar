@@ -3,7 +3,7 @@
 // and its versions. From here the person starts a run, writes or edits a workflow as JSON (checked before it's saved,
 // and saved as a new version with why), makes a version live or rolls back, locks one, and stops or resumes a run: as
 // `radar flow` does.
-import { HistoryIcon, LockIcon, LockOpenIcon, PencilIcon, PlayIcon, PlusIcon, WaypointsIcon } from "lucide-react";
+import { BracesIcon, HistoryIcon, LockIcon, LockOpenIcon, PencilIcon, PlayIcon, PlusIcon, WaypointsIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import {
 import { agoText, cn } from "@/lib/utils";
 
 const NodesGraph = lazy(() => import("@/components/NodesGraph"));
+const GraphEditor = lazy(() => import("@/components/GraphEditor"));
 
 /** Where a run is, in words: the nodes it's at, or how it ended. */
 function runWhere(r: WfRun): string {
@@ -349,7 +350,7 @@ export default function FlowsSection({ narrow }: { narrow: boolean }) {
   const v = useApi<WfView>("/api/flows");
   const [pick, setPick] = useState<string | null>(null);
   const [runPick, setRunPick] = useState<string | null>(null);
-  const [mode, setMode] = useState<"none" | "start" | "edit" | "new" | "history">("none");
+  const [mode, setMode] = useState<"none" | "start" | "edit" | "json" | "new" | "history">("none");
   // The workflow picked, else the one with the latest run, else the first.
   const f = v.data
     ? (v.data.flows.find((x) => x.name === pick) ?? v.data.flows.find((x) => x.name === v.data?.runs[0]?.workflow) ?? v.data.flows[0])
@@ -418,8 +419,13 @@ export default function FlowsSection({ narrow }: { narrow: boolean }) {
               <Button size="sm" onClick={() => setMode(mode === "start" ? "none" : "start")}>
                 <PlayIcon /> Start a run
               </Button>
-              <Button size="sm" variant="outline" onClick={() => setMode(mode === "edit" ? "none" : "edit")}>
-                <PencilIcon /> Edit
+              {narrow ? null : (
+                <Button size="sm" variant="outline" onClick={() => setMode(mode === "edit" ? "none" : "edit")}>
+                  <PencilIcon /> Edit
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => setMode(mode === "json" ? "none" : "json")} title="Edit it as JSON">
+                <BracesIcon /> JSON
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setMode(mode === "history" ? "none" : "history")}>
                 <HistoryIcon /> Versions
@@ -464,7 +470,12 @@ export default function FlowsSection({ narrow }: { narrow: boolean }) {
             </p>
           ) : null}
           {mode === "start" ? <Starter flow={f} onDone={() => setMode("none")} /> : null}
-          {mode === "edit" ? <Editor key={`${f.name}@${f.latest}`} flow={f} onDone={() => setMode("none")} /> : null}
+          {mode === "json" ? <Editor key={`${f.name}@${f.latest}`} flow={f} onDone={() => setMode("none")} /> : null}
+          {mode === "edit" && !narrow ? (
+            <Suspense fallback={<Skeleton className="h-96" />}>
+              <GraphEditor key={`${f.name}@${f.latest}`} flow={f} onDone={() => setMode("none")} />
+            </Suspense>
+          ) : null}
           {mode === "history" ? <History key={`${f.name}@${f.latest}`} flow={f} /> : null}
           {f.triggers.length ? (
             <ul className="mb-2 space-y-0.5 text-sm text-muted-foreground">
@@ -477,7 +488,7 @@ export default function FlowsSection({ narrow }: { narrow: boolean }) {
             </ul>
           ) : null}
           <Problems problems={f.problems} />
-          {narrow ? (
+          {mode === "edit" && !narrow ? null : narrow ? (
             <pre className="overflow-x-auto rounded-lg border bg-card p-3 font-mono text-xs">{f.text}</pre>
           ) : (
             <Suspense fallback={<Skeleton className="h-80" />}>
@@ -485,6 +496,7 @@ export default function FlowsSection({ narrow }: { narrow: boolean }) {
                 doc={f.doc}
                 shape={`${f.name}@${f.version}`}
                 numbers={f.numbers.nodes}
+                edgeNumbers={f.numbers.edges}
                 problems={f.problems}
                 run={shown && shown.version === f.version ? shown.nodes : null}
                 end={shown?.end ?? null}

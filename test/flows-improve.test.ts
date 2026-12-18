@@ -15,6 +15,7 @@ import { guardLive, MIN_RUNS } from "../src/flows/guard.ts";
 import { numbersOf } from "../src/flows/numbers.ts";
 import { advanceAll, startRun } from "../src/flows/run.ts";
 import { liveVersion, saveWorkflow } from "../src/flows/store.ts";
+import { FLOW_ROUTES } from "../src/flows/web.ts";
 import { whyRun, whyText } from "../src/flows/why.ts";
 import { loadModules } from "../src/lib/modules.ts";
 import { type Doc, FORMAT, type Node } from "../src/lib/workflow-doc.ts";
@@ -200,4 +201,65 @@ test("a version the lead made that broke a guardrail its parent kept is put back
   const [kept] = guardLive(ctx(s));
   assert.equal(kept?.to, null, "the person's version stays live");
   assert.equal(liveVersion(s.db, "triage")?.version, 3);
+});
+
+test("the editor on the Flow page: each change applied and checked by the server with nothing saved, then saved as one version", async () => {
+  const s = fresh();
+  const call = async (method: string, path: string, body: Record<string, unknown> = {}) => {
+    for (const r of FLOW_ROUTES) {
+      if (r.method !== method) continue;
+      const m = typeof r.path === "string" ? (r.path === path ? [] : null) : new RegExp(`^(?:${r.path.source})$`).exec(path)?.slice(1);
+      if (m)
+        return r.handle({
+          c: { db: s.db, home: s.w.home } as never,
+          actor: "human:sam via ui",
+          params: m,
+          query: {},
+          body: async () => body,
+        } as never);
+    }
+    throw new Error(`no route ${method} ${path}`);
+  };
+  save(s, "triage", TRIAGE);
+  type Applied = {
+    ok: boolean;
+    error?: string;
+    from: number;
+    doc: Doc;
+    did: string[];
+    problems: { path: string; level: string }[];
+    ports: Record<string, { outcomes: string[]; open: boolean }>;
+  };
+  const ops = [
+    { op: "add", id: "notify", node: { type: "core/script@1", params: { role: "lead", commands: ["echo fixed"] } } },
+    { op: "connect", from: "fix.done", to: "notify" },
+  ];
+  const half = (await call("POST", "/api/flows/apply", { name: "triage", ops })) as Applied;
+  assert.equal(half.ok, true);
+  assert.equal(half.from, 1);
+  assert.deepEqual(half.did.length, 2);
+  assert.ok(half.ports.triage?.outcomes.includes("bug"), "a node's results are its handles");
+  assert.equal(half.ports.notify?.open, true, "a script takes any named input");
+  assert.ok(
+    half.problems.some((p) => p.path.startsWith("nodes.notify") && p.level === "warning"),
+    "its outcomes lead nowhere yet",
+  );
+  assert.equal(liveVersion(s.db, "triage")?.version, 1, "nothing is saved");
+  const refused = (await call("POST", "/api/flows/apply", {
+    name: "triage",
+    ops: [{ op: "connect", from: "nope.done", to: "fix" }],
+  })) as Applied;
+  assert.equal(refused.ok, false);
+  const all = [...ops, { op: "end", from: "notify.done", end: "fixed" }, { op: "unend", from: "fix.done", end: "fixed" }];
+  const whole = (await call("POST", "/api/flows/apply", { name: "triage", ops: all })) as Applied;
+  assert.deepEqual(whole.doc.ends.fixed, ["notify.done"]);
+  const saved = (await call("POST", "/api/flows/triage/edit", { ops: all, why: "tell the team", base: 1 })) as {
+    ok: boolean;
+    version: number;
+  };
+  assert.deepEqual([saved.ok, saved.version], [true, 2]);
+  const stale = (await call("POST", "/api/flows/triage/edit", { ops: [{ op: "set", path: "title", value: "x" }], why: "x", base: 1 })) as {
+    ok: boolean;
+  };
+  assert.equal(stale.ok, false, "a change from an older version than the newest is refused");
 });

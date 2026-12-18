@@ -5,7 +5,7 @@
 import "@xyflow/react/dist/style.css";
 import { Background, Controls, type Edge, Handle, MarkerType, type Node, type NodeProps, Position, ReactFlow } from "@xyflow/react";
 import { memo, useEffect, useMemo, useState } from "react";
-import type { WfDoc, WfNode, WfNodeNumbers, WfProblem, WfRunNode } from "@/lib/api";
+import type { WfDoc, WfEdgeNumbers, WfNode, WfNodeNumbers, WfProblem, WfRunNode } from "@/lib/api";
 import { edgesOf, NODE_H, NODE_W, nodesLayout, nodesOf, PILL_H, PILL_W, type Placed } from "@/lib/flow";
 import { cn } from "@/lib/utils";
 
@@ -136,6 +136,7 @@ export default function NodesGraph({
   doc,
   shape,
   numbers,
+  edgeNumbers = [],
   problems,
   run,
   end,
@@ -145,6 +146,8 @@ export default function NodesGraph({
   /** What identifies this document (its name and version): a new one is laid out again. */
   shape: string;
   numbers: WfNodeNumbers[];
+  /** How often each outcome was taken: shown beside it on its edge. */
+  edgeNumbers?: WfEdgeNumbers[];
   problems: WfProblem[];
   /** The picked run's nodes, newest attempt last. */
   run: WfRunNode[] | null;
@@ -167,6 +170,9 @@ export default function NodesGraph({
     const ids = new Set(all.map((x) => x.id));
     const num = new Map(numbers.map((x) => [x.node, x]));
     const atOf = new Map((run ?? []).map((x) => [x.node, x]));
+    const shareOf = new Map(edgeNumbers.filter((x) => x.taken).map((x) => [x.from, Math.round(x.share * 100)]));
+    const label = (source: string, outcomes: string[]) =>
+      outcomes.map((o) => (shareOf.has(`${source}.${o}`) && !run ? `${o} ${shareOf.get(`${source}.${o}`)}%` : o)).join(" / ");
     const problemsOf = (id: string) =>
       problems.filter((p) => p.path === `nodes.${id}` || p.path.includes(`.${id}.`) || p.path.endsWith(`.${id}`));
     const pos = (id: string) => placed.get(id) ?? { x: 0, y: 0, w: NODE_W, h: NODE_H };
@@ -209,7 +215,7 @@ export default function NodesGraph({
           id: `${e.source}->${e.target}`,
           source: e.source,
           target: e.target,
-          label: e.outcomes.join(" / "),
+          label: label(e.source, e.outcomes),
           labelStyle: { fontSize: 11, fontFamily: "var(--font-mono)", fill: "var(--foreground)" },
           labelBgStyle: { fill: "var(--background)" },
           labelBgPadding: [4, 2] as [number, number],
@@ -219,7 +225,7 @@ export default function NodesGraph({
         };
       });
     return { nodes: out, edges };
-  }, [doc, placed, numbers, problems, run, end]);
+  }, [doc, placed, numbers, edgeNumbers, problems, run, end]);
   return (
     <div className="rounded-xl border bg-background" style={{ height }}>
       <ReactFlow

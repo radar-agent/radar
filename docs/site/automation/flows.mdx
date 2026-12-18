@@ -333,11 +333,24 @@ Once a new version has 5 finished runs, Radar compares its guardrails with the v
 
 ## On the Flow page
 
-Below the stage rules, the **Flow** page draws each workflow: its nodes as cards (type, what it does, and how often it ran and ended which way), each group or loop as a box around its own nodes with its exits inside, an arrow for each outcome, and the ends. A node with a problem has a red or amber border, with the problem in its tooltip. Pick a run to see the nodes it's at and the outcomes it took. Above the graph are the workflow's goal and numbers, its triggers and its problems. Under it are its runs.
+Below the stage rules, the **Flow** page draws each workflow: its nodes as cards (type, what it does, and how often it ran and ended which way), each group or loop as a box around its own nodes with its exits inside, an arrow for each outcome with the share of the node's runs that took it, and the ends. A node with a problem has a red or amber border, with the problem in its tooltip. Pick a run to see the nodes it's at and the outcomes it took. Above the graph are the workflow's goal and numbers, its triggers and its problems. Under it are its runs.
 
-From the page you can start a run (with its inputs), write or edit a workflow as JSON (**Check** shows every problem before you save), see its versions and make one live or roll back, lock it, stop a run, and resume a stuck one.
+From the page you can start a run (with its inputs), change a workflow on the graph or as JSON, see its versions and make one live or roll back, lock it, stop a run, and resume a stuck one.
 
 <Screenshot src="flows.webp" alt="The report-to-fix workflow on the Flow page: start and an event trigger lead to Triage, whose outcomes bug, question and noise lead to Fix, Answer and the end closed; above it the goal fixed or answered at 0% of a target of 80%; below, three runs." />
+
+### Change a workflow on the graph
+
+**Edit** opens the workflow on a canvas you change by hand:
+
+- **Add a node**: pick its type in the row above the canvas. It goes into the group or loop you've picked, if you've picked one.
+- **Connect**: drag from an outcome (the dots on a node's right side) to the node it should start, or to an end. Drag from an output (the blue dots along the bottom) to an input (along the top); the canvas only lets you drop it where the value's type fits. A script, a signal or a sub-workflow takes any input: drop on its `+` dot, and the input is named after the output.
+- **Change a node**: pick it. The panel on the right has a field for each of its settings, its results, its timeout, what it starts after, and **Remove**.
+- **Remove a connection**: pick its arrow, then **Remove this edge**.
+
+Each change is one of the operations `radar flow edit` takes, applied and checked by Radar as you make it, so the canvas, its handles and its problems are what saving would keep. A change that can't apply is refused on the spot, and the arrow under **Changes** undoes the last one. **Save** keeps them all as one new version, with why. If someone saved a newer version while you were editing, the save is refused; open it again to start from theirs. On a phone the page shows the workflow as text, and **JSON** edits it.
+
+<Screenshot src="flows-edit.webp" alt="Editing report-to-fix on the Flow page: a row of node types to add, the graph with dots for each node's outcomes and data, and Triage picked, its title, brief and role in the panel beside it." />
 
 <Screenshot src="flows-compose.webp" alt="The ship-feature workflow: Build, then a group box holding the docs-update workflow, a phone check and a switch, with exits ready and dropped, then an ask, Ship it?, leading to the ends shipped and held." />
 
@@ -349,7 +362,7 @@ Flows saved in the older step format become workflows the first time the conduct
 
 - Radar's own development loop (build, review gate, PR rounds) isn't a workflow yet: stage rules still choose its roles.
 - Events come from Radar's own records. A service's webhook, or a workflow's own URL to call, isn't there yet: Slack and Intercom messages arrive when Radar next reads the service (each service's schedule is on the **Services** page).
-- The editor on the Flow page is JSON: there's no drag-and-drop editing yet.
+- The canvas lays itself out: you can't move nodes by hand, and positions aren't saved.
 
 <Cards>
   <Card title="Workflows: stage rules" href="/docs/automation/workflows" />

@@ -5,9 +5,9 @@
 // the editor can mark the node); promote, rollback, restore; starting, stopping and resuming runs; and the person's
 // lock, as `radar flow` does.
 import { isPerson } from "../lib/actor.ts";
-import { DocError, parseDoc, shapeOf } from "../lib/workflow-doc.ts";
-import { parseOps } from "../nodes/ops.ts";
-import { nodeTypes, readNodeSources, valueTypes } from "../nodes/types.ts";
+import { type Doc, DocError, parseDoc, shapeOf, walk } from "../lib/workflow-doc.ts";
+import { applyOps, parseOps } from "../nodes/ops.ts";
+import { nodeType, nodeTypes, outcomesOf, outputsOf, type PortSpec, portsOf, readNodeSources, valueTypes } from "../nodes/types.ts";
 import { viewDoc } from "../nodes/view.ts";
 import type { Ctx } from "../resources/registry.ts";
 import { HttpError, type UiRoute } from "../ui/routes.ts";
@@ -35,6 +35,30 @@ import {
 import { triggersOf } from "./triggers.ts";
 
 const NAME = "([a-z][a-z0-9-]*)";
+
+/** Each node's outcomes and data ports, as its type gives them for this node, for the editor's handles; `open` when it
+ *  takes any named input (its inputs are whatever it's given). */
+function portsOfDoc(doc: Doc) {
+  return Object.fromEntries(
+    walk(doc.nodes).map(({ id, node }) => {
+      const t = nodeType(node.type);
+      const port = (p: PortSpec) => ({ name: p.name, type: p.type, ...(p.required ? { required: true } : {}) });
+      return [
+        id,
+        t
+          ? {
+              outcomes: outcomesOf(t, node, { doc }).map((o) => o.name),
+              inputs: portsOf(t, "inputs", node).map(port),
+              outputs: outputsOf(t, node).map(port),
+              open: typeof t.inputs === "function",
+              trigger: Boolean(t.trigger),
+              scope: t.scope ?? null,
+            }
+          : { outcomes: [], inputs: [], outputs: [], open: false, trigger: false, scope: null },
+      ];
+    }),
+  );
+}
 const RUN = "(wr-[a-z0-9]+)";
 
 function flows(c: Ctx) {
@@ -133,6 +157,25 @@ export const FLOW_ROUTES: UiRoute[] = [
     handle: ({ c }) => {
       readNodeSources(c.home);
       return { types: nodeTypes().map(typeJson), values: valueTypes() };
+    },
+  },
+  /** `POST /api/flows/apply` `{ name, ops }`: the operations applied to the version `radar flow edit` changes (the
+   *  live one, else the newest), checked, nothing saved; what each did, the document, its problems and each node's
+   *  ports. The editor's every change goes through here, so what it draws is what a save would keep. */
+  {
+    method: "POST",
+    path: "/api/flows/apply",
+    handle: async ({ c, body }) => {
+      const b = await body();
+      const name = str(b.name);
+      return saving(() => {
+        readNodeSources(c.home);
+        const w = listWorkflows(c.db).find((x) => x.name === name);
+        const v = w?.live ?? w?.latest;
+        if (!w || !v) throw new FlowError(`no workflow ${name}`);
+        const { doc, did } = applyOps(v.doc, parseOps(JSON.stringify(Array.isArray(b.ops) ? b.ops : [])));
+        return { from: v.version, latest: w.latest.version, doc, did, problems: checkDoc(c.db, c.home, name, doc), ports: portsOfDoc(doc) };
+      });
     },
   },
   /** `POST /api/flows/check` `{ doc, name? }`: its problems, saved or not. */
