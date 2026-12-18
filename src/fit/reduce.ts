@@ -730,7 +730,15 @@ function readCheck(db: Db, n: tree.NodeRow): string | null {
         `its integration check ${n.ticket} ${result === "fail" ? "failed" : "didn't say it passed"}: ${got.handoff.trim().slice(0, 600)}`,
         null,
       );
-    setStatus(db, "radar", parent.id, "done", { reason: `its chunks are done and its integration check ${n.ticket} passed` });
+    // Its chunks carry its work: commits an attempt made on its own branch before the split never ship.
+    setStatus(db, "radar", parent.id, "done", {
+      reason: `its chunks are done and its integration check ${n.ticket} passed`,
+      unshipped: `its chunks carry its work (${tree
+        .childrenOf(db, parent.id)
+        .filter((c) => c.part === "chunk")
+        .map((c) => c.ticket)
+        .join(", ")})`,
+    });
     tree.patch(db, parent.id, { state: "done", updated_at: nowMs() });
     return `${parent.id}: integration check ${n.ticket} passed; done`;
   });

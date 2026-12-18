@@ -64,9 +64,11 @@ test("a trunk is made from the base, takes landed work (a done ticket's too, onc
   assert.equal(getTicket(w.db, a)?.status, "done");
   assert.throws(() => landOnTrunk(lead(), a), /already landed/);
 
-  // Finished, then closed before anyone landed it: it can still land.
+  // Finished, then closed before anyone landed it (only with a reason: done is refused while it's unlanded): it can
+  // still land.
   const b = finished("Settings page", "settings.txt");
-  setStatus(w.db, "human:me", b, "done");
+  assert.throws(() => setStatus(w.db, "human:me", b, "done"), /haven't shipped.*radar land/);
+  setStatus(w.db, "human:me", b, "done", { unshipped: "landing it by hand later" });
   landOnTrunk(lead(), b);
   assert.equal(g(w.clone, "show", "ui-trunk:settings.txt"), "Settings page");
 

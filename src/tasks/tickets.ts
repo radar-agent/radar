@@ -30,6 +30,7 @@ import { internalIds } from "../forge/outbound.ts";
 import { parseRoute } from "../harness/routes.ts";
 import { run } from "../lib/run.ts";
 import { nowMs } from "../lib/time.ts";
+import { type Unshipped, unshipped, unshippedHelp } from "../pool/ship.ts";
 import { roundRan } from "../prs/rounds.ts";
 import { clearLive } from "../usage/live-context.ts";
 import { STAGE } from "./stages.ts";
@@ -307,25 +308,16 @@ export function readyTickets(db: Db, now = nowMs(), o: { repo?: string } = {}): 
 /** Moves `id` to `to` along an allowed transition. Closing a parent with open children is refused. A claimed
  * (in_progress) ticket is refused: it holds a checkout, so it's handed back with release() (`radar done`), which
  * saves its work and frees the slot. Moving a parked ticket from backlog to todo resets its attempts. */
-export function setStatus(
-  db: Db,
-  actor: Actor,
-  id: string,
-  to: Status,
-  o: { reason?: string; merged?: boolean; toLead?: boolean } = {},
-): Ticket {
+export function setStatus(db: Db, actor: Actor, id: string, to: Status, o: StatusOpts = {}): Ticket {
   return tx(db, () => setStatusIn(db, actor, id, to, o));
 }
 
 /** `merged`: the ticket's work is merged (its PR merged), so it closes as done from backlog too. `toLead`: a ticket in
- *  review goes to the backlog for the lead to decide (its merged PR's base build failed). */
-function setStatusIn(
-  db: Db,
-  actor: Actor,
-  id: string,
-  to: Status,
-  o: { reason?: string; merged?: boolean; toLead?: boolean } = {},
-): Ticket {
+ *  review goes to the backlog for the lead to decide (its merged PR's base build failed). `unshipped`: why it closes
+ *  as done though commits of its own never shipped (src/pool/ship.ts); without it, that's refused. */
+export type StatusOpts = { reason?: string; merged?: boolean; toLead?: boolean; unshipped?: string };
+
+function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: StatusOpts = {}): Ticket {
   const t = mustGet(db, id);
   if (t.status === to) return t;
   if (t.status === "in_progress")
@@ -336,9 +328,13 @@ function setStatusIn(
   const leadDecides = o.toLead === true && t.status === "review" && to === "backlog";
   if (!TRANSITIONS[t.status].includes(to) && !epicCloses && !mergedCloses && !leadDecides)
     throw new TicketError(`${id} can't go from ${t.status} to ${to} (allowed: ${TRANSITIONS[t.status].join(", ")})`);
+  let left: Unshipped | null = null;
   if (to === "done") {
     const open = openChildIds(db, id);
     if (open.length) throw new TicketError(`${id} has open children: ${open.join(", ")}`);
+    // Done means its work shipped: every path that closes a ticket meets this one check (src/pool/ship.ts).
+    left = o.merged ? null : unshipped(db, t);
+    if (left && !o.unshipped?.trim()) throw new TicketError(unshippedHelp(id, left));
   }
   if (to === "todo" && t.type === "epic") throw new TicketError(epicNotWork(id));
   if (to === "todo" && !canQueue(actor))
@@ -364,7 +360,13 @@ function setStatusIn(
     unpark,
     backlogWhy: to === "backlog" ? o.reason?.trim() || null : null,
   });
-  event(db, actor, "status", id, { from: t.status, to, reason: o.reason });
+  event(db, actor, "status", id, {
+    from: t.status,
+    to,
+    reason: o.reason,
+    ...(o.merged ? { merged: true } : {}),
+    ...(left ? { unshipped: o.unshipped?.trim(), commits: left.commits.length } : {}),
+  });
   if (closing && t.stage === STAGE.stepback) releaseStepBackTarget(db, actor, t, to, o.reason);
   return mustGet(db, id);
 }
@@ -448,7 +450,13 @@ export const PATCHABLE: (keyof TicketPatch)[] = [
 /** Changes the ticket's fields in `patch` in one transaction and records one `updated` event with each field's old
  * and new value. `status` follows the same rules as setStatus. `repo` and `base` can change only before the ticket's
  * branch exists (its first claim). */
-export function patchTicket(db: Db, actor: Actor, id: string, patch: TicketPatch, o: { reason?: string } = {}): Ticket {
+export function patchTicket(
+  db: Db,
+  actor: Actor,
+  id: string,
+  patch: TicketPatch,
+  o: Pick<StatusOpts, "reason" | "unshipped"> = {},
+): Ticket {
   const was = getTicket(db, id);
   if (was?.branch && "base" in patch && patch.base !== was.base) baseMovable(db, was, patch.base ?? null);
   return tx(db, () => {
@@ -734,6 +742,9 @@ export function release(
   return tx(db, () => {
     const t = mustGet(db, id);
     fence(t, epoch);
+    // Done means its work shipped (src/pool/ship.ts); finish() sends a run that didn't to review instead.
+    const left = out.to === "done" ? unshipped(db, t) : null;
+    if (left) throw new TicketError(unshippedHelp(id, left));
     const error = out.to === "todo" ? out.error : undefined;
     // Agent down costs the ticket no attempt; the conductor's hold does the waiting.
     const agentDown = out.to === "todo" && out.agentDown === true;

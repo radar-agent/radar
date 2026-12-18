@@ -892,6 +892,8 @@ export async function runAgent(
           ...repoEnv,
           ...hookEnv(s.role, id, s.variant),
           RADAR_EPOCH: String(epoch),
+          // Where its pull request's draft goes: a script that commits work that opens a PR writes it there.
+          RADAR_PR_DRAFT: place.draftPath,
           ...(process.env.RADAR_NODE_URL
             ? { RADAR_NODE_URL: process.env.RADAR_NODE_URL, RADAR_RUN_TOKEN: process.env.RADAR_RUN_TOKEN ?? "" }
             : {}),

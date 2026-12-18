@@ -9,23 +9,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Actor, type Db, event } from "../data/db.ts";
 import * as events from "../data/tables/events.ts";
-import { getTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
+import { getTicket, setStatus } from "../tasks/tickets.ts";
 import { git, refExists } from "./git.ts";
-import { findRepo, getRepo, landing, type Repo } from "./repos.ts";
+import { getRepo, landing } from "./repos.ts";
+import { remotesFor, ticketCommits } from "./ship.ts";
 
 export class LandError extends Error {
   override name = "LandError";
 }
 
 export type Landed = { onto: string; commits: string[]; from: string; to: string };
-
-/** The remote branches whose commits are never a ticket's own: the repo's default branch, and `onto`'s remote copy.
- *  Cherry-picking commits already on the remote would rewrite them on the local trunk. */
-export function remotesFor(repo: Pick<Repo, "fetch_remote" | "push_remote" | "base">, onto: string): string[] {
-  return [
-    ...new Set([`${repo.fetch_remote}/${repo.base}`, `${repo.fetch_remote}/${onto}`, `${repo.push_remote ?? repo.fetch_remote}/${onto}`]),
-  ];
-}
 
 /** Lands ticket `id`'s commits on `onto` (default: its base, else the repo's). The ticket goes to done. */
 export function landTicket(db: Db, actor: Actor, id: string, o: { onto?: string; force?: boolean } = {}): Landed {
@@ -109,39 +102,6 @@ export function landCommits(path: string, remotes: string[], branch: string, ont
     rmSync(tmp, { recursive: true, force: true });
     g(["worktree", "prune"]);
   }
-}
-
-/** The ticket's own commits, oldest first: on its branch, on neither `onto` nor any of `remotes` (the remote default
- *  branch, `onto`'s remote copy), and not already on `onto` as the same patch. */
-export function ticketCommits(path: string, t: Pick<Ticket, "branch">, onto: string, remotes: string[]): string[] {
-  const not = remotes.filter((r) => refExists(path, `refs/remotes/${r}`)).map((r) => `^refs/remotes/${r}`);
-  const r = git(
-    path,
-    ["rev-list", "--reverse", "--no-merges", "--cherry-pick", "--right-only", `refs/heads/${onto}...refs/heads/${t.branch}`, ...not],
-    60_000,
-  );
-  return r.ok ? r.stdout.trim().split("\n").filter(Boolean) : [];
-}
-
-/** The branch ticket `id` last landed on (`radar land --onto`, a trunk), or null if it never landed: where its commits
- *  are, whatever its recorded base. */
-export function landedOn(db: Db, id: string): string | null {
-  const e = events.find(db, { kind: "landed", ticket: id }, { order: [["seq", "desc"]] });
-  const onto = (e?.payload as { onto?: unknown } | undefined)?.onto;
-  return typeof onto === "string" ? onto : null;
-}
-
-/** The commits closing a ticket without landing it would strand: its own commits (ticketCommits) not on the branch it
- *  landed on, else its base, when it lands locally and its branch is here; none otherwise. */
-export function unlandedCommits(db: Db, t: Ticket): string[] {
-  const repo = t.repo ? findRepo(db, t.repo) : null;
-  if (!repo || !t.branch || landing(db, repo, t).land !== "local") return [];
-  if (!refExists(repo.path, `refs/heads/${t.branch}`)) return [];
-  const onto = landedOn(db, t.id) ?? t.base ?? repo.base;
-  // Not past onto's remote copy: once a landed trunk is pushed, that would hide the landed copies --cherry-pick
-  // matches the branch's commits against.
-  const remotes = remotesFor(repo, onto).filter((r) => !r.endsWith(`/${onto}`));
-  return ticketCommits(repo.path, t, onto, remotes);
 }
 
 export function checkedOutAt(path: string, branch: string): string | null {

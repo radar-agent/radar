@@ -384,6 +384,13 @@ const ticket: Resource = {
       virtual: true,
       doc: "with a move to done or cancelled: why it closed, kept as close_reason (radar status <id> cancelled --why)",
     },
+    unshipped: {
+      type: "text",
+      access: "rw",
+      nullable: true,
+      virtual: true,
+      doc: "with a move to done: why its own commits never ship (they're on its base another way, or another PR carries them). Without it, done is refused while they haven't (radar status <id> done --unshipped)",
+    },
     context: { type: "text", access: "rw", nullable: true, virtual: true, doc: "long-form markdown context (stored as a file)" },
     blocked_by: { type: "list", access: "create", virtual: true, doc: "ticket ids this waits on (later: relation resource)" },
     parent: { type: "ref", ref: "ticket", access: "create", virtual: true, doc: "parent ticket (an epic)" },
@@ -470,7 +477,9 @@ const ticket: Resource = {
   patch(c, id, i) {
     let t = getTicket(c.db, id);
     if (!t) throw new ResourceError(`no ticket ${id}`);
-    const { context, status, risk, effort, effort_why, backlog_why, close_why, ...rest } = i;
+    const { context, status, risk, effort, effort_why, backlog_why, close_why, unshipped, ...rest } = i;
+    const leave = typeof unshipped === "string" && unshipped.trim() ? unshipped.trim() : undefined;
+    if (leave && status !== "done") throw new ResourceError(`unshipped goes with a move to done (radar status ${id} done --unshipped "…")`);
     const closeWhy = typeof close_why === "string" && close_why.trim() ? close_why.trim() : null;
     if (closeWhy && status !== "done" && status !== "cancelled")
       throw new ResourceError(`close_why goes with a move to done or cancelled (radar status ${id} cancelled --why "…")`);
@@ -501,13 +510,10 @@ const ticket: Resource = {
     // Why it waits in backlog: the reason of the move there, or (already there) a new reason.
     const why = typeof backlog_why === "string" && backlog_why.trim() ? backlog_why.trim() : null;
     if (Object.keys(rest).length)
-      patchTicket(
-        c.db,
-        c.actor,
-        id,
-        rest as Parameters<typeof patchTicket>[3],
-        rest.status === "backlog" && why ? { reason: why } : closeWhy ? { reason: closeWhy } : {},
-      );
+      patchTicket(c.db, c.actor, id, rest as Parameters<typeof patchTicket>[3], {
+        ...(rest.status === "backlog" && why ? { reason: why } : closeWhy ? { reason: closeWhy } : {}),
+        unshipped: leave,
+      });
     if (backlog_why !== undefined && rest.status !== "backlog") {
       if ((getTicket(c.db, id) as Ticket).status !== "backlog")
         throw new ResourceError(`${id} isn't in backlog: backlog_why goes with a move there (radar status ${id} backlog --why "…")`);

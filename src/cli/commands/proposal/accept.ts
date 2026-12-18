@@ -27,7 +27,7 @@ export default defineCommand({
         : t.status === "todo"
           ? rebriefed
             ? " on the revised brief"
-            : ": its commits land locally, so it hands back once more through review, then lands"
+            : ": its commits haven't shipped, so it hands back once more through review, which opens its PR or lands it"
           : "";
     return out(`${t.id} is ${t.status}${how}; the decision is in the journal`);
   },
