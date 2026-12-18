@@ -34,7 +34,8 @@ export default defineCommand({
     `radar new "<title>" [--repo R] [--priority 0-4] [--type task|bug|epic|chore] [--brief "..."]
           [--accept "..."]... [--blocked-by id,id] [--parent id] [--discovered-from id]
           [--backlog --why "…"] [--context file.md]
-                              it goes in todo and starts once its blockers are done; --backlog parks it, saying
+                              file a new ticket (a task for an agent): it goes in todo and starts once its blockers
+                              are done; --backlog parks it, saying
                               what it waits on (the lead must give --why)`,
     'radar new … [--risk full] [--effort high|xhigh --why "…"]   risk and effort (full risk: high effort at least; never max)',
     "radar new … [--base <trunk>] [--land local|pr]   work from a local trunk and land back on it: never pushed, no PR (radar land)",

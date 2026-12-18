@@ -1,6 +1,7 @@
 ---
 name: workstreams
 description: Giving a project capacity of its own and driving it to done. Creating a workstream (which tickets it holds, workers and checkouts set aside), its goal, milestone and done-when, how far you drive it (autonomy), holding it, and what to do when one is starved, blocked or finished. Use when the person starts a project or initiative, asks for work to move faster or wait, or your briefing flags a stream.
+roles: [lead]
 ---
 # Workstreams
 

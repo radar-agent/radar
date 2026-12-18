@@ -24,6 +24,7 @@ import draft from "./draft.ts";
 import evalSycophancy from "./eval/sycophancy.ts";
 import evalCmd from "./eval.ts";
 import events from "./events.ts";
+import { findCommand } from "./find.ts";
 import finding from "./finding.ts";
 import flagAccept from "./flag/accept.ts";
 import flagReject from "./flag/reject.ts";
@@ -423,7 +424,10 @@ export const COMMANDS: Command[] = [
   work,
   write,
 ];
-COMMANDS.push(helpCommand(() => commands()));
+COMMANDS.push(
+  helpCommand(() => commands()),
+  findCommand(() => commands()),
+);
 
 /** Every command: core's and the loaded modules'. */
 export const commands = (): Command[] => [...COMMANDS, ...MODULE_COMMANDS.list()];

@@ -2,12 +2,15 @@
 // lead and the person change, not code. It binds stages through STAGE_ROLES, keeps every version of every workflow,
 // and shows the flow with its numbers (`radar workflow`, the Flow page). Without this module every stage runs the role
 // it names (src/tasks/stages.ts) and nothing else changes; its tables stay, unread.
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { GLANCE } from "../context/briefing.ts";
 import { CAPABILITIES } from "../context/capabilities.ts";
 import { MODULE_SCHEMA } from "../data/schema.ts";
 import { first, NEWS } from "../lead/wake.ts";
 import { isPerson } from "../lib/actor.ts";
+import { DEFAULT_DIRS } from "../lib/layers.ts";
 import type { Module } from "../lib/modules.ts";
 import { BASH_RULES } from "../policy/policy.ts";
 import { STAGE_ROLES } from "../tasks/stage-roles.ts";
@@ -21,6 +24,8 @@ export default {
   id: "workflows",
   doc: "which role runs each stage of the work, per stream and repo, with every version kept and the flow's numbers",
   register() {
+    // Its skill for the lead (defaults/skills/), which goes when the module does.
+    DEFAULT_DIRS.add(join(dirname(fileURLToPath(import.meta.url)), "defaults"));
     MODULE_SCHEMA.add(WORKFLOWS_MIGRATIONS, new URL("./data/migrations/", import.meta.url));
     STAGE_ROLES.add({ id: "workflows", bind: bindStage });
     MODULE_COMMANDS.add(...WORKFLOW_COMMANDS);
@@ -47,7 +52,7 @@ export default {
           : null,
     });
     GLANCE.add(
-      "- *Workflows*: `radar workflow` (which role runs each stage, per stream and repo), `radar workflow which [--stream s] [--repo r] [--ticket id]` (the role each stage runs for that work, and why), `radar workflow numbers [--since 30d]` (each stage's runs, tokens and what a ticket cost after it), `radar workflow repeats [--stage s]` (a stage's runs that keep running the same commands and change nothing by hand: each a script role to write, with the command that makes it). Change one with `radar workflow set <name> --stage <stage>=<role> [when state=<a,b> checks=<re> labels=<a,b> title=<re>]… [--streams a] [--repos x] --why \"…\"` (rules tried in order; the first that matches runs; `radar workflow states <stage>` lists the states a rule may test, such as a PR's conflict, behind, failing or threads); `history` and `restore` undo. A locked workflow is the person's.",
+      '- *Which role runs each stage* (`workflow-rules`): `radar workflow`, `radar workflow which|numbers|repeats`, `radar workflow set <name> --stage <stage>=<role> --why "…"`.',
     );
     // Locking a workflow decides what the lead may change, so it's the person's. Matches flags between the words;
     // setLocked refuses an agent's actor too.

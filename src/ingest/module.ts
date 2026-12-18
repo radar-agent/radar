@@ -6,7 +6,7 @@ import { INVARIANT_RULES } from "../audit/invariant.ts";
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { HELP_SECTIONS } from "../cli/help.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
-import { BRIEFING } from "../context/briefing.ts";
+import { BRIEFING, GLANCE } from "../context/briefing.ts";
 import { MODULE_SCHEMA } from "../data/schema.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as sources from "../data/tables/sources.ts";
@@ -76,6 +76,9 @@ export default {
       ];
     });
     MODULE_COMMANDS.add(...COMMANDS);
+    GLANCE.add(
+      '- *Meetings and messages in*: `radar ingest <file>…` or `radar ingest - --title "…"` (pasted text) reads one now for what it promises, decides and teaches; `radar ingest` alone reads the drop folder.',
+    );
     HELP_SECTIONS.add(HELP);
     UI_ROUTES.add(...ROUTES);
   },

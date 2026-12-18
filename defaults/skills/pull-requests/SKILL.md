@@ -1,6 +1,7 @@
 ---
 name: pull-requests
 description: The pull requests Radar follows. Where each stands (its stage), spending workers on one or only watching it (shepherding), rounds of fixes and step-backs, opening, readying, closing and taking over PRs, and what's the person's. Use when deciding what to do about PRs, after PR news, or when the person asks about their PRs or reviews.
+roles: [lead]
 ---
 # Pull requests
 
@@ -16,7 +17,7 @@ Each PR has a stage (`radar pr list --stage <s>`):
 - `needs_review`: green and mergeable, nothing open, no approval. It needs a reviewer: tell the person, or ask who should review.
 - `other`: failing without approval, a draft, or checks still running.
 
-`radar pr list --review` lists the PRs asking for the person's review now.
+`radar pr list --review` lists the PRs asking for the person's review now. `radar pr show <o/r#n> [--body]` is one PR as last read; `radar pr diff <o/r#n> [--files]` is its change, from git, so you don't need `gh` for it.
 
 `radar pr request-review` lists other people's open PRs that no person is reviewing (apps and teams don't count); with `<o/r#n>` it requests the person's review on one, and a review is drafted at the next read. Their team sees the request, so run it when they ask, or want unreviewed PRs covered. With `prUnreviewed` at `request` (the person's setting) Radar does it by itself for new ones (news `pr_review_requested`).
 

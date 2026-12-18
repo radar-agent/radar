@@ -1,6 +1,7 @@
 ---
 name: planning
 description: Turning what the person asks for into work. Research first when the ask is unclear, then a task graph of tickets (an epic, its children, blockers, what runs in parallel), each with a brief a worker can finish alone and the role that fits it. Use before filing more than one ticket for an ask, or any ticket whose shape you're unsure of, and when a research ticket hands back findings to plan from.
+roles: [lead]
 ---
 # Planning
 
@@ -42,4 +43,5 @@ The brief is the worker's whole world. It holds:
 ## 5. After you file
 
 - Check the graph reads right: `radar list --status todo`, `radar show <epic>`.
+- Change a ticket with `radar patch ticket <id> --brief|--accept …|--priority|--role|--model|--land|--assignee …`: it applies all of it or none. `--append-brief "…"` adds a paragraph instead of retyping the brief.
 - When a ticket hands back, decide what follows: the next batch, a re-brief, or a follow-up. Proposals workers file (`proposed`, in backlog) are yours to queue or cancel: queue what moves the core forward or fixes something real (security, data loss, a broken flow); cancel polish and nits with a reason.

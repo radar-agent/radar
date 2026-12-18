@@ -38,7 +38,9 @@ import { contextPath } from "../tasks/context.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { TRANSITIONS } from "../tasks/tickets.ts";
 import { GLANCE, OPERATING } from "./briefing.ts";
+import { rank, terms } from "./find.ts";
 import { situation } from "./situation.ts";
+import { listSkills } from "./skills.ts";
 
 export const tokens = (s: string) => Math.ceil(s.length / 4);
 
@@ -62,14 +64,31 @@ export type CompileOpts = {
   dryRun?: boolean;
 };
 
-/** The skill folders a role can see, by name, from the layers (yours over the app's): those it names, and every skill of
- *  a plugin it names (`<plugin>:<skill>`, or a plugin of one skill under its own name). */
-export function roleSkills(home: Home, role: Pick<Role, "skills"> & { plugins?: string[] }): { name: string; path: string }[] {
+/** The skill folders a role can see, by name, from the layers (yours over the app's): those it names, every skill of
+ *  a plugin it names (`<plugin>:<skill>`, or a plugin of one skill under its own name), and every skill, built in or
+ *  yours, that names the role (`roles: [lead]` in its front matter), so a module's skill reaches a role without the
+ *  role naming the module, and goes when the module does. A plugin's or a repo's skill can't add itself to a role. */
+export function roleSkills(
+  home: Home,
+  role: Pick<Role, "skills"> & { name?: string; plugins?: string[] },
+): { name: string; path: string }[] {
   const plugins = role.plugins ?? [];
-  if (!role.skills.length && !plugins.length) return [];
   const all = listLayered(home, "skills", { dirs: true });
   if (role.skills.includes("*")) return all;
-  return all.filter((s) => role.skills.includes(s.name) || plugins.some((p) => s.name === p || s.name.startsWith(`${p}:`)));
+  return all.filter(
+    (s) =>
+      role.skills.includes(s.name) ||
+      plugins.some((p) => s.name === p || s.name.startsWith(`${p}:`)) ||
+      (!!role.name && (s.origin === "built-in" || s.origin === "yours") && skillRoles(s.path).includes(role.name)),
+  );
+}
+
+/** The roles a skill names for itself (`roles:` in its SKILL.md's front matter). */
+function skillRoles(dir: string): string[] {
+  const file = `${dir}/SKILL.md`;
+  if (!existsSync(file)) return [];
+  const r = frontmatter(readFileSync(file, "utf8")).data.roles;
+  return Array.isArray(r) ? r.map(String) : [];
 }
 
 /** Skills whose instructions together fit in this many tokens go into the prompt whole. Radar's own are 200 to 400
@@ -93,7 +112,11 @@ export const SKILL_NOTES =
 /** The skills a role can see, for its prompt: each one's instructions in full when they all fit in `inlineTokens`, so
  *  a model that wouldn't go and read a file still follows them; otherwise the index. A skill's other files are read
  *  on demand from its folder either way. */
-export function skillsSection(home: Home, role: Pick<Role, "skills"> & { plugins?: string[] }, inlineTokens = SKILL_INLINE_TOKENS): string {
+export function skillsSection(
+  home: Home,
+  role: Pick<Role, "skills"> & { name?: string; plugins?: string[] },
+  inlineTokens = SKILL_INLINE_TOKENS,
+): string {
   const skills = roleSkills(home, role).flatMap((s) => {
     const file = `${s.path}/SKILL.md`;
     return existsSync(file) ? [{ ...s, file, ...frontmatter(readFileSync(file, "utf8")) }] : [];
@@ -111,7 +134,7 @@ ${s.body.trim()}`,
 
 /** One line per skill the role can see: name, when to load it, and its folder (for the files beside its SKILL.md).
  *  Loading through `radar skill` is what's counted (src/context/skills.ts), on every harness. */
-export function skillsIndex(home: Home, role: Pick<Role, "skills"> & { plugins?: string[] }): string {
+export function skillsIndex(home: Home, role: Pick<Role, "skills"> & { name?: string; plugins?: string[] }): string {
   const lines = roleSkills(home, role).flatMap((s) => {
     const file = `${s.path}/SKILL.md`;
     if (!existsSync(file)) return [];
@@ -123,6 +146,37 @@ export function skillsIndex(home: Home, role: Pick<Role, "skills"> & { plugins?:
     ? `## Skills\nEach is how to do one part of your job well. Load the one that fits with \`radar skill <name>\` before you start that part, and follow it.\n${lines.join("\n")}`
     : "";
 }
+
+/** Skills the role doesn't have that fit this task's words, with how to load each: at most two, none far behind the
+ *  best, and each for this kind of work by its name or its "Use when…" clause. What a run needs is in front of it
+ *  when it starts, and the rest stays out of its prompt. A skill that names other roles is theirs. */
+export function skillHints(home: Home, role: Pick<Role, "skills"> & { name?: string; plugins?: string[] }, query: string): string {
+  if (!query.trim()) return "";
+  const have = new Set(roleSkills(home, role).map((s) => s.name));
+  const others = listSkills(home).filter((s) => {
+    const roles = skillRoles(s.path);
+    return !have.has(s.name) && (!roles.length || roles.includes(role.name ?? ""));
+  });
+  const fit = rank(
+    query,
+    others.map((s) => ({ kind: "skill", name: s.name, what: s.description, use: `radar skill ${s.name}` })),
+    { min: 2, limit: 2, exact: true },
+  )
+    .filter((f, _, all) => f.score >= 0.6 * (all[0]?.score ?? 0))
+    .filter((f) => {
+      // The work must be what the skill is for: a word of the task in its name or its "Use when…" clause, not only a
+      // word its description mentions in passing.
+      const said = new Set(terms(`${f.name} ${/\bUse (?:it )?(?:for|when|on|before|after|to|whenever)\b.*/s.exec(f.what)?.[0] ?? f.what}`));
+      return terms(query).some((w) => said.has(w));
+    });
+  return fit.length
+    ? `## Skills that may fit this task\nNot among yours, but their descriptions match this work. Load one with \`radar skill <name>\` if it applies.\n${fit.map((f) => `- ${f.name}: ${f.what}`).join("\n")}`
+    : "";
+}
+
+/** How an agent that may run commands finds one it doesn't know, instead of carrying every list in its prompt. */
+export const FIND_HINT =
+  "## When you don't know the command\n`radar find \"<what you want to do>\"` lists the commands, skills, settings and workflow node types for a job, best first; `radar help <command>` gives one command's flags.";
 
 /** Who Radar works for: the `me` note's current beliefs (from `radar meet` and everything since) or, before there are
  * any, the start of the note's own text (an imported profile), capped so it never crowds out the task. Empty until
@@ -270,6 +324,7 @@ export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: Com
     { name: "skills", text: skillsSection(c.home, role) },
     { name: "skill-notes", text: skillNotes(c, role) },
     { name: "style", text: styleSection(c.home, c.cfg?.outputStyle ?? "radar") },
+    { name: "find", text: role.tools.includes("bash") ? FIND_HINT : "" },
     { name: "operating", text: persona ? operatingSection(c.home) : "" },
     {
       name: "state",
@@ -308,6 +363,9 @@ export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: Com
 
   const first: Section[] = [
     { name: "task", text: taskText },
+    // Only a run on a ticket, by its title: a whole brief would match every skill on some word, and a session's
+    // opening words aren't its work.
+    { name: "skill-hints", text: t ? skillHints(c.home, role, t.title) : "" },
     ...Object.entries(o.extra ?? {}).map(([name, text]) => ({ name, text })),
     { name: "memory", text: memText },
     { name: "how", text: o.howTo ?? "" },

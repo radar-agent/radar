@@ -124,8 +124,7 @@ export default {
       },
     );
     GLANCE.add(
-      "- *How configurations do*: `radar eval scorecard [--role coder] [--since 30d]` (real runs per role, task type and configuration: handed back, rounds, tokens, cost, time; different configurations got different work, so it points at what's worth testing).",
-      '- *Radar improving itself*: `radar improve` (the tests running, the changes in effect, what waits for the person, and their limits; `radar improve why <id>` explains one). `radar improve history <role>` is everything tried on a role: what changed, why, what got better and what got worse. Try one change to a role on real work with `radar improve try <role> --append-prompt "…"|--prompt|--description|--skills|--tools|--budget … --why "what it should improve"`, or other configurations for it with `radar improve try <role> --models "<configuration> …" [--type docs] --why "…"` (the tuner proposes these too); `radar improve stop <exp-…>` ends a test. Undo a change with `radar improve revert <id> --why "…"`; the level, pins, budget and deciding a proposal are the person\'s.',
+      "- *Radar improving itself* (`improving`): `radar improve`, `radar improve try|stop|revert|history`, `radar eval scorecard` (how each configuration does on real runs).",
     );
     // The limits on Radar changing itself are the person's: an agent setting them would set its own limits. Matches
     // flags between the words; src/evals/controls.ts and improve.ts refuse an agent's actor too.
