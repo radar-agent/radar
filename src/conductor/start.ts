@@ -2,7 +2,7 @@
 // PR follower, limit checks, git host webhooks), and what modules add to its loop (src/conductor/jobs.ts).
 
 import type { Db } from "../data/db.ts";
-import { startHooks } from "../forge/hooks.ts";
+import { keepHooks } from "../forge/hooks.ts";
 import { forgeFor } from "../forge/router.ts";
 import { Herdr } from "../herdr/client.ts";
 import { HerdrLauncher } from "../herdr/launcher.ts";
@@ -43,10 +43,9 @@ export async function startConductor(c: Ctx, once: boolean): Promise<Awaited<Ret
   if (once) return await tick(cc);
   const ac = new AbortController();
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => ac.abort());
-  // Webhooks from your git hosts make the PR follower read at once (src/forge/hooks.ts).
-  const hooks = await startHooks(c, () => cc.prWatcher.soon());
-  if (hooks) c.log.info("forge.hooks_up", `listening for git host webhooks on port ${hooks.port}`);
+  // Webhooks from your git hosts make the PR follower read at once; modules' own arrive beside them (src/forge/hooks.ts).
+  const hooks = keepHooks(c, () => cc.prWatcher.soon());
   await runConductor(cc, ac.signal);
-  hooks?.close();
+  hooks.close();
   return null;
 }

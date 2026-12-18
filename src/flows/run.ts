@@ -16,6 +16,7 @@ import { check, durationMs, errorsOf, MAX_STEPS, problemText } from "../nodes/ch
 import {
   type Ended,
   type ExecCtx,
+  fits,
   isEnded,
   type NodeType,
   nodeType,
@@ -32,6 +33,7 @@ import * as execs from "./data/wf-execs.ts";
 import type { RunRow } from "./data/wf-runs.ts";
 import * as runs from "./data/wf-runs.ts";
 import { checkCtx, FlowError, liveVersion, mayRun } from "./store.ts";
+import { versionFor } from "./tries.ts";
 
 export type RunInput = {
   title: string;
@@ -58,6 +60,8 @@ export const setDry = (db: Db, stub: DryStub | null) => void (stub ? DRY.set(db,
 
 const RETENTION = "30d";
 const MAX_PASSES = 200;
+/** How many items a map runs at once when it doesn't say. */
+export const MAP_CONCURRENCY = 4;
 
 function newRunId(db: Db): string {
   for (;;) {
@@ -78,10 +82,28 @@ export function inputsFor(d: Doc, given: Record<string, unknown>): Record<string
       .map(([k, v]) => `give input ${k}${v.about ? ` (${v.about})` : ""}`),
   ];
   if (bad.length) throw new FlowError(bad.join("; "));
+  const typed = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, asDeclared(k, v, have[k]?.type)]));
   return {
     ...Object.fromEntries(Object.entries(have).flatMap(([k, v]) => (v.default !== undefined ? [[k, v.default]] : []))),
-    ...given,
+    ...typed,
   };
+}
+
+/** A value given as text (`--input k=v`, a form field) read as its input's declared type; refused when it isn't one. */
+function asDeclared(k: string, v: unknown, type: string | undefined): unknown {
+  if (!type || typeof v !== "string" || type === "text" || type === "any") return v;
+  let out: unknown = v;
+  if (type === "bool") out = v === "true" ? true : v === "false" ? false : v;
+  else if (type === "number") out = v.trim() === "" ? v : Number(v);
+  else if (type === "json" || type.startsWith("list<")) {
+    try {
+      out = JSON.parse(v);
+    } catch {
+      out = type === "json" ? v : undefined;
+    }
+  }
+  if (!fits(out, type)) throw new FlowError(`input ${k} is a ${type}, and ${JSON.stringify(v)} isn't one`);
+  return out;
 }
 
 /** Starts a run of a workflow's live version (or `o.version`). A trigger's run starts at that trigger; one started by
@@ -91,7 +113,17 @@ export function startRun(c: Ctx, actor: Actor, name: string, o: RunInput): RunRo
   const refused = mayRun(actor);
   if (refused) throw new FlowError(refused);
   if (!canQueue(actor)) throw new FlowError("only the lead or the person queues work, and a workflow's nodes are work");
-  const v = o.version !== undefined ? liveVersion(c.db, name, o.version) : liveVersion(c.db, name);
+  const id = newRunId(c.db);
+  // A run that names no version takes the live one, or a try's candidate for its share of runs; a candidate that
+  // can't run as it is now (a plugin's node type gone) leaves the run on live.
+  const tried = o.version === undefined ? versionFor(c.db, name, id) : null;
+  const candidate = tried !== null ? liveVersion(c.db, name, tried) : null;
+  const v =
+    o.version !== undefined
+      ? liveVersion(c.db, name, o.version)
+      : candidate && !errorsOf(check(candidate.doc, checkCtx(c.db, c.home, name))).length
+        ? candidate
+        : liveVersion(c.db, name);
   if (!v) throw new FlowError(`no workflow ${name}${o.version !== undefined ? ` at version ${o.version}` : ""} (radar flow)`);
   const d = v.doc;
   if (!o.title.trim()) throw new FlowError('a run needs a title: what it\'s for (--title "…")');
@@ -109,7 +141,6 @@ export function startRun(c: Ctx, actor: Actor, name: string, o: RunInput): RunRo
     trigger = { node: manual[0], outputs: input };
   }
   return tx(c.db, () => {
-    const id = newRunId(c.db);
     runs.insert(c.db, {
       id,
       workflow: name,
@@ -168,6 +199,16 @@ function graphAt(d: Doc, scope: string): { nodes: Record<string, Node>; exits: R
 
 const instanceOf = (e: ExecRow): string => [e.scope, `${e.node}#${Number(e.job.iteration ?? 1)}`].filter(Boolean).join("/");
 
+/** The instances a running scope node has now: a group's or loop's current round, or each item a map is on. */
+const instancesOf = (e: ExecRow): string[] =>
+  e.job.map === true
+    ? ((e.job.active as number[] | undefined) ?? []).map((i) => [e.scope, `${e.node}#${i + 1}`].filter(Boolean).join("/"))
+    : [instanceOf(e)];
+
+/** The running scope node a scope instance belongs to. */
+const ownerOf = (rows: ExecRow[], scope: string): ExecRow | undefined =>
+  rows.find((r) => r.status === "running" && r.job.scope === true && instancesOf(r).includes(scope));
+
 /** The latest row of a node in a scope instance. */
 const latest = (rows: ExecRow[], node: string, scope: string): ExecRow | undefined =>
   rows.filter((r) => r.node === node && r.scope === scope).at(-1);
@@ -188,7 +229,14 @@ function readiness(n: Node, rows: ExecRow[], scope: string): "run" | "skip" | "w
   const after = n.after ?? [];
   if (!after.length) return "run";
   const states = after.map((p) => portState(rows, p, scope));
-  if ((n.join ?? "any") === "any") {
+  const join = n.join ?? "any";
+  if (typeof join === "object") {
+    // The nth token starts it; it's skipped once too few ports are left to reach n. Tokens after the nth find it run.
+    const tokens = states.filter((s) => s === "token").length;
+    if (tokens >= join.n) return "run";
+    return tokens + states.filter((s) => s === "pending").length < join.n ? "skip" : "wait";
+  }
+  if (join === "any") {
     if (states.includes("token")) return "run";
     return states.every((s) => s === "skip") ? "skip" : "wait";
   }
@@ -198,7 +246,7 @@ function readiness(n: Node, rows: ExecRow[], scope: string): "run" | "skip" | "w
 
 /** The scope instances a run is in now: its own, and each running scope node's current round. */
 function instances(rows: ExecRow[]): string[] {
-  return ["", ...rows.filter((r) => r.status === "running" && r.job.scope === true).map(instanceOf)];
+  return ["", ...rows.filter((r) => r.status === "running" && r.job.scope === true).flatMap(instancesOf)];
 }
 
 /** Whether a scope instance is under another (or is it). */
@@ -230,11 +278,31 @@ export function lookupIn(run: RunRow, rows: ExecRow[], scope: string, now: numbe
       const loop = scope.split("/").at(-1);
       return at({ iteration: loop ? Number(loop.slice(loop.lastIndexOf("#") + 1)) : 0 }, rest);
     }
+    if (head === "item" || head === "map") {
+      // The innermost map instance this scope is in: its item, read again from what the map was given.
+      const segs = scope ? scope.split("/") : [];
+      for (let k = segs.length - 1; k >= 0; k--) {
+        const seg = segs[k] as string;
+        const owner = findNode(run.doc, seg.slice(0, seg.lastIndexOf("#")))?.node;
+        if (!owner || nodeType(owner.type)?.scope !== "map") continue;
+        const index = Number(seg.slice(seg.lastIndexOf("#") + 1));
+        if (head === "map") return at({ index }, rest);
+        const items = itemsOf(owner, lookupIn(run, rows, segs.slice(0, k).join("/"), now));
+        return at(items?.[index - 1], rest);
+      }
+      return undefined;
+    }
     const ended = rows.filter((r) => r.node === head && r.status === "ended");
     const near = ended.filter((r) => within(scope, r.scope) || r.scope.startsWith(scope)).at(-1) ?? ended.at(-1);
     if (!near) return undefined;
     return at({ ...near.outputs, outcome: near.outcome }, rest);
   };
+}
+
+/** The list a map node runs over, resolved as its inputs are; null when it isn't a list. */
+function itemsOf(n: Node, lookup: (p: string[]) => unknown): unknown[] | null {
+  const v = resolveInputs(n, lookup).values.items;
+  return Array.isArray(v) ? v : null;
 }
 
 /** What a node's inputs are, resolved; and where each came from (what its row keeps). */
@@ -393,6 +461,17 @@ function startNode(c: Ctx, run: RunRow, rows: ExecRow[], id: string, n: Node, sc
     stuck(c, run, `${id}: ${[...new Set(missing)].join(", ")} has no value`, id);
     return;
   }
+  let job: Record<string, unknown> = t.scope ? { scope: true, iteration: 1 } : {};
+  if (t.scope === "map") {
+    // Only how many items there are is kept: each instance reads its item again from what the map was given.
+    const items = resolved.values.items;
+    if (!Array.isArray(items)) {
+      stuck(c, run, `${id}: items is ${JSON.stringify(items)?.slice(0, 120)}, not a list`, id);
+      return;
+    }
+    const most = Math.min(items.length, Number(ps.params.concurrency ?? MAP_CONCURRENCY));
+    job = { scope: true, map: true, total: items.length, next: most, active: [...Array(most).keys()], ended: {} };
+  }
   const eid = execs.insert(c.db, {
     run: run.id,
     node: id,
@@ -401,19 +480,22 @@ function startNode(c: Ctx, run: RunRow, rows: ExecRow[], id: string, n: Node, sc
     type: n.type,
     status: "running",
     inputs: resolved.refs,
-    job: t.scope ? { scope: true, iteration: 1 } : {},
+    job,
     started_at: now,
   });
   event(c.db, run.by, "flow_step", null, { run: run.id, step: id, ...(scope ? { scope } : {}), ...(attempt > 1 ? { attempt } : {}) });
+  if (t.scope === "map" && job.total === 0)
+    endNode(c, run, execs.get(c.db, eid) as ExecRow, n, { outcome: "done", outputs: { results: [], failed: 0 } });
   if (t.scope) return;
   const e = execs.get(c.db, eid) as ExecRow;
-  if (!t.start) {
+  const dry = DRY.get(c.db);
+  if (!t.start && !dry) {
     endNode(c, run, e, n, { outcome: "done" });
     return;
   }
   try {
     const x = ctxFor(c, run, e, n, ps.params, resolved.values, handedOnTo(n, rows, scope, run));
-    const r = DRY.get(c.db)?.(x, t, n) ?? t.start(x);
+    const r = dry?.(x, t, n) ?? (t.start ? t.start(x) : { outcome: "done" });
     if (isEnded(r)) endNode(c, run, e, n, r);
     else execs.patch(c.db, eid, { job: r.job });
   } catch (err) {
@@ -468,8 +550,8 @@ function cancelExec(c: Ctx, run: RunRow, e: ExecRow, why: string, leave = false)
   if (e.status !== "running") return;
   const n = findNode(run.doc, e.node)?.node;
   if (e.job.scope === true) {
-    const inner = instanceOf(e);
-    for (const x of execs.runningOf(c.db, run.id).filter((x) => within(x.scope, inner))) cancelExec(c, run, x, why, leave);
+    for (const inner of instancesOf(e))
+      for (const x of execs.runningOf(c.db, run.id).filter((x) => within(x.scope, inner))) cancelExec(c, run, x, why, leave);
   } else {
     const t = n ? nodeType(n.type) : null;
     try {
@@ -485,6 +567,7 @@ function cancelExec(c: Ctx, run: RunRow, e: ExecRow, why: string, leave = false)
  *  `limit` past its max. */
 function endScope(c: Ctx, run: RunRow, e: ExecRow, n: Node, exit: string): void {
   const inner = instanceOf(e);
+  const winner = reachedBy(execs.ofRun(c.db, run.id), n.exits?.[exit] ?? [], inner);
   for (const x of execs.runningOf(c.db, run.id).filter((x) => within(x.scope, inner))) cancelExec(c, run, x, `${e.node} ended by ${exit}`);
   if (exit === "again") {
     const round = Number(e.job.iteration ?? 1);
@@ -497,7 +580,52 @@ function endScope(c: Ctx, run: RunRow, e: ExecRow, n: Node, exit: string): void 
     endNode(c, run, e, n, { outcome: "limit", outputs: { rounds: round } });
     return;
   }
-  endNode(c, run, e, n, { outcome: exit, outputs: { rounds: Number(e.job.iteration ?? 1) } });
+  endNode(c, run, e, n, { outcome: exit, outputs: { rounds: Number(e.job.iteration ?? 1), ...(winner ? { winner: winner.node } : {}) } });
+}
+
+/** The row whose outcome reached one of `ports` in a scope instance: what ended it. */
+function reachedBy(rows: ExecRow[], ports: string[], scope: string): ExecRow | undefined {
+  const port = ports.find((p) => portState(rows, p, scope) === "token");
+  const sp = port ? splitPort(port) : null;
+  return sp ? latest(rows, sp.node, scope) : undefined;
+}
+
+/** Ends one item of a map by its graph's exit (done or failed): starts the next item while there are any, and ends the
+ *  map once every item has, or as failed as soon as more items failed than it allows. */
+function endMapItem(c: Ctx, run: RunRow, e: ExecRow, n: Node, scope: string, exit: string): void {
+  const rows = execs.ofRun(c.db, run.id);
+  const by = reachedBy(rows, n.exits?.[exit] ?? [], scope);
+  for (const x of execs.runningOf(c.db, run.id).filter((x) => within(x.scope, scope))) cancelExec(c, run, x, `its item ended by ${exit}`);
+  const index = Number(scope.slice(scope.lastIndexOf("#") + 1)) - 1;
+  type ItemsEnded = Record<string, { exit: string; node: string | null }>;
+  const ended: ItemsEnded = { ...(e.job.ended as ItemsEnded), [index]: { exit, node: by?.node ?? null } };
+  let active = (e.job.active as number[]).filter((i) => i !== index);
+  let next = Number(e.job.next);
+  const total = Number(e.job.total);
+  const failed = Object.values(ended).filter((x) => x.exit === "failed").length;
+  const results = () =>
+    Object.entries(ended)
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([i, x]) => {
+        const inner = [e.scope, `${e.node}#${Number(i) + 1}`].filter(Boolean).join("/");
+        const row = x.node ? latest(execs.ofRun(c.db, run.id), x.node, inner) : undefined;
+        return { index: Number(i) + 1, exit: x.exit, ...(row?.outputs ?? {}) };
+      });
+  event(c.db, run.by, "flow_map_item", null, { run: run.id, node: e.node, item: index + 1, exit });
+  if (failed > Number(n.params?.failures ?? 0)) {
+    execs.patch(c.db, e.id, { job: { ...e.job, ended, active: [] } });
+    const fresh = execs.get(c.db, e.id) as ExecRow;
+    for (const i of active) {
+      const inner = [e.scope, `${e.node}#${i + 1}`].filter(Boolean).join("/");
+      for (const x of execs.runningOf(c.db, run.id).filter((x) => within(x.scope, inner))) cancelExec(c, run, x, `${e.node} failed`);
+    }
+    endNode(c, run, fresh, n, { outcome: "failed", outputs: { results: results(), failed } });
+    return;
+  }
+  const most = Number(n.params?.concurrency ?? MAP_CONCURRENCY);
+  while (active.length < most && next < total) active = [...active, next++];
+  execs.patch(c.db, e.id, { job: { ...e.job, ended, active, next } });
+  if (!active.length) endNode(c, run, execs.get(c.db, e.id) as ExecRow, n, { outcome: "done", outputs: { results: results(), failed } });
 }
 
 function endRun(c: Ctx, run: RunRow, end: string): void {
@@ -572,8 +700,10 @@ function step(c: Ctx, run: RunRow): boolean {
     if (exit) {
       if (!scope) endRun(c, run, exit[0]);
       else {
-        const owner = rows.find((r) => r.status === "running" && r.job.scope === true && instanceOf(r) === scope) as ExecRow;
-        endScope(c, run, owner, findNode(run.doc, owner.node)?.node as Node, exit[0]);
+        const owner = ownerOf(rows, scope) as ExecRow;
+        const node = findNode(run.doc, owner.node)?.node as Node;
+        if (owner.job.map === true) endMapItem(c, run, owner, node, scope, exit[0]);
+        else endScope(c, run, owner, node, exit[0]);
       }
       return true;
     }

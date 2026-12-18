@@ -342,8 +342,10 @@ export const SETTINGS: Setting[] = [
     kind: "number",
     unit: "port",
     advanced: true,
-    summary: "Where git hosts send webhooks, so Radar reacts to a pull request at once. 0 turns it off.",
-    detail: "Plain HTTP, each host's deliveries signed. The conductor starts listening once a webhook is set up on the Git hosts page.",
+    summary:
+      "Where git hosts and other systems send webhooks, so Radar reacts to a pull request at once or a workflow starts. 0 turns it off.",
+    detail:
+      "Plain HTTP, every delivery signed. The conductor starts listening once a webhook is set up: a git host's on the Git hosts page, or a workflow's with radar flow webhook.",
     asks: ["react to prs immediately", "turn off webhooks"],
   },
 

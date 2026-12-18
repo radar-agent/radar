@@ -59,7 +59,8 @@ export async function dispatch(argv: string[]): Promise<number> {
     return code;
   } catch (e) {
     if (e instanceof UsageError) {
-      process.stderr.write(`radar: ${e.message}${e.section ? sectionText(commands(), e.section) : ""}\n(run radar help)\n`);
+      const why = e.message.trim() || "that command line isn't one it takes";
+      process.stderr.write(`radar: ${why}${e.section ? sectionText(commands(), e.section) : ""}\n(run radar help)\n`);
       return 2;
     }
     process.stderr.write(`radar: ${e instanceof Error ? e.message : String(e)}\n`);

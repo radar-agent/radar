@@ -5,6 +5,7 @@
 // version (`core/agent@1`); every major still installed stays runnable, so a running workflow never changes under it.
 
 import type { TSchema } from "typebox";
+import { Value } from "typebox/value";
 import type { Actor, Db } from "../data/db.ts";
 import type { Home } from "../lib/home.ts";
 import { point } from "../lib/modules.ts";
@@ -126,7 +127,7 @@ export type NodeType = {
   /** Its timeout when a node doesn't give one. */
   timeout?: string;
   /** A scope holds a graph of its own (`nodes`) and ends by its `exits`; a loop runs it again on `again`. */
-  scope?: "group" | "loop";
+  scope?: "group" | "loop" | "map";
   /** A trigger starts runs: `manual` only by hand or another workflow; `fire` is asked each pass, and `single` keeps
    *  it to one run at a time. One that fires takes `max` in its params, its most runs a day (10 when it doesn't say). */
   trigger?: { manual?: boolean; single?: boolean; fire?: (c: TriggerCtx) => Fired };
@@ -210,15 +211,45 @@ export const newestType = (id: string): NodeType | null =>
     .sort((a, b) => b.version - a.version)[0] ?? null;
 
 export const valueTypes = (): ValueType[] => [...BASE_VALUE_TYPES, ...VALUE_TYPES.list()];
-export const valueType = (id: string): ValueType | null => valueTypes().find((v) => v.id === id) ?? null;
+/** A list's item type: `list<number>` is number, `list` (a list of text) is text; null when it isn't a list. */
+export function itemType(id: string): string | null {
+  if (id === "list") return "text";
+  const m = /^list<(.+)>$/.exec(id);
+  return m ? (m[1] as string) : null;
+}
+
+/** A value type by its id: a registered one, or a list of one (`list<number>`, `list<list<text>>`). */
+export const valueType = (id: string): ValueType | null => {
+  const item = id === "list" ? null : itemType(id);
+  if (item !== null) {
+    const of = valueType(item);
+    return of ? { id, about: `a list of ${of.about}`, ...(of.sensitive ? { sensitive: true } : {}) } : null;
+  }
+  return valueTypes().find((v) => v.id === id) ?? null;
+};
 
 /** Whether a value of type `from` may go where `to` is wanted: the same type, `any` either side, anything into `json`,
- *  numbers and true-or-false into text, text into a list (one item). */
+ *  numbers and true-or-false into text, text into a list (one item), and a list into a list whose items take its own. */
 export function assignable(from: string, to: string): boolean {
   if (from === to || from === "any" || to === "any" || to === "json") return true;
   if (to === "text" && (from === "number" || from === "bool")) return true;
-  if (to === "list" && from === "text") return true;
-  return false;
+  const want = itemType(to);
+  if (want === null) return false;
+  const have = itemType(from);
+  if (have !== null) return assignable(have, want);
+  return from === "text" && want === "text";
+}
+
+/** Whether a value is of a value type, as it runs: what a node that computes a value of a declared type checks. */
+export function fits(value: unknown, type: string): boolean {
+  if (type === "any" || type === "json") return value !== undefined;
+  if (type === "text") return typeof value === "string";
+  if (type === "number") return typeof value === "number" && Number.isFinite(value);
+  if (type === "bool") return typeof value === "boolean";
+  const item = itemType(type);
+  if (item !== null) return Array.isArray(value) && value.every((v) => fits(v, item));
+  const t = valueType(type);
+  return t?.schema ? Value.Check(t.schema, value) : value !== undefined;
 }
 
 /** A type's ports or outcomes for one node: its fixed list, or what its function says for this node. */

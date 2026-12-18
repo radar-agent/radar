@@ -34,9 +34,17 @@ export function roundRan(
   // back nor as a round on the findings.
   const hand = Boolean(lastRoundQueuedBy(db, ticket));
   prItems.endRound(db, pr, now, !hand);
-  event(db, actor, "pr_round", ticket, { pr, round: roundsRun(db, pr) + 1, items, ...(hand ? { hand: true } : {}) });
   const run = o.epoch !== undefined ? workers.find(db, { ticket, epoch: o.epoch }) : workers.latest(db, ticket);
-  if (!run || !isScriptRoute(run.route)) {
+  // A script's round (a rebase, say) ran no model on the findings: it isn't counted toward stepping back.
+  const script = Boolean(run && isScriptRoute(run.route));
+  event(db, actor, "pr_round", ticket, {
+    pr,
+    round: roundsRun(db, pr) + 1,
+    items,
+    ...(hand ? { hand: true } : {}),
+    ...(script ? { script: true } : {}),
+  });
+  if (!run || !script) {
     if (!o.failed && o.handedOver !== false) useGuidance(db, actor, pr, ticket, `${ticket}#${run?.epoch ?? o.epoch ?? 0}`, now);
     return null;
   }

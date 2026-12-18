@@ -4,6 +4,7 @@
 // sensitive event; and a plugin's command node run outside Radar, ending by the outcome it names.
 
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -16,11 +17,14 @@ import { syncInbox } from "../src/flows/events.ts";
 import { advanceAll, startRun } from "../src/flows/run.ts";
 import { checkDoc, saveWorkflow } from "../src/flows/store.ts";
 import { fireTriggers } from "../src/flows/triggers.ts";
+import { FLOW_HOOK_ROUTE, setWebhook } from "../src/flows/webhooks.ts";
 import { loadModules } from "../src/lib/modules.ts";
 import { type Doc, FORMAT, type Node } from "../src/lib/workflow-doc.ts";
 import { addSource } from "../src/memory/sources.ts";
 import { readNodeSources } from "../src/nodes/types.ts";
 import { pluginsDir } from "../src/plugins/plugins.ts";
+import { decide } from "../src/policy/policy.ts";
+import { loadRole } from "../src/roles/roles.ts";
 import { finish } from "../src/tasks/finish.ts";
 import { claim, createTicket } from "../src/tasks/tickets.ts";
 import { Sim } from "./sim.ts";
@@ -277,4 +281,83 @@ test("a plugin's command node runs outside Radar with its params and inputs on s
   readNodeSources(s.w.home, { fresh: true });
   const off = checkDoc(s.db, s.w.home, "totals", flow({ region: "eu" })).find((p) => p.code === "not-installed");
   assert.match(off?.message ?? "", /no node type orders\/look-up is installed/);
+});
+
+test("a workflow's own webhook: only the person sets its secret; a signed delivery starts one run, once by its id; others are refused", () => {
+  const s = fresh();
+  save(
+    s,
+    "alerts",
+    doc(
+      {
+        hook: { type: "core/webhook@1", params: { where: "event.data.status == 'firing'", title: "Alert: {event.data.name}" } },
+        look: { type: "core/agent@1", params: { title: "Look at {run.title}", repo: null }, after: ["hook.fired", "start.fired"] },
+      },
+      { looked: ["look.done", "look.cancelled"] },
+    ),
+  );
+  const hc = { db: s.db, home: s.w.home, log: s.wc.log };
+  assert.equal(FLOW_HOOK_ROUTE.wanted(hc), false, "nothing to listen for until a secret is set");
+  assert.throws(() => setWebhook({ ...s.wc, actor: "agent:lead" }, "alerts", "hook"), /person's/);
+  assert.throws(() => setWebhook({ ...s.wc, actor: ME }, "alerts", "look"), /no core\/webhook node look/);
+  const h = setWebhook({ ...s.wc, actor: ME }, "alerts", "hook");
+  assert.match(h.urls[0] as string, /\/hooks\/flow\/alerts\/hook$/);
+  assert.equal(FLOW_HOOK_ROUTE.wanted(hc), true);
+  fireTriggers(ctx(s));
+
+  const send = (body: unknown, headers: Record<string, string> = {}, secret = h.secret) => {
+    const raw = Buffer.from(JSON.stringify(body));
+    const sig = `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`;
+    const path = "flow/alerts/hook";
+    const params = (FLOW_HOOK_ROUTE.path.exec(path) as RegExpExecArray).slice(1);
+    return FLOW_HOOK_ROUTE.handle(hc, { params, headers: { "x-hub-signature-256": sig, ...headers }, body: raw, from: "10.0.0.9" });
+  };
+  assert.equal(send({ status: "firing", name: "disk full" }, {}, "wrong"), 401, "a bad signature is refused");
+  assert.equal(send({ status: "firing", name: "disk full" }, { "x-request-id": "d-1" }), 202);
+  assert.equal(send({ status: "firing", name: "disk full" }, { "x-request-id": "d-1" }), 200, "the same delivery again is kept once");
+  assert.equal(send({ status: "resolved", name: "disk full" }, { "x-request-id": "d-2" }), 202);
+  const started = fireTriggers(ctx(s));
+  assert.equal(started.length, 1, "one run: the repeat is dropped and the resolved alert doesn't meet where");
+  const r = run(s, started[0] as string);
+  assert.equal(r.title, "Alert: disk full");
+  const fired = execs.ofRun(s.db, r.id).find((e) => e.node === "hook");
+  assert.deepEqual((fired?.outputs.event as { data: unknown } | undefined)?.data, { status: "firing", name: "disk full" });
+  assert.equal(
+    (s.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'flow_webhook' AND payload NOT LIKE '%disk full%'").get() as { n: number })
+      .n,
+    3,
+    "the log says a delivery came, never what it said",
+  );
+
+  // A CloudEvent, structured: its id, type and subject are the event's own.
+  assert.equal(
+    send(
+      {
+        specversion: "1.0",
+        id: "ce-7",
+        source: "/monitor",
+        type: "com.example.alert",
+        subject: "db-1",
+        data: { status: "firing", name: "slow" },
+      },
+      { "content-type": "application/cloudevents+json" },
+    ),
+    202,
+  );
+  const ce = inbox.recent(s.db, "webhook.alerts.hook", 1)[0];
+  assert.deepEqual([ce?.id, ce?.subject, ce?.data], ["ce-7", "db-1", { status: "firing", name: "slow" }]);
+  assert.equal(send({ status: "firing" }, {}, h.secret), 202);
+
+  const bash = (command: string) =>
+    decide({ tool: "bash", name: "Bash", input: { command }, cwd: "/tmp" }, loadRole(s.w.home, "lead"), s.w.home, { stage: null }).allow;
+  assert.equal(bash("radar flow webhook alerts hook"), false, "the shell rule keeps it the person's");
+});
+
+test("a git host's webhook is a typed event, forge.hook, with what it's about and none of its contents", () => {
+  const s = fresh();
+  syncInbox(s.db);
+  event(s.db, "forge:github.com", "forge_hook", null, { host: "github.com", event: "push", repo: "acme/app" });
+  syncInbox(s.db);
+  const [e] = inbox.recent(s.db, "forge.hook", 5);
+  assert.deepEqual([e?.subject, e?.data], ["acme/app", { host: "github.com", event: "push", repo: "acme/app" }]);
 });

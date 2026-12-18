@@ -3,11 +3,12 @@
 // document; errors stop a save, warnings (an outcome nothing handles, a value that may be missing) don't.
 
 import { Value } from "typebox/value";
-import { type ExprError, parseExpr, pathsOf, templatePaths } from "../lib/expr.ts";
+import { type Expr, type ExprError, parseExpr, pathsOf, templatePaths } from "../lib/expr.ts";
 import { type Doc, FORMAT, ID, type Metric, type Node, type Problem, RESERVED, splitPort, walk } from "../lib/workflow-doc.ts";
 import {
   assignable,
   type CheckCtx,
+  itemType,
   type NodeType,
   newestType,
   nodeType,
@@ -37,7 +38,7 @@ const INPUT_NAME = /^[a-z][a-z0-9_-]{0,39}$/;
 export const OUTCOME = "outcome";
 
 /** The roots of a reference: what a `from`, an expression or a template may start with besides a node. */
-const ROOTS = ["input", "run", "now", "event", "loop", "item"];
+const ROOTS = ["input", "run", "now", "event", "loop", "item", "map"];
 
 type Info = { id: string; node: Node; scope: string; path: string; type: NodeType | null };
 
@@ -215,6 +216,13 @@ export function check(doc: Doc, ctx: Omit<CheckCtx, "doc"> = {}): Problem[] {
         );
     }
     if (n.join && (n.after?.length ?? 0) < 2) warn(`${path}.join`, "join", "join only matters with two or more ports in after");
+    if (typeof n.join === "object" && n.join.n > (n.after?.length ?? 0))
+      err(
+        `${path}.join.n`,
+        "join",
+        `${id} would wait for ${n.join.n} tokens and has ${n.after?.length ?? 0} ports in after`,
+        "n is at most the ports in after",
+      );
 
     // Policy and contract.
     if (n.policy?.timeout !== undefined && durationMs(n.policy.timeout) === null)
@@ -406,10 +414,25 @@ function rootProblem(
   }
   if (head === "now") return { code: "", type: "number" };
   if (i.type?.roots?.includes(head)) return { code: "", type: "json" };
-  if (head === "loop" || head === "item") {
+  if (head === "loop") {
     const inLoop = [...ancestors(i.id, info)].some((a) => info.get(a)?.type?.scope === "loop" && isInside(i.id, a, info));
-    if (!inLoop) return { error: `${head} is only inside a core/loop`, code: "no-loop" };
+    if (!inLoop) return { error: "loop is only inside a core/loop", code: "no-loop" };
+    if (second !== "iteration") return { error: "loop has iteration, the round from 1", code: "no-field" };
     return { code: "", type: "number" };
+  }
+  if (head === "item" || head === "map") {
+    // The innermost map around it.
+    let m: Info | undefined;
+    for (let s: string | undefined = i.scope; s && !m; s = info.get(s)?.scope) if (info.get(s)?.type?.scope === "map") m = info.get(s);
+    if (!m) return { error: `${head} is only inside a core/map`, code: "no-map" };
+    if (head === "map") {
+      if (second !== "index") return { error: "map has index, the item's place from 1", code: "no-field" };
+      return { code: "", type: "number" };
+    }
+    const b = m.node.inputs?.items;
+    const of = b && "from" in b ? fromProblem(b.from, m, info, doc).type : undefined;
+    const item = of ? (itemType(of) ?? "json") : "json";
+    return { code: "", type: parts.length === 1 ? item : "json" };
   }
   return { error: `${head} is a trigger's: read the trigger node's outputs instead (<trigger>.<output>)`, code: "no-root" };
 }
@@ -438,10 +461,46 @@ function refProblems(where: string, paths: string[][], i: Info, info: Map<string
 
 function exprProblems(where: string, src: string, i: Info, info: Map<string, Info>, doc: Doc): Problem[] {
   try {
-    return refProblems(where, pathsOf(parseExpr(src)), i, info, doc);
+    const e = parseExpr(src);
+    return [...refProblems(where, pathsOf(e), i, info, doc), ...comparisonProblems(where, e, doc)];
   } catch (e) {
     return [{ path: where, code: "expr", message: (e as ExprError).message, level: "error" }];
   }
+}
+
+const litType = (v: unknown): string | null =>
+  typeof v === "boolean" ? "bool" : typeof v === "number" ? "number" : typeof v === "string" ? "text" : null;
+
+/** A workflow input compared with a literal of another type (`input.urgent == 'true'` for a bool): never equal. */
+function comparisonProblems(where: string, e: Expr, doc: Doc): Problem[] {
+  const out: Problem[] = [];
+  const walkExpr = (x: Expr): void => {
+    if (x.k === "bin") {
+      if (["==", "!="].includes(x.op))
+        for (const [p, l] of [
+          [x.a, x.b],
+          [x.b, x.a],
+        ] as const) {
+          if (p.k !== "path" || l.k !== "lit" || p.p[0] !== "input" || p.p.length !== 2) continue;
+          const declared = doc.inputs?.[p.p[1] as string]?.type;
+          const lit = litType(l.v);
+          if (!declared || !lit || declared === lit || !["bool", "number", "text"].includes(declared)) continue;
+          out.push({
+            path: where,
+            code: "compare",
+            message: `input.${p.p[1]} is a ${declared}, compared here with the ${lit} ${JSON.stringify(l.v)}: they're never equal`,
+            level: "warning",
+            fix: `compare it with a ${declared}${declared === "bool" ? " (true or false, unquoted), or use it on its own" : ""}`,
+          });
+        }
+      walkExpr(x.a);
+      walkExpr(x.b);
+    } else if (x.k === "not" || x.k === "neg") walkExpr(x.e);
+    else if (x.k === "list") x.items.forEach(walkExpr);
+    else if (x.k === "call") x.args.forEach(walkExpr);
+  };
+  walkExpr(e);
+  return out;
 }
 
 const templateProblems = (where: string, t: string, i: Info, info: Map<string, Info>, doc: Doc): Problem[] =>

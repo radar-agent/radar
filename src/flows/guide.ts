@@ -33,12 +33,13 @@ A workflow is a graph of typed nodes, saved as JSON (format ${FORMAT}). Each nod
   }
 
 - **Node ids** are lowercase letters, digits and dashes, chosen once and never reused for another meaning: a node's numbers follow its id from version to version. Rename with \`title\`, never by changing the id.
-- **Edges** live on the node they lead to: \`"after": ["triage.bug"]\` starts it when triage ends by bug. With several, \`"join": "any"\` (the default) starts it on the first; \`"all"\` waits until every one has resolved (taken or not) and starts it if any was taken. A path not taken is skipped, so a join never waits on it.
+- **Edges** live on the node they lead to: \`"after": ["triage.bug"]\` starts it when triage ends by bug. With several, \`"join": "any"\` (the default) starts it on the first; \`"all"\` waits until every one has resolved (taken or not) and starts it if any was taken; \`{"n": 2}\` starts it on the second taken, and skips it once fewer than n can be. A path not taken is skipped, so a join never waits on it.
 - **Ends** name the ways a run finishes and the outcomes that reach each. A run ends at the first end reached; what's still running is cancelled.
 - **An outcome nothing follows stops the run as stuck**, and the lead hears it. Saving warns of every one; an error outcome (cancelled, failed, timed-out) left unrouted is worth routing.
-- **No cycles.** Work that repeats is a core/loop with a \`max\`: its graph runs again on its \`again\` exit; past max it ends by \`limit\`. Branches that run side by side are a core/group, or several nodes after the same outcome.
+- **No cycles.** Work that repeats is a core/loop with a \`max\`: its graph runs again on its \`again\` exit; past max it ends by \`limit\`. Branches that run side by side are a core/group, or several nodes after the same outcome; a core/race ends on the first of its branches to reach an exit (its \`winner\` output names it); a core/map runs its graph once per item of its \`items\` input, \`concurrency\` at a time, where \`item\` is the item and \`map.index\` its place from 1, and each item ends by the map's exit \`done\` or \`failed\`.
 - **Values.** An input is \`{"from": "<node>.<output>"}\`, \`{"value": …}\`, \`{"expr": "…"}\` or \`{"template": "…"}\`. A node can read a node that comes before it on every path (or with coalesce(…) where it may not have run). Every node's \`outcome\` can be read too: \`docs.outcome == 'done'\`.
-- **Run values**: \`input.<name>\` (the workflow's inputs), \`run.title\`, \`run.brief\`, \`run.repo\`, \`run.stream\`, \`run.id\`, \`now\`, and inside a loop \`loop.iteration\` (from 1).
+- **Run values**: \`input.<name>\` (the workflow's inputs), \`run.title\`, \`run.brief\`, \`run.repo\`, \`run.stream\`, \`run.id\`, \`now\`, inside a loop \`loop.iteration\` (from 1), and inside a map \`item\` and \`map.index\` (from 1).
+- **Types of value**: text, number, bool, json, any, and lists of any of them, \`list<number>\` (plain \`list\` is \`list<text>\`). radar flow types --values lists the rest.
 - **Policy** on any node: \`"policy": {"timeout": "2h", "retry": {"max": 2, "on": ["failed"]}}\`. A node with a timeout gains the outcome timed-out.
 - **Contract**: checks on a node's outputs, run when it ends and counted in its numbers: \`"contract": {"reply": "length(value) > 20"}\`.
 - **limits**: \`{"steps": ${MAX_STEPS}}\` is the most nodes a run (with the workflows it runs) starts; \`{"retention": "30d"}\` how long sensitive values are kept (an input or output marked \`"sensitive": true\`).
@@ -70,7 +71,7 @@ Every change is a new version; the live one is what new runs take. A save is che
       {"op": "wrap", "id": "fix-loop", "type": "core/loop@1", "params": {"max": 3}, "nodes": ["fix", "checks"]}
   radar flow history <name>; radar flow restore <name> <version> --why "…"; radar flow promote <name> <version> --why "…"; radar flow rollback <name> --why "…"
 
-Who changes what: the person always; Radar at autonomy ${PARAMS_LEVEL} (General's ceiling) changes params, titles, timeouts and an agent node's role, and at ${STRUCTURE_LEVEL} the structure too (nodes, edges, ends); below that it asks the person. A locked workflow is the person's alone. Say in --hypothesis what a change should do to the numbers, and read them again after (radar flow numbers <name>).
+Who changes what: the person always; Radar, when the person has set General's ceiling (not its level: radar stream lists both) at ${PARAMS_LEVEL} or more, changes params, titles, timeouts and an agent node's role, and at a ceiling of ${STRUCTURE_LEVEL} the structure too (nodes, edges, ends). Below that, save the change with --draft (any change to a workflow that isn't locked; a draft runs nothing) and ask the person to promote it; promoting or trying a draft is held to the same levels. A locked workflow is the person's alone. Say in --hypothesis what a change should do to the numbers, and read them again after (radar flow numbers <name>).
 
 ## Improving one
 

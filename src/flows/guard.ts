@@ -6,11 +6,9 @@
 import { type Db, event, tx } from "../data/db.ts";
 import { isPerson } from "../lib/actor.ts";
 import type { Home } from "../lib/home.ts";
-import { nowMs } from "../lib/time.ts";
-import * as aliases from "./data/wf-aliases.ts";
 import { judged } from "./data/wf-runs.ts";
 import { numbersOf } from "./numbers.ts";
-import { isLocked, LIVE, listWorkflows } from "./store.ts";
+import { isLocked, listWorkflows, setLive } from "./store.ts";
 
 /** The fewest finished runs of a version its guardrails are judged on. */
 export const MIN_RUNS = 5;
@@ -35,7 +33,7 @@ export function guardLive(c: { db: Db; home: Home }): Broken[] {
     );
     const mayRoll = !isPerson(live.by) && !isLocked(c.db, w.name);
     tx(c.db, () => {
-      if (mayRoll) aliases.set(c.db, { name: w.name, alias: LIVE, version: live.parent as number, by: "radar", at: nowMs() });
+      if (mayRoll) setLive(c.db, "radar", w.name, live.parent as number, `v${live.version} broke a guardrail`);
       event(c.db, "radar", "flow_guardrail_broken", null, {
         flow: w.name,
         version: live.version,

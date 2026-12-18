@@ -219,10 +219,134 @@ export const groupNode: NodeType = {
     },
   ],
   params: Type.Object({}, { additionalProperties: false }),
-  outputs: [{ name: "rounds", type: "number", about: "1" }],
+  outputs: [
+    { name: "rounds", type: "number", about: "1" },
+    { name: "winner", type: "text", about: "the node whose outcome reached the exit" },
+  ],
   outcomes: scopeOutcomes(false),
   effects: ["pure"],
   scope: "group",
+};
+
+/** A scope's nodes that start when it does: those with nothing in `after`. */
+const branches = (n: Node) => Object.entries(n.nodes ?? {}).filter(([, x]) => !(x as Node).after?.length);
+
+export const raceNode: NodeType = {
+  id: "core/race",
+  version: 1,
+  api: NODE_API,
+  kind: "scope",
+  title: "Race",
+  summary:
+    "Branches started together: the first to reach an exit ends it, the rest are cancelled, and `winner` names the node that got there.",
+  category: "scopes",
+  keywords: ["first", "fastest", "either", "whichever", "timeout", "parallel"],
+  use: "Whichever comes first: a reply or a deadline, the cheap model or the strong one, two ways to find the same answer.",
+  avoid: "Branches that should all finish: use core/group with a join.",
+  examples: [
+    {
+      about: "a customer's reply, or a day without one",
+      node: {
+        type: "core/race@1",
+        nodes: {
+          reply: {
+            type: "core/wait@1",
+            params: { event: "service.inbound", where: "event.data.key == input.conversation" },
+            policy: { timeout: "2d" },
+          },
+          day: { type: "core/wait@1", params: { for: "1d" } },
+        },
+        exits: { replied: ["reply.arrived"], quiet: ["day.elapsed", "reply.timed-out"] },
+        after: ["send.done"],
+      },
+    },
+  ],
+  params: Type.Object({}, { additionalProperties: false }),
+  outputs: [{ name: "winner", type: "text", about: "the node whose outcome reached the exit" }],
+  outcomes: scopeOutcomes(false),
+  effects: ["pure"],
+  scope: "group",
+  validate: (n) =>
+    branches(n).length >= 2
+      ? []
+      : [
+          {
+            path: "nodes",
+            code: "race",
+            message: "a race needs two or more branches: nodes inside it with nothing in after",
+            level: "error" as const,
+            fix: "one branch is a core/group",
+          },
+        ],
+};
+
+const MAP_EXITS = ["done", "failed"];
+
+export const mapNode: NodeType = {
+  id: "core/map",
+  version: 1,
+  api: NODE_API,
+  kind: "scope",
+  title: "Map",
+  summary:
+    "A graph run once for each item of a list, `concurrency` at a time: `item` is its item and `map.index` its place, from 1. Each item ends by its graph's exit `done` or `failed`; the map ends done when every item has, or failed once more than `failures` items failed.",
+  category: "scopes",
+  keywords: ["each", "for each", "list", "batch", "fan out", "parallel", "items"],
+  use: "The same work for each of several things: each failing check, each customer on a list, each file changed.",
+  avoid: "A fixed handful of different branches: use core/group.",
+  examples: [
+    {
+      about: "a fix for each failing check, two at a time; one may fail",
+      node: {
+        type: "core/map@1",
+        params: { concurrency: 2, failures: 1 },
+        inputs: { items: { from: "checks.failing" } },
+        nodes: { fix: { type: "core/agent@1", params: { title: "Fix {item}: {run.title}", stage: "build" } } },
+        exits: { done: ["fix.done"], failed: ["fix.cancelled", "fix.timed-out"] },
+        after: ["checks.failed"],
+      },
+    },
+  ],
+  params: Type.Object(
+    {
+      concurrency: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "items run at once (default 4)" })),
+      failures: Type.Optional(Type.Integer({ minimum: 0, description: "items that may end failed before the map does (default 0)" })),
+    },
+    { additionalProperties: false },
+  ),
+  inputs: [{ name: "items", type: "any", about: "the list it runs over", required: true }],
+  outputs: [
+    { name: "results", type: "list<json>", about: "each item's place, exit, and the outputs of the node that ended it" },
+    { name: "failed", type: "number", about: "how many items ended failed" },
+  ],
+  outcomes: [
+    { name: "done", about: "every item ended, and no more than `failures` failed" },
+    { name: "failed", about: "more than `failures` items failed: the rest were cancelled", error: true },
+  ],
+  effects: ["pure"],
+  scope: "map",
+  validate: (n) => [
+    ...Object.keys(n.exits ?? {})
+      .filter((x) => !MAP_EXITS.includes(x))
+      .map((x) => ({
+        path: `exits.${x}`,
+        code: "map-exit",
+        message: `an item ends by done or failed, not ${x}`,
+        level: "error" as const,
+        fix: "name the item's ends done and failed; route on the map's results after it",
+      })),
+    ...(n.exits?.done
+      ? []
+      : [
+          {
+            path: "exits",
+            code: "map-exit",
+            message: "a map's graph needs a done exit",
+            level: "error" as const,
+            fix: '"exits": {"done": ["<node>.done"]}',
+          },
+        ]),
+  ],
 };
 
 export const loopNode: NodeType = {

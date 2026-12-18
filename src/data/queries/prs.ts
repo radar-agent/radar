@@ -72,12 +72,12 @@ export const reviewAsked = (db: Db, pr: string): boolean =>
     "SELECT 1 FROM events WHERE kind IN ('pr_review_requested', 'pr_review_request_failed') AND json_extract(payload, '$.pr') = ? LIMIT 1",
   ).get(pr) !== undefined;
 
-/** Rounds the follower ran on a PR since `since` (a round queued by hand, `hand`, isn't counted). */
+/** Rounds the follower ran on a PR since `since`, with a model: a round queued by hand (`hand`) or run by a script role (`script`) isn't counted. */
 export const followerRoundsSince = (db: Db, pr: string, since: number): number =>
   (
     stmt(
       db,
-      "SELECT COUNT(*) AS n FROM events WHERE kind = 'pr_round' AND json_extract(payload, '$.pr') = ? AND at > ? AND json_extract(payload, '$.hand') IS NULL",
+      "SELECT COUNT(*) AS n FROM events WHERE kind = 'pr_round' AND json_extract(payload, '$.pr') = ? AND at > ? AND json_extract(payload, '$.hand') IS NULL AND json_extract(payload, '$.script') IS NULL",
     ).get(pr, since) as { n: number }
   ).n;
 

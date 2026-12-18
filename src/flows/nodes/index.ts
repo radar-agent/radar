@@ -2,15 +2,17 @@
 // module.
 
 import type { NodeType } from "../../nodes/types.ts";
-import { emitNode, groupNode, loopNode, switchNode, waitNode, workflowNode } from "./control.ts";
+import { emitNode, groupNode, loopNode, mapNode, raceNode, switchNode, waitNode, workflowNode } from "./control.ts";
+import { computeNode, textNode } from "./pure.ts";
 import { scriptNode } from "./script.ts";
-import { eventNode, scheduleNode, startNode } from "./triggers.ts";
+import { eventNode, scheduleNode, startNode, webhookNode } from "./triggers.ts";
 import { agentNode, askNode } from "./work.ts";
 
 export const CORE_NODE_TYPES: NodeType[] = [
   startNode,
   eventNode,
   scheduleNode,
+  webhookNode,
   agentNode,
   scriptNode,
   askNode,
@@ -18,6 +20,10 @@ export const CORE_NODE_TYPES: NodeType[] = [
   switchNode,
   groupNode,
   loopNode,
+  mapNode,
+  raceNode,
   workflowNode,
   emitNode,
+  computeNode,
+  textNode,
 ];

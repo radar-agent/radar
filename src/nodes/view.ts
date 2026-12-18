@@ -109,7 +109,9 @@ export function viewDoc(d: Doc, o: ViewOptions = {}): string {
         `${indent}${id.padEnd(width)}  ${n.type}`,
         paramsText(n),
         n.title ? `"${n.title}"` : "",
-        n.after?.length ? `after ${n.after.join(n.join === "all" ? " & " : " | ")}` : "",
+        n.after?.length
+          ? `after ${typeof n.join === "object" ? `${n.join.n} of ` : ""}${n.after.join(n.join === "all" ? " & " : typeof n.join === "object" ? ", " : " | ")}`
+          : "",
         n.policy?.timeout ? `timeout ${n.policy.timeout}` : "",
         n.policy?.retry ? `retry ${n.policy.retry.max}×${n.policy.retry.on ? ` on ${n.policy.retry.on.join(",")}` : ""}` : "",
         Object.keys(n.outputs ?? {}).length
