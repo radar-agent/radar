@@ -17,6 +17,8 @@ Radar's work moves through stages, and a workflow chooses the role for each stag
 
 ## Next
 
+The workflow language (`docs/plans/workflow-language.md`) replaces items 11, 13 and 14 below with one design: typed node graphs, node types from plugins, outside events, and the development loop as a workflow. Item 12 carries on inside it.
+
 11. **Typed handoffs and inserted stages.** Each stage declares what it hands the next (a diff, findings, a plan, a page), checked like a reply with a shape (`src/harness/reply.ts`). A workflow may insert a stage of its own between two (a lint fixer before the gate, a test writer after build), with edges the Flow page draws; the core's stages keep their meaning.
 12. **Narrow agent roles, and replays.** Beyond scripts: the lead drafts a narrow agent role from the runs of a stage that keep doing the same kind of thing (their files and findings, not only their commands), tries it with `radar improve try --stage`, and keeps it only if it wins. Replays run a role against recorded past work offline (the checkout at the run's start, its brief, the outcome known), so a candidate is screened before it touches live work.
 13. **Inserting stages on the Flow page**, once workflows can insert them (11): drawn as new boxes between two, each saved as a version with its why.
