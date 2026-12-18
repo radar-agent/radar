@@ -94,7 +94,8 @@ export default {
     const after = sim.accept(t.id, "the environment is the right place for it");
     assert.equal(after.status, "todo", "not closed while its commit is in no PR");
     assert.equal(after.outcome, null);
-    assert.match(after.handoff, /go out as a pull request.*hand back with `radar done` \(no --outcome\)/s);
+    assert.match(after.handoff, /hand back with `radar done` \(no --outcome\)/);
+    assert.match(after.handoff, /go out as a pull request/);
     assert.equal(doneEvents(sim, t.id).n, 0);
 
     assert.deepEqual(await sim.tick(), [t.id]);

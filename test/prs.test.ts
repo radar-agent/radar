@@ -677,6 +677,24 @@ test("taking over a PR Radar was reviewing moves it to shepherding, on the PR's 
   assert.notEqual(shepherd?.id, reviewTicket);
 });
 
+test("a PR tied to a ticket of the other kind lets it go: a review ticket on a PR Radar works on", () => {
+  const { gh, c } = setup();
+  gh.asked = [snap(9, { author: "sam", headRef: "sam/thing" })];
+  syncPrs(c);
+  const review = getPr(w.db, "acme/app#9")?.ticket as string;
+  assert.equal(getTicket(w.db, review)?.stage, "pr-review");
+  // The PR becomes Radar's to work on with its review ticket still tied, as a database written by a follower that
+  // let GitHub's review requests decide the kind of an adopted PR has it.
+  w.db.prepare("UPDATE prs SET kind = 'ours', adopted_by = 'agent:lead' WHERE key = 'acme/app#9'").run();
+  gh.asked = [];
+  gh.set(snap(9, { author: "sam", headRef: "sam/thing", mergeable: "CONFLICTING", mergeState: "DIRTY", updatedAt: "t2" }));
+  syncPrs(c);
+  assert.equal(getTicket(w.db, review)?.status, "backlog", "the queued review goes back to the backlog");
+  const now = getTicket(w.db, getPr(w.db, "acme/app#9")?.ticket as string);
+  assert.equal(now?.stage, "pr-round", "the conflict gets a round of its own");
+  assert.notEqual(now?.id, review);
+});
+
 test("a PR is marked while your review is requested on it, and not once the request goes (you reviewed it)", () => {
   const { gh, c } = setup();
   const theirs = snap(9, { author: "sam", headRef: "sam/thing", reviewRequested: ["me"] });
