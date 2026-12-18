@@ -56,7 +56,29 @@ export type Role = {
    *  its body (a line ending in `\` continues on the next; `#` starts a comment), each checked by the policy as an
    *  agent's shell command is, so it needs `bash` among its tools. Null for an agent's role. */
   script: string[] | null;
+  /** A script role's exit codes that end its run by a named outcome instead of failing: `exits: 2=handed-on` in its
+   *  frontmatter. `handed-on` passes the work to the next role in line on purpose. */
+  exits: Record<number, ScriptOutcome>;
 };
+
+/** The ways a script role's run may end besides done and failed. */
+export const SCRIPT_OUTCOMES = ["handed-on"] as const;
+export type ScriptOutcome = (typeof SCRIPT_OUTCOMES)[number];
+
+/** A script role's `exits`: `2=handed-on, 3=handed-on`, or a list of them. */
+function exitsOf(name: string, v: unknown, script: boolean): Record<number, ScriptOutcome> {
+  if (v === undefined || v === "") return {};
+  if (!script) throw new RoleError(`role ${name}: exits are a script role's`);
+  const out: Record<number, ScriptOutcome> = {};
+  for (const part of (Array.isArray(v) ? v : String(v).split(",")).map((x) => String(x).trim()).filter(Boolean)) {
+    const m = /^(\d{1,3})\s*=\s*([a-z-]+)$/.exec(part);
+    const code = m ? Number(m[1]) : NaN;
+    if (!m || code < 1 || code > 255 || !SCRIPT_OUTCOMES.includes(m[2] as ScriptOutcome))
+      throw new RoleError(`role ${name}: an exit is <code 1-255>=<${SCRIPT_OUTCOMES.join(" | ")}>, not "${part}"`);
+    out[code] = m[2] as ScriptOutcome;
+  }
+  return out;
+}
 
 export class RoleError extends Error {
   override name = "RoleError";
@@ -152,6 +174,7 @@ export function loadRole(home: Home, name: string, variant?: string | null): Rol
     body: body.trim(),
     variant: variant ?? null,
     script,
+    exits: exitsOf(name, data.exits, Boolean(script)),
   };
 }
 

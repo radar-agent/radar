@@ -9,7 +9,7 @@ export default defineCommand({
   name: "role new",
   text: { flags: ["prompt"] },
   aliases: ["role create"],
-  help: `radar role new <name> --description "…" [--from <role>] [--prompt "…" | --script "<commands>"] [--tier frontier|small]
+  help: `radar role new <name> --description "…" [--from <role>] [--prompt "…" | --script "<commands>" [--exits 2=handed-on]] [--tier frontier|small]
                                [--skills a,b] [--domains a,b] [--budget N] [--models "<configuration> …"]
                                [--tools read,write,… --read-only true|false --commits true|false --mcp a,b --services a,b
                                --plugins a,b --why "…"]   a role of your own; its description says what it's for, what it's best

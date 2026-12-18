@@ -86,6 +86,8 @@ export type RunEnd = {
   stopped: string | null;
   /** It ran a script role's commands, not an agent. */
   script?: boolean;
+  /** The exit code a script's command ended it with; absent when a refusal or a stop ended it. */
+  scriptExit?: number;
   /** What stopped it: the stuck detector, the run's spending limit (on a worker machine), the run losing the hub
    *  (its node cut off past its lease, or its daemon gone), or the agent going silent past workerIdleMinutes. */
   stopKind?: "stuck" | "spend" | "cut-off" | "setup" | "requested" | "taken" | "time" | "idle";

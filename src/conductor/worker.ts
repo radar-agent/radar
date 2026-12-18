@@ -61,6 +61,7 @@ import { findRepo, landedBy, landing, type Repo } from "../pool/repos.ts";
 import { prepareCheckout, resolveEnv, SetupFailed, STEP_TIMEOUT, stepEnv } from "../pool/steps.ts";
 import { pushFastForward } from "../pool/trunk.ts";
 import { openTicketPr, PUSH_TIMEOUT_MS } from "../prs/prs.ts";
+import { loadRole } from "../roles/roles.ts";
 import { endWorker, finish, stopRequest, type WorkerCtx } from "../tasks/finish.ts";
 import { riskOf } from "../tasks/risk.ts";
 import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
@@ -283,10 +284,32 @@ export function finishRun(
     if (!after) endWorker(c.db, id, epoch, "done");
     return;
   }
+  // A script that handed the work on by an exit its role names (`exits: 2=handed-on`): back to the queue for the next
+  // role in line, as planned, so nothing failed and no attempt is spent.
+  const scriptRole = e.script ? (workers.get(c.db, { ticket: id, epoch })?.role ?? "script") : "";
+  if (e.script && !e.stopped && e.scriptExit !== undefined && scriptExits(c, scriptRole)[e.scriptExit] === "handed-on") {
+    event(c.db, `agent:worker-${id}`, "script_handed_on", id, {
+      epoch,
+      role: scriptRole,
+      exit: e.scriptExit,
+      printed: e.lastWords.trim().slice(-1500),
+    });
+    const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", {
+      agentDown: true,
+      handoff: [
+        `The ${scriptRole} script handed this on (exit ${e.scriptExit}); this run is the next role in line.`,
+        e.lastWords.trim() ? `What it printed last:\n${e.lastWords.trim().slice(-1500)}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    });
+    if (!after) endWorker(c.db, id, epoch, "done");
+    return;
+  }
   // A script that failed or was refused: back to the queue for the next role its stage would run (a script never runs
   // twice in a row, src/tasks/stage-roles.ts), with what it printed. Not the ticket's fault, so no attempt is spent.
   if (e.script && !e.stopped && e.code !== 0) {
-    const role = workers.get(c.db, { ticket: id, epoch })?.role ?? "script";
+    const role = scriptRole;
     event(c.db, `agent:worker-${id}`, "script_failed", id, {
       epoch,
       role,
@@ -899,7 +922,16 @@ export async function runAgent(
         },
       );
       await flush();
-      Object.assign(end, { ms: nowMs() - t0, code: r.code, why: r.why, lastWords: said, stopped, stopKind, script: true });
+      Object.assign(end, {
+        ms: nowMs() - t0,
+        code: r.code,
+        why: r.why,
+        lastWords: said,
+        stopped,
+        stopKind,
+        script: true,
+        ...(r.exited ? { scriptExit: r.code } : {}),
+      });
       end.steps = stopped ? recentSteps(c.db, id, epoch) : [];
       const { quick, code } = await api.ended(end);
       end.code = code;
@@ -1103,5 +1135,14 @@ export async function runAgent(
     clearInterval(asked);
     clearInterval(shipper);
     clearInterval(watchdog);
+  }
+}
+
+/** A script role's named exits, or none when the role can't be read now. */
+function scriptExits(c: WorkerCtx, role: string): Record<number, string> {
+  try {
+    return loadRole(c.home, role).exits;
+  } catch {
+    return {};
   }
 }

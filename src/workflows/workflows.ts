@@ -115,8 +115,13 @@ export function setWorkflow(db: Db, home: Home, actor: Actor, name: string, inpu
   const was = getWorkflow(db, name);
   const refused = mayChange(actor, was);
   if (refused) throw new WorkflowError(refused);
-  const stages = { ...(was?.stages ?? {}), ...(input.stages ?? {}) };
-  for (const s of input.clear ?? []) delete stages[s];
+  // Clearing comes before the new rules, so `--clear <stage> --stage <stage>=…` replaces a stage's rules, never drops them.
+  const stages = { ...(was?.stages ?? {}) };
+  for (const s of input.clear ?? []) {
+    if (!stages[s]) throw new WorkflowError(`${name} has no rules for ${s} to clear`);
+    delete stages[s];
+  }
+  Object.assign(stages, input.stages ?? {});
   const body: Body = {
     title: input.title?.trim() || was?.title || name,
     about: input.about !== undefined ? input.about.trim() : (was?.about ?? ""),

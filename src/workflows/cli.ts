@@ -163,8 +163,12 @@ export const workflowSet = defineCommand({
       ...(flag(a, "about") !== undefined ? { about: flag(a, "about") } : {}),
       ...(bool(a, "off") ? { off: true } : bool(a, "on") ? { off: false } : {}),
     };
+    const was = getWorkflow(c.db, name);
     const w = setWorkflow(c.db, c.home, c.actor, name, input, flag(a, "why") ?? "");
-    return out(`${summary(w)}\n`);
+    const dropped = Object.keys(was?.stages ?? {}).filter((s) => !w.stages[s]);
+    return out(
+      `${summary(w)}\n${dropped.length ? `    no longer binds ${dropped.join(", ")} (radar workflow restore ${name} ${was?.version} puts them back)\n` : ""}`,
+    );
   },
 });
 
