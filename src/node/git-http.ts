@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { Db } from "../data/db.ts";
 import type { Home } from "../lib/home.ts";
 import { safeGitEnv } from "../lib/run.ts";
+import { nowMs } from "../lib/time.ts";
 import { hubDir } from "../machines/trust.ts";
 import { commonDir } from "../pool/git.ts";
 import { findRepo, type Repo } from "../pool/repos.ts";
@@ -46,7 +47,7 @@ export const NODE_FETCH_EVERY_MS = 60_000;
  *  error or after a minute, the node gets what the hub has. */
 async function refreshFromForge(repo: Repo): Promise<void> {
   if (!repo.fetch) return;
-  const now = Date.now();
+  const now = nowMs();
   if (now - (fetchedAt.get(repo.name) ?? 0) < NODE_FETCH_EVERY_MS) return;
   fetchedAt.set(repo.name, now);
   await new Promise<void>((resolve) => {
