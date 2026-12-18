@@ -14,6 +14,7 @@
 
 import { type Db, event } from "../data/db.ts";
 import { latestPlan, openPlan, refusedPlan } from "../data/queries/conductor.ts";
+import { briefSetAt, proposalAcceptedAfter } from "../data/queries/tasks.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
 import { ESCALATED, isSmall } from "../harness/pick.ts";
@@ -40,7 +41,9 @@ export function routeOfRun(db: Db, id: string, epoch: number): string | null {
 }
 
 /** What a plan commits the change to, read from the planner's handoff (its `Files:` and `Lines:` lines). */
-export type Spec = { text: string; files: string[]; lines: number | null; from: string };
+/** A plan for a ticket. `superseded`: a proposal of the ticket's was accepted after the plan was written (the worker
+ *  argued against the plan and won), so the change isn't held to its files and size. */
+export type Spec = { text: string; files: string[]; lines: number | null; from: string; superseded?: true };
 
 /** A path as a plan names one: a repo-relative file, a folder ending in `/`, or a glob. Prose words aren't paths. */
 const isPath = (s: string) => /^[\w.@~+*-][\w./@~+*-]*$/.test(s) && (s.includes("/") || s.includes("*") || /\.\w+$/.test(s));
@@ -95,10 +98,13 @@ function parseSpec(text: string, from: string): Spec | null {
  *  brief (`Files:` and `Lines:` lines: the lead's, for a change too small to be worth a planning run), or null. */
 export function specOf(db: Db, id: string): Spec | null {
   const row = latestPlan(db, `ticket:${id}`);
-  if (row?.handoff?.trim())
-    return { ...(parseSpec(row.handoff, row.id) ?? { files: [], lines: null }), text: row.handoff.trim(), from: row.id };
-  const brief = tickets.get(db, id)?.brief ?? "";
-  return parseSpec(brief, `${id}'s brief`);
+  const spec = row?.handoff?.trim()
+    ? { ...(parseSpec(row.handoff, row.id) ?? { files: [], lines: null }), text: row.handoff.trim(), from: row.id }
+    : parseSpec(tickets.get(db, id)?.brief ?? "", `${id}'s brief`);
+  if (!spec) return null;
+  // A plan or brief written after the accepted proposal is the plan again.
+  const written = row?.handoff?.trim() ? row.updated_at : briefSetAt(db, id);
+  return proposalAcceptedAfter(db, id, written) !== null ? { ...spec, superseded: true } : spec;
 }
 
 /** Why the ticket's planner said it isn't work for a small model (its plan closed with `--outcome propose`), or null. */
@@ -159,7 +165,7 @@ export function checkChange(cwd: string, t: Pick<Ticket, "branch">, base: string
     out.push(
       `your commits are on ${on ? `the branch ${on}` : "a detached HEAD"}, not this ticket's branch ${t.branch}: put them on ${t.branch} (git checkout ${t.branch} && git cherry-pick <commits>) and leave other branches alone`,
     );
-  if (!spec) return out;
+  if (!spec || spec.superseded) return out;
   const stat = git(cwd, "diff", "--numstat", `${base}..HEAD`)
     .stdout.split("\n")
     .filter(Boolean)

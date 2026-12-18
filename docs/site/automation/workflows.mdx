@@ -41,11 +41,11 @@ radar workflow set app-prs --repos my-app \
 ```
 
 - `--stage <stage>=<role>` sets a rule. Give the same stage again for another rule after it. The first rule that matches runs, so a rule without a condition goes last.
-- `when` takes conditions, all of which must hold: `state=<a,b>` (the task or its pull request is in one of these states), `checks=<regex>` (a failing check on the task's pull request has a matching name), `labels=<a,b>` (the task has one of these labels) and `title=<regex>`.
+- `when` takes conditions, all of which must hold: `state=<a,b>` (the task or its pull request is in one of these states), `checks=<regex>` (a failing check on the task's pull request has a matching name), `labels=<a,b>` (the task, or its pull request, has one of these labels) and `title=<regex>`.
 - `--streams` and `--repos` say which work it's for (`general` for General). With neither, it's for all work.
 - `--clear <stage>` drops a stage's rules (with `--stage` for the same stage in one change, the new rules replace the old; clearing a stage that has no rules is refused, and the output names every stage a change stops binding); `--off` and `--on` switch the workflow without losing it.
 - `--why` is required. The workflow's history keeps it.
-- A rule's role can be a [script](/docs/using-radar/roles#a-script-instead-of-an-agent). When the script fails, or the work comes back after it ran, the next run passes it over for the next rule that matches, since a script never runs twice in a row on one task. Put a rule for an agent after it.
+- A rule's role can be a [script](/docs/using-radar/roles#a-script-instead-of-an-agent). When the script fails, or the work comes back after it ran, the next run passes it over for the next rule that matches: a script isn't chosen again on a task until an agent has run on it or the work has moved (a push, a new commit on its pull request). Two scripts can't take turns on work neither of them changes. Put a rule for an agent after it.
 
 ### Route by state
 
@@ -53,10 +53,12 @@ Each stage's work has states Radar reads for you. A build task can be `queued`, 
 
 ```sh
 radar workflow set app-prs --repos my-app \
-  --stage "pr-round=rebaser when state=conflict,behind" \
+  --stage "pr-round=rebaser when state=behind" \
   --stage pr-round=shepherd \
-  --why "conflicts only need a rebase, not a full pass"
+  --why "a PR that's only behind needs a rebase, not a full pass"
 ```
+
+A script can only rebase a branch that rebases cleanly, so send `conflict` to an agent: a script on it would only hand the work on.
 
 `radar workflow states` lists every state and what it means; `radar workflow states pr-round` lists the ones a stage's work can be in, and `--ticket <id>` shows which hold for one task now. Radar refuses a rule with a state the stage's work can never be in.
 

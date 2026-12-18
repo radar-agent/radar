@@ -7,10 +7,12 @@
 //   4. the stage's default role.
 // Then, for a run about to start, a ROLE_ADVISORS answer may replace a role that didn't come from the ticket (the
 // evals module: a challenger role in an experiment on the stage, or one a won experiment applied). Every choice must
-// fit its stage: the role exists, and a read-only stage gets a read-only role. A script role (src/roles/roles.ts) never
-// runs twice in a row on one ticket: after its run, whatever ended it, the next choice runs (a workflow's next rule).
+// fit its stage: the role exists, and a read-only stage gets a read-only role. A script role (src/roles/roles.ts) runs
+// once on work until it moves: after its run, unless a model has run since or the work moved (a push, a new head), the
+// next choice runs (a workflow's next rule).
 // A choice that doesn't fit is passed over, with why, and the next one is tried.
 import type { Db } from "../data/db.ts";
+import { pushedSince, roundHead } from "../data/queries/tasks.ts";
 import * as prs from "../data/tables/prs.ts";
 import type { TicketRow } from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
@@ -78,12 +80,20 @@ export function runStage(db: Db, t: { id: string; stage?: string | null; repo: s
   return prs.find(db, { ticket: t.id, state: "OPEN" }) ? STAGE.prRound : own;
 }
 
-/** Whether the ticket's newest run ran `role` as a script: a script role never runs twice in a row on one ticket, so
- *  when it didn't fix things (it failed, or the work came back) the next choice gets it. */
-export function scriptRanLast(db: Db, ticket: string | null | undefined, role: string): boolean {
+/** Whether `role`, a script, has had its go on the ticket: it ran there, no model has run on it since, and its work
+ *  hasn't moved since the run ended (no push since, its PR's head the one the run left). The next choice gets the work
+ *  instead, so a script that changed nothing is never chosen again for the same work, and scripts never take turns on
+ *  work none of them moves. */
+export function scriptSpent(db: Db, ticket: string | null | undefined, role: string): boolean {
   if (!ticket) return false;
-  const w = workers.latest(db, ticket);
-  return Boolean(w && w.role === role && isScriptRoute(w.route));
+  const runs = workers.list(db, { ticket }, { order: [["epoch", "desc"]] }).filter((w) => w.route);
+  const i = runs.findIndex((w) => w.role === role && isScriptRoute(w.route));
+  const run = runs[i];
+  if (!run || runs.slice(0, i).some((w) => !isScriptRoute(w.route))) return false;
+  if (pushedSince(db, ticket, run.ended_at ?? run.started_at)) return false;
+  const head = roundHead(db, ticket, run.epoch);
+  const now = prs.find(db, { ticket, state: "OPEN" })?.head_sha ?? null;
+  return !(head && now && head !== now);
 }
 
 /** Why `role` can't run `stage` (it doesn't exist; the stage is read-only and it isn't; the stage doesn't commit and it
@@ -116,7 +126,9 @@ export function chooseRole(
   const q: RoleQuestion = { db: c.db, stage, ticket: t, repo, stream };
   const skipped: string[] = [];
   const fits = (role: string, by: string) => {
-    const why = scriptRanLast(c.db, t?.id, role) ? `${role} is a script and ran last on it` : unfit(c.home, stage, role);
+    const why = scriptSpent(c.db, t?.id, role)
+      ? `${role} is a script that ran on it with nothing changed since`
+      : unfit(c.home, stage, role);
     if (why) skipped.push(`${by}: ${why}`);
     return !why;
   };

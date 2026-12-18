@@ -75,12 +75,13 @@ export function acceptProposal(db: Db, actor: Actor, id: string, why: string, br
     setStatus(db, actor, id, "todo", { reason: "proposal accepted: revised brief" });
   } else if (left) {
     const how = left.land === "local" ? "they land" : "its PR opens";
-    patchTicket(db, actor, id, {
-      handoff: append(
-        t.handoff,
-        `## Accepted; its commits go through review\nYour ${t.outcome} was accepted (${why.trim()}). The ${left.commits.length} commit(s) on ${t.branch} ${left.land === "local" ? `land locally on ${left.onto}` : "go out as a pull request"}, and nothing ships unreviewed: hand back with \`radar done\` (no --outcome) so the review gate reads them and ${how}. Keep the pull request draft true to them. Change nothing else unless the review asks. If they shouldn't ship, say so in your handoff and leave the branch alone.`,
-      ),
-    });
+    const ships = `${left.commits.length} commit(s) on ${t.branch} ${left.land === "local" ? `land locally on ${left.onto}` : "go out as a pull request"}`;
+    // Already done: what's there ships as it is. A proposal: the worker carries out what it proposed, then hands back.
+    const next =
+      t.outcome === "propose"
+        ? `Your proposal was accepted (${why.trim()}): do it your way, as your handoff above says, then hand back with \`radar done\` (no --outcome) so the review gate reads the change and ${how}. Your ${ships}; keep the pull request draft true to the whole change.`
+        : `Your ${t.outcome} was accepted (${why.trim()}). The ${ships}, and nothing ships unreviewed: hand back with \`radar done\` (no --outcome) so the review gate reads them and ${how}. Keep the pull request draft true to them. Change nothing else unless the review asks. If they shouldn't ship, say so in your handoff and leave the branch alone.`;
+    patchTicket(db, actor, id, { handoff: append(t.handoff, `## Accepted; its commits go through review\n${next}`) });
     tickets.patch(db, id, { outcome: null });
     setStatus(db, actor, id, "todo", { reason: `proposal accepted: its commits go through review before ${how}` });
   } else setStatus(db, actor, id, "done", { reason: `proposal accepted: ${why.trim().slice(0, 120)}` });

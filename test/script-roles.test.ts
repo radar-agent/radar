@@ -136,7 +136,7 @@ test("a script without its own radar done gets the one an agent would run", asyn
   assert.match(after.handoff ?? "", /The tally script ran its 1 command/);
 });
 
-test("a failing or refused script gives the work to the next rule's role, and never runs twice in a row", async () => {
+test("a failing or refused script gives the work to the next rule's role, and isn't chosen again with nothing changed", async () => {
   sim = new Sim({ start: new Date().toISOString() });
   role(sim, "quick-fix", "script: true\ntools: [bash, read]", "pnpm generate\ngit push origin HEAD");
   setWorkflow(
@@ -173,7 +173,7 @@ test("a failing or refused script gives the work to the next rule's role, and ne
   assert.match(sim.get(u.id).last_error ?? "", /command 1 was refused: `git push origin HEAD`/);
   const again = chooseRole({ db: sim.db, home: sim.w.home }, { ticket: sim.get(u.id) });
   assert.notEqual(again.role, "quick-fix", "even the ticket's own role, when it's a script that just ran");
-  assert.ok(again.skipped.some((s) => /quick-fix is a script and ran last/.test(s)));
+  assert.ok(again.skipped.some((s) => /quick-fix is a script that ran on it with nothing changed since/.test(s)));
 });
 
 test("a script that exits by a code its role names hands the work on: nothing failed, no attempt spent", async () => {

@@ -35,8 +35,8 @@ export default {
     );
     g(sim.w.clone, "branch", "radar/rd-150");
 
-    // The base keeps moving; each time the PR is behind and a round follows. A script never runs twice in a row on a
-    // ticket, so the rebase script and a model take turns: three script rounds and two a model ran.
+    // The base keeps moving; each time the PR is behind and a round follows. Each rebase left a new head, so the script
+    // hasn't spent its go: it runs every round, and no model is spent on a rebase.
     let t = "";
     const ran: string[] = [];
     for (let i = 1; i <= 5; i++) {
@@ -54,14 +54,14 @@ export default {
       sim.end(t, { done: true });
       sim.advance("10m");
     }
-    assert.deepEqual(ran, ["script", "model", "script", "model", "script"]);
+    assert.deepEqual(ran, ["script", "script", "script", "script", "script"]);
     sim.pr(150, { mergeState: "BEHIND", changedFiles: 3, headSha: "6".repeat(40), updatedAt: "2026-12-18T15:00:00Z" });
     sim.sync();
-    assert.equal(stepBacks(sim), 0, "five rounds, two of them a model's: under the budget of three");
+    assert.equal(stepBacks(sim), 0, "five rounds, none of them a model's: none counts toward the budget of three");
     const rounds = sim.db.prepare("SELECT payload FROM events WHERE kind = 'pr_round'").all() as { payload: string }[];
     assert.deepEqual(
       rounds.map((r) => Boolean((JSON.parse(r.payload) as { script?: boolean }).script)),
-      [true, false, true, false, true],
+      [true, true, true, true, true],
       "each script round is marked as one",
     );
   },

@@ -282,7 +282,9 @@ export function startInfo(
       ...(leftOver ? { "Messages for you": `## Messages for you\n${leftOver}` } : {}),
       ...(plan && !plan.from.endsWith("'s brief")
         ? {
-            "The plan": `## The plan (${plan.from})\nWritten for this ticket by a frontier model. Follow it exactly: Radar checks your change against its files and size before anyone reviews it.\n\n${plan.text}`,
+            "The plan": plan.superseded
+              ? `## The plan (${plan.from})\nWritten for this ticket by a frontier model. A proposal of yours to do it another way was accepted since (see your handoff): follow that where it differs. Radar no longer holds your change to the plan's files and size.\n\n${plan.text}`
+              : `## The plan (${plan.from})\nWritten for this ticket by a frontier model. Follow it exactly: Radar checks your change against its files and size before anyone reviews it.\n\n${plan.text}`,
           }
         : {}),
     },

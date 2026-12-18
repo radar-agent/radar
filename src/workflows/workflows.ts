@@ -13,8 +13,8 @@ import { isPerson } from "../lib/actor.ts";
 import type { Home } from "../lib/home.ts";
 import { nowMs } from "../lib/time.ts";
 import { prStatus } from "../prs/prs.ts";
-import { stageStates, statesOf } from "../prs/work-types.ts";
-import { type RoleBinding, type RoleQuestion, scriptRanLast, unfit } from "../tasks/stage-roles.ts";
+import { labelsOf, stageStates, statesOf } from "../prs/work-types.ts";
+import { type RoleBinding, type RoleQuestion, scriptSpent, unfit } from "../tasks/stage-roles.ts";
 import { allStages, stageDef } from "../tasks/stages.ts";
 import { GENERAL } from "../tasks/streams.ts";
 import { isLead } from "../tasks/tickets.ts";
@@ -226,7 +226,10 @@ export function matches(db: Db, r: Rule, q: RoleQuestion): boolean {
     const now = t ? statesOf(db, t.id) : [];
     if (!w.state.some((st) => now.includes(st))) return false;
   }
-  if (w.labels?.length && !(t && w.labels.some((l) => t.labels.includes(l)))) return false;
+  if (w.labels?.length) {
+    const now = t ? labelsOf(db, t) : [];
+    if (!w.labels.some((l) => now.includes(l))) return false;
+  }
   if (w.title && !(t && new RegExp(w.title, "i").test(t.title))) return false;
   if (w.checks) {
     const re = new RegExp(w.checks, "i");
@@ -246,8 +249,9 @@ export function bindStage(q: RoleQuestion): RoleBinding | null {
       } catch {
         continue;
       }
-      // A script that ran last on the ticket gives way to the next rule (src/tasks/stage-roles.ts).
-      if (hit && !scriptRanLast(q.db, q.ticket?.id, r.role))
+      // A script that had its go on the work, with nothing changed since, gives way to the next rule
+      // (src/tasks/stage-roles.ts).
+      if (hit && !scriptSpent(q.db, q.ticket?.id, r.role))
         return {
           role: r.role,
           by: `${w.name} workflow v${w.version}${r.when ? ` (${ruleText(r)})` : ""}`,

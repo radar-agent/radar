@@ -8,14 +8,22 @@ import * as ticketsTable from "../data/tables/tickets.ts";
 import { point } from "../lib/modules.ts";
 import { stageWork } from "../tasks/stages.ts";
 import { blockersOf } from "../tasks/tickets.ts";
-import { prStates } from "./prs.ts";
+import { prStates, prStatus } from "./prs.ts";
 
 /** One state. `ends`: the work is over once it's in it (it never leaves on its own). */
 export type WorkState = { id: string; about: string; ends?: true };
 
 /** A kind of work: its states, and which of them hold now for the work a ticket is or opened (none: it doesn't apply
- *  to that ticket, as a PR doesn't to a ticket that opened none). */
-export type WorkType = { id: string; title: string; about: string; states: WorkState[]; read: (db: Db, ticket: string) => string[] };
+ *  to that ticket, as a PR doesn't to a ticket that opened none). `labels`: the labels that work carries where it
+ *  lives (a PR's on the git host), which a rule's `labels` tests beside the ticket's own. */
+export type WorkType = {
+  id: string;
+  title: string;
+  about: string;
+  states: WorkState[];
+  read: (db: Db, ticket: string) => string[];
+  labels?: (db: Db, ticket: string) => string[];
+};
 
 /** Work types a module adds. Its id and every state id must be new: one that repeats a core type's is ignored. */
 export const WORK_TYPES = point<WorkType>("work-types");
@@ -77,10 +85,19 @@ export const PR_WORK: WorkType = {
     { id: "closed", about: "closed without merging", ends: true },
   ],
   read: (db, id) => {
-    const row = prsTable.find(db, { ticket: id, state: "OPEN" }) ?? prsTable.find(db, { ticket: id }) ?? prOfLabel(db, id);
+    const row = prOfTicket(db, id);
     return row ? prStates(row) : [];
   },
+  labels: (db, id) => {
+    const row = prOfTicket(db, id);
+    const s = row?.state === "OPEN" ? prStatus(row) : null;
+    return (s?.snap as { labels?: string[] } | undefined)?.labels ?? [];
+  },
 };
+
+/** The PR a ticket opened or works on: its open one, else its last, else one its `pr:<key>` label names. */
+const prOfTicket = (db: Db, id: string) =>
+  prsTable.find(db, { ticket: id, state: "OPEN" }) ?? prsTable.find(db, { ticket: id }) ?? prOfLabel(db, id);
 
 /** A PR named by a ticket's `pr:<key>` label (a round on a PR Radar didn't open), when no PR row names the ticket. */
 function prOfLabel(db: Db, id: string) {
@@ -108,6 +125,11 @@ export const workType = (id: string): WorkType | null => allWorkTypes().find((w)
 
 /** The states a stage's work can be in: those of each work type it's about. */
 export const stageStates = (stage: string): WorkState[] => stageWork(stage).flatMap((w) => workType(w)?.states ?? []);
+
+/** The labels a ticket's work carries: the ticket's own, and each work type's (its PR's, a module's). */
+export function labelsOf(db: Db, ticket: { id: string; labels: string[] }): string[] {
+  return [...new Set([...ticket.labels, ...allWorkTypes().flatMap((w) => w.labels?.(db, ticket.id) ?? [])])];
+}
 
 /** The states that hold now for a ticket's work, over every work type (a ticket's own, its PR's, a module's). */
 export const statesOf = (db: Db, ticket: string): string[] => allWorkTypes().flatMap((w) => w.read(db, ticket));

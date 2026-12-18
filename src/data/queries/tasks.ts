@@ -45,3 +45,44 @@ export function proposalDecisions(db: Db, since: number): { a: number | null; r:
 export function repoRisk(db: Db, repo: string): string | undefined {
   return (stmt(db, "SELECT risk FROM repos WHERE name = ?").get(repo) as { risk?: string } | undefined)?.risk;
 }
+
+/** Whether ticket `id`'s branch was pushed (its own push, or its PR's head moved by a push Radar made) after `at`. */
+export function pushedSince(db: Db, id: string, at: number): boolean {
+  return Boolean(stmt(db, "SELECT 1 FROM events WHERE ticket = ? AND kind IN ('pr_pushed', 'pushed') AND at > ? LIMIT 1").get(id, at));
+}
+
+/** The head ticket `id`'s PR was last pushed to (`pr_pushed`) at or after `at`, or null. */
+export function pushedTo(db: Db, id: string, at: number): string | null {
+  const r = stmt(
+    db,
+    "SELECT json_extract(payload, '$.to') AS sha FROM events WHERE ticket = ? AND kind = 'pr_pushed' AND at >= ? ORDER BY seq DESC LIMIT 1",
+  ).get(id, at) as { sha: string | null } | undefined;
+  return r?.sha ?? null;
+}
+
+/** The PR head a run of ticket `id` left (its `pr_round` event's `head`), or null when none was recorded. */
+export function roundHead(db: Db, id: string, epoch: number): string | null {
+  const r = stmt(
+    db,
+    "SELECT json_extract(payload, '$.head') AS head FROM events WHERE ticket = ? AND kind = 'pr_round' AND json_extract(payload, '$.epoch') = ? ORDER BY seq DESC LIMIT 1",
+  ).get(id, epoch) as { head: string | null } | undefined;
+  return r?.head ?? null;
+}
+
+/** When ticket `id`'s brief was last set: its last change (an `updated` event naming the brief), else its creation. */
+export function briefSetAt(db: Db, id: string): number {
+  const r = stmt(
+    db,
+    "SELECT MAX(at) AS at FROM events WHERE ticket = ? AND kind = 'updated' AND json_extract(payload, '$.changes.brief') IS NOT NULL",
+  ).get(id) as { at: number | null };
+  return r.at ?? (stmt(db, "SELECT created_at FROM tickets WHERE id = ?").get(id) as { created_at: number } | undefined)?.created_at ?? 0;
+}
+
+/** The latest proposal of ticket `id` accepted after `at` (its `proposal_decided` event's time), or null. */
+export function proposalAcceptedAfter(db: Db, id: string, at: number): number | null {
+  const r = stmt(
+    db,
+    "SELECT MAX(at) AS at FROM events WHERE ticket = ? AND kind = 'proposal_decided' AND json_extract(payload, '$.accepted') AND at > ?",
+  ).get(id, at) as { at: number | null };
+  return r.at ?? null;
+}
