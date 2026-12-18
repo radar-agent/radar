@@ -139,11 +139,32 @@ radar machine set box --pool my-app=3
 
 Each commit reaches the hub within seconds of being made (the run checks every ten seconds), and the rest when the worker hands back, so landing and pull requests work as for any ticket. `radar peek` and `radar tell` reach its workers as usual, and say which machine a run is on. A stream's page and a ticket's page show its worker panel (its output as it works, its context, its last step) and send it messages, through the hub.
 
+**Pull requests.** A task on a pull request (a failing check, review comments, a conflict with its base) runs on a worker machine like any other. Its `radar pr` commands run on the hub, as that task, so they do exactly what they would there. A file a command names (`radar pr reply PRRT_1 --file reply.md`) goes along with it, and so do the screenshots and recordings its text links to, up to 50 MiB in all. A push (`radar pr push-rebased`, `radar pr push-fast-forward`, `radar pr create`) first sends the worker's commit to the hub. The hub then pushes it to your git host from a working copy of its own, so the repo's pre-push hook runs on the hub, with the repo's packages.
+
+**A fresh base.** On a worker machine, `git fetch` brings your git host's branches as the hub has them, as `origin/main` and so on, never the hub's own local branches of those names. The hub fetches from your git host first when its last fetch is more than a minute old, so a rebase onto `origin/main` is onto what your git host has now.
+
 **Credentials.** A connection that needs a key from the hub's vault (an API key) gets it for one run; nothing else of the vault leaves the hub. **Private package registries** you set up on the hub (`radar registry add`, see [Tools and services](/docs/integrations/tools-and-services#private-package-registries)) work on worker machines with nothing set up there: their installs go through the hub, which adds its own credential. A run can only read, and only from the registries its repo's `.npmrc` names. The hub keeps the downloaded packages, so every machine after the first gets them from it.
 
 **Services.** A repo whose tests need services runs them on the worker machine too, from its [checkout steps](/docs/scaling/checkout-setup); a machine whose Docker differs can have its own (`radar machine set box --step my-app.up="…"`). If a step fails there, that machine gets none of the repo's work for a while, and the ticket runs elsewhere.
 
 **Versions.** A worker machine gets work only while it runs exactly the hub's version of Radar. The guardrails are code, so a machine on another version would apply other rules. `radar machine list` says why it gets none, and Radar hears about it once.
+
+## Use this machine only as the host
+
+You can keep every task off the hub, and give all of them to worker machines:
+
+```sh
+radar patch machine local --enabled false
+```
+
+The hub then runs no tasks, but it still does the work that needs your credentials or your records:
+
+- **Radar itself**, the agent you talk to.
+- **The review gate**: the agents that check each task's work before you see it run on the hub, from a working copy there.
+- **Short jobs Radar runs for itself**, such as taking in and sorting new information from your connected tools.
+- **Every push to your git host**, and landing work on a trunk.
+
+A push goes from one of the hub's own checkouts of the repo, with its packages installed, so a repo whose pre-push hook needs them keeps at least one checkout on the hub. Give each worker machine as many workers as its processor, memory and model logins allow, with `radar patch machine box --max_workers 4` (or on the web UI's **Machines** page).
 
 ## Watch the machines
 
@@ -185,6 +206,7 @@ box is removed: its token no longer works and nothing new goes to it. Work it ho
 
 - A service to keep `radar node run` running across reboots: run it in a terminal you keep open.
 - Python indexes and private git dependencies through the hub: set those up on the worker machine itself.
+- A GitHub login for `gh` on a worker machine: it has none, so an agent there reads a pull request with `radar pr show` and `radar pr diff`, which answer from the hub.
 
 ## Next
 

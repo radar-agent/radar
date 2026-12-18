@@ -1,5 +1,6 @@
 // Machines: where workers run, decided by each machine's switch, worker cap and labels.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { afterEach, test } from "node:test";
 import { withNodeServers } from "../src/harness/models-view.ts";
 import { parseRoute } from "../src/harness/routes.ts";
@@ -189,7 +190,7 @@ test("a model only a worker machine's server has joins the Models page, role lis
   assert.equal(both.on.size, 0);
 });
 
-test("a pull request's work stays on this machine: radar pr runs only here, so a worker machine never takes a round", async () => {
+test("a pull request's round goes to a worker machine like any work: radar pr runs there through the hub", async () => {
   sim = new Sim({ start: "2026-12-17T07:50:00Z", maxWorkers: 1 });
   const offers = { harnesses: ["pi"], connections: { "pi/llamacpp": { ready: true, why: null, custom: true, models: ["local"] } } };
   sim.db
@@ -202,11 +203,10 @@ test("a pull request's work stays on this machine: radar pr runs only here, so a
   sim.sync();
   const round = sim.prTicket(150) as string;
   patchTicket(sim.db, "human:me", round, { model: "pi/llamacpp/local" });
-  const other = createTicket(sim.db, "human:me", { title: "Docs: tidy the glossary", repo: "clone", model: "pi/llamacpp/local" });
+  const base = sim.get(round).base as string;
+  execFileSync("git", ["-C", sim.w.clone, "branch", base]); // the PR's branch, as the hub's clone has it
 
   const started = await sim.tick();
-  assert.ok(started.includes(busy.id) && started.includes(other.id), "this machine's one worker, and box's");
-  assert.ok(!started.includes(round), "the round waits for this machine");
-  assert.equal(sim.get(round).status, "todo");
-  assert.equal(sim.db.prepare("SELECT 1 FROM workers WHERE ticket = ? AND machine = 'box'").get(round), undefined);
+  assert.ok(started.includes(busy.id) && started.includes(round), "this machine's one worker, and box's");
+  assert.ok(sim.db.prepare("SELECT 1 FROM workers WHERE ticket = ? AND machine = 'box'").get(round), "the round runs on box");
 });

@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
 import { Agent, request as httpsRequest } from "node:https";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type PeerCertificate, connect as tlsConnect } from "node:tls";
 import { type Db, event, openDb } from "../data/db.ts";
 import { lastEventSeq, shippableEvents, shippableToolCalls } from "../data/queries/node.ts";
@@ -45,6 +45,7 @@ import { RADAR_CMD } from "../lib/self.ts";
 import { nowMs } from "../lib/time.ts";
 import { NODE_PROTOCOL, RADAR_VERSION } from "../lib/version.ts";
 import type { NodeOffers } from "../machines/machines.ts";
+import { carry, PR_PUSHES } from "./forward.ts";
 import { unpackSkills } from "./skills.ts";
 
 /** What this machine can run, for the hub's placement: its harnesses, and each connection's state (a server's models
@@ -628,6 +629,10 @@ function nodeRepo(c: WorkerCtx, r: NonNullable<Assignment["repo"]>, door: string
     gitMust(c.home.root, ["clone", "--quiet", "--bare", url, path], 1_800_000);
   }
   gitMust(path, ["remote", "set-url", "origin", url]); // the daemon's door changes each time it starts
+  // A `git fetch` here brings the hub's copies of the forge's branches as origin/*, so a rebase onto origin/<base> is
+  // onto the forge's base as the hub last read it (refreshed as a node fetches: src/node/git-http.ts), never the hub's
+  // own local branch of that name.
+  gitMust(path, ["config", "--replace-all", "remote.origin.fetch", `+refs/remotes/${r.fetch_remote || "origin"}/*:refs/remotes/origin/*`]);
   // Commits made here carry the identity your clone on the hub resolves to (its includeIf rules can't match here).
   for (const [k, v] of [
     ["user.name", r.identity?.name],
@@ -775,10 +780,13 @@ function pushBranch(repoPath: string, branch: string, log: Logger): boolean {
 }
 
 /** A worker's `radar …` on this machine: the commands that change Radar's records run on the hub, as this run. `done`
- *  checks the checkout here first, pushes the branch home, and sends the PR draft and the files it touched. */
+ *  checks the checkout here first, pushes the branch home, and sends the PR draft and the files it touched. A `radar pr`
+ *  push first carries this checkout's commit to the hub's copy of the branch, and names it: the hub pushes it to the
+ *  forge. Files the command names and the pictures its text links to go along (src/node/forward.ts). */
 export async function forwardCli(argv: string[], c: WorkerCtx | null): Promise<number> {
   const id = process.env.RADAR_TICKET ?? "";
   const body: Record<string, unknown> = { argv, role: process.env.RADAR_ROLE ?? "" };
+  let draft: string | undefined;
   if (argv[0] === "done" && c && argv[1] === id) {
     const t = getTicket(c.db, id);
     const slot = slotOfTicket(c.db, id);
@@ -800,15 +808,15 @@ export async function forwardCli(argv: string[], c: WorkerCtx | null): Promise<n
         process.stderr.write("radar: not ready to hand back: the branch has Radar's WIP commits: fold them into real commits\n");
         return 2;
       }
-      const draft = readDraft(c.home, id);
+      const prDraft = readDraft(c.home, id);
       const lands = (t as Ticket & { land?: string }).land === "local";
-      if (wantsReview && mine.trim() && !draft && !lands) {
+      if (wantsReview && mine.trim() && !prDraft && !lands) {
         process.stderr.write(
           `radar: not ready to hand back: there are commits but no pull request draft: write it at ${draftPath(c.home, id)} (first line "# <title>")\n`,
         );
         return 2;
       }
-      if (draft) body.draft = readFileSync(draftPath(c.home, id), "utf8");
+      if (prDraft) draft = readFileSync(draftPath(c.home, id), "utf8");
       body.files = g("diff", "--name-only", `${base}...refs/heads/${t.branch}`).stdout.split("\n").filter(Boolean);
       const repoPath = repos.pathOf(c.db, t.repo);
       if (repoPath && !pushBranch(repoPath, t.branch, c.log)) {
@@ -816,6 +824,33 @@ export async function forwardCli(argv: string[], c: WorkerCtx | null): Promise<n
         return 1;
       }
     }
+  }
+  const verb = argv[0] === "pr" ? (argv[1] ?? "") : "";
+  if (PR_PUSHES.has(verb) && c) {
+    const t = getTicket(c.db, id);
+    const slot = slotOfTicket(c.db, id);
+    if (t?.branch && slot) {
+      const head = git(slot.path, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim();
+      const p = head ? git(slot.path, ["push", "--quiet", "--no-verify", "origin", `+${head}:refs/heads/${t.branch}`], 600_000) : null;
+      if (!p?.ok) {
+        process.stderr.write(
+          `radar: couldn't carry this checkout's commit to the hub${p ? `: ${p.stderr.trim()}` : ""}; try again in a moment\n`,
+        );
+        return 1;
+      }
+      body.head = head;
+    }
+    if (verb === "create" && argv.includes("--from-draft") && existsSync(draftPath(c.home, id)))
+      draft = readFileSync(draftPath(c.home, id), "utf8");
+  }
+  try {
+    const packed = carry(argv, process.cwd(), draft !== undefined && c ? { text: draft, dir: dirname(draftPath(c.home, id)) } : undefined);
+    body.argv = packed.argv;
+    body.carried = packed.carried;
+    if (packed.draft !== undefined) body.draft = packed.draft;
+  } catch (e) {
+    process.stderr.write(`radar: ${(e as Error).message}\n`);
+    return 2;
   }
   const r = await fetch(`${process.env.RADAR_NODE_URL}/run/cli`, {
     method: "POST",

@@ -95,7 +95,7 @@ test("a ticket handed to a worker machine runs there and comes back: branch, out
   process.env.RADAR_WORKER_COMMAND = JSON.stringify([
     "sh",
     "-c",
-    `echo hello > feature.txt && git add feature.txt && git -c user.name=t -c user.email=t@t commit -qm "feat: add feature" && ${RADAR_CMD} done "$RADAR_TICKET" --handoff "added feature.txt" && echo done-ok`,
+    `git fetch -q && git rev-parse origin/main > base.txt && echo hello > feature.txt && git add feature.txt base.txt && git -c user.name=t -c user.email=t@t commit -qm "feat: add feature" && ${RADAR_CMD} done "$RADAR_TICKET" --handoff "added feature.txt" && echo done-ok`,
   ]);
   let daemon: Promise<void> | null = null;
   try {
@@ -124,6 +124,12 @@ test("a ticket handed to a worker machine runs there and comes back: branch, out
       workCommand: (id, e) => `radar work ${id} --epoch ${e}`,
     };
     const r = await tick(c);
+    // The forge's main moves on after the hub last read it: a node's fetch still gets it, through the hub.
+    writeFileSync(join(w.upstream, "later.txt"), "later\n");
+    g(w.upstream, "add", "later.txt");
+    g(w.upstream, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "later");
+    const forgeMain = g(w.upstream, "rev-parse", "HEAD");
+    assert.notEqual(g(w.clone, "rev-parse", "refs/remotes/origin/main"), forgeMain);
     assert.deepEqual(r.started, [t.id], "handed to the node");
     assert.equal((w.db.prepare("SELECT machine FROM workers WHERE ticket = ?").get(t.id) as { machine: string }).machine, "box");
 
@@ -133,6 +139,8 @@ test("a ticket handed to a worker machine runs there and comes back: branch, out
     // The branch came home: the hub's clone has the commit, though the work ran elsewhere.
     assert.equal(g(w.clone, "log", "-1", "--format=%s", `refs/heads/${after?.branch}`), "feat: add feature");
     assert.equal(g(w.clone, "show", `refs/heads/${after?.branch}:feature.txt`), "hello");
+    // Its origin/main was the forge's main, as the hub fetched it for the node: not the hub's local branch.
+    assert.equal(g(w.clone, "show", `refs/heads/${after?.branch}:base.txt`), forgeMain);
     // The run ended on the hub: its exit is recorded against its configuration, and its token is gone. (A stand-in
     // command runs interactively, so it streams nothing for radar peek; a headless agent's steps are shipped.)
     await until(
