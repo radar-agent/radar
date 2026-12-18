@@ -122,20 +122,28 @@ export function needsPlan(c: { db: Db; home: Home }, t: Ticket): boolean {
 
 const git = (cwd: string, ...args: string[]) => run("git", ["-C", cwd, ...args], { timeoutMs: 60_000 });
 
-const inScope = (file: string, allowed: string[]) =>
-  allowed.some(
-    (a) =>
-      a === file ||
-      (a.endsWith("/") && file.startsWith(a)) ||
-      (a.includes("*") &&
-        new RegExp(
+/** Whether `file` (a path from the repo's root) is one a plan names: the same file, a file under a folder it names
+ *  (ending in `/`), or one its glob matches. A plan path with a folder in it may be written from a folder below the
+ *  root (an app's own `src/`), so it also matches the end of the file's path at a folder boundary; a bare file name
+ *  matches only at the root. */
+export function inScope(file: string, allowed: string[]): boolean {
+  const tails = file.split("/").map((_, i, parts) => parts.slice(i).join("/"));
+  return allowed.some((raw) => {
+    const a = raw.trim().replace(/^\.?\//, "");
+    if (!a) return false;
+    const glob = a.includes("*")
+      ? new RegExp(
           `^${a
             .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
             .replace(/\*\*/g, "\u0000")
             .replace(/\*/g, "[^/]*")
             .replace(/\u0000/g, ".*")}$`,
-        ).test(file)),
-  );
+        )
+      : null;
+    const at = a.replace(/\/$/, "").includes("/") ? tails : [file];
+    return at.some((f) => f === a || (a.endsWith("/") && f.startsWith(a)) || Boolean(glob?.test(f)));
+  });
+}
 
 /** What's wrong with a change before anyone reviews it, or nothing: commits off the ticket's branch, and, when it has
  *  a plan, files outside the plan or a change far bigger than planned. `base` is where the work starts. */

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { routeForTicket } from "../src/conductor/conductor.ts";
-import { checkChange, escalate, needsPlan, planRefused, specFiles, specOf } from "../src/conductor/small.ts";
+import { checkChange, escalate, inScope, needsPlan, planRefused, specFiles, specOf } from "../src/conductor/small.ts";
 import { ESCALATED, isSmall } from "../src/harness/pick.ts";
 import { parseRoute } from "../src/harness/routes.ts";
 import { run } from "../src/lib/run.ts";
@@ -122,6 +122,19 @@ test("the checks pass a change on the ticket's branch, inside the plan's files a
   // A detached checkout at the branch's own commit (how the hub checks out a worker machine's branch) is fine too.
   r.git("switch", "-q", "--detach");
   assert.deepEqual(checkChange(r.dir, ticket, r.base, spec), []);
+});
+
+test("a plan's paths written from a folder below the repo's root still name the repo's files", () => {
+  const file = "apps/web/src/domains/facility/forms/user.form.ts";
+  assert.ok(inScope(file, ["domains/facility/forms/user.form.ts"]), "a file, from the app's src/");
+  assert.ok(inScope(file, ["domains/facility/"]), "a folder");
+  assert.ok(inScope(file, ["domains/**/*.form.ts"]), "a glob");
+  assert.ok(inScope(file, ["./apps/web/src/domains/facility/forms/user.form.ts"]), "from the root, with ./");
+  assert.ok(inScope(file, ["apps/web/"]), "a folder from the root");
+  assert.ok(!inScope(file, ["user.form.ts"]), "a bare file name matches only at the root");
+  assert.ok(!inScope(file, ["facility/forms/user.ts"]), "a different file");
+  assert.ok(!inScope(file, ["mains/facility/forms/user.form.ts"]), "only at a folder boundary");
+  assert.ok(!inScope(file, ["src/"]), "a folder with no folder in it is from the root");
 });
 
 test("commits on another branch are sent back, plan or no plan", () => {
