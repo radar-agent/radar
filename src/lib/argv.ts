@@ -6,6 +6,10 @@
 /** The words (`pos`: for a command, the ones after its name) and the flags, each with every value it was given. */
 export type Args = { pos: string[]; flags: Map<string, string[]> };
 
+/** Whether a word is a flag: `--name` or `--name=value`, the name one word of letters, digits, `-` and `_`. Any other
+ *  word starting with `--` (`--why "--input now arrives typed"`) is a value, so prose after a flag is never read as one. */
+export const isFlag = (w: string): boolean => /^--[A-Za-z0-9][\w-]*(=|$)/.test(w);
+
 export function parse(argv: string[]): Args {
   const pos: string[] = [];
   const flags = new Map<string, string[]>();
@@ -15,12 +19,12 @@ export function parse(argv: string[]): Args {
       pos.push(...argv.slice(i + 1));
       break;
     }
-    if (a.startsWith("--")) {
+    if (isFlag(a)) {
       const [k, inline] = a.slice(2).split(/=(.*)/s, 2) as [string, string | undefined];
       const next = argv[i + 1];
       let v = inline;
       if (v === undefined) {
-        if (next !== undefined && !next.startsWith("--")) {
+        if (next !== undefined && !isFlag(next) && next !== "--") {
           i++;
           v = next;
         } else v = "true";
