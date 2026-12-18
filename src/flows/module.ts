@@ -5,20 +5,24 @@
 // no workflow runs, the catalog has only what other modules add, tickets work as they always do, and its tables stay,
 // unread.
 
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { INVARIANT_RULES } from "../audit/invariant.ts";
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { argsProblem, argvOf, judgeTooled, tooledNamed } from "../cli/tooled.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
 import { GLANCE } from "../context/briefing.ts";
 import { CAPABILITIES } from "../context/capabilities.ts";
+import { FIND_SOURCES } from "../context/find.ts";
 import { MODULE_SCHEMA } from "../data/schema.ts";
 import { HOOK_ROUTES } from "../forge/hooks.ts";
 import { first, NEWS } from "../lead/wake.ts";
 import { isPerson } from "../lib/actor.ts";
+import { DEFAULT_DIRS } from "../lib/layers.ts";
 import type { Module } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { EVENT_TYPES } from "../nodes/events.ts";
-import { NODE_TYPES } from "../nodes/types.ts";
+import { NODE_TYPES, nodeTypes, readNodeSources } from "../nodes/types.ts";
 import { BASH_RULES } from "../policy/policy.ts";
 import { streamAutonomy } from "../tasks/autonomy.ts";
 import { LOOP_DECISIONS } from "../tasks/loop.ts";
@@ -35,6 +39,7 @@ import { DEVELOPMENT_NODE_TYPES } from "./nodes/development.ts";
 import { CORE_NODE_TYPES } from "./nodes/index.ts";
 import { advanceAll, forgetSensitive } from "./run.ts";
 import { shadowDecision, shipDevelopment } from "./shadow.ts";
+import { STARTERS } from "./starters.ts";
 import { isLocked, listWorkflows, PARAMS_LEVEL, STRUCTURE_LEVEL } from "./store.ts";
 import { guardTries } from "./tries.ts";
 import { fireTriggers } from "./triggers.ts";
@@ -49,6 +54,8 @@ export default {
   id: "flows",
   doc: "workflows: graphs of typed nodes (an agent's ticket, a script, a question, a choice, a loop, another workflow), every version kept and checked",
   register() {
+    // Its skill for the lead (defaults/skills/), which goes when the module does.
+    DEFAULT_DIRS.add(join(dirname(fileURLToPath(import.meta.url)), "defaults"));
     // core/command runs Radar's own tooled commands: the CLI's catalog and judge, handed to it here.
     const of = (name: string) => {
       const c = tooledNamed(name);
@@ -174,8 +181,29 @@ export default {
           `A run of the ${String(p.flow)} flow (${first(String(p.title ?? ""), 80)}) was stopped: flows became workflows. Start it again with radar flow start ${String(p.flow)} if it should go on.`,
       },
     );
+    // `radar find` reaches the node types (a plugin's included) and the starter workflows by what they're for.
+    FIND_SOURCES.add(({ home }) => {
+      readNodeSources(home);
+      // nodeTypes() lists each type's newest version first.
+      const latest = new Map<string, ReturnType<typeof nodeTypes>[number]>();
+      for (const t of nodeTypes()) if (!latest.has(t.id)) latest.set(t.id, t);
+      return [
+        ...[...latest.values()].map((t) => ({
+          kind: "node type",
+          name: t.id,
+          what: `${t.title}: ${t.summary} ${t.use} ${(t.keywords ?? []).join(" ")}`,
+          use: `radar flow type ${t.id}`,
+        })),
+        ...STARTERS.map((s) => ({
+          kind: "starter workflow",
+          name: s.id,
+          what: `${s.title}. ${s.about}`,
+          use: `radar flow starters ${s.id}`,
+        })),
+      ];
+    });
     GLANCE.add(
-      '- *Workflows*: `radar flow` (graphs of typed nodes: an agent\'s ticket, a script, a question for the person, a switch, a wait, a loop, a group, another workflow, triggers on a schedule or an event; `radar flow guide` explains the language, `radar flow types` and `radar flow type <type>` the nodes, `radar flow starters` workflows to begin from: save one with `radar flow set <name> --from <starter> --why "…"`), `radar flow show <name>` (in run order, with each node\'s numbers), `radar flow numbers <name>` (with each edge taken), `radar flow why <run>` (where a run went wrong, most certain first), `radar flow dry-run <name> [--replay <run>] [--assume node=outcome]` (the path a version takes, nothing filed or sent), `radar flow events` (what a trigger or wait can name), `radar flow shadow` (the development loop\'s decisions beside what the development workflow\'s params would choose), `radar flow runs`, `radar flow run <id>`. Change one by operations with `radar flow edit <name> --ops \'<json>\' --why "…" --hypothesis "…"` or save a whole document with `radar flow set <name> --file <path> --why "…"` (checked whole before it saves; `--removes a,b` to drop nodes on purpose; `--draft` to save without making it live; `radar flow promote|rollback|restore`; `radar flow try <name> --version <n> --share 20 --why "…"` sends a share of new runs to a candidate beside the live one, and `radar flow try <name>` compares them once each side has 5 finished runs: promote the winner, or `--stop`). You change params and roles at autonomy 3 and the structure at 4 (General\'s ceiling, which the person sets, not its level); below that, save it with `--draft` and ask the person to promote it. Start one with `radar flow start <name> --title "…" [--input k=v]…` (its work is filed as you), resume a stuck one with `radar flow resume <id> [--at node] [--latest] --why "…"`, stop one with `radar flow stop <id> --why "…"`. A stuck run is news to you, and so is a version you made that broke a guardrail (Radar puts its parent back) or a candidate you tried that broke one (Radar stops the try). A locked workflow is the person\'s.',
+      '- *Workflows* (`flows`): `radar flow` (graphs of typed nodes), `radar flow guide|types|starters`, `radar flow show|numbers|why|dry-run <name>`, `radar flow edit|set|try <name> --why "…"`, `radar flow start|resume|stop`.',
     );
     // Locking a workflow decides what the lead may change, so it's the person's; setLocked refuses an agent's actor too.
     BASH_RULES.add({

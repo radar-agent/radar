@@ -1,6 +1,7 @@
 ---
 name: landing
 description: Where finished work goes. By default, a pull request; or landed locally on a trunk (a branch that collects work and goes out as one PR). Setting where a ticket, epic, repo or stream lands; the trunk commands and when each may push or rewrite. Use when the person wants work kept local or stacked, a trunk needs landing, rebasing or opening as a PR, or a ticket didn't land.
+roles: [lead]
 ---
 # Landing
 

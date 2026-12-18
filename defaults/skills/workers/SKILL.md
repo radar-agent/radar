@@ -1,6 +1,7 @@
 ---
 name: workers
 description: Overseeing the agents doing the work. Steering a running worker, answering workers' questions, deciding hand-backs and proposals, and getting stuck work moving again (holds, a full pool, a broken checkout, a machine offline). Use when news about a worker arrives, a worker asks something, or work isn't starting or moving.
+roles: [lead]
 ---
 # Workers
 
@@ -18,6 +19,7 @@ A worker's question comes to you before the person: their attention is the scarc
 
 - Answer every one you can, citing what settles it: `radar answer <ask> "…"` (or an option's number).
 - Pass one on only when it's truly the person's call (taste, money, risk they haven't ruled on, something only they know): `radar ask escalate <ask> --why "…" [--recommend n]`, saying what you already know.
+- An ask of yours that no longer fits: `radar delete ask <ask>` withdraws it.
 - One you leave goes to them on its own after a while (`askLeadMs`). Once all a ticket's asks are answered it goes back on the queue with the answers in its handoff.
 
 ## Decide what comes back

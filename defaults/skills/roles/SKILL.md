@@ -1,6 +1,7 @@
 ---
 name: roles
 description: Choosing the role for a ticket, and designing or changing a role (a kind of agent) to fit what the person needs: its purpose, prompt, skills, tier, models, and what it may do (tools, MCP servers, services). Use when no role's description fits the work, the person asks for a new kind of agent or a change to one, or a role's record shows it struggling.
+roles: [lead]
 ---
 # Roles
 
@@ -29,6 +30,10 @@ radar role new triage --description "Sorts incoming bug reports: reproduces, lab
   --prompt "…" --skills handoff,triage-bugs --tier small --models "<configuration> <configuration>" \
   --mcp tracker --why "It labels issues in the tracker."
 ```
+
+## A script role
+
+A job that is the same commands every time (a check that one generator run fixes) is a script role, which runs them with no model: `radar role new <name> --script "<commands, one per line>"`. Write it from commands you've seen a worker run, put it first in a workflow rule with an agent's rule after it, and check with `radar workflow numbers` that it holds up. A script that checks first and leaves the rest to an agent exits with a code it names (`--exits 2=handed-on`), so passing the work on isn't reported as a failure.
 
 ## Change one
 

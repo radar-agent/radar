@@ -46,7 +46,7 @@
     "radar": "node src/cli/main.ts",
     "test": "node --import ./test/setup.ts --test --test-reporter=spec \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit && pnpm --filter @radar/web typecheck",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-defaults.ts",
     "build:web": "pnpm --filter @radar/web build",
     "dev:web": "pnpm --filter @radar/web dev",
     "lint": "biome ci --error-on-warnings .",

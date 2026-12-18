@@ -1,6 +1,7 @@
 ---
 name: models
 description: Choosing which configuration (harness/connection/model@effort) runs a ticket or a role, by cost, speed, review record and privacy; keeping fallbacks; when small models fit. Use when filing work that needs a particular model, setting a role's model list, or when a connection hits a limit or a spending cap.
+roles: [lead]
 ---
 # Models
 

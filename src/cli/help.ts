@@ -17,7 +17,7 @@ export const SECTIONS: Section[] = [
   {
     id: "radar",
     title: "radar — a local orchestrator for AI coding agents\n",
-    entries: ["init", "demo", "", "now", "stop", "events", "registry add", "registry list"],
+    entries: ["init", "demo", "", "now", "find", "stop", "events", "registry add", "registry list"],
   },
   {
     id: "tickets",
@@ -28,6 +28,7 @@ export const SECTIONS: Section[] = [
       "ready",
       "show",
       "status",
+      "status#2",
       "block",
       "relate",
       "note",

@@ -7,7 +7,10 @@ import { out, stopMessage } from "../output.ts";
 
 export default defineCommand({
   name: "status",
-  help: `radar status <id> <status> [--why "…"]   ${STATUSES.join(" | ")}; --why with backlog: what it waits on; with done or cancelled: why it closed`,
+  help: [
+    `radar status <id> <status> [--why "…"]   ${STATUSES.join(" | ")}; --why with backlog: what it waits on; with done or cancelled: why it closed`,
+    "radar status <id> todo        stop a running worker: its ticket goes back in the queue",
+  ],
   context: { proc: "cli", console: "info" },
   run: (c, a) => {
     const id = need(a.pos[0], "ticket id");

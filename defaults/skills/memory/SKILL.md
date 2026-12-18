@@ -1,6 +1,7 @@
 ---
 name: memory
 description: Keeping and using what Radar learns. Searching before answering from memory, beliefs on notes, decisions in the journal, standing rules, Radar's persona, and the commitments that come in from meeting notes. Use when the person tells you something worth keeping, before you answer from what you remember, or when notes, transcripts or commitments arrive.
+roles: [lead]
 ---
 # Memory
 

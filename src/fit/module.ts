@@ -7,6 +7,8 @@
 // needs, the person's floors and expected cost (route.ts), in shadow until the person turns it on (`radar fit
 // routing`, `radar fit why`). Without this module tickets carry no profile, nothing is graded, learned or chosen by
 // fit, every role runs its list as written, and its tables stay, unread.
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { INVARIANT_RULES } from "../audit/invariant.ts";
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
@@ -17,6 +19,7 @@ import { MODULE_SCHEMA } from "../data/schema.ts";
 import { ABILITY_PRIORS, MODEL_FACTS } from "../harness/priors.ts";
 import { ROUTE_ADVISORS } from "../harness/routes.ts";
 import { NEWS } from "../lead/wake.ts";
+import { DEFAULT_DIRS } from "../lib/layers.ts";
 import type { Module } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { BASH_RULES } from "../policy/policy.ts";
@@ -59,6 +62,8 @@ export default {
   id: "fit",
   doc: "each ticket's kind, difficulty and size, how its work went, what each configuration can do, and choosing among a role's configurations by it",
   register() {
+    // Its skill for the lead (defaults/skills/), which goes when the module does.
+    DEFAULT_DIRS.add(join(dirname(fileURLToPath(import.meta.url)), "defaults"));
     MODULE_SCHEMA.add(new URL("./data/migrations/", import.meta.url));
     INVARIANT_RULES.add(...FIT_INVARIANTS);
     WORK_KINDS.add(...KINDS);
@@ -224,19 +229,10 @@ export default {
       return p ? profileLine(p) : null;
     });
     GLANCE.add(
-      "- *Profiles of work*: `radar new … --kind code|research|writing|review|planning --facets coupling=n,openness=n,novelty=n,checkability=n,movement=n --size 45m` (every ticket you file: `radar fit kinds` gives each kind's anchors and what each facet asks, 0 to 5), `radar fit score <id> …` (again, when what it is turns out different), `radar fit show <id>`, `radar fit report` (how work went by kind, difficulty and size), `radar fit abilities [--kind k]` (each configuration's ceiling and horizon, learned), `radar fit why <id>` (why a run started on its configuration, and what fit would have chosen), `radar fit compare` (choosing by them, judged on logged choices), `radar fit routing` (whether fit chooses, and the floors: the person's), `radar fit tree <id>` (what work nothing cleared was reduced or split into, and why it stopped), `radar fit run <id> --why \"…\"` (run it as it is, once the stop rules asked), `radar fit limits` (depth and budget for that: the person's).",
+      "- *Profiles of work* (`fit`): `--kind`, `--facets` and `--size` on every ticket you file (`radar fit kinds` has the scale), `radar fit why|show|tree <id>`, `radar fit abilities|report`.",
     );
     OPERATING.add(
-      "**Profile every ticket you file.** Give its kind (`--kind`), the facets of its difficulty (`--facets`, each 0 to 5: coupling, how many parts it touches; openness, how much is still to decide; novelty, whether there's a pattern to copy; checkability, whether a test proves it, high is easier; movement, whether the target shifts) and an expert's time for it (`--size 45m`). Score the work, not the model: a profile never names a configuration, and stakes go in `--risk`, not in difficulty. A brief with `Files:`, `Lines:` and a test is low on openness and high on checkability by construction. When a plan lands, Radar lowers the ticket's openness itself; when the work turns out different from what you scored, `radar fit score <id>` again (the old profile is kept). Radar grades how each ticket's work went once it ends, and `radar fit report` says how well the profiles predicted it.",
-    );
-    OPERATING.add(
-      "**What each configuration can do.** `radar fit abilities [--kind code]` gives every configuration's ceiling (the difficulty it does 80% of the time) and horizon (the size it does 80% of the time) per kind, learned daily from how its work went and started from public benchmarks, each with its uncertainty and where it came from (\"prior: Epoch AI; 34 runs here\"). Lean on the p20 column, the cautious end: thin evidence shows as a wide ±. Read it when you set or suggest a role's list (`radar models route`); a ticket whose profile is above every ceiling on its role's list is work to plan or split first.",
-    );
-    OPERATING.add(
-      "**You never pick a model; fit does.** For a ticket with a profile, Radar chooses among its role's configurations itself: it drops one the work can't use, then one whose chance of success at its cautious end (p20) is below the person's floor for the ticket's risk and checkability, then picks the cheapest expected run, cost plus the chance of a miss times what a miss costs, with a little chance left to every one that cleared so choices can be compared. Your levers are the profile (`--kind`, `--facets`, `--size`), the risk, and the role's list; don't put `--model` on a ticket unless the person asked for that model, since a ticket that names one is never chosen for. `radar fit routing` says whether it's on, in shadow (it only records what it would have picked) or off, and the floors; all three are the person's. `radar fit why <ticket>` explains a run: every candidate's fit and p20, the floor, each one's run cost and expected cost, the pick, its runner-up and its chance, and what would have run in shadow. `radar fit compare` says, from logged choices, whether fit's way would have done better than what ran.",
-    );
-    OPERATING.add(
-      "**Work nothing clears is reduced or split, never run as it is.** With routing on, a ticket no configuration on its role's list clears doesn't start. Too difficult (above every ceiling): Radar files research when much is open, then a plan with `Files:`, the change, a `Test:` and what's out of scope, on the strongest configuration; the ticket waits on them, is rescored from the plan and routed again. Too big (past every horizon): a split, whose JSON chunks become child tickets with disjoint files running side by side and overlapping ones in order, and an integration check (the whole's tests and a fresh-eyes read of the combined work) before the whole is done. A chunk handing back `Found: …` lines adds them to the whole's notes and to the briefs of siblings not yet started. Stop rules end it: deeper than the person's depth (`radar fit limits`), a plan or chunk no easier than what it came from, the tree's ticket or token budget spent, a plan with no test twice, work already moved up after failing, or still beyond every model. Then the ticket waits in the backlog on a question (yours for depth, budget and progress; else the person's): `radar fit run <ticket> --why \"…\"` runs it as it is on the likeliest, or cancel it. `radar fit tree <ticket>` shows the tree, what it spent and why it stopped. In shadow you only hear what it would do.",
+      "**Profile every ticket you file, and leave the model to fit.** Radar picks a ticket's configuration from its profile (kind, facets, size) and its role's list, and reduces or splits work none can do; put `--model` on a ticket only when the person asked for that model. Load the `fit` skill before you file work.",
     );
   },
 } satisfies Module;

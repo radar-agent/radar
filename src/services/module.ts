@@ -2,6 +2,8 @@
 // (src/services/README.md). The module gives the lead their briefing, news and MCP servers, polls their sources from
 // the conductor, holds outgoing messages in the person's inbox, and brings the commands and the Services page's API.
 // Without it Radar connects to nothing outside itself, and everything else works.
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { HELP_SECTIONS } from "../cli/help.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
@@ -12,6 +14,7 @@ import { MCP_SOURCES } from "../harness/mcp.ts";
 import { TOOL_GUARDS } from "../hook/guards.ts";
 import { INBOX_SOURCES } from "../inbox/inbox.ts";
 import { NEWS } from "../lead/wake.ts";
+import { DEFAULT_DIRS } from "../lib/layers.ts";
 import type { Module } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { NODE_SOURCES } from "../nodes/types.ts";
@@ -33,20 +36,21 @@ const mcpCall = (name: string) => {
 };
 
 /** How the lead uses services, in its operating manual. */
-const MANUAL =
-  "**Connected services.** Your briefing's *Connected services* lists each service the person has connected (Google, Linear, Slack, an MCP server\u2026): what it gives, the `radar <service> <verb>` commands you may run and any MCP tools you have. Nothing else is connected, so don't offer what isn't listed; `radar connect` shows what could be, and connecting one is the person's. Workers don't reach services: put what a worker needs from one in its brief, and carry results back. On Claude Code you have Artifact tools: publish a page when the person would rather read or share one than scroll the tab, and never put secrets or a customer's data on one. A message held for the person's OK (`radar outbox` lists them) that no longer fits is yours to fix before they decide: `radar outbox revise <id> --body <file|->` replaces its text in place, `radar outbox withdraw <id> --why \"…\"` takes it back. Never file a second one beside it.";
-
 export default {
   id: "services",
   doc: "Connected services (Slack, Linear, Google, MCP servers): their briefing, news, sources, outbox and commands",
   register() {
+    // Its skill for the lead (defaults/skills/), which goes when the module does.
+    DEFAULT_DIRS.add(join(dirname(fileURLToPath(import.meta.url)), "defaults"));
     MODULE_COMMANDS.add(...COMMANDS);
     HELP_SECTIONS.add(HELP);
     UI_ROUTES.add(...ROUTES);
     INBOX_SOURCES.add({ kind: "outbox", label: "Messages waiting for your OK", items: outboxItems });
-    OPERATING.add(MANUAL);
+    OPERATING.add(
+      "**Connected services.** Your briefing's *Connected services* lists each service the person has connected, with the commands and MCP tools you may use; nothing else is connected, so don't offer what isn't listed. Workers don't reach services: put what a worker needs from one in its brief. The `services` skill has the rest.",
+    );
     GLANCE.add(
-      '- *Messages waiting for the person*: `radar outbox` (what you held for their OK and what came of each). Until they decide, `radar outbox revise <id> --body <file|-> [--why "…"]` replaces one\'s text in place (also one they sent back) and `radar outbox withdraw <id> --why "…"` takes it back; sending is theirs.',
+      "- *Messages waiting for the person* (`services`): `radar outbox`, `radar outbox revise|withdraw <id>` (sending is theirs).",
     );
     BRIEFING.add((c) => servicesBrief(c.db, allServices(c.cfg)));
     SETUP_PROBLEMS.add((c) => serviceProblems(c.db));

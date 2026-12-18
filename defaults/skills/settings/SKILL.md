@@ -1,6 +1,7 @@
 ---
 name: settings
 description: Changing how Radar works for the person. Finding the setting behind what they asked, changing the ones that are yours, telling them how to change the ones that are theirs, and when to ask first. Use when the person asks Radar to behave differently, or a workaround is standing in for a setting.
+roles: [lead]
 ---
 # Settings
 

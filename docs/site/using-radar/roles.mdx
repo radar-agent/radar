@@ -119,6 +119,7 @@ A **skill** is a folder of how-to instructions: a `SKILL.md`, plus any pages it 
 | `research` | Answering with sources |
 | `writing` | Writing for a reader, with a guide for each channel and audience ([writing](/docs/using-radar/writing)) |
 | `planning`, `workstreams`, `roles`, `models`, `workers`, `landing`, `pull-requests`, `settings`, `memory` | Radar's own job: how to plan work, drive a workstream, design a role, choose models, oversee workers, land work, handle pull requests, change settings and keep memory |
+| `flows`, `workflow-rules`, `plugins`, `services`, `trackers`, `fit`, `improving` | Radar's own job in the parts you can take out: building workflows, choosing which role runs each stage, plugins, connected services, issue trackers, profiling work, and testing changes to itself. Each ships with its part, and goes if that part is removed |
 
 Your own go in `~/.radar/skills/<name>/SKILL.md`; one with the same name as Radar's replaces it. Write one from the command line, or ask Radar to:
 
@@ -138,13 +139,27 @@ radar role set researcher --skills research,writing   # one skill, several roles
 radar role set analyst --skills ""                    # none: a smaller prompt
 ```
 
-On the **Roles** page, each role has a checkbox per skill. An agent sees only the skills its role names: nothing else is added. When a role's skills are short enough together (about 1,500 tokens), each `SKILL.md` goes into the agent's prompt whole. Past that, the agent gets a list of them, each with when to use it, and loads one with `radar skill <name>` when the work calls for it. The other pages in a skill's folder are always read on demand.
+On the **Roles** page, each role has a checkbox per skill. An agent starts with the skills its role names, and with any built-in or own skill that names the role in its front matter (`roles: [lead]`), so a skill can join a role without the role listing it. When a role's skills are short enough together (about 1,500 tokens), each `SKILL.md` goes into the agent's prompt whole. Past that, the agent gets a list of them, each with when to use it, and loads one with `radar skill <name>` when the work calls for it. The other pages in a skill's folder are always read on demand.
 
-Radar's own role works this way: its operating guide is a short map, and it loads the skill for each part of the job before doing that part.
+Radar's own role works this way: its operating guide is a short map, one line per part of the job with its main commands and the skill that has the rest, and it loads that skill before doing that part.
+
+### Finding what isn't in the prompt
+
+An agent isn't handed every command and skill up front, because a long prompt makes it worse at the task in front of it. It finds the rest when it needs it:
+
+- **`radar find "<what you want to do>"`** lists the commands, skills, settings, workflow node types and starter workflows for a job, best first, in the words people use ("stop a running worker" finds `radar status <id> todo`). Every agent that can run commands is told about it.
+- **Skills that fit the task.** When a worker starts on a ticket, Radar compares the ticket's title with the skills its role doesn't have. Up to two whose description says they're for that kind of work are named at the top of its task, each with how to load it. A skill marked for other roles (`roles: [lead]`) is never suggested to a worker.
+
+```sh
+radar find "what order should these PRs merge in"
+radar find "wait for a webhook in a workflow" --all
+```
 
 ### Is a skill being used?
 
-Every `radar skill <name>` is recorded, on every harness. `radar skill stats` shows, for each skill, how often it was loaded and by which roles, against how often each role started (`lead 3/12`: loaded in 3 of its 12 sessions). A skill that's never loaded is either not needed or not described well enough to be found: its `description` is what an agent decides by, so say there when to use it.
+Every `radar skill <name>` is recorded, on every harness. `radar skill stats` shows, for each skill, how often it was loaded and by which roles, against how often each role started (`lead 3/12`: loaded in 3 of its 12 sessions). A skill that's never loaded is either not needed or not described well enough to be found: its `description` is what an agent decides by, so say there when to use it, ending with a "Use when…" sentence.
+
+Every `radar find` is recorded too. Under the skills, `radar skill stats` lists what agents looked for and found nothing for: each is a skill to write, or a command whose help should say what it's for in plainer words.
 
 ```sh
 radar skill list              # every skill, where it came from (built-in, yours, made by Radar), and when to load it

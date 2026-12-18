@@ -12,8 +12,9 @@ import { helpFor, helpText, sections, sectionText } from "../src/cli/help.ts";
 import { APP_ROOT } from "../src/lib/home.ts";
 
 const DIR = join(APP_ROOT, "src", "cli", "commands");
-/** Files under commands/ that hold no command: the registry, the help command's factory, a folder's shared helpers. */
-const NOT_COMMANDS = new Set(["index.ts", "help.ts", "shared.ts"]);
+/** Files under commands/ that hold no command: the registry, the factories of the commands made with the list they read
+ *  (help, find), a folder's shared helpers. */
+const NOT_COMMANDS = new Set(["index.ts", "help.ts", "find.ts", "shared.ts"]);
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => {
