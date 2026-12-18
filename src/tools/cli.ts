@@ -6,19 +6,16 @@
 import { execFile } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import { Value } from "typebox/value";
 import { flag } from "../cli/args.ts";
-import { type Command, type CommandTool, defineCommand } from "../cli/command.ts";
-import { commands } from "../cli/commands/index.ts";
+import { defineCommand } from "../cli/command.ts";
 import { dispatch } from "../cli/dispatch.ts";
+import { judgeTooled, shellLine, type Tooled, tooled, toolName } from "../cli/tooled.ts";
 import { openDb } from "../data/db.ts";
-import { TOOL_GUARDS } from "../hook/guards.ts";
 import { loadConfig } from "../lib/config.ts";
 import { defaultHome, ensureHome } from "../lib/home.ts";
-import { BIN, shq } from "../lib/self.ts";
+import { BIN } from "../lib/self.ts";
 import { codeStamp, RADAR_VERSION } from "../lib/version.ts";
-import { type Call, decide } from "../policy/policy.ts";
-import { loadRole } from "../roles/roles.ts";
+import type { Call } from "../policy/policy.ts";
 
 /** The MCP server's name: its tools reach agents as `mcp__radar__<tool>`. */
 export const SERVER = "radar";
@@ -26,34 +23,6 @@ export const SERVER = "radar";
 const CALL_MS = 10 * 60_000;
 /** The most of a command's output a tool call hands back. */
 const MAX_OUT = 60_000;
-
-type Tooled = Command & { tool: CommandTool };
-/** A command's tool name: its words joined by `_` (`pr show` is `pr_show`). */
-export const toolName = (c: Pick<Command, "name">) => c.name.replace(/ /g, "_");
-/** Every command offered as a tool. */
-export const tooled = (): Tooled[] => commands().filter((c): c is Tooled => !!c.tool && !c.hidden);
-
-/** The words after `radar` that a call's arguments make: the command's name, each flag as `--name=value` (so a value
- *  starting with `--` stays a value), then its words after `--`. */
-export function argvOf(c: Tooled, args: Record<string, unknown>): string[] {
-  const pos = c.tool.pos ?? [];
-  const flags: string[] = [];
-  for (const [k, v] of Object.entries(args)) {
-    if (pos.includes(k) || v === undefined || v === null || v === false) continue;
-    const f = `--${k.replace(/_/g, "-")}`;
-    if (v === true) flags.push(f);
-    else for (const x of Array.isArray(v) ? v : [v]) flags.push(`${f}=${String(x)}`);
-  }
-  const words = pos.flatMap((k) => {
-    const v = args[k];
-    return v === undefined || v === null || v === "" ? [] : (Array.isArray(v) ? v : [v]).map(String);
-  });
-  return [...c.name.split(" "), ...flags, ...(words.length ? ["--", ...words] : [])];
-}
-
-/** A word as the shell would take it: quoted only when it must be. The policy reads quoted text as text, never as a
- *  command (a note that mentions `git push` isn't a push), so a command's own words stay bare for its rules to see. */
-const word = (w: string) => (/^[\w./:=@%+,#-]+$/.test(w) ? w : shq(w));
 
 /** The tool a call names, as `mcp__radar__<tool>`, or null. */
 const named = (name: string): Tooled | null => {
@@ -64,50 +33,30 @@ const named = (name: string): Tooled | null => {
 /** A call to one of Radar's tools as the shell command it runs, for the policy (CALL_AS); null for any other call. */
 export function asShell(call: Call): Call | null {
   const c = named(call.name);
-  if (!c) return null;
-  // A flag's name stays bare and only its value is quoted (--why='…'), as a person would type it.
-  const shell = (w: string) => {
-    const f = /^(--[\w-]+=)(.*)$/s.exec(w);
-    return f ? `${f[1]}${word(f[2] as string)}` : word(w);
-  };
-  return { tool: "bash", name: "Bash", input: { command: `radar ${argvOf(c, call.input).map(shell).join(" ")}` }, cwd: call.cwd };
+  return c ? { tool: "bash", name: "Bash", input: { command: shellLine(c, call.input) }, cwd: call.cwd } : null;
 }
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 type Answer = { content: { type: "text"; text: string }[]; isError?: boolean };
 const text = (t: string, isError = false): Answer => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
 
-/** A call judged: the words after `radar` it runs, or why it doesn't run. Its arguments are checked against its
- *  schema, then the command is judged by the policy and the modules' guards as the agent's own shell command would be
- *  (a harness whose hook doesn't see MCP calls gets no way around them). */
+/** A call judged as the agent's own shell command would be (src/cli/tooled.ts): a harness whose hook doesn't see MCP
+ *  calls gets no way around the policy. */
 export function judgeCall(
   name: string,
   args: Record<string, unknown>,
   env: NodeJS.ProcessEnv = process.env,
 ): { argv: string[] } | { refused: string } {
-  const c = tooled().find((x) => toolName(x) === name);
-  if (!c) return { refused: `no tool ${name}: run \`radar help\` in the shell` };
-  if (!Value.Check(c.tool.params, args)) {
-    const why = [...Value.Errors(c.tool.params, args)]
-      .slice(0, 3)
-      .map((e) => `${e.instancePath || "/"} ${e.message}`)
-      .join("; ");
-    return { refused: `the arguments don't fit: ${why}` };
-  }
   const home = ensureHome(defaultHome());
   const db = openDb(home.db);
   try {
-    const role = loadRole(home, env.RADAR_ROLE || "lead");
-    const cfg = loadConfig(home);
-    const call = asShell({ tool: "other", name: `mcp__radar__${name}`, input: args, cwd: process.cwd() }) as Call;
-    let d = decide(call, role, home, { attribution: cfg.attribution });
-    const gc = { db, cfg, role, actor: `agent:${role.name}`, ticket: env.RADAR_TICKET ?? null };
-    for (const g of TOOL_GUARDS.list()) {
-      if (!d.allow) break;
-      const reason = g.check?.(call, gc);
-      if (reason) d = { allow: false, reason };
-    }
-    return d.allow ? { argv: argvOf(c, args) } : { refused: `refused: ${d.reason}` };
+    const role = env.RADAR_ROLE || "lead";
+    return judgeTooled(
+      { db, home, cfg: loadConfig(home) },
+      { role, actor: `agent:${role}`, ticket: env.RADAR_TICKET ?? null, cwd: process.cwd() },
+      name,
+      args,
+    );
   } finally {
     db.close();
   }
