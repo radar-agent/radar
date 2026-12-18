@@ -256,7 +256,7 @@ test("a drafted review keeps its own copies of its screenshots, and they're uplo
   );
   assert.equal(gh.attached.size, 0, "nothing leaves before the person says so");
   rmSync(shot);
-  const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.includes("review-draft:acme/app#9"));
+  const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.some((r) => r.startsWith("review-draft:acme/app#9|")));
   assert.ok(ask);
   answerAsk(w.db, "human:t", ask.id, { choice: 0 }, { gh });
   assert.equal(gh.attached.size, 1, "one picture, linked twice");

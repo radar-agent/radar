@@ -164,7 +164,7 @@ export const openTiedTickets = (
      ORDER BY created_at`,
   ).all(pr.own ?? "", `%"pr:${pr.key}"%`, pr.repo ?? "", pr.head ?? "", pr.reviewBranch ?? "", pr.key) as TiedTicket[];
 
-/** Open asks about a PR: one whose context names it (`pr-escalation:<key>|…`, `pr-close:<key>|…`, `review-draft:<key>`),
+/** Open asks about a PR: one whose context names it (`pr-escalation:<key>|…`, `pr-close:<key>|…`, `review-draft:<key>|<head>`),
  *  or one on any of `tickets`. */
 export const openAsksAboutPr = (db: Db, key: string, tickets: string[]): { id: string }[] =>
   stmt(

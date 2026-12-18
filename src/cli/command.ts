@@ -122,7 +122,14 @@ export function textWords(commands: readonly Command[], argv: string[]): boolean
       } else if (a === "-p" && argv[i + 1]) i++;
       else if (a !== "-f") pos.push(i);
     }
-    return { pos, values, r: resolve(commands, pos.map((i) => argv[i] as string)) };
+    return {
+      pos,
+      values,
+      r: resolve(
+        commands,
+        pos.map((i) => argv[i] as string),
+      ),
+    };
   };
   // Read again with the flags the command declares as text, which take their next word whatever it looks like.
   const first = scan();

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { situation } from "../src/context/situation.ts";
 import type { PrSnap } from "../src/forge/forge.ts";
-import { answerAsk, listAsks } from "../src/inbox/asks.ts";
+import { answerAsk, getAsk, listAsks } from "../src/inbox/asks.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { advanceClock, setClock } from "../src/lib/time.ts";
 import { decide } from "../src/policy/policy.ts";
@@ -231,6 +231,27 @@ test("a finding that survives two rounds goes to the lead instead of a third rou
   assert.match(getTicket(w.db, t)?.handoff ?? "", /flaky on Mondays/);
 });
 
+test("an escalated finding that clears takes its ask with it", () => {
+  const { gh, c } = setup();
+  const failing = (at: string) => snap(1, { headSha: "s1", updatedAt: at, checks: [{ name: "e2e", state: "fail", url: null }] });
+  gh.set(failing("t1"));
+  syncPrs(c);
+  const t = getPr(w.db, "acme/app#1")?.ticket as string;
+  runRound(t);
+  gh.set(failing("t2"));
+  syncPrs(c);
+  runRound(t);
+  gh.set(failing("t3"));
+  assert.equal(syncPrs(c).escalated.length, 1);
+  const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.some((x) => x.startsWith("pr-escalation:")));
+  assert.ok(ask);
+  // The check passes on its own (a rerun): the question the lead was asked has no subject left.
+  gh.set(snap(1, { headSha: "s1", updatedAt: "t4", checks: [{ name: "e2e", state: "pass", url: null }] }));
+  syncPrs(c);
+  assert.equal(getAsk(w.db, ask.id)?.status, "withdrawn");
+  assert.match(getAsk(w.db, ask.id)?.answer ?? "", /gone from the PR/);
+});
+
 test("a requested review becomes a reviewer ticket; its review is drafted, and posted when the person says so", () => {
   const { gh, c } = setup();
   gh.asked = [snap(9, { author: "sam", headRef: "sam/thing" })];
@@ -246,7 +267,7 @@ test("a requested review becomes a reviewer ticket; its review is drafted, and p
   });
   assert.match(msg, /drafted/);
   assert.equal(gh.calls.review, 0, "nothing posted under the person's name yet");
-  const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.includes("review-draft:acme/app#9"));
+  const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.some((r) => r.startsWith("review-draft:acme/app#9|")));
   assert.ok(ask);
   answerAsk(w.db, "human:t", ask.id, { choice: 0 }, { gh });
   assert.equal(gh.calls.review, 1);
@@ -262,8 +283,36 @@ test("a requested review becomes a reviewer ticket; its review is drafted, and p
     1,
     "the same head commit isn't reviewed twice",
   );
-  assert.equal(listAsks(w.db, { status: "open" }).filter((a) => a.context.includes("review-draft:acme/app#9")).length, 0);
+  assert.equal(listAsks(w.db, { status: "open" }).filter((a) => a.context.some((r) => r.startsWith("review-draft:acme/app#9|"))).length, 0);
   assert.equal(gh.calls.review, 1);
+});
+
+test("a new head's draft review replaces the older one's ask: one ask per PR, and it posts the draft it asked about", () => {
+  const { gh, c } = setup();
+  gh.asked = [snap(9, { author: "sam", headRef: "sam/thing", headSha: "a".repeat(40) })];
+  syncPrs(c);
+  const draft = (body: string) => {
+    const row = getPr(w.db, "acme/app#9");
+    w.db.prepare("UPDATE tickets SET status = 'in_progress' WHERE id = ?").run(row?.ticket ?? "");
+    submitReview(c, `agent:worker-${row?.ticket}`, row as never, { event: "REQUEST_CHANGES", body, comments: [] });
+  };
+  const open = () => listAsks(w.db, { status: "open" }).filter((a) => a.context.some((r) => r.startsWith("review-draft:acme/app#9|")));
+  draft("Review of the first head");
+  const first = open();
+  assert.equal(first.length, 1);
+  // The author pushes; Radar reads the new head and drafts again.
+  w.db.prepare("UPDATE prs SET head_sha = ? WHERE key = 'acme/app#9'").run("b".repeat(40));
+  draft("Review of the second head");
+  const now = open();
+  assert.equal(now.length, 1, "the older head's ask is withdrawn, not left open");
+  assert.notEqual(now[0]?.id, first[0]?.id);
+  assert.match(getAsk(w.db, first[0]?.id ?? "")?.answer ?? "", /superseded by/);
+  answerAsk(w.db, "human:t", now[0]?.id ?? "", { choice: 0 }, { gh });
+  assert.equal(
+    (gh.posted.at(-1) as { body?: string } | undefined)?.body,
+    "Review of the second head",
+    "the draft of the head the ask was about",
+  );
 });
 
 test("workItems: bots are marked, outdated and resolved threads are ignored, a failure past the first 100 checks still counts", () => {
@@ -595,7 +644,7 @@ test("a reviewer reviews; it never changes the branch: refused by the guardrails
   );
   assert.equal(gh.calls.review, 0);
   assert.match(
-    listAsks(w.db, { status: "open" }).find((a) => a.context.includes("review-draft:acme/app#9"))?.question ?? "",
+    listAsks(w.db, { status: "open" }).find((a) => a.context.some((r) => r.startsWith("review-draft:acme/app#9|")))?.question ?? "",
     /approves the PR/,
   );
   // Everything that changes the PR is for Radar's own PRs; on one under review the reviewer only writes its review.

@@ -467,6 +467,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
     return;
   }
   if (snap.changedFiles === 0) return emptyPr(c, actor, row, snap, a.all);
+  withdrawCleared(c.db, actor, row.key, a.all);
   const t0 = row.ticket ? getTicket(c.db, row.ticket) : null;
   // Waiting on a decision: the person's on closing it (superseded, or nothing beyond its base), or the lead's on its
   // last round's case (already-done, propose). No round, step-back or escalation until it's made; new findings wait
@@ -601,6 +602,18 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
 
 /** Findings that survived two rounds, set aside and put to the lead in one ask: "try once more" (any guidance goes to
  *  the worker) gives every one of them one more round. Unanswered within askLeadMs, it goes on to the person. */
+/** Withdraws the PR's open escalation asks none of whose findings is in its latest read (`items`): fixed, or the head
+ *  moved on. A finding that survives two rounds again gets an ask of its own. */
+function withdrawCleared(db: Db, actor: Actor, key: string, items: Item[]) {
+  const now = new Set(items.map((i) => i.key));
+  const prefix = `pr-escalation:${key}|`;
+  for (const a of listAsks(db, { status: "open" })) {
+    const asked = a.context.filter((r) => r.startsWith(prefix)).map((r) => r.slice(prefix.length));
+    if (asked.length && !asked.some((k) => now.has(k)))
+      withdrawAsk(db, actor, a.id, "the finding it asked about is gone from the PR (fixed, or a new head)");
+  }
+}
+
 function escalate(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, over: Item[], report: SyncReport) {
   for (const i of over) prItems.patch(c.db, { pr: row.key, item: i.key }, { disposition: "escalated", at: nowMs() });
   const what =
@@ -1417,7 +1430,9 @@ export function submitReview(
       { choice: "Don't post it", cost: "none", risk: "the author keeps waiting on your review" },
     ],
     recommend: 0,
-    context: [row.url, `review-draft:${row.key}`],
+    // One draft ask per PR: a draft of a newer head replaces the older one's ask.
+    context: [row.url, `review-draft:${row.key}|${sha}`],
+    supersedes: `review-draft:${row.key}`,
     ticket: row.ticket ?? undefined,
   });
   event(c.db, actor, "pr_review_drafted", row.ticket, { pr: row.key, ask: ask.id });

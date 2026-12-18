@@ -13,7 +13,7 @@
 // answered or withdrawn. Any other ticket stays where it is: what runs is the lead's call, and the lead hears the answer.
 
 import { type Actor, type Db, event, tx } from "../data/db.ts";
-import { askedTicketsAnswered, openAskLike } from "../data/queries/asks.ts";
+import { askedTicketsAnswered, openAskLike, openAsksAbout } from "../data/queries/asks.ts";
 import * as asks from "../data/tables/asks.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
@@ -66,6 +66,10 @@ export type NewAsk = {
   /** Who it goes to first, when not by who's asking (firstStop): Radar's own questions that the lead can settle, such
    *  as a PR finding that survived two rounds, go to the lead, and on to the person after askLeadMs. */
   for?: Ask["for_whom"];
+  /** The subject this ask replaces older asks about (`review-draft:<pr>`): an open ask whose context has the ref
+   *  `<subject>` or `<subject>|…` (the same subject at an older state, such as an earlier head) is withdrawn as
+   *  superseded, so at most one ask about it is open. Its own refs should be `<subject>|<state>`. */
+  supersedes?: string;
 };
 
 const LEAD = "agent:lead";
@@ -83,7 +87,8 @@ export function parseOption(s: string): Option {
  *  returned. */
 export function createAsk(db: Db, actor: Actor, a: NewAsk): Ask {
   if (!a.question?.trim()) throw new MemoryError("an ask needs a question");
-  const waiting = a.ticket ? openAskLike(db, a.ticket, a.question.trim()) : undefined;
+  // The same question still open is this ask, unless it replaces older asks about its subject (those it supersedes).
+  const waiting = a.ticket && !a.supersedes ? openAskLike(db, a.ticket, a.question.trim()) : undefined;
   if (waiting) return getAsk(db, waiting.id) as Ask;
   const options = a.options ?? [];
   if (options.some((o) => !o.choice?.trim())) throw new MemoryError("every option needs a choice");
@@ -96,6 +101,7 @@ export function createAsk(db: Db, actor: Actor, a: NewAsk): Ask {
   const to = a.for ?? firstStop(actor);
   return tx(db, () => {
     const id = a.id ?? newId("ask", (x) => Boolean(getAsk(db, x)));
+    const older = a.supersedes ? openAsksAbout(db, a.supersedes) : [];
     asks.insert(db, {
       id,
       ticket: a.ticket ?? null,
@@ -110,6 +116,7 @@ export function createAsk(db: Db, actor: Actor, a: NewAsk): Ask {
     });
     index(db, "ask", `ask:${id}`, a.question, [a.why ?? "", ...options.map((o) => o.choice)].join("\n"));
     event(db, actor, "asked", a.ticket ?? null, { ask: id, question: a.question, for: to });
+    for (const old of older) withdrawAsk(db, actor, old, `superseded by ${id}`);
     return getAsk(db, id) as Ask;
   });
 }
@@ -157,7 +164,7 @@ export function answerAsk(
       postDraft(
         { db, gh: deps.gh ?? forgeFor({ db, home: defaultHome(), cfg: loadConfig(defaultHome()) }) },
         actor,
-        ref.slice("review-draft:".length),
+        ...(ref.slice("review-draft:".length).split("|") as [string, string?]),
       );
   // A grant applies before the ask counts as answered: a role that no longer loads keeps the ask open.
   for (const ref of ask.context)

@@ -67,7 +67,8 @@ export function argsProblem(c: Tooled, args: Record<string, unknown>, o: { parti
   // Only the command's own arguments: an unknown name would reach the command line as a flag the schema never checked.
   const known = Object.keys((schema as { properties?: Record<string, unknown> }).properties ?? {});
   const unknown = Object.keys(args).filter((k) => !known.includes(k));
-  if (unknown.length) return `${c.name} takes no ${unknown.map((k) => JSON.stringify(k)).join(", ")} (it takes ${known.join(", ") || "nothing"})`;
+  if (unknown.length)
+    return `${c.name} takes no ${unknown.map((k) => JSON.stringify(k)).join(", ")} (it takes ${known.join(", ") || "nothing"})`;
   const errors = [...Value.Errors(o.partial ? { ...schema, required: [] } : schema, args)];
   return errors.length
     ? errors
