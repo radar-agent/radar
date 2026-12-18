@@ -1,9 +1,15 @@
 ---
 title: Autonomy and holds
-description: Choose where you want to say yes before work starts and where Radar may go ahead on its own, for each workstream, and stop work when it should wait.
+description: Choose how much of the work waits for you, from every decision to none, for each workstream and each kind of action, and stop work when it should wait.
 ---
 
-You choose where a person decides, and Radar drives everything else. Each workstream has an **autonomy level**: how much it may decide for itself, from "only I start work here" to "plan and start your own next batch". When work has to stop, you **hold** it, and it starts nothing new until you say so.
+As much or as little as you want. Turn it up and Radar runs whole processes end to end; turn it down and it drafts while you decide. Either way it stops at the line you drew.
+
+Each kind of decision has its own setting: how far a workstream may plan for itself, whether a message to other people waits for you, whether Radar may change its own workflows and tune its own agents. Radar works inside these limits and can't widen them: it may move a workstream's level only up to the ceiling you set, and only you change a ceiling, a pin or what a service may send on its own. Every action an agent takes still passes Radar's guardrail, whatever the settings. Merging a pull request has no setting: it stays yours.
+
+<Checkpoints />
+
+The rest of this page is the detail. Each workstream has an **autonomy level**: how much it may decide for itself, from "only I start work here" to "plan and start your own next batch". When work has to stop, you **hold** it, and it starts nothing new until you say so.
 
 **Assumes** the [quickstart](/docs/quickstart) and, for a stream of its own, a [workstream](/docs/automation/workstreams). **Needs** nothing else.
 
@@ -71,7 +77,7 @@ radar autonomy
 | Pull requests | Approve or merge a pull request | Never Radar's: it has no command for it. | Always yours |
 | Messages | Send messages others will read (Slack, email…) without the person's OK | What Radar writes to other people goes out at once. A message that appears as you always waits. | Each service's grant: `radar services set <id> --grant <verb>=auto` |
 | Improving itself | Tune its roles (prompt, description, skills, tools, budget, model) from tests on real work | Radar tries one change at a time to a role, or another model for it, on a share of real tasks within your budget. It applies what does better, tells you what got better and what got worse, records every try on the role (`radar improve history <role>`), and undoes a change that doesn't hold up. Widening a role's tools is tried only at the `drive` ceiling. | `radar improve level off\|propose\|apply`, pins and budget ([Radar improving itself](/docs/automation/improving)) |
-| Improving itself | Change the workflows you design, and make a change live | Radar changes a workflow's settings (limits, timeouts, which role an agent step runs) and, at the higher ceiling, its shape (its steps, what starts each, how it ends). Below that it saves a draft and asks you to make it live. Every change is a version you can put back, and a change it tries on a share of runs rolls back by itself if it does worse ([Workflows](/docs/automation/flows)). | General's ceiling: 3 for settings, 4 for shape: `radar stream set general --autonomy-max 4`. `radar flow lock <name>` keeps one as you set it. Yours alone |
+| Improving itself | Change the workflows you design, and make a change live | Radar changes a workflow's settings (limits, timeouts, which role an agent step runs) and, at the higher ceiling, its shape (its steps, what starts each, how it ends). Below that it saves a draft and asks you to make it live. Every change is a version you can put back. A change Radar made goes back by itself if it breaks a guardrail the version before it kept, and a try Radar started stops by itself the same way ([Workflows](/docs/automation/flows)). | General's ceiling: 3 for settings, 4 for shape: `radar stream set general --autonomy-max 4`. `radar flow lock <name>` keeps one as you set it. Yours alone |
 
 Radar raises or lowers a level itself, up to your ceiling, when the work calls for it, and says why. Everything else in this table is yours to set. A capability that comes from a module (messages from services, tuning roles from evals, changing workflows from flows) is listed only while that module is installed.
 

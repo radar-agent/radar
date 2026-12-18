@@ -2,6 +2,8 @@
 // build (`pnpm --dir site build`) and by CI; no dependencies, Node 26 runs it as is. Writes to site/.generated/ and
 // the per-harness quickstart pages in docs/site/quickstart/, all gitignored:
 //   harnesses.json        every harness adapter (src/harness/registry.ts), with its support label
+//   plugs.json            what plugs into Radar, for the landing page: every module (src/cli/modules.ts), harness,
+//                         git host and workflow node type, read from their registries
 //   cli.md                every command, from `radar help`
 //   config.md             every setting, from the Config type's doc comments and DEFAULT_CONFIG
 //   quickstart/<slug>.mdx the quickstart for one harness, at a stable URL (docs/site/quickstart/index.mdx reduced)
@@ -15,8 +17,11 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MODULES } from "../../src/cli/modules.ts";
+import { ADAPTERS as FORGES } from "../../src/forge/registry.ts";
 import { ADAPTERS, harnessNotes } from "../../src/harness/registry.ts";
 import { DEFAULT_CONFIG } from "../../src/lib/config.ts";
+import { NODE_TYPES } from "../../src/nodes/types.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const OUT = join(ROOT, "site", ".generated");
@@ -43,6 +48,19 @@ function harnesses() {
   }));
   writeFileSync(join(OUT, "harnesses.json"), `${JSON.stringify(list, null, 2)}\n`);
   return list;
+}
+
+function plugs() {
+  const forges = FORGES.flatMap((f) => f.kinds.map((k) => f.label(k)));
+  const nodes = NODE_TYPES.list().map((t) => ({ id: t.id, title: t.title, summary: t.summary, category: t.category }));
+  const out = {
+    modules: MODULES.map((m) => ({ id: m.id, doc: m.doc })),
+    harnesses: ADAPTERS.map((a) => a.label),
+    forges: [...new Set(forges)],
+    nodes,
+  };
+  writeFileSync(join(OUT, "plugs.json"), `${JSON.stringify(out, null, 2)}\n`);
+  return out;
 }
 
 function cli() {
@@ -244,6 +262,7 @@ function internals() {
 }
 
 const list = harnesses();
+const plugged = plugs();
 cli();
 config();
 records();
@@ -251,5 +270,5 @@ changelog();
 internals();
 quickstarts(list);
 console.log(
-  `docs: generated ${list.length} harnesses, the reference (commands, config, records), the changelog, the internals and ${list.length} quickstart pages`,
+  `docs: generated ${list.length} harnesses, ${plugged.modules.length} modules and ${plugged.nodes.length} node types, the reference (commands, config, records), the changelog, the internals and ${list.length} quickstart pages`,
 );

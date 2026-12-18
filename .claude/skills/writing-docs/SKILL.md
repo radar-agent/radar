@@ -16,14 +16,16 @@ Both are served by the same page when it's built in layers: plain words first, d
 
 Use this framing so every page tells the same story. Don't paste it; say the part the page needs.
 
-Radar is a place to organize what you're working on, and a team of AI agents that moves it forward. You set the direction: your projects, the workstreams under them, what matters most, and where a person has to sign off. The agents do the work everywhere else: plan it, build it, check it, and follow it through to done. As it goes, Radar builds up what it knows about the world you work in (your code, your decisions, your team, your customers, the tools you use), so its choices get better the longer you use it. And every step is recorded, so you can see what it did, what it cost and where your data went.
+Radar runs work for you with a team of AI agents, and brings you the decisions you choose to keep. You describe how a piece of work should go (its steps, and the decisions between them) or just say what you want; Radar gives each step to an agent, a script or a person, follows it through, and records every step. Building software is the workflow it ships with; any process with steps can be another. It learns your world as it goes (your code, decisions, team, customers and tools), and it gets better at the work on evidence, as far as you allow.
 
-Four ideas carry the whole product. Each page should make clear which one it serves:
+The one-line promise is "You decide what matters. Radar runs the rest." Four ideas carry the product. Each page should make clear which one it serves:
 
-1. **Organize.** Ideas, projects, workstreams and tickets, with what blocks what.
-2. **Checkpoints.** You choose where a person decides (reviews, merges, messages that go out, how far each workstream may plan for itself). Everything else runs without you.
-3. **Knowledge.** Notes, decisions, rules and beliefs, each with its evidence, so agents act on what's true in your world.
-4. **Visibility.** A record of every step, token and message, so nothing happens that you can't look up.
+1. **You set the shape.** Workflows: what starts a piece of work, each step, what happens after each outcome, where a person decides. Workstreams and tasks organize the work inside them.
+2. **You choose how much waits for you.** Each kind of decision has a setting (a workstream's autonomy, a service's grants, who answers a workflow's question, whether Radar may change its own workflows or tune its roles). Describe these as limits the reader sets, from every decision to none, never as things Radar "never" does: the only fixed lines are that Radar can't widen its own limits, every agent action passes the guardrail, and merging has no setting (say that last one on the autonomy page, not on the front door).
+3. **It reaches what you connect.** AI coding tools, models, git hosts, services, MCP servers, plugins, more computers and modules all plug in around a small core, and any one module can be taken out. Say "if a tool can reach it, a workflow can run it"; never "unlimited".
+4. **It gets better on evidence.** Every step is recorded and measured; changes are replayed, tried on a share of runs or run in shadow before they act, and reported with numbers. Knowledge (notes, decisions and rules with their evidence) and the record of every step sit under this.
+
+Every claim that sounds impressive needs a real run or a number beside it, or it comes out. On the landing page and the docs' openings, examples are for someone who runs operations, not only for developers: a customer's records, a weekly review, a release. Code is one example among them.
 
 ## How a page is built
 

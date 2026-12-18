@@ -7,9 +7,13 @@ import type { MDXComponents } from "mdx/types";
 import type { ReactNode } from "react";
 import { Annotated } from "./annotated";
 import { AutonomyDial } from "./autonomy-dial";
+import { Checkpoints } from "./checkpoints";
 import { DataFlow } from "./data-flow";
 import { Flow } from "./flow";
 import { Harness, HarnessPicker, HarnessTabs, RememberHarness } from "./harness";
+import { PlugBoard } from "./plug-board";
+import { Replay } from "./replay";
+import { ShadowCompare } from "./shadow-compare";
 import { StreamShares } from "./stream-shares";
 import { TicketJourney } from "./ticket-journey";
 
@@ -53,7 +57,18 @@ function Screenshot({ src, alt, caption }: { src: string; alt: string; caption?:
 
 /** The explainers and diagrams: each renders its own Markdown for agents (asMarkdown), so source.ts passes them to
  *  getText("processed"). */
-export const explainers = { Annotated, TicketJourney, AutonomyDial, DataFlow, Flow, StreamShares };
+export const explainers = {
+  Annotated,
+  TicketJourney,
+  AutonomyDial,
+  DataFlow,
+  Flow,
+  StreamShares,
+  Replay,
+  Checkpoints,
+  PlugBoard,
+  ShadowCompare,
+};
 
 export function getMDXComponents(components?: MDXComponents) {
   return {
