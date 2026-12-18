@@ -154,6 +154,42 @@ test("a failing or refused script gives the work to the next rule's role, and ne
   assert.ok(again.skipped.some((s) => /quick-fix is a script and ran last/.test(s)));
 });
 
+test("a script that exits by a code its role names hands the work on: nothing failed, no attempt spent", async () => {
+  sim = new Sim({ start: new Date().toISOString() });
+  role(sim, "triage", "script: true\ntools: [bash, read]\nexits: 2=handed-on", "echo not shared with the base\nexit 2");
+  assert.deepEqual(loadRole(sim.w.home, "triage").exits, { 2: "handed-on" });
+  setWorkflow(
+    sim.db,
+    sim.w.home,
+    LEAD,
+    "triage-first",
+    { stages: { build: [{ role: "triage", when: { title: "client" } }, { role: "coder" }] } },
+    "triage first",
+  );
+  const t = sim.ticket("Fix the client");
+  assert.deepEqual(await sim.tick(), [t.id]);
+  const epoch = sim.get(t.id).claim_epoch;
+  await runWorker(sim.wc, t.id, epoch);
+  const after = sim.get(t.id);
+  assert.equal(after.status, "todo");
+  assert.equal(after.attempts, 0);
+  assert.equal(after.last_error ?? null, null, "no error: it handed on as planned");
+  assert.match(after.handoff ?? "", /The triage script handed this on \(exit 2\)[\s\S]*not shared with the base/);
+  assert.equal(sim.count("script_failed"), 0);
+  assert.equal(sim.count("script_handed_on"), 1);
+  assert.equal(chooseRole({ db: sim.db, home: sim.w.home }, { ticket: sim.get(t.id) }).role, "coder");
+
+  // Any other exit still fails, and an exit no script role may name is refused when the role is read.
+  role(sim, "triage", "script: true\ntools: [bash, read]\nexits: 2=handed-on", "exit 3");
+  const u = sim.ticket("Fix the client again");
+  sim.advance("1m");
+  assert.ok((await sim.tick()).includes(u.id));
+  await runWorker(sim.wc, u.id, sim.get(u.id).claim_epoch);
+  assert.match(sim.get(u.id).last_error ?? "", /the triage script failed: command 1 exited with 3/);
+  role(sim, "bad", "script: true\ntools: [bash, read]\nexits: 2=retry", "exit 2");
+  assert.throws(() => loadRole(sim?.w.home as never, "bad"), /an exit is <code 1-255>=<handed-on>/);
+});
+
 test("radar role new --script writes a script role; undoing it puts the prompt back", () => {
   sim = new Sim({ start: "2026-12-10T09:00:00Z" });
   const r = createRole(sim.db, sim.w.home, ME, "gen-client", {

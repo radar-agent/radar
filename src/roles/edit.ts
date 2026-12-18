@@ -81,6 +81,8 @@ export type RolePatch = {
   /** Makes it a script role whose body is these commands, one per line (src/conductor/script.ts); "" makes it an
    *  agent's role again, whose body `prompt` then gives. */
   script?: string;
+  /** A script role's named exits, `2=handed-on` (src/roles/roles.ts); "" drops them. */
+  exits?: string;
 };
 
 /** A role as written, after a change: the role, and what an agent asked for that only the person grants (null: none). */
@@ -173,6 +175,7 @@ const ORDER = [
   "description",
   "kind",
   "script",
+  "exits",
   "tools",
   "tier",
   "persona",
@@ -222,6 +225,8 @@ function apply(data: Record<string, string | string[] | number>, patch: RolePatc
   if (patch.commits !== undefined) data.commits = patch.commits ? "true" : "false";
   if (patch.script?.trim()) data.script = "true";
   else if (patch.script !== undefined) delete data.script;
+  if (patch.exits?.trim()) data.exits = patch.exits.trim();
+  else if (patch.exits !== undefined || patch.script === "") delete data.exits;
 }
 
 /** The body a change leaves: a script's commands in a fenced block, else the new prompt, else the body as it was. */
@@ -275,6 +280,9 @@ export function undoOf(home: Home, name: string, patch: RolePatch): RolePatch {
     services: r.services,
     plugins: r.plugins,
     script: r.script ? r.script.join("\n") : "",
+    exits: Object.entries(r.exits)
+      .map(([code, o]) => `${code}=${o}`)
+      .join(", "),
   };
   // Undoing a change to or from a script puts back the body it replaced as well.
   const keys = "script" in patch && !r.script ? [...new Set([...Object.keys(patch), "prompt"])] : Object.keys(patch);

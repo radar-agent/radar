@@ -116,6 +116,17 @@ test("the ticket's own role wins; the most specific workflow goes first; one wit
   assert.deepEqual([own.role, own.from], ["researcher", "ticket"], "a role the ticket names is the person's or lead's choice");
 });
 
+test("clearing a stage and giving it new rules in one change replaces them; clearing nothing is refused", () => {
+  sim = new Sim({ start: "2026-12-10T09:00:00Z" });
+  const { db } = sim;
+  const home = sim.w.home;
+  setWorkflow(db, home, LEAD, "billing", { stages: { "pr-round": [{ role: "shepherd" }], build: [{ role: "coder" }] } }, "start");
+  const w = setWorkflow(db, home, LEAD, "billing", { clear: ["pr-round"], stages: { "pr-round": [{ role: "coder" }] } }, "swap");
+  assert.deepEqual(w.stages["pr-round"], [{ role: "coder" }], "the new rules stay");
+  assert.deepEqual(w.stages.build, [{ role: "coder" }], "other stages are untouched");
+  assert.throws(() => setWorkflow(db, home, LEAD, "billing", { clear: ["gate-review"] }, "tidy"), /no rules for gate-review/);
+});
+
 test("every change is a version: history keeps why, restore puts one back, removing keeps them", () => {
   sim = new Sim({ start: "2026-12-10T09:00:00Z" });
   const { db } = sim;

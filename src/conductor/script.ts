@@ -3,7 +3,8 @@
 // run. A script that doesn't hand its ticket back itself gets the hand-back an agent would run.
 import { type ChildProcess, spawn } from "node:child_process";
 
-export type ScriptEnd = { code: number; why: string };
+/** `exited`: a command's own exit code ended it (not a refusal or a stop), so `code` is the script's to name. */
+export type ScriptEnd = { code: number; why: string; exited?: boolean };
 
 /** The command a script's run ends with when none of its own hands the ticket back. */
 export const scriptDone = (role: string, n: number): string =>
@@ -57,7 +58,7 @@ export async function runScript(
         resolve(c ?? (sig ? 128 : 1));
       });
     });
-    if (code !== 0) return { code, why: `command ${i + 1} exited with ${code}: \`${command}\`` };
+    if (code !== 0) return { code, why: `command ${i + 1} exited with ${code}: \`${command}\``, exited: true };
   }
   return { code: 0, why: "" };
 }
