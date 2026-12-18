@@ -24,6 +24,9 @@ export const tooled = (): Tooled[] => commands().filter((c): c is Tooled => !!c.
 /** A tooled command by its name (`ticket add`) or its tool name (`ticket_add`). */
 export const tooledNamed = (name: string): Tooled | null => tooled().find((c) => c.name === name || toolName(c) === name) ?? null;
 
+/** An argument's name: a word of letters, digits, `_` and `-`. */
+const ARG_NAME = /^[A-Za-z][\w-]*$/;
+
 /** The words after `radar` that a call's arguments make: the command's name, each flag as `--name=value` (so a value
  *  starting with `--` stays a value), then its words after `--`. */
 export function argvOf(c: Tooled, args: Record<string, unknown>): string[] {
@@ -31,6 +34,8 @@ export function argvOf(c: Tooled, args: Record<string, unknown>): string[] {
   const flags: string[] = [];
   for (const [k, v] of Object.entries(args)) {
     if (pos.includes(k) || v === undefined || v === null || v === false) continue;
+    // A name is one word: anything else would put words of its own on the command line.
+    if (!ARG_NAME.test(k)) throw new Error(`${c.name} has no argument ${JSON.stringify(k)}`);
     const f = `--${k.replace(/_/g, "-")}`;
     if (v === true) flags.push(f);
     else for (const x of Array.isArray(v) ? v : [v]) flags.push(`${f}=${String(x)}`);
@@ -59,6 +64,10 @@ export function shellLine(c: Tooled, args: Record<string, unknown>): string {
 /** Why arguments don't fit a command's schema, or null when they do. `partial`: only the arguments given are checked. */
 export function argsProblem(c: Tooled, args: Record<string, unknown>, o: { partial?: boolean } = {}): string | null {
   const schema = c.tool.params;
+  // Only the command's own arguments: an unknown name would reach the command line as a flag the schema never checked.
+  const known = Object.keys((schema as { properties?: Record<string, unknown> }).properties ?? {});
+  const unknown = Object.keys(args).filter((k) => !known.includes(k));
+  if (unknown.length) return `${c.name} takes no ${unknown.map((k) => JSON.stringify(k)).join(", ")} (it takes ${known.join(", ") || "nothing"})`;
   const errors = [...Value.Errors(o.partial ? { ...schema, required: [] } : schema, args)];
   return errors.length
     ? errors
