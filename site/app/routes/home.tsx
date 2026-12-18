@@ -1,8 +1,11 @@
 import { HomeLayout } from "fumadocs-ui/layouts/home";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
-import { FourIdeas } from "@/components/four-ideas";
+import { Checkpoints } from "@/components/checkpoints";
 import { HARNESSES, SupportBadge } from "@/components/harness";
+import { PlugBoard } from "@/components/plug-board";
+import { Replay } from "@/components/replay";
+import { ShadowCompare } from "@/components/shadow-compare";
 import { baseOptions } from "@/lib/layout.shared";
 import { appName, githubUrl, siteUrl, tagline } from "@/lib/shared";
 import type { Route } from "./+types/home";
@@ -10,7 +13,7 @@ import type { Route } from "./+types/home";
 export function meta(_: Route.MetaArgs) {
   const title = `${appName}: ${tagline}`;
   const description =
-    "Radar organizes your projects into work that AI agents move forward. You choose where a person decides; agents on Claude Code, Codex, pi or Grok Build plan, build, review and follow through everywhere else. It learns your world as it goes, and records every step on your machine.";
+    "Describe a piece of work once, as steps and the decisions between them. Radar gives each step to an AI agent, a script or a person, follows it through, and brings you the calls you choose to keep. Open source, on your own computer, on Claude Code, Codex, pi or Grok Build.";
   return [
     { title },
     { name: "description", content: description },
@@ -47,97 +50,48 @@ function CopyCommand() {
   );
 }
 
-const RUN = [
-  ["$ radar demo", "cmd"],
-  ["Set up a demo project with a bug in it:", ""],
-  ["  ticket rd-r5hrhn   Fix the failing test", ""],
-  ["  ticket rd-yjxo4p   Document the fix   (blocked until the fix is done)", "dim"],
-  ["", ""],
-  ["$ radar", "cmd"],
-  ["starting a coder on claude in pool.noindex/demo/slot-1 (804 tokens of starting context, headless)", "dim"],
-  ["▸ Bash npm test 2>&1 | tail -20", "step"],
-  ["▸ Read sum.js", "step"],
-  ["▸ Edit sum.js", "step"],
-  ['▸ Bash radar done rd-r5hrhn --handoff "Bug was in sum.js:3: returned a - b instead of a + b."', "step"],
-  ["The ticket is fixed, and `npm test` now passes (1 pass, 0 fail).", ""],
-  ["agent exited with 0  (15 s, $0.08)", "ok"],
-] as const;
-
-function Transcript() {
-  return (
-    <div className="overflow-hidden rounded-xl border border-radar-line bg-radar-ink shadow-2xl shadow-black/40">
-      <div className="flex items-center gap-2 border-b border-radar-line px-4 py-2.5">
-        <span className="size-2.5 rounded-full bg-radar-line" />
-        <span className="size-2.5 rounded-full bg-radar-line" />
-        <span className="size-2.5 rounded-full bg-radar-green/70" />
-        <span className="plot-label ml-2 text-[#5f6b65]">rd-r5hrhn · a real run</span>
-      </div>
-      <pre className="whitespace-pre-wrap break-words p-5 font-mono text-[0.8rem] leading-relaxed">
-        {RUN.map(([line, kind]) => (
-          <div
-            key={line || "blank"}
-            className={
-              kind === "cmd"
-                ? "text-[#f3f6f4]"
-                : kind === "step"
-                  ? "text-radar-glow/90"
-                  : kind === "ok"
-                    ? "text-radar-green"
-                    : kind === "dim"
-                      ? "text-[#6b7771]"
-                      : "text-radar-mist"
-            }
-          >
-            {line || " "}
-          </div>
-        ))}
-      </pre>
-    </div>
-  );
-}
-
 const SHOTS = [
   {
     tab: "Home",
     src: "home.webp",
     title: "Everything that needs you, on one screen",
-    body: "What's waiting on you, each workstream's progress, every worker running right now, and Radar to talk to on the side.",
-    alt: "Radar's Home page: nine things waiting, three workstreams with progress bars, six running workers, and a conversation with Radar",
+    body: "What's waiting on you, each workstream's progress, every agent at work, and Radar to talk to on the side.",
+    alt: "Radar's Home page: things waiting on you, workstreams with progress bars, running workers, and a conversation with Radar",
   },
   {
-    tab: "Workstreams",
-    src: "stream.webp",
-    title: "A goal, a team and a work graph",
-    body: "Each workstream has its own goal, milestone and reserved workers. Radar leads it; the graph shows what blocks what and what's running.",
-    alt: "A workstream page: its goal and milestone, ticket counts, the team by role, and the work graph with a chain of blocked tickets",
+    tab: "Workflows",
+    src: "flows.webp",
+    title: "Your processes, drawn and measured",
+    body: "Each workflow as a graph: how often every step ran, how it turned out, and how close the whole thing gets to the goal you gave it.",
+    alt: "The Flow page: workflows drawn as graphs of steps, each with how often it ran and its outcomes, and each workflow's goal",
   },
   {
     tab: "Inbox",
     src: "inbox.webp",
-    title: "Decisions come to you with a recommendation",
-    body: "Only what needs a person reaches you: a question with options, costs and Radar's pick, a review, a rule it learned. Answer in a keystroke.",
-    alt: "The inbox: a decision with two options and Radar's pick, plus reviews, a parked ticket and a proposed rule",
+    title: "The calls you kept, with a recommendation",
+    body: "A question with its options, costs and Radar's pick; work to sign off; a message to send. Answer in a keystroke.",
+    alt: "The inbox: a decision with two options and Radar's pick, plus reviews, a parked task and a proposed rule",
   },
   {
     tab: "Agents",
     src: "fleet.webp",
     title: "Who's doing what, live",
-    body: "Every agent with its ticket, model, tokens and steps, and a timeline of who handed what to whom.",
-    alt: "The agents view: five worker cards with their models and progress, and lanes showing Radar handing tickets to workers over a day",
+    body: "Every agent with its task, model, tokens and steps, and a timeline of who handed what to whom.",
+    alt: "The agents view: worker cards with their models and progress, and lanes showing Radar handing tasks to workers over a day",
+  },
+  {
+    tab: "Plugins",
+    src: "plugins.webp",
+    title: "New skills, roles and steps, ready or not at a glance",
+    body: "Every plugin, whether it's on and ready here, and the first thing to do when it isn't.",
+    alt: "The Plugins page: plugins as cards, each with whether it's on and ready, and what it adds",
   },
   {
     tab: "Insights",
     src: "insights.webp",
     title: "Where every token and minute goes",
-    body: "Runs, tokens, cache hits, cost and time, by day, role, model and workstream, from a local ledger of every request and tool call. Click any number to go deeper, down to one request.",
-    alt: "The Insights page: totals for runs, tokens, cost and cache hits, an eight-week activity heatmap and tokens by day",
-  },
-  {
-    tab: "Machines",
-    src: "machines.webp",
-    title: "Your other computers take the work",
-    body: "A Mac mini in the closet, a GPU box: join them and work goes where there's room, with each machine's health in view.",
-    alt: "The Machines page: this machine and a Mac mini, both online, with their CPU, memory, disk and Docker use",
+    body: "Runs, tokens, cache hits, cost and time, by day, role, model and workstream, from a record on your computer of every request and tool call.",
+    alt: "The Insights page: totals for runs, tokens, cost and cache hits, an activity heatmap and tokens by day",
   },
 ] as const;
 
@@ -146,7 +100,7 @@ function Showcase() {
   const shot = SHOTS[active] ?? SHOTS[0];
   return (
     <section className="bg-radar-deep text-radar-mist">
-      <div className="mx-auto w-full max-w-6xl px-6 pb-24">
+      <div className="mx-auto w-full max-w-6xl px-6 pt-16 pb-24">
         <p className="plot-label text-radar-green/80">$ radar ui</p>
         <h2 className="mt-3 max-w-3xl font-heading text-3xl font-bold text-[#f3f6f4] md:text-4xl">
           The whole operation, live in your browser
@@ -202,35 +156,104 @@ function Showcase() {
   );
 }
 
-const DIFFERENT: { title: string; body: string; link?: { href: string; text: string } }[] = [
+/** Workflows that aren't code, each one sentence, and the starter it begins from. */
+const GALLERY: { title: string; body: string; steps: string[]; from?: string; href: string }[] = [
   {
-    title: "Organized, then moving",
-    body: "Projects become workstreams, and workstreams become tasks that say what they wait for. A scheduler in plain code starts what’s ready, best first, retries what fails, and parks it for you after three tries instead of looping.",
+    title: "Fix a customer's records",
+    body: "A customer writes in; an agent finds the wrong records, another writes a correction and a third checks it; you run it; if the customer saw the mistake, a reply is drafted in your voice for you, or Radar, to send.",
+    steps: ["message", "agents", "you", "rule", "agent", "you"],
+    href: "#replay",
   },
   {
-    title: "Checkpoints where you want them",
-    body: "Choose how far each workstream may decide for itself, from asking about every batch to planning its own next work. Merges, and messages to other people, wait for your yes.",
+    title: "Triage what comes in",
+    body: "Every report is read first by a cheap agent: a real bug goes to a fix, a question to an answer, noise is closed.",
+    steps: ["new task", "agent", "fix or answer"],
+    from: "triage",
+    href: "/docs/automation/flows#start-from-a-starter",
+  },
+  {
+    title: "The Monday review",
+    body: "At nine on Monday an agent looks back at the week and names what's next; the tasks are filed when you say so.",
+    steps: ["schedule", "agent", "you", "Radar's command"],
+    from: "weekly-review",
+    href: "/docs/automation/flows#start-from-a-starter",
+  },
+  {
+    title: "A second opinion",
+    body: "Three agents argue for, against, and how others decided, side by side; a fourth weighs them, and you choose.",
+    steps: ["question", "3 agents", "agent", "you"],
+    from: "second-opinion",
+    href: "/docs/automation/flows#start-from-a-starter",
+  },
+  {
+    title: "A release, with your go-ahead",
+    body: "Release notes and a last check run together; when both are ready you're asked, and a signal starts whatever comes next.",
+    steps: ["version", "2 agents", "rule", "you", "signal"],
+    from: "release",
+    href: "/docs/automation/flows#start-from-a-starter",
+  },
+  {
+    title: "A bug report becomes a merged fix",
+    body: "Radar's own development loop: an agent fixes it, two reviewers on different models check it, and the pull request is followed through checks and comments.",
+    steps: ["task", "agent", "review", "pull request"],
+    href: "/docs/concepts/how-radar-works",
+  },
+];
+
+const UNDER: { title: string; body: string; link?: { href: string; text: string } }[] = [
+  {
+    title: "Plain code where judgement isn't needed",
+    body: "The queue, git, scheduling, retrieval and the guardrail are code, not a model. Agents start with about a thousand tokens of context built for their job, and spend the rest on the work.",
+  },
+  {
+    title: "A guardrail on every action",
+    body: "Every command and file change an agent makes is checked by plain code before it runs, the same on every tool. Agents can't push, read your keys or change Radar's settings.",
+    link: { href: "/docs/concepts/security", text: "Security" },
   },
   {
     title: "Reviewed before you see it",
-    body: "Reviewer agents read each change with fresh eyes, on up to two different models, and a verifier checks every problem they report against the code. Pull requests are followed through failing checks, conflicts and review threads to merge.",
+    body: "Reviewer agents read each change with fresh eyes, on up to two different models, and a verifier checks every problem they report against the code.",
+    link: { href: "/docs/automation/review-gate", text: "The review gate" },
   },
   {
-    title: "It learns your world, and gets better at it",
-    body: "Notes and decisions with their evidence, rules learned from how you edit its work (accepted only by you), and what your meetings, Slack and customers say. Its self-improvement (RSI) loop tests models on your real work and, within limits you set, switches to what does as well for less, telling you with the numbers.",
-    link: { href: "/docs/automation/improving", text: "Radar improving itself (RSI)" },
+    title: "It knows your world",
+    body: "Notes and decisions with their evidence, rules learned from how you edit its work (accepted only by you), and what your meetings, Slack and customers say.",
+    link: { href: "/docs/using-radar/memory", text: "What Radar remembers" },
   },
   {
     title: "Every step on the record",
-    body: "An event log of every change and a ledger of every model request and tool call, on your machine. See what any task cost, what an agent was refused, and what left your computer.",
+    body: "An event log of every change and a ledger of every model request and tool call, on your computer: what any task cost, what an agent was refused, what left your machine.",
     link: { href: "/docs/insights", text: "Insights" },
   },
   {
-    title: "Any agent, any model, guardrails on all",
-    body: "Claude Code, Codex, pi or Grok Build, on a subscription, an API key or a model you run, on this machine or your others, with your MCP servers signed in once in Radar rather than in each tool. Every action an agent takes is checked by plain code before it runs, and every feature beyond the core is a module you can take out.",
+    title: "A small core, everything else removable",
+    body: "Ten modules (workflows, plugins, services, self-improvement and more) plug into named extension points. Take any one out and Radar still builds and runs.",
     link: { href: `${githubUrl}/blob/main/docs/ARCHITECTURE.md`, text: "The architecture" },
   },
 ];
+
+function Section({
+  id,
+  kicker,
+  title,
+  children,
+  lede,
+}: {
+  id?: string;
+  kicker: string;
+  title: string;
+  lede?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} className="mx-auto w-full max-w-6xl scroll-mt-20 px-6 py-16 md:py-20">
+      <p className="plot-label text-fd-primary">{kicker}</p>
+      <h2 className="mt-3 max-w-3xl font-heading text-3xl font-bold text-fd-foreground md:text-4xl">{title}</h2>
+      {lede ? <p className="mt-4 max-w-2xl leading-relaxed text-fd-muted-foreground">{lede}</p> : null}
+      <div className="mt-10">{children}</div>
+    </section>
+  );
+}
 
 export default function Home() {
   return (
@@ -238,26 +261,33 @@ export default function Home() {
       <main className="flex flex-1 flex-col">
         <section className="relative isolate overflow-hidden bg-radar-deep text-radar-mist">
           <img src="/radar-background.jpg" alt="" className="absolute inset-0 -z-10 h-full w-full object-cover object-left-bottom" />
-          <div className="absolute inset-0 -z-10 bg-gradient-to-r from-radar-deep/95 via-radar-deep/55 to-radar-deep/10" />
+          <div className="absolute inset-0 -z-10 bg-gradient-to-r from-radar-deep/95 via-radar-deep/70 to-radar-deep/30" />
           <div className="absolute inset-x-0 bottom-0 -z-10 h-32 bg-gradient-to-t from-radar-deep to-transparent" />
 
-          <div className="mx-auto grid w-full max-w-6xl gap-12 px-6 pt-16 pb-20 md:pt-24 lg:grid-cols-[1.05fr_1fr] lg:items-center">
-            <div className="flex flex-col items-start gap-6">
-              <p className="plot-label text-radar-green/80">4077th pull request unit · status: listening</p>
-              <div className="flex items-center gap-4">
+          <div
+            id="replay"
+            className="mx-auto grid w-full max-w-6xl gap-12 px-6 pt-16 pb-20 md:pt-24 lg:grid-cols-[1fr_1.05fr] lg:items-start"
+          >
+            <div className="flex flex-col items-start gap-6 lg:pt-6">
+              <div className="flex items-center gap-3">
                 <img
                   src="/radar-logo.svg"
                   alt="Radar's logo: round glasses whose lenses are radar scopes"
-                  className="size-20 rounded-2xl ring-1 ring-radar-line"
+                  className="size-12 rounded-xl ring-1 ring-radar-line"
                 />
-                <h1 className="font-heading text-6xl font-extrabold tracking-tight text-[#f3f6f4] md:text-7xl">Radar</h1>
+                <span className="font-heading text-2xl font-extrabold tracking-tight text-[#f3f6f4]">Radar</span>
+                <span className="plot-label ml-1 text-radar-green/80">open source · on your computer</span>
               </div>
-              <p className="max-w-xl text-2xl leading-snug text-[#e1e7e3] md:text-[1.7rem]">{tagline}</p>
-              <p className="max-w-xl text-base leading-relaxed text-radar-mist/90">
-                Organize your projects into workstreams and tasks. Choose where a person decides: reviews, merges, anything that goes out to
-                other people. Everywhere else, AI agents plan the work, do it, check it and follow it to done, on Claude Code, Codex, pi or
-                Grok Build. Radar learns your world as it goes, comes back to you with a recommendation when a decision is yours, and
-                records every step so you can see what it did and where your data went.
+              <h1 className="max-w-xl font-heading text-5xl font-extrabold leading-[1.05] tracking-tight text-[#f3f6f4] md:text-6xl">
+                {tagline}
+              </h1>
+              <p className="max-w-xl text-lg leading-relaxed text-[#d5ddd8]">
+                Describe a piece of work once: its steps, and the decisions between them. Radar gives each step to an AI agent, a script or
+                a person, follows it through, and brings you the calls you choose to keep.
+              </p>
+              <p className="max-w-xl text-sm leading-relaxed text-radar-mist/80">
+                On the right, a recorded run of one workflow. Switch who answers the reply and play it again: same work, less of it waiting
+                for you.
               </p>
               <CopyCommand />
               <div className="flex flex-wrap gap-3">
@@ -281,17 +311,13 @@ export default function Home() {
                 </a>
               </div>
             </div>
-            <Transcript />
+            <Replay />
           </div>
         </section>
 
-        <FourIdeas />
-
-        <Showcase />
-
         <section className="border-y border-fd-border bg-fd-card/40">
           <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 px-6 py-5">
-            <span className="plot-label text-fd-muted-foreground">Runs on</span>
+            <span className="plot-label text-fd-muted-foreground">Agents run on</span>
             {HARNESSES.map((h) => (
               <Link
                 key={h.name}
@@ -302,23 +328,104 @@ export default function Home() {
                 <SupportBadge support={h.support} />
               </Link>
             ))}
-            <span className="text-sm text-fd-muted-foreground">
-              macOS · Linux should work · Apache 2.0 · one runtime dependency (TypeBox)
-            </span>
+            <span className="text-sm text-fd-muted-foreground">macOS · Linux should work · Apache 2.0 · no telemetry</span>
           </div>
         </section>
 
-        <section className="mx-auto w-full max-w-6xl px-6 py-20">
-          <p className="plot-label text-fd-primary">Why Radar is different</p>
-          <h2 className="mt-3 max-w-3xl text-3xl font-bold text-fd-foreground md:text-4xl">
-            You decide what matters and where you sign off. Radar handles the rest.
-          </h2>
-          <p className="mt-4 max-w-2xl text-fd-muted-foreground">
-            Everything that doesn’t need judgment (the queue, git, scheduling, retrieval, the guardrails) is plain code, so agents spend
-            their tokens on the work, starting with about a thousand of context built for their job, and you spend yours on the decisions.
+        <Section
+          kicker="Not a chatbot"
+          title="Most AI tools answer a question. Radar runs a process."
+          lede="A workflow is the shape of how a piece of work gets done: who does each step, what happens when one goes wrong, and where a person says yes. Agents do the steps that need judgement, scripts and rules do the ones that don't, and you sit at the forks you choose. If a tool can reach it, a workflow can run it."
+        >
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {GALLERY.map((g) => (
+              <a
+                key={g.title}
+                href={g.href}
+                className="group flex flex-col rounded-xl border border-fd-border bg-fd-card p-5 transition-colors hover:border-fd-primary/60"
+              >
+                <h3 className="font-heading text-lg font-semibold text-fd-foreground group-hover:text-fd-primary">{g.title}</h3>
+                <p className="mt-2 flex-1 text-sm leading-relaxed text-fd-muted-foreground">{g.body}</p>
+                <div className="mt-4 flex flex-wrap items-center gap-1 text-[0.7rem]">
+                  {g.steps
+                    .map((x, n) => ({ x, n }))
+                    .map(({ x, n }) => (
+                      <span key={`${g.title}:${n}`} className="flex items-center gap-1">
+                        {n ? <span className="text-fd-muted-foreground">→</span> : null}
+                        <span
+                          className={
+                            x === "you"
+                              ? "rounded border border-dashed border-amber-500/70 px-1.5 py-0.5 text-amber-700 dark:text-amber-300"
+                              : "rounded border border-fd-border px-1.5 py-0.5 text-fd-muted-foreground"
+                          }
+                        >
+                          {x}
+                        </span>
+                      </span>
+                    ))}
+                </div>
+                {g.from ? <p className="mt-3 font-mono text-[0.7rem] text-fd-primary">radar flow starters {g.from}</p> : null}
+              </a>
+            ))}
+          </div>
+        </Section>
+
+        <div className="border-t border-fd-border bg-fd-card/30">
+          <Section
+            kicker="You set the shape"
+            title="A workflow is a picture of how you want the work done"
+            lede="Draw it on the Flow page or describe it to Radar. Change a step and every future run follows it. Every version is kept with who made it and why, and any one can be put back. Begin from a starter, or from a blank page."
+          >
+            <figure className="overflow-hidden rounded-xl border border-fd-border bg-fd-card shadow-xl shadow-black/20">
+              <img
+                src="/screenshots/flows-edit.webp"
+                alt="The Flow page's editor: a workflow's steps as a graph, the step types on the left, and one step's settings on the right"
+                className="w-full"
+                loading="lazy"
+              />
+            </figure>
+          </Section>
+        </div>
+
+        <Section
+          kicker="As much or as little as you want"
+          title="Same work. You choose how much of it waits for you."
+          lede="Turn it up and Radar runs whole processes end to end. Turn it down and it drafts, and you decide. Either way it stops at the line you drew."
+        >
+          <Checkpoints />
+        </Section>
+
+        <div className="border-t border-fd-border bg-fd-card/30">
+          <Section
+            kicker="It reaches what you connect"
+            title="Everything around the core plugs in"
+            lede="AI coding tools, models, where your code lives, the services your team uses, any MCP server, plugins with new skills and steps, more computers. Each connects once, in Radar, and every workflow can use it."
+          >
+            <PlugBoard />
+          </Section>
+        </div>
+
+        <Section
+          kicker="It gets better on evidence"
+          title="Shadow it before you ship it"
+          lede="Every step of every workflow has numbers. Replay last week's runs through a new version before it acts, or send it a share of new runs beside the live one; a change Radar made goes back by itself if it breaks a guardrail the old version kept. Radar tunes its own roles the same way: one change at a time, tested on real work, kept only if it does better, and reported to you with the numbers."
+        >
+          <ShadowCompare />
+          <p className="mt-4 text-sm text-fd-muted-foreground">
+            Recorded from Radar's development workflow deciding beside its code, then the same decisions replayed against two other limits.{" "}
+            <Link to="/docs/automation/improving" className="text-fd-primary underline underline-offset-4">
+              Radar improving itself
+            </Link>
           </p>
-          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {DIFFERENT.map((d) => (
+        </Section>
+
+        <div className="border-t border-fd-border bg-radar-deep">
+          <Showcase />
+        </div>
+
+        <Section kicker="Under the hood" title="Built to be trusted with real work">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {UNDER.map((d) => (
               <div key={d.title} className="rounded-xl border border-fd-border bg-fd-card p-5">
                 <div className="mb-3 flex items-center gap-2">
                   <span className="size-2 rounded-full bg-fd-primary shadow-[0_0_10px] shadow-fd-primary/60" />
@@ -339,8 +446,7 @@ export default function Home() {
               </div>
             ))}
           </div>
-        </section>
-
+        </Section>
         <section className="border-t border-fd-border">
           <div className="mx-auto grid w-full max-w-6xl gap-8 px-6 py-16 md:grid-cols-2">
             <div>

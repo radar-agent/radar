@@ -2,7 +2,7 @@ import { createGetUrl } from "fumadocs-core/source";
 
 export const appName = "Radar";
 export const siteUrl = "https://radar-agent.dev";
-export const tagline = "You set the direction and the checkpoints. AI agents move the work forward.";
+export const tagline = "You decide what matters. Radar runs the rest.";
 export const docsRoute = "/docs";
 export const docsImageRoute = "/og/docs";
 

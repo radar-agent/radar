@@ -1,0 +1,6 @@
+### Changed
+
+- The landing page, the README, the docs' Introduction and How Radar works now lead with what Radar does for anyone, not only developers: you describe a piece of work as steps and the decisions between them, choose how much of it waits for you, connect what it should reach, and Radar runs it and gets better at it on evidence. Building software is shown as the workflow Radar ships with, beside workflows for customers, a weekly review and a release.
+- New interactive pieces on the site, each driven by Radar's own code or a run recorded from its engine: a workflow run that plays back step by step and pauses at the questions kept for you, a panel of the settings that decide how much waits for you, a board of everything that plugs into Radar, and Radar's development workflow deciding beside its code with a limit you can move. The README shows them as animations.
+- The architecture diagram now shows workflows, improvement on evidence and what plugs in, and every screenshot was taken again, including a new one of the Plugins page.
+- The Workflows, Plugins and Autonomy pages open with what each lets you do, and the Autonomy page states the fixed lines: Radar can't widen its own limits, every agent action passes the guardrail, and merging has no setting.

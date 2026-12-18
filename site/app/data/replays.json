@@ -1,0 +1,653 @@
+{
+  "about": "Recorded by scripts/docs/replays.ts: a fictional shop's workflow played through Radar's workflow engine. Times are minutes from the customer's message.",
+  "workflow": {
+    "name": "fix-records",
+    "title": "Fix a customer's records",
+    "about": "A customer reports something wrong in their account: find it, correct it safely, and tell them if they saw it."
+  },
+  "nodes": {
+    "report": {
+      "type": "core/event",
+      "title": "A customer writes in",
+      "role": null,
+      "stage": null
+    },
+    "look": {
+      "type": "core/agent",
+      "title": "Find what went wrong",
+      "role": null,
+      "stage": "research"
+    },
+    "write": {
+      "type": "core/agent",
+      "title": "Write the correction",
+      "role": null,
+      "stage": "build"
+    },
+    "check": {
+      "type": "core/agent",
+      "title": "Check it, fresh eyes",
+      "role": "reviewer",
+      "stage": "research"
+    },
+    "apply": {
+      "type": "core/ask",
+      "title": "apply",
+      "role": null,
+      "stage": null
+    },
+    "tell": {
+      "type": "core/switch",
+      "title": "Did the customer see it?",
+      "role": null,
+      "stage": null
+    },
+    "draft": {
+      "type": "core/agent",
+      "title": "Draft a reply, in your voice",
+      "role": "writer",
+      "stage": "research"
+    },
+    "send": {
+      "type": "core/ask",
+      "title": "send",
+      "role": null,
+      "stage": null
+    },
+    "note": {
+      "type": "core/command",
+      "title": "Note it on the task",
+      "role": null,
+      "stage": null
+    }
+  },
+  "ends": ["told", "fixed-quietly", "held", "not-records"],
+  "graph": {
+    "width": 2552,
+    "height": 249,
+    "at": {
+      "report": {
+        "x": 12,
+        "y": 93.66666666666666,
+        "w": 228,
+        "h": 86
+      },
+      "look": {
+        "x": 312,
+        "y": 93.66666666666666,
+        "w": 228,
+        "h": 86
+      },
+      "write": {
+        "x": 612,
+        "y": 108,
+        "w": 228,
+        "h": 86
+      },
+      "check": {
+        "x": 912,
+        "y": 108,
+        "w": 228,
+        "h": 86
+      },
+      "apply": {
+        "x": 1212,
+        "y": 122.33333333333333,
+        "w": 228,
+        "h": 86
+      },
+      "tell": {
+        "x": 1512,
+        "y": 136.66666666666666,
+        "w": 228,
+        "h": 86
+      },
+      "draft": {
+        "x": 1812,
+        "y": 151,
+        "w": 228,
+        "h": 86
+      },
+      "send": {
+        "x": 2112,
+        "y": 151,
+        "w": 228,
+        "h": 86
+      },
+      "note": {
+        "x": 1812,
+        "y": 41,
+        "w": 228,
+        "h": 86
+      },
+      "end:told": {
+        "x": 2412,
+        "y": 190.33333333333334,
+        "w": 128,
+        "h": 36
+      },
+      "end:fixed-quietly": {
+        "x": 2112,
+        "y": 66,
+        "w": 128,
+        "h": 36
+      },
+      "end:held": {
+        "x": 2412,
+        "y": 12,
+        "w": 128,
+        "h": 36
+      },
+      "end:not-records": {
+        "x": 612,
+        "y": 47.99999999999999,
+        "w": 128,
+        "h": 36
+      }
+    },
+    "edges": [
+      {
+        "source": "report",
+        "target": "look",
+        "outcomes": ["fired"]
+      },
+      {
+        "source": "look",
+        "target": "write",
+        "outcomes": ["records"]
+      },
+      {
+        "source": "write",
+        "target": "check",
+        "outcomes": ["handed-back"]
+      },
+      {
+        "source": "check",
+        "target": "apply",
+        "outcomes": ["safe"]
+      },
+      {
+        "source": "apply",
+        "target": "tell",
+        "outcomes": ["ran"]
+      },
+      {
+        "source": "tell",
+        "target": "draft",
+        "outcomes": ["tell"]
+      },
+      {
+        "source": "draft",
+        "target": "send",
+        "outcomes": ["done"]
+      },
+      {
+        "source": "tell",
+        "target": "note",
+        "outcomes": ["quiet"]
+      },
+      {
+        "source": "send",
+        "target": "end:told",
+        "outcomes": ["send"]
+      },
+      {
+        "source": "note",
+        "target": "end:fixed-quietly",
+        "outcomes": ["done"]
+      },
+      {
+        "source": "apply",
+        "target": "end:held",
+        "outcomes": ["hold"]
+      },
+      {
+        "source": "check",
+        "target": "end:held",
+        "outcomes": ["unsafe"]
+      },
+      {
+        "source": "send",
+        "target": "end:held",
+        "outcomes": ["rewrite"]
+      },
+      {
+        "source": "look",
+        "target": "end:not-records",
+        "outcomes": ["bug", "nothing"]
+      }
+    ]
+  },
+  "shadow": {
+    "2": [
+      {
+        "pr": "Saved carts on every device",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Saved carts on every device",
+        "round": 2,
+        "code": "round",
+        "graph": "budget"
+      },
+      {
+        "pr": "Retry failed card payments",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Retry failed card payments",
+        "round": 2,
+        "code": "round",
+        "graph": "budget"
+      },
+      {
+        "pr": "Retry failed card payments",
+        "round": 3,
+        "code": "check-failing",
+        "graph": "check-failing"
+      },
+      {
+        "pr": "Search by product code",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Gift messages at checkout",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Gift messages at checkout",
+        "round": 2,
+        "code": "finding-back",
+        "graph": "finding-back"
+      },
+      {
+        "pr": "Faster order history",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Faster order history",
+        "round": 2,
+        "code": "round",
+        "graph": "budget"
+      },
+      {
+        "pr": "Faster order history",
+        "round": 3,
+        "code": "budget",
+        "graph": "budget"
+      },
+      {
+        "pr": "VAT on invoices, per country",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "VAT on invoices, per country",
+        "round": 2,
+        "code": "round",
+        "graph": "budget"
+      },
+      {
+        "pr": "VAT on invoices, per country",
+        "round": 3,
+        "code": "budget",
+        "graph": "budget"
+      }
+    ],
+    "3": [
+      {
+        "pr": "Saved carts on every device",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Saved carts on every device",
+        "round": 2,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Retry failed card payments",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Retry failed card payments",
+        "round": 2,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Retry failed card payments",
+        "round": 3,
+        "code": "check-failing",
+        "graph": "check-failing"
+      },
+      {
+        "pr": "Search by product code",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Gift messages at checkout",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Gift messages at checkout",
+        "round": 2,
+        "code": "finding-back",
+        "graph": "finding-back"
+      },
+      {
+        "pr": "Faster order history",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Faster order history",
+        "round": 2,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Faster order history",
+        "round": 3,
+        "code": "budget",
+        "graph": "budget"
+      },
+      {
+        "pr": "VAT on invoices, per country",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "VAT on invoices, per country",
+        "round": 2,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "VAT on invoices, per country",
+        "round": 3,
+        "code": "budget",
+        "graph": "budget"
+      }
+    ],
+    "4": [
+      {
+        "pr": "Saved carts on every device",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Saved carts on every device",
+        "round": 2,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Retry failed card payments",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Retry failed card payments",
+        "round": 2,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Retry failed card payments",
+        "round": 3,
+        "code": "check-failing",
+        "graph": "check-failing"
+      },
+      {
+        "pr": "Search by product code",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Gift messages at checkout",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Gift messages at checkout",
+        "round": 2,
+        "code": "finding-back",
+        "graph": "finding-back"
+      },
+      {
+        "pr": "Faster order history",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Faster order history",
+        "round": 2,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "Faster order history",
+        "round": 3,
+        "code": "budget",
+        "graph": "round"
+      },
+      {
+        "pr": "VAT on invoices, per country",
+        "round": 1,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "VAT on invoices, per country",
+        "round": 2,
+        "code": "round",
+        "graph": "round"
+      },
+      {
+        "pr": "VAT on invoices, per country",
+        "round": 3,
+        "code": "budget",
+        "graph": "round"
+      }
+    ]
+  },
+  "runs": {
+    "you": {
+      "endedBy": "told",
+      "steps": [
+        {
+          "node": "report",
+          "status": "ended",
+          "outcome": "fired",
+          "start": 0,
+          "end": 0,
+          "said": "My November invoice charged VAT twice. My accountant noticed it."
+        },
+        {
+          "node": "look",
+          "status": "ended",
+          "outcome": "records",
+          "start": 0,
+          "end": 7,
+          "task": "Look into: Jordan Lee: invoice INV-2291",
+          "said": "A tax rule changed on 1 November and the rounding step applied VAT a second time on 14 invoices. Jordan's was emailed, so the customer saw it."
+        },
+        {
+          "node": "write",
+          "status": "ended",
+          "outcome": "handed-back",
+          "start": 7,
+          "end": 29,
+          "task": "Correct 14 records: Jordan Lee: invoice INV-2291",
+          "said": "Wrote scripts/fix-double-vat.ts: recomputes VAT on the 14 invoices, dry run by default. The dry run lists 14 changes, each a total going down."
+        },
+        {
+          "node": "check",
+          "status": "ended",
+          "outcome": "safe",
+          "start": 29,
+          "end": 40,
+          "task": "Check the correction: Jordan Lee: invoice INV-2291",
+          "said": "All 14 changes match a hand calculation; nothing outside those invoices is touched. Run it with --apply."
+        },
+        {
+          "node": "apply",
+          "status": "ended",
+          "outcome": "ran",
+          "start": 40,
+          "end": 78,
+          "question": "Run the correction on production?",
+          "options": ["I ran it", "Hold it"],
+          "answer": "I ran it",
+          "by": "you"
+        },
+        {
+          "node": "tell",
+          "status": "ended",
+          "outcome": "tell",
+          "start": 78,
+          "end": 78
+        },
+        {
+          "node": "draft",
+          "status": "ended",
+          "outcome": "done",
+          "start": 78,
+          "end": 82,
+          "task": "Reply to Jordan Lee: invoice INV-2291",
+          "said": "Hi Jordan, you and your accountant were right: a tax change on 1 November added VAT twice to your invoice. We have corrected it, and the new invoice is in your account. Sorry for the trouble."
+        },
+        {
+          "node": "note",
+          "status": "skipped",
+          "outcome": null,
+          "start": 78,
+          "end": 78
+        },
+        {
+          "node": "send",
+          "status": "ended",
+          "outcome": "send",
+          "start": 82,
+          "end": 96,
+          "question": "Send this reply?",
+          "options": ["Send it", "Rewrite it"],
+          "answer": "Send it",
+          "by": "you"
+        }
+      ]
+    },
+    "radar": {
+      "endedBy": "told",
+      "steps": [
+        {
+          "node": "report",
+          "status": "ended",
+          "outcome": "fired",
+          "start": 0,
+          "end": 0,
+          "said": "My November invoice charged VAT twice. My accountant noticed it."
+        },
+        {
+          "node": "look",
+          "status": "ended",
+          "outcome": "records",
+          "start": 0,
+          "end": 7,
+          "task": "Look into: Jordan Lee: invoice INV-2291",
+          "said": "A tax rule changed on 1 November and the rounding step applied VAT a second time on 14 invoices. Jordan's was emailed, so the customer saw it."
+        },
+        {
+          "node": "write",
+          "status": "ended",
+          "outcome": "handed-back",
+          "start": 7,
+          "end": 29,
+          "task": "Correct 14 records: Jordan Lee: invoice INV-2291",
+          "said": "Wrote scripts/fix-double-vat.ts: recomputes VAT on the 14 invoices, dry run by default. The dry run lists 14 changes, each a total going down."
+        },
+        {
+          "node": "check",
+          "status": "ended",
+          "outcome": "safe",
+          "start": 29,
+          "end": 40,
+          "task": "Check the correction: Jordan Lee: invoice INV-2291",
+          "said": "All 14 changes match a hand calculation; nothing outside those invoices is touched. Run it with --apply."
+        },
+        {
+          "node": "apply",
+          "status": "ended",
+          "outcome": "ran",
+          "start": 40,
+          "end": 78,
+          "question": "Run the correction on production?",
+          "options": ["I ran it", "Hold it"],
+          "answer": "I ran it",
+          "by": "you"
+        },
+        {
+          "node": "tell",
+          "status": "ended",
+          "outcome": "tell",
+          "start": 78,
+          "end": 78
+        },
+        {
+          "node": "draft",
+          "status": "ended",
+          "outcome": "done",
+          "start": 78,
+          "end": 82,
+          "task": "Reply to Jordan Lee: invoice INV-2291",
+          "said": "Hi Jordan, you and your accountant were right: a tax change on 1 November added VAT twice to your invoice. We have corrected it, and the new invoice is in your account. Sorry for the trouble."
+        },
+        {
+          "node": "note",
+          "status": "skipped",
+          "outcome": null,
+          "start": 78,
+          "end": 78
+        },
+        {
+          "node": "send",
+          "status": "ended",
+          "outcome": "send",
+          "start": 82,
+          "end": 83,
+          "question": "Send this reply?",
+          "options": ["Send it", "Rewrite it"],
+          "answer": "Send it",
+          "by": "Radar"
+        }
+      ]
+    }
+  }
+}

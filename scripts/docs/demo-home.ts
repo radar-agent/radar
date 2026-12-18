@@ -9,7 +9,7 @@
 // `pnpm --dir site screenshots` (site/scripts/screenshots.ts) runs it, serves the UI and takes every docs screenshot;
 // scripts/docs/demo-scenes.ts sets the states a single screenshot needs (a held stream, a usage limit) and takes them off.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -68,6 +68,7 @@ const { createStream } = await import("../../src/tasks/streams.ts");
 const { chooseRole } = await import("../../src/tasks/stage-roles.ts");
 const { setWorkflow } = await import("../../src/workflows/workflows.ts");
 const { saveWorkflow } = await import("../../src/flows/store.ts");
+const { starter } = await import("../../src/flows/starters.ts");
 const { advanceAll, startRun } = await import("../../src/flows/run.ts");
 const flowExecs = await import("../../src/flows/data/wf-execs.ts");
 const { claim, createTicket, getTicket, heartbeat, relate, setStatus } = await import("../../src/tasks/tickets.ts");
@@ -115,6 +116,7 @@ const R = {
 } as const;
 patchConfig(home, {
   maxWorkers: 7,
+  timeZone: "Europe/London",
   routes: {
     lead: [R.opus],
     coder: [R.opus, R.codex],
@@ -1702,7 +1704,7 @@ for (let i = 60; i >= 0; i--) {
 }
 // Workflows: reports (started by a ticket labelled report) go through triage, then a fix or an answer; a feature is
 // built, then its docs (a workflow of its own) and a phone check at once, then the person says whether it ships.
-at(ago(26 * HOUR));
+at(ago(14 * DAY));
 saveWorkflow(
   db,
   home,
@@ -1833,6 +1835,60 @@ const flowHandBack = (run: string, handoff: string) => {
   finish({ db, home, cfg, log }, `agent:worker-${id}`, id, epoch, "review", { handoff });
   advanceAll(flowCtx);
 };
+/** A report that went all the way: triaged as `kind`, then fixed or answered. */
+const finishedReport = (daysAgo: number, title: string, kind: "bug" | "question", triage: string, done: string) => {
+  at(ago(daysAgo * DAY));
+  const r = startRun(flowCtx, PERSON, "report-to-fix", { title, repo: "shop" });
+  at(ago(daysAgo * DAY - 40 * MIN));
+  flowHandBack(r.id, `${triage}\n\n\`\`\`json\n{"severity": "${kind === "bug" ? "medium" : "none"}"}\n\`\`\`\n\nResult: ${kind}`);
+  at(ago(daysAgo * DAY - 3 * HOUR));
+  const work = flowExecs.runningOf(db, r.id).find((e) => e.job.ticket)?.job.ticket as string;
+  flowHandBack(r.id, done);
+  // Work in a repo waits in review until the person approves it, as it would after the review gate.
+  if (getTicket(db, work)?.status === "review") {
+    at(ago(daysAgo * DAY - 4 * HOUR));
+    setStatus(db, PERSON, work, "done");
+    advanceAll(flowCtx);
+  }
+};
+finishedReport(
+  12,
+  "Order emails land in spam",
+  "bug",
+  "Reproduced: the order email's sender isn't in the shop domain's SPF record.",
+  "Added the mail provider to SPF and DKIM; a test order lands in the inbox.",
+);
+finishedReport(
+  9,
+  "How do I download all my invoices?",
+  "question",
+  "A question: invoices are under Account, Orders, one at a time.",
+  "Answered: Account, Orders, then Download all, which gives one PDF per order.",
+);
+finishedReport(
+  6,
+  "Bundle discount not applied",
+  "bug",
+  "Reproduced: the bundle rule skips products on sale (pricing/bundles.ts:88).",
+  "Fixed: sale items count toward a bundle; two tests cover it.",
+);
+finishedReport(
+  3,
+  "Can I pay by bank transfer?",
+  "question",
+  "A question about payment methods.",
+  "Answered: yes, for orders over 200; the steps are in the reply.",
+);
+
+// A plugin someone added: the test suite's fictional demo-video, which needs programs this machine may not have.
+cpSync(resolve(import.meta.dirname, "..", "..", "test", "fixtures", "plugins", "demo-video"), join(ROOT, "plugins", "demo-video"), {
+  recursive: true,
+});
+
+// A starter, saved as it ships: the weekly review.
+const weekly = starter("weekly-review");
+if (weekly) saveWorkflow(db, home, PERSON, "weekly-review", weekly.doc, { why: "a Monday look back, from the starter" });
+
 at(ago(9 * HOUR));
 const noise = startRun(flowCtx, PERSON, "report-to-fix", {
   title: "Prices show twice on mobile",
