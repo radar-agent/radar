@@ -53,28 +53,8 @@ jobs:
       # Every radar command, setting and config example in the docs still exists in the code.
       - run: node scripts/docs/check-snippets.ts
 
-  # The same on macOS, which most people run Radar on. Reported, never required: GitHub's macOS arm64 runners are
-  # sometimes short, and a job can wait in the queue for a long time or be cancelled with "not acquired by Runner of
-  # type hosted". timeout-minutes counts from when a runner starts the job (queue time isn't counted, and can't be capped).
-  check-macos:
-    runs-on: macos-latest
-    continue-on-error: true
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false # nothing here pushes
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
-
   # The required status check. It always runs (even when a job it needs failed or was cancelled), so it always reports,
-  # and it fails unless every job it needs passed. check-macos isn't one of them (see above).
+  # and it fails unless every job it needs passed. macOS runs nightly instead (macos.yml).
   gate:
     if: always()
     needs: [lint, check]
