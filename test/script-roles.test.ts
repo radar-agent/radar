@@ -8,6 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, test } from "node:test";
+import { gateReviewers } from "../src/conductor/worker.ts";
 import { runWorker } from "../src/conductor/worker-api.ts";
 import { nowMs } from "../src/lib/time.ts";
 import { noteCall } from "../src/policy/stuck.ts";
@@ -95,7 +96,17 @@ test("a script role runs its commands instead of an agent, commits in the checko
   const epoch = sim.get(t.id).claim_epoch;
   assert.deepEqual(runOf(sim, t.id, epoch), { role: "regen", route: "script", account: "script/default" }, "no model picked");
   const slot = sim.get(t.id);
-  assert.equal(await runWorker(sim.wc, t.id, epoch), 0);
+  // The gate's reviewers, faked: no findings (no reviewer's harness runs in a test).
+  const real = gateReviewers.make;
+  gateReviewers.make = () => ({
+    review: () => [{ source: "claude/subscription/opus", findings: [] }],
+    verify: () => ({ verdict: "plausible", reason: "" }),
+  });
+  try {
+    assert.equal(await runWorker(sim.wc, t.id, epoch), 0);
+  } finally {
+    gateReviewers.make = real;
+  }
   const after = sim.get(t.id);
   // Its commit hasn't shipped, so its done went through the review gate, which passed it. This repo has no git host to
   // open the PR on, so it waits in review, never done without one.
