@@ -15,6 +15,7 @@ import {
   outputsOf,
   parseTypeRef,
   portsOf,
+  readNodeSources,
   TIMED_OUT,
   valueType,
 } from "./types.ts";
@@ -43,6 +44,7 @@ type Info = { id: string; node: Node; scope: string; path: string; type: NodeTyp
 /** Everything wrong with a document, errors first. */
 export function check(doc: Doc, ctx: Omit<CheckCtx, "doc"> = {}): Problem[] {
   const c: CheckCtx = { ...ctx, doc };
+  if (c.home) readNodeSources(c.home);
   const out: Problem[] = [];
   const err = (path: string, code: string, message: string, fix?: string) =>
     out.push({ path, code, message, level: "error", ...(fix ? { fix } : {}) });

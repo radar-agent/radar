@@ -5,11 +5,11 @@
 // conductor's pass never waits on them; a restart finds them by their exit file, or ends one whose process is gone as
 // failed.
 
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { loadConfig } from "../../lib/config.ts";
+import { detachedResult, printedOutcome, startDetached, stopDetached } from "../../lib/detached.ts";
 import type { Node } from "../../lib/workflow-doc.ts";
 import { NODE_API, type NodeType, type OutcomeSpec } from "../../nodes/types.ts";
 import { decide } from "../../policy/policy.ts";
@@ -18,7 +18,6 @@ import { loadRole } from "../../roles/roles.ts";
 type ScriptP = { role: string; commands: string[]; exits?: Record<string, string> };
 
 const FAILED = "failed";
-const TAIL = 4000;
 
 const exitsOf = (n: Node): Record<string, string> => (n.params?.exits as Record<string, string> | undefined) ?? { "0": "done" };
 
@@ -35,36 +34,6 @@ const outcomes = (n: Node): OutcomeSpec[] => {
     { name: FAILED, about: "a command was refused, or it exited by a code nothing names", error: true },
   ];
 };
-
-/** A process we started, still running. */
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** The output's last lines, for the handoff and the error. */
-const tail = (file: string): string => {
-  if (!existsSync(file)) return "";
-  const t = readFileSync(file, "utf8");
-  return t.length > TAIL ? `…${t.slice(-TAIL)}` : t;
-};
-
-/** The outcome and outputs its last line of output names, when it's `{"outcome": …}`. */
-function printed(out: string): { outcome: string; outputs: Record<string, unknown> } | null {
-  const last = out.trimEnd().split("\n").at(-1)?.trim() ?? "";
-  if (!last.startsWith("{")) return null;
-  try {
-    const v = JSON.parse(last) as { outcome?: unknown; outputs?: unknown };
-    if (typeof v.outcome !== "string") return null;
-    return { outcome: v.outcome, outputs: v.outputs && typeof v.outputs === "object" ? (v.outputs as Record<string, unknown>) : {} };
-  } catch {
-    return null;
-  }
-}
 
 export const scriptNode: NodeType = {
   id: "core/script",
@@ -137,42 +106,25 @@ export const scriptNode: NodeType = {
     }
     writeFileSync(join(dir, "inputs.json"), JSON.stringify(x.inputs));
     writeFileSync(join(dir, "run.sh"), `set -e\n${p.commands.join("\n")}\n`);
-    const child = spawn("sh", ["-c", "sh ./run.sh > out.log 2>&1; echo $? > exit.code"], {
-      cwd: dir,
-      detached: true,
-      stdio: "ignore",
-      env: { ...process.env, RADAR_INPUTS: join(dir, "inputs.json"), RADAR_FLOW_RUN: x.run.id, RADAR_FLOW_NODE: x.node.id },
+    const pid = startDetached(dir, ["sh", "./run.sh"], {
+      ...process.env,
+      RADAR_INPUTS: join(dir, "inputs.json"),
+      RADAR_FLOW_RUN: x.run.id,
+      RADAR_FLOW_NODE: x.node.id,
     });
-    child.unref();
-    return { job: { dir, pid: child.pid ?? 0 } };
+    return { job: { dir, pid } };
   },
   poll(x, job) {
-    const dir = String(job.dir);
-    const codeFile = join(dir, "exit.code");
-    if (!existsSync(codeFile)) {
-      if (alive(Number(job.pid))) return null;
-      return {
-        outcome: FAILED,
-        error: "its commands stopped without an exit code (Radar or the machine restarted?)",
-        handoff: tail(join(dir, "out.log")),
-      };
-    }
-    const code = readFileSync(codeFile, "utf8").trim();
-    const out = tail(join(dir, "out.log"));
-    const named = exitsOf(x.def)[String(Number(code))];
-    const said = printed(out);
+    const r = detachedResult(String(job.dir), Number(job.pid));
+    if (r.state === "running") return null;
+    if (r.state === "lost")
+      return { outcome: FAILED, error: "its commands stopped without an exit code (Radar or the machine restarted?)", handoff: r.out };
+    const named = exitsOf(x.def)[String(r.code)];
+    const said = printedOutcome(r.out);
     const mine = new Set([...Object.values(exitsOf(x.def)), ...(x.def.outcomes ?? [])]);
-    if (said && mine.has(said.outcome)) return { outcome: said.outcome, outputs: said.outputs, handoff: out };
-    if (named) return { outcome: named, outputs: said?.outputs ?? {}, handoff: out };
-    return { outcome: FAILED, error: `it exited by ${code}, which no outcome names`, handoff: out };
+    if (said && mine.has(said.outcome)) return { outcome: said.outcome, outputs: said.outputs, handoff: r.out };
+    if (named) return { outcome: named, outputs: said?.outputs ?? {}, handoff: r.out };
+    return { outcome: FAILED, error: `it exited by ${r.code}, which no outcome names`, handoff: r.out };
   },
-  cancel(_x, job) {
-    const pid = Number(job.pid);
-    if (pid && alive(pid))
-      try {
-        process.kill(-pid, "SIGTERM");
-      } catch {
-        /* it ended meanwhile */
-      }
-  },
+  cancel: (_x, job) => stopDetached(Number(job.pid)),
 };

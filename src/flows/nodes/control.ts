@@ -7,11 +7,11 @@ import { type Actor, event } from "../../data/db.ts";
 import { at, evaluate, truthy } from "../../lib/expr.ts";
 import { type Doc, type Node, walk } from "../../lib/workflow-doc.ts";
 import { durationMs } from "../../nodes/check.ts";
+import { eventType } from "../../nodes/events.ts";
 import { type ExecCtx, NODE_API, type NodeType, type OutcomeSpec } from "../../nodes/types.ts";
 import * as execs from "../data/wf-execs.ts";
 import * as runs from "../data/wf-runs.ts";
-import * as triggerData from "../data/wf-triggers.ts";
-import { eventFields } from "../events.ts";
+import { arrivedAfter, cursorFrom, eventProblems, keyOf } from "../events.ts";
 import { parentRun, startRun, stopUnder } from "../run.ts";
 
 const OUTCOME = { pattern: "^[a-z][a-z0-9-]*$" };
@@ -76,10 +76,11 @@ export const waitNode: NodeType = {
   api: NODE_API,
   kind: "wait",
   title: "Wait",
-  summary: "Waits for a time to pass (`for`), or for an event in Radar's log (`event`, narrowed by `where`).",
+  summary:
+    "Waits for a time to pass (`for`), or for an event (`event`, narrowed by `where`): a typed event (`radar.flow.signal`) or a kind in Radar's log. An event that came after the run started still counts, so one that arrives before the wait is reached isn't lost; each event wakes one wait of a run.",
   category: "control",
-  keywords: ["delay", "sleep", "until", "event", "signal"],
-  use: "Giving something time (a deploy to settle, a customer to reply), or waiting for another workflow's signal (core/emit).",
+  keywords: ["delay", "sleep", "until", "event", "signal", "reply", "correlate"],
+  use: "Giving something time (a deploy to settle), waiting for a customer's reply (`where` naming the run's own conversation), or another workflow's signal (core/emit).",
   avoid: "Waiting on work a node of this run started: nodes wait on their own work already.",
   examples: [
     { about: "an hour's pause", node: { type: "core/wait@1", params: { for: "1h" }, after: ["deploy.done"] } },
@@ -87,7 +88,7 @@ export const waitNode: NodeType = {
       about: "until another workflow signals the release is out",
       node: {
         type: "core/wait@1",
-        params: { event: "flow_signal", where: "event.signal == 'released'" },
+        params: { event: "radar.flow.signal", where: "event.data.signal == 'released'" },
         after: ["merge.done"],
         policy: { timeout: "2d" },
       },
@@ -96,14 +97,23 @@ export const waitNode: NodeType = {
   params: Type.Object(
     {
       for: Type.Optional(Type.String({ description: "how long: 30m, 6h, 2d" })),
-      event: Type.Optional(Type.String({ description: "an event's kind in Radar's log: flow_signal, pr_closed, …" })),
-      where: Type.Optional(Type.String({ description: "an expression the event must meet, over event.<field>" })),
+      event: Type.Optional(
+        Type.String({ description: "an event type (radar.flow.signal; radar flow events lists them), or a kind in Radar's log" }),
+      ),
+      where: Type.Optional(Type.String({ description: "an expression the event must meet, over event.<field> and the run's own values" })),
     },
     { additionalProperties: false },
   ),
   exprs: (n) => (typeof n.params?.where === "string" ? [{ path: "where", expr: n.params.where as string }] : []),
   roots: ["event"],
-  outputs: [{ name: "event", type: "json", about: "the event it waited for (an event wait)" }],
+  outputs: (n) => [
+    {
+      name: "event",
+      type: "json",
+      about: "the event it waited for (an event wait)",
+      ...(eventType(String(n.params?.event ?? ""))?.sensitive ? { sensitive: true } : {}),
+    },
+  ],
   outcomes: (n) => (n.params?.event ? [{ name: "arrived", about: "the event came" }] : [{ name: "done", about: "the time passed" }]),
   effects: ["reads"],
   timeout: "7d",
@@ -114,22 +124,30 @@ export const waitNode: NodeType = {
     if (p.for && durationMs(p.for) === null)
       return [{ path: "params.for", code: "duration", message: `${p.for} isn't a duration: 30m, 6h, 2d`, level: "error" }];
     if (p.where && !p.event) return [{ path: "params.where", code: "where", message: "where narrows an event wait", level: "error" }];
-    return [];
+    return eventProblems(n, ["where"]);
   },
   start(x) {
     const p = x.params as WaitP;
     if (p.for) return { job: { until: x.now + (durationMs(p.for) ?? 0) } };
-    return { job: { seq: triggerData.lastSeq(x.db) } };
+    return { job: { seq: cursorFrom(x.db, String(p.event), x.run.started) } };
   },
   poll(x, job) {
     const p = x.params as WaitP;
     if (p.for) return x.now >= Number(job.until) ? { outcome: "done" } : null;
-    for (const e of triggerData.eventsAfter(x.db, String(p.event), Number(job.seq))) {
-      const fields = eventFields(x.db, e);
-      const lookup = (path: string[]) => (path[0] === "event" ? at(fields, path.slice(1)) : x.lookup(path));
-      if (!p.where || truthy(evaluate(p.where, lookup, { now: x.now }))) return { outcome: "arrived", outputs: { event: fields } };
+    const taken = new Set(
+      execs
+        .ofRun(x.db, x.run.id)
+        .filter((e) => e.outcome === "arrived")
+        .map((e) => keyOf(e.outputs.event)),
+    );
+    let seq = Number(job.seq);
+    for (const a of arrivedAfter(x.db, String(p.event), seq)) {
+      seq = a.at;
+      if (taken.has(a.key)) continue;
+      const lookup = (path: string[]) => (path[0] === "event" ? at(a.event, path.slice(1)) : x.lookup(path));
+      if (!p.where || truthy(evaluate(p.where, lookup, { now: x.now }))) return { outcome: "arrived", outputs: { event: a.event } };
     }
-    return null;
+    return seq === Number(job.seq) ? null : { job: { ...job, seq } };
   },
 };
 
@@ -140,7 +158,7 @@ export const emitNode: NodeType = {
   kind: "action",
   title: "Emit a signal",
   summary:
-    "Records a `flow_signal` event with a name and the node's inputs, for another workflow to start on (core/event) or wake on (core/wait).",
+    "Records a signal with a name and the node's inputs (the event radar.flow.signal), for another workflow to start on (core/event) or wake on (core/wait).",
   category: "control",
   keywords: ["signal", "event", "notify", "publish"],
   use: "Telling other workflows something happened: a release went out, a customer was answered.",

@@ -43,6 +43,8 @@ export type ExecCtx = {
   actor: Actor;
   run: {
     id: string;
+    /** When it started (milliseconds). */
+    started: number;
     workflow: string;
     version: number;
     title: string;
@@ -131,7 +133,8 @@ export type NodeType = {
   /** Its own checks on one node, beyond its params' schema; paths are under the node's own. */
   validate?: (n: Node, c: CheckCtx) => Omit<Problem, "path">[] | Problem[];
   start?: (x: ExecCtx) => Result;
-  poll?: (x: ExecCtx, job: Record<string, unknown>) => Ended | null;
+  /** Asked each pass while it runs: how it ended, its job changed (still waiting, from a new place), or null. */
+  poll?: (x: ExecCtx, job: Record<string, unknown>) => Ended | Started | null;
   /** Stops its work, when the run moves on without it or is stopped. `leave`: the run was stopped by hand, so work that
    *  belongs to someone (a ticket) is left as it is; only what's the run's own (a question, a sub-run) is withdrawn. */
   cancel?: (x: ExecCtx, job: Record<string, unknown>, why: string, o?: { leave?: boolean }) => void;
@@ -142,6 +145,30 @@ export type NodeType = {
 };
 
 export const NODE_TYPES = point<NodeType>("node-types");
+
+/** Node types read when they're asked for, for a home: a plugin's nodes, from its manifest. */
+export const NODE_SOURCES = point<(home: Home) => NodeType[]>("node-sources");
+
+/** What the sources offered, for the home they were last read for. */
+let sourced: { root: string; at: number; types: NodeType[] } | null = null;
+const SOURCES_FOR_MS = 30_000;
+
+/** Reads the node types NODE_SOURCES offer for `home` (at most every 30 seconds, or at once for another home or with
+ *  `fresh`); the catalog includes them until the next read. Whoever checks or runs a workflow calls it first. */
+export function readNodeSources(home: Home, o: { fresh?: boolean } = {}): void {
+  const now = performance.now();
+  if (!o.fresh && sourced?.root === home.root && now - sourced.at < SOURCES_FOR_MS) return;
+  const types: NodeType[] = [];
+  for (const f of NODE_SOURCES.list())
+    try {
+      types.push(...f(home));
+    } catch {
+      /* a source that can't be read offers nothing: its nodes show as not installed */
+    }
+  sourced = { root: home.root, at: now, types };
+}
+
+const allTypes = (): NodeType[] => [...NODE_TYPES.list(), ...(sourced?.types ?? [])];
 
 /** A kind of value a port carries. A domain type has a JSON Schema; `sensitive` makes every port of it sensitive. */
 export type ValueType = { id: string; about: string; schema?: TSchema; sensitive?: boolean };
@@ -167,18 +194,18 @@ export function parseTypeRef(ref: string): { id: string; version: number } | nul
 export const typeRef = (t: Pick<NodeType, "id" | "version">) => `${t.id}@${t.version}`;
 
 /** Every node type installed, the newest major of each first. */
-export const nodeTypes = (): NodeType[] => [...NODE_TYPES.list()].sort((a, b) => a.id.localeCompare(b.id) || b.version - a.version);
+export const nodeTypes = (): NodeType[] => allTypes().sort((a, b) => a.id.localeCompare(b.id) || b.version - a.version);
 
 /** The type a node names, or null when it isn't installed. */
 export function nodeType(ref: string): NodeType | null {
   const r = parseTypeRef(ref);
   if (!r) return null;
-  return NODE_TYPES.list().find((t) => t.id === r.id && t.version === r.version) ?? null;
+  return allTypes().find((t) => t.id === r.id && t.version === r.version) ?? null;
 }
 
 /** The newest installed major of a type id. */
 export const newestType = (id: string): NodeType | null =>
-  NODE_TYPES.list()
+  allTypes()
     .filter((t) => t.id === id)
     .sort((a, b) => b.version - a.version)[0] ?? null;
 

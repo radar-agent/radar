@@ -113,12 +113,47 @@ const ListingFields = {
   privacy: Type.Optional(Str),
 };
 
+const SLUG = Type.String({ pattern: "^[a-z][a-z0-9-]*$" });
+const NodePort = Type.Object({
+  name: SLUG,
+  type: Type.Optional(Str),
+  about: Str,
+  required: Type.Optional(Type.Boolean()),
+  sensitive: Type.Optional(Type.Boolean()),
+});
+
+/** A node type a plugin adds to workflows (`<plugin>/<name>@<version>`), run outside Radar: a command (`run`, as
+ *  `radar plugin run` finds it) that reads `{params, inputs, run}` as JSON on stdin and ends by an outcome (its last
+ *  line `{"outcome": …, "outputs": {…}}`, or exit 0 for `done`); or one of the plugin's roles (`role`) as an agent's
+ *  ticket. `params` is a JSON Schema of an object. */
+export const NodeDef = Type.Object({
+  name: SLUG,
+  version: Type.Optional(Type.Integer({ minimum: 1 })),
+  title: Str,
+  summary: Str,
+  use: Str,
+  avoid: Type.Optional(Str),
+  category: Type.Optional(Str),
+  keywords: Type.Optional(StrList),
+  run: Type.Optional(Type.Union([Str, Type.Array(Str, { minItems: 1 })])),
+  role: Type.Optional(Str),
+  params: Type.Optional(Type.Record(Str, Type.Unknown())),
+  inputs: Type.Optional(Type.Array(NodePort)),
+  outputs: Type.Optional(Type.Array(NodePort)),
+  outcomes: Type.Optional(Type.Array(Type.Object({ name: SLUG, about: Str, error: Type.Optional(Type.Boolean()) }))),
+  effects: Type.Optional(Type.Array(Type.Union(["pure", "reads", "writes", "external", "spends"].map((e) => Type.Literal(e))))),
+  timeout: Type.Optional(Type.String({ pattern: "^\\d+[mhdw]$" })),
+  examples: Type.Optional(Type.Array(Type.Object({ about: Str, node: Type.Record(Str, Type.Unknown()) }))),
+});
+export type NodeDef = Static<typeof NodeDef>;
+
 export const RadarMeta = Type.Object({
   ...NeedsFields,
   ...ListingFields,
   skills: Type.Optional(Type.Record(Str, Needs)),
   jobs: Type.Optional(Type.Array(Job)),
   pages: Type.Optional(Type.Array(Page)),
+  nodes: Type.Optional(Type.Array(NodeDef)),
 });
 export type RadarMeta = Static<typeof RadarMeta>;
 
@@ -228,6 +263,7 @@ export function readManifest(text: string | null, where: string, fallbackName: s
   problems.push(...needsProblems(radar, where, "metadata.radar"));
   for (const [skill, n] of Object.entries(radar.skills ?? {})) problems.push(...needsProblems(n, where, `metadata.radar.skills.${skill}`));
   for (const j of radar.jobs ?? []) problems.push(...jobProblems(j, where));
+  for (const n of radar.nodes ?? []) problems.push(...nodeProblems(n, where));
   return { json, radar, problems };
 }
 
@@ -253,6 +289,18 @@ function needsProblems(n: Needs, where: string, at: string): Problem[] {
 function jobProblems(j: Job, where: string): Problem[] {
   const why = scheduleProblem(j);
   return why ? [{ level: "error", where, says: `metadata.radar.jobs ${j.name}: ${why}` }] : [];
+}
+
+/** What's wrong with a node type a plugin adds that the schema can't say. */
+function nodeProblems(n: NodeDef, where: string): Problem[] {
+  const at = `metadata.radar.nodes ${n.name}`;
+  const out: Problem[] = [];
+  if (!n.run === !n.role) out.push({ level: "error", where, says: `${at}: give run (a command) or role (one of its roles), one of them` });
+  if (n.run && !n.timeout) out.push({ level: "warning", where, says: `${at}: no timeout, so it gets 30m` });
+  if ((n.outcomes ?? []).some((o) => o.name === "failed"))
+    out.push({ level: "error", where, says: `${at}: failed is what a command that exits otherwise ends by; name the outcome` });
+  if (n.params && n.params.type !== "object") out.push({ level: "error", where, says: `${at}: params is a JSON Schema of an object` });
+  return out;
 }
 
 /** The needs of one skill of a plugin: the plugin's own, then the skill's (`metadata.radar.skills.<name>`) added. */

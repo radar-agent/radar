@@ -7,7 +7,7 @@
 import { isPerson } from "../lib/actor.ts";
 import { DocError, parseDoc, shapeOf } from "../lib/workflow-doc.ts";
 import { parseOps } from "../nodes/ops.ts";
-import { nodeTypes, valueTypes } from "../nodes/types.ts";
+import { nodeTypes, readNodeSources, valueTypes } from "../nodes/types.ts";
 import { viewDoc } from "../nodes/view.ts";
 import type { Ctx } from "../resources/registry.ts";
 import { HttpError, type UiRoute } from "../ui/routes.ts";
@@ -127,7 +127,14 @@ const docOf = (v: unknown) => (typeof v === "string" ? parseDoc(v) : shapeOf(str
 
 export const FLOW_ROUTES: UiRoute[] = [
   { method: "GET", path: "/api/flows", handle: ({ c }) => flows(c) },
-  { method: "GET", path: "/api/flows/types", handle: () => ({ types: nodeTypes().map(typeJson), values: valueTypes() }) },
+  {
+    method: "GET",
+    path: "/api/flows/types",
+    handle: ({ c }) => {
+      readNodeSources(c.home);
+      return { types: nodeTypes().map(typeJson), values: valueTypes() };
+    },
+  },
   /** `POST /api/flows/check` `{ doc, name? }`: its problems, saved or not. */
   {
     method: "POST",

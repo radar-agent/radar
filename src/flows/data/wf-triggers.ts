@@ -21,6 +21,10 @@ export const put = (db: Db, row: TriggerStateRow) => table.insert(db, row, { or:
 /** The newest event's seq: where a new event trigger starts reading. */
 export const lastSeq = (db: Db): number => (stmt(db, "SELECT COALESCE(MAX(seq), 0) AS s FROM events").get() as { s: number }).s;
 
+/** The last event's seq before `time`: where reading the log from that time starts. */
+export const seqBefore = (db: Db, time: number): number =>
+  (stmt(db, "SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE at < ?").get(time) as { s: number }).s;
+
 /** Events of `kind` after `seq`, oldest first, at most `limit`. */
 export function eventsAfter(db: Db, kind: string, seq: number, limit = 200): events.EventRow[] {
   return (

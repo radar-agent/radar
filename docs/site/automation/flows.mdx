@@ -50,7 +50,7 @@ A workflow is JSON in the format `workflow/1`. This is Sam's:
   },
   "nodes": {
     "start": { "type": "core/start@1" },
-    "on-report": { "type": "core/event@1", "params": { "event": "created", "where": "'report' in event.labels", "title": "{event.title}" } },
+    "on-report": { "type": "core/event@1", "params": { "event": "radar.ticket.created", "where": "'report' in event.data.labels", "title": "{event.data.title}" } },
     "triage": {
       "type": "core/agent@1",
       "after": ["start.fired", "on-report.fired"],
@@ -109,7 +109,7 @@ A node can read what came before it. Titles, briefs and questions are **template
 | `input.<name>` | one of the workflow's inputs |
 | `<node>.<output>` | an output of a node that ran before: `triage.severity`, `fix.ticket`, `ask.answer` |
 | `<node>.outcome` | how that node ended |
-| `event.<field>` | in a trigger or a wait: a field of the event |
+| `event.data.<field>` | in a trigger or a wait: a field of the event (`radar flow events <type>` lists them) |
 | `loop.iteration` | inside a loop: the round, from 1 |
 | `now` | the time now |
 
@@ -201,17 +201,47 @@ Each command goes through the same policy check as the role's own shell commands
 
 ```json
 "nightly": { "type": "core/schedule@1", "params": { "every": "weekday", "at": "09:00", "title": "Dependency review, {now}" } },
-"on-done": { "type": "core/event@1", "params": { "event": "status", "where": "event.to == 'done' and 'customer' in event.labels", "title": "Tell the customer: {event.title}" } }
+"on-done": { "type": "core/event@1", "params": { "event": "radar.ticket.done", "where": "'customer' in event.data.labels", "title": "Tell the customer: {event.data.title}" } }
 ```
 
 - **A schedule** is `every` (`6h`, `7d`, `day`, `weekday`, `week` or a day's name), optionally `at` a time of day, or a five-field `cron` line, in your time zone. A run missed while Radar was off fires once. A schedule waits while its last run is still going.
-- **An event** is a kind from Radar's event log (`created`, `status`, `handoff`, `flow_ended`, `flow_signal` and the rest: `radar events` shows them). `where` is an expression over `event`: its fields, and for a task's events the task's `labels`, `repo`, `title` and `status`. Each event starts at most one run, and events of tasks a workflow filed never start one, so a workflow can't set itself off.
+- **An event** is one of the typed events `radar flow events` lists: a task filed, moved or done (`radar.ticket.created`, `radar.ticket.status`, `radar.ticket.done`), a pull request opened or closed (`radar.pr.opened`, `radar.pr.closed`), a question answered, another workflow's signal or end (`radar.flow.signal`, `radar.flow.ended`), or a message that came in through Slack or Intercom (`service.inbound`). `where` is an expression over `event`: its `id`, `source`, `type`, `subject`, `time`, and its `data`, whose fields `radar flow events <type>` lists. Radar checks every field a filter or title reads when you save, so a typo is caught then rather than matching nothing. Each event starts at most one run, and events of tasks a workflow filed never start one, so a workflow can't set itself off.
+- A name with no dot (`created`, `handoff`) is a kind straight from Radar's event log (`radar events` shows them), its fields flat (`event.labels`) and unchecked. Use it for a kind no typed event covers.
 - `max` (default 10, at most 200) caps the runs a trigger starts in a day. Past it, the trigger waits for tomorrow, and Radar hears about it once.
 - A trigger starts nothing for what happened before it was saved, and its runs are started as whoever saved the live version, so its tasks follow that person's or agent's autonomy.
 
 ```sh
-radar flow triggers             # every trigger, and how many runs it started today
+radar flow triggers                      # every trigger, and how many runs it started today
+radar flow events                        # the events a trigger or a wait can name
+radar flow events radar.ticket.created   # one event's fields, and the latest that came
 ```
+
+### Wait for a reply
+
+A `core/wait` with an `event` waits until one arrives that meets its `where`, which can read the run's own values. Sam's support workflow sends an answer, then waits for the customer to write back in the same conversation:
+
+```json
+"reply": {
+  "type": "core/wait@1",
+  "params": { "event": "service.inbound", "where": "event.data.meta.conversation == input.conversation" },
+  "after": ["send.done"],
+  "policy": { "timeout": "3d" }
+}
+```
+
+A wait reads every event since its run started, so a reply that came before the wait was reached still counts. One event wakes only one wait in a run, so two waits in a row need two replies. Radar keeps each event for 7 days, so a wait never reads further back than that, and `policy.timeout` ends a wait that's waited long enough by `timed-out`.
+
+A customer's message is someone else's words, so `service.inbound` is sensitive: a run that reads one forgets it after its retention (30 days unless `limits.retention` says otherwise), and only you see its text in `radar flow events`.
+
+## Nodes from plugins
+
+A plugin can add node types of its own, listed in `radar flow types` while it's switched on. One runs a command the plugin ships, outside Radar; another runs one of the plugin's roles as an agent's task. The [plugins page](/docs/using-radar/plugins#nodes-for-workflows) says how to write one. A node's type is `<plugin>/<name>@<version>`:
+
+```json
+"look-up": { "type": "orders/look-up@1", "params": { "region": "eu" }, "inputs": { "order": { "from": "input.order" } }, "after": ["start.fired"] }
+```
+
+Its params are checked against the plugin's own schema when you save. If the plugin is switched off or removed, the workflow keeps every node as written, but it won't start, and `radar flow check` says which plugin it needs.
 
 ## Run it
 
@@ -287,8 +317,7 @@ Flows saved in the older step format become workflows the first time the conduct
 ## What workflows don't do yet
 
 - Radar's own development loop (build, review gate, PR rounds) isn't a workflow yet: stage rules still choose its roles.
-- Triggers read Radar's own event log. Outside events reach a workflow once a service records them as an event.
-- Plugins can't add node types yet.
+- Events come from Radar's own records. A service's webhook, or a workflow's own URL to call, isn't there yet: Slack and Intercom messages arrive when Radar next reads the service (each service's schedule is on the **Services** page).
 - The editor on the Flow page is JSON: there's no drag-and-drop editing yet.
 
 <Cards>

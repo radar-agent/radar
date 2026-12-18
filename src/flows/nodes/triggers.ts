@@ -1,15 +1,15 @@
-// The node types that start runs: by hand (core/start), on a schedule (core/schedule) and on an event in Radar's log
-// (core/event). A trigger sits at the top of a workflow with nothing before it; its outputs are what it hands the run.
-// Every trigger that fires by itself takes `max`, its most runs a day (src/flows/triggers.ts holds it to that).
+// The node types that start runs: by hand (core/start), on a schedule (core/schedule) and on an event (core/event): a
+// typed event from the inbox (src/flows/events.ts), or a kind in Radar's log. A trigger sits at the top of a workflow
+// with nothing before it; its outputs are what it hands the run. Every trigger that fires by itself takes `max`, its most runs a day (src/flows/triggers.ts holds it to that).
 
 import { Type } from "typebox";
 import { at, evaluate, renderTemplate, truthy } from "../../lib/expr.ts";
 import { nextDue, scheduleProblem } from "../../lib/schedule.ts";
 import { local } from "../../lib/time.ts";
+import { eventType } from "../../nodes/events.ts";
 import { NODE_API, type NodeType } from "../../nodes/types.ts";
 import * as execs from "../data/wf-execs.ts";
-import * as triggerData from "../data/wf-triggers.ts";
-import { eventFields } from "../events.ts";
+import { arrivedAfter, cursorNow, eventProblems } from "../events.ts";
 
 const MAX = Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "its most runs a day (default 10)" }));
 const TITLE = Type.String({ minLength: 1, description: "each run's title (a template)" });
@@ -88,19 +88,32 @@ export const eventNode: NodeType = {
   kind: "trigger",
   title: "On an event",
   summary:
-    "Starts a run for each new event of a kind in Radar's log that meets `where`. Events of tickets a workflow filed never start one, so a workflow's own work can't loop.",
+    "Starts a run for each new event of a type that meets `where`: a typed event (`radar.ticket.created`, `service.inbound`; radar flow events lists them) or a kind in Radar's log. Events of tickets a workflow filed never start one, so a workflow's own work can't loop.",
   category: "triggers",
-  keywords: ["event", "webhook", "when", "on", "listen"],
-  use: "Reacting to what happens: a ticket labelled `report` filed, a PR closed, another workflow's signal (`flow_signal`).",
+  keywords: ["event", "webhook", "when", "on", "listen", "message", "conversation"],
+  use: "Reacting to what happens: a ticket labelled `report` filed, a PR closed, a customer's message, another workflow's signal.",
   examples: [
     {
       about: "each new ticket labelled report",
-      node: { type: "core/event@1", params: { event: "created", where: "'report' in event.labels", title: "Report: {event.title}" } },
+      node: {
+        type: "core/event@1",
+        params: { event: "radar.ticket.created", where: "'report' in event.data.labels", title: "Report: {event.data.title}" },
+      },
+    },
+    {
+      about: "each customer's new message in Intercom",
+      node: {
+        type: "core/event@1",
+        params: { event: "service.inbound", where: "event.data.service == 'intercom'", title: "Customer: {event.data.where}" },
+      },
     },
   ],
   params: Type.Object(
     {
-      event: Type.String({ minLength: 1, description: "the event's kind: created, status, pr_closed, flow_signal, …" }),
+      event: Type.String({
+        minLength: 1,
+        description: "an event type (radar.ticket.created; radar flow events lists them), or a kind in Radar's log (created)",
+      }),
       where: Type.Optional(Type.String({ description: "an expression the event must meet, over event.<field>" })),
       title: TITLE,
       max: MAX,
@@ -110,27 +123,32 @@ export const eventNode: NodeType = {
   templates: ["title"],
   roots: ["event"],
   exprs: (n) => (typeof n.params?.where === "string" ? [{ path: "where", expr: n.params.where as string }] : []),
-  outputs: [
-    { name: "event", type: "json", about: "the event: its payload, kind, actor, ticket, and a ticket's labels, repo, title and status" },
+  outputs: (n) => [
+    {
+      name: "event",
+      type: "json",
+      about: "the event: a typed one's id, source, type, subject, time and data; a log kind's payload, kind, actor and ticket",
+      ...(eventType(String(n.params?.event ?? ""))?.sensitive ? { sensitive: true } : {}),
+    },
   ],
   outcomes: FIRED,
   effects: ["reads"],
+  validate: (n) => eventProblems(n, ["where", "title"]),
   trigger: {
     fire(c) {
       const p = c.params as EventP;
-      if (c.state.seq === undefined) return { runs: [], state: { seq: triggerData.lastSeq(c.db) } };
+      if (c.state.seq === undefined) return { runs: [], state: { seq: cursorNow(c.db, p.event) } };
       let seq = Number(c.state.seq);
       const runs: { outputs: Record<string, unknown>; title: string; why: string }[] = [];
-      for (const e of triggerData.eventsAfter(c.db, p.event, seq)) {
-        seq = e.seq;
-        if (e.ticket && execs.byTicket(c.db, e.ticket)) continue;
-        const fields = eventFields(c.db, e);
+      for (const a of arrivedAfter(c.db, p.event, seq)) {
+        seq = a.at;
+        if (a.ticket && execs.byTicket(c.db, a.ticket)) continue;
         const lookup = (path: string[]) =>
-          path[0] === "event" ? at(fields, path.slice(1)) : path[0] === "now" ? local(c.now, "date") : undefined;
+          path[0] === "event" ? at(a.event, path.slice(1)) : path[0] === "now" ? local(c.now, "date") : undefined;
         if (p.where && !truthy(evaluate(p.where, lookup, { now: c.now }))) continue;
         const title = renderTemplate(p.title, lookup);
         if (title.missing.length) continue;
-        runs.push({ outputs: { event: fields }, title: title.text, why: `${e.kind} #${e.seq}` });
+        runs.push({ outputs: { event: a.event }, title: title.text, why: `${p.event} ${a.key}` });
       }
       return { runs, state: { ...c.state, seq } };
     },

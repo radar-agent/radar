@@ -79,6 +79,14 @@ Who changes what: the person always; Radar at autonomy ${PARAMS_LEVEL} (General'
 
 A run's tickets are filed as whoever started it, under the same autonomy as their own. Trigger nodes (core/schedule, core/event) start runs by themselves, as whoever saved the live version, at most \`max\` a day each.
 
+## Events
+
+core/event and core/wait name a typed event (radar flow events lists them; radar flow events <type> gives its fields and the latest that came): radar.ticket.created, radar.pr.closed, radar.flow.signal, service.inbound (a message or a customer's conversation, sensitive). Their filters read event.data.<field>, checked on save. A wait reads every event since its run started, so one that came before the wait was reached still counts; correlate with the run's own values (\`event.data.meta.conversation == input.conversation\`). Each event wakes one wait of a run. A name with no dot is a kind in Radar's log (created), read as it is (event.labels).
+
+## Plugins' nodes
+
+A plugin adds node types in its manifest (metadata.radar.nodes): \`<plugin>/<name>@1\`, a command it runs outside Radar or one of its roles as an agent's ticket. They're in radar flow types while the plugin is switched on; a workflow that uses one whose plugin is off or gone keeps every field and won't run until it's back.
+
 Value types: ${valueTypes()
     .map((v) => v.id)
     .join(", ")}.

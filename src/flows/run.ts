@@ -13,7 +13,18 @@ import type { Home } from "../lib/home.ts";
 import { nowMs } from "../lib/time.ts";
 import { type Doc, findNode, type Node, splitPort, walk } from "../lib/workflow-doc.ts";
 import { check, durationMs, errorsOf, MAX_STEPS, problemText } from "../nodes/check.ts";
-import { type Ended, type ExecCtx, isEnded, type NodeType, nodeType, outcomesOf, outputsOf, TIMED_OUT } from "../nodes/types.ts";
+import {
+  type Ended,
+  type ExecCtx,
+  isEnded,
+  type NodeType,
+  nodeType,
+  outcomesOf,
+  outputsOf,
+  readNodeSources,
+  type Started,
+  TIMED_OUT,
+} from "../nodes/types.ts";
 import type { WorkerCtx } from "../tasks/finish.ts";
 import { canQueue } from "../tasks/tickets.ts";
 import type { ExecRow } from "./data/wf-execs.ts";
@@ -70,6 +81,7 @@ export function inputsFor(d: Doc, given: Record<string, unknown>): Record<string
 /** Starts a run of a workflow's live version (or `o.version`). A trigger's run starts at that trigger; one started by
  *  hand at its core/start node, which hands on the inputs. Only the lead and the person start runs. */
 export function startRun(c: Ctx, actor: Actor, name: string, o: RunInput): RunRow {
+  readNodeSources(c.home);
   const refused = mayRun(actor);
   if (refused) throw new FlowError(refused);
   if (!canQueue(actor)) throw new FlowError("only the lead or the person queues work, and a workflow's nodes are work");
@@ -293,6 +305,7 @@ function ctxFor(
     actor: run.by as Actor,
     run: {
       id: run.id,
+      started: run.started_at,
       workflow: run.workflow,
       version: run.version,
       title: run.title,
@@ -528,12 +541,16 @@ function step(c: Ctx, run: RunRow): boolean {
       return true;
     }
     if (!t.poll) continue;
-    let r: Ended | null;
+    let r: Ended | Started | null;
     try {
       r = t.poll(ctxFor(c, run, e, n, n.params ?? {}, {}, ""), e.job);
     } catch (err) {
       stuck(c, run, `${e.node} couldn't be read: ${(err as Error).message}`, e.node);
       return true;
+    }
+    if (r && !isEnded(r)) {
+      execs.patch(c.db, e.id, { job: r.job });
+      continue;
     }
     if (r) {
       endNode(c, run, e, n, r);
@@ -588,6 +605,7 @@ function endAfter(c: Ctx, run: RunRow, e: ExecRow, n: Node, outcome: string): vo
 
 /** Moves every running run on; returns how many moved. */
 export function advanceAll(c: Ctx): number {
+  readNodeSources(c.home);
   let moved = 0;
   for (let pass = 0; pass < 5; pass++) {
     let any = false;

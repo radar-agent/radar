@@ -13,10 +13,12 @@ import * as sources from "../data/tables/sources.ts";
 import { JOB_TABS } from "../herdr/session.ts";
 import type { Module } from "../lib/modules.ts";
 import { ago, nowMs } from "../lib/time.ts";
+import { EVENT_TYPES } from "../nodes/events.ts";
 import { PIPELINES } from "../pipelines/pipelines.ts";
 import { STAGES } from "../tasks/stages.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { COMMANDS, HELP } from "./cli.ts";
+import { INBOUND_EVENT } from "./event-types.ts";
 import { inbound, readyToTriage } from "./inbound.ts";
 import { dropsReady, ingest, unread } from "./ingest.ts";
 import { INGEST_INVARIANTS } from "./invariants.ts";
@@ -33,6 +35,7 @@ export default {
     MODULE_SCHEMA.add(new URL("./data/migrations/", import.meta.url));
     INVARIANT_RULES.add(...INGEST_INVARIANTS);
     STAGES.add(...INGEST_STAGES);
+    EVENT_TYPES.add(INBOUND_EVENT);
     PIPELINES.add((c) => {
       const ic = (actor: string) => ({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor });
       return {

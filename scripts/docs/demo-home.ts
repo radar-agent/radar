@@ -1719,7 +1719,7 @@ saveWorkflow(
       start: { type: "core/start@1" },
       "on-report": {
         type: "core/event@1",
-        params: { event: "created", where: "'report' in event.labels", title: "{event.title}", max: 20 },
+        params: { event: "radar.ticket.created", where: "'report' in event.data.labels", title: "{event.data.title}", max: 20 },
       },
       triage: {
         type: "core/agent@1",

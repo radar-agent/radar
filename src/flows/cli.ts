@@ -7,15 +7,19 @@ import { Type } from "typebox";
 import { bool, flag, need, UsageError } from "../cli/args.ts";
 import { defineCommand } from "../cli/command.ts";
 import { out } from "../cli/output.ts";
+import { isPerson } from "../lib/actor.ts";
 import { local } from "../lib/time.ts";
 import { DocError, parseDoc } from "../lib/workflow-doc.ts";
 import { problemText } from "../nodes/check.ts";
+import { eventType, eventTypes } from "../nodes/events.ts";
 import { diffDocs, parseOps } from "../nodes/ops.ts";
-import { newestType, nodeType, nodeTypes, parseTypeRef } from "../nodes/types.ts";
+import { newestType, nodeType, nodeTypes, parseTypeRef, readNodeSources } from "../nodes/types.ts";
 import { viewDoc } from "../nodes/view.ts";
 import * as execs from "./data/wf-execs.ts";
+import * as inbox from "./data/wf-inbox.ts";
 import type { RunRow } from "./data/wf-runs.ts";
 import * as runs from "./data/wf-runs.ts";
+import { syncInbox } from "./events.ts";
 import { guideText, typeJson, typesText, typeText } from "./guide.ts";
 import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
 import { resumeRun, runNow, startRun, stopRun } from "./run.ts";
@@ -135,7 +139,10 @@ export const flowTypes = defineCommand({
   flags: ["json"],
   help: "radar flow types [--json]                       the node types a workflow can use, by category",
   context: CTX,
-  run: (_c, a) => out(bool(a, "json") ? JSON.stringify(nodeTypes().map(typeJson), null, 2) : typesText()),
+  run: (c, a) => {
+    readNodeSources(c.home);
+    return out(bool(a, "json") ? JSON.stringify(nodeTypes().map(typeJson), null, 2) : typesText());
+  },
 });
 
 export const flowType = defineCommand({
@@ -144,7 +151,8 @@ export const flowType = defineCommand({
   flags: ["json"],
   help: "radar flow type <type> [--json]                 one node type in full: params, ports, outcomes, examples (core/agent, core/agent@1)",
   context: CTX,
-  run: (_c, a) => {
+  run: (c, a) => {
+    readNodeSources(c.home);
     const ref = need(a.pos[0], "a node type (radar flow types lists them)");
     const t = parseTypeRef(ref) ? nodeType(ref) : newestType(ref);
     if (!t) throw new FlowError(`no node type ${ref} (radar flow types lists them)`);
@@ -495,6 +503,59 @@ export const flowTriggers = defineCommand({
   },
 });
 
+export const flowEvents = defineCommand({
+  name: "flow events",
+  group: G,
+  flags: ["recent", "json"],
+  help: "radar flow events [<type>] [--recent n]         the events a workflow can start or wait on: each type, or one with its fields and the latest that came",
+  context: CTX,
+  tool: {
+    doc: "The typed events a core/event trigger or a core/wait can name: every type, or one type's data fields and the latest events of it (sensitive ones shown only to the person).",
+    params: Type.Object({ type: Type.Optional(Type.String()), recent: Type.Optional(Type.String()) }),
+    pos: ["type"],
+  },
+  run: (c, a) => {
+    const name = a.pos[0];
+    if (!name) {
+      const all = eventTypes();
+      if (bool(a, "json"))
+        return out(
+          JSON.stringify(
+            all.map((t) => ({ type: t.type, about: t.about, sensitive: Boolean(t.sensitive) })),
+            null,
+            2,
+          ),
+        );
+      return out(
+        `${all.map((t) => `${t.type.padEnd(24)} ${t.about}${t.sensitive ? " (sensitive)" : ""}`).join("\n")}\n\nA name with no dot is a kind in Radar's log, read as it is (created, flow_signal). radar flow events <type> gives one's fields.\n`,
+      );
+    }
+    const t = eventType(name);
+    if (!t) throw new FlowError(`no event type ${name} (radar flow events lists them)`);
+    syncInbox(c.db);
+    const show = isPerson(c.actor) || !t.sensitive;
+    const recent = inbox.recent(c.db, name, num(flag(a, "recent"), "--recent") ?? 5);
+    if (bool(a, "json"))
+      return out(
+        JSON.stringify(
+          { type: t.type, about: t.about, data: t.data, recent: recent.map((r) => ({ ...r, data: show ? r.data : "(sensitive)" })) },
+          null,
+          2,
+        ),
+      );
+    const fields = Object.entries(t.data.properties).map(
+      ([k, v]) => `  event.data.${k.padEnd(12)} ${(v as { description?: string }).description ?? ""}`,
+    );
+    const latest = recent.map(
+      (r) =>
+        `  ${local(r.time)}  ${r.subject}${show ? `  ${JSON.stringify(r.data).slice(0, 160)}` : "  (sensitive: only the person sees its data)"}`,
+    );
+    return out(
+      `${t.type}: ${t.about}${t.sensitive ? " (sensitive: a run forgets it after its retention)" : ""}\n  event.id, event.source, event.type, event.subject, event.time\n${fields.join("\n")}\n${latest.length ? `\nLatest:\n${latest.join("\n")}` : "\nNone kept yet."}\n`,
+    );
+  },
+});
+
 export const flowLock = defineCommand({
   name: "flow lock",
   group: G,
@@ -540,6 +601,7 @@ export const FLOW_COMMANDS = [
   flowResume,
   flowStop,
   flowTriggers,
+  flowEvents,
   flowLock,
   flowUnlock,
 ];

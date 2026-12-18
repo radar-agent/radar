@@ -14,11 +14,14 @@ import { first, NEWS } from "../lead/wake.ts";
 import { isPerson } from "../lib/actor.ts";
 import type { Module } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
+import { EVENT_TYPES } from "../nodes/events.ts";
 import { NODE_TYPES } from "../nodes/types.ts";
 import { BASH_RULES } from "../policy/policy.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { FLOW_COMMANDS } from "./cli.ts";
 import { FLOWS_MIGRATIONS } from "./data/schema.ts";
+import { RADAR_EVENT_TYPES } from "./event-types.ts";
+import { syncInbox } from "./events.ts";
 import { FLOWS_INVARIANTS } from "./invariants.ts";
 import { convertLegacy } from "./legacy.ts";
 import { CORE_NODE_TYPES } from "./nodes/index.ts";
@@ -36,6 +39,7 @@ export default {
   register() {
     MODULE_SCHEMA.add(FLOWS_MIGRATIONS, new URL("./data/migrations/", import.meta.url));
     NODE_TYPES.add(...CORE_NODE_TYPES);
+    EVENT_TYPES.add(...RADAR_EVENT_TYPES);
     MODULE_COMMANDS.add(...FLOW_COMMANDS);
     UI_ROUTES.add(...FLOW_ROUTES);
     INVARIANT_RULES.add(...FLOWS_INVARIANTS);
@@ -47,6 +51,7 @@ export default {
           convertLegacy(c.db, c.home);
           converted = true;
         }
+        syncInbox(c.db);
         fireTriggers(ctx);
         advanceAll(ctx);
         if (nowMs() - forgotAt > HOUR) {
