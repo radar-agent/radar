@@ -728,60 +728,132 @@ export type FlowStage = {
 };
 export type Flow = { days: number; ends: Record<string, string>; stages: FlowStage[]; workflows: FlowWorkflow[] };
 
-/** /api/flows (the flows module): each flow's steps and where each state takes them, and recent runs. */
-export type FlowsStep = {
-  id: string;
-  title: string;
-  kind: "ticket" | "flow" | "parallel" | "ask";
-  does: string;
-  flow: string | null;
-  role: string | null;
-  results: string[];
-  branches: { name: string; does: string; flow: string | null }[];
-  timeout: string | null;
-  retry: { on: string[]; max: number } | null;
-  maxVisits: number | null;
-  on: { state: string; to: string }[];
+/** A workflow document (workflow/1, the flows module): typed nodes, the edges on the node they lead to (`after`), and
+ *  the ends a run reaches. The server checks it; the UI only draws it. */
+export type WfNode = {
+  type: string;
+  title?: string;
+  params?: Record<string, unknown>;
+  inputs?: Record<string, unknown>;
+  outputs?: Record<string, { type: string; about?: string }>;
+  outcomes?: string[];
+  after?: string[];
+  join?: "any" | "all";
+  policy?: { timeout?: string; retry?: { max: number; on?: string[] } };
+  contract?: Record<string, string>;
+  nodes?: Record<string, WfNode>;
+  exits?: Record<string, string[]>;
 };
-export type FlowsTrigger = { key: string; kind: "schedule" | "event"; what: string; next: number | null; today: number };
-export type FlowsFlow = {
+export type WfMetric = { name: string; ends?: string[]; measure?: string; want: "high" | "low"; target?: number; limit?: number };
+export type WfDoc = {
+  radar: string;
+  title: string;
+  about?: string;
+  goal?: { about: string; metric?: WfMetric; guardrails?: WfMetric[] };
+  inputs?: Record<string, { type: string; about?: string; default?: unknown; sensitive?: boolean }>;
+  nodes: Record<string, WfNode>;
+  ends: Record<string, string[]>;
+  limits?: { steps?: number };
+};
+/** One thing the checker found: where (`nodes.fix.params.title`), what, and often how to fix it. */
+export type WfProblem = { path: string; code: string; message: string; fix?: string; level: "error" | "warning" };
+export type WfMetricValue = {
   name: string;
+  value: number | null;
+  share: boolean;
+  want: "high" | "low";
+  target?: number;
+  limit?: number;
+  ok: boolean | null;
+};
+export type WfNodeNumbers = {
+  node: string;
+  ran: number;
+  outcomes: Record<string, number>;
+  minutes: number | null;
+  cost: number;
+  contract: number | null;
+};
+export type WfNumbers = {
+  runs: number;
+  ends: Record<string, number>;
+  stuck: number;
+  stopped: number;
+  running: number;
+  minutes: number | null;
+  cost: number;
+  metric: WfMetricValue | null;
+  guardrails: WfMetricValue[];
+  nodes: WfNodeNumbers[];
+  /** How often each outcome (`<node>.<outcome>`) led on, as a count and a share of the node's ends. */
+  edges: WfEdgeNumbers[];
+};
+export type WfEdgeNumbers = { from: string; to: string[]; taken: number; share: number };
+export type WfTrigger = { node: string; type: string; today: number; max: number; state: Record<string, unknown> };
+export type WfFlow = {
+  name: string;
+  /** The version shown: the live one, else the newest. */
   version: number;
+  live: number | null;
+  latest: number;
   title: string;
   about: string;
-  start: string;
-  ends: string[];
   by: string;
   at: number;
+  why: string;
   locked: boolean;
-  inputs: { name: string; about: string; default: string | null }[];
-  triggers: FlowsTrigger[];
-  /** Endings with no exit: each a way a run stops as stuck. */
-  gaps: string[];
-  /** The flow as saved: what the editor starts from. */
-  body: unknown;
-  steps: FlowsStep[];
+  doc: WfDoc;
+  /** The document as `radar flow show` writes it. */
+  text: string;
+  problems: WfProblem[];
+  triggers: WfTrigger[];
+  numbers: WfNumbers;
 };
-export type FlowsRun = {
+export type WfRunNode = {
+  node: string;
+  scope: string;
+  status: "running" | "ended" | "skipped" | "cancelled";
+  outcome: string | null;
+  attempt: number;
+  ticket: string | null;
+  ask: string | null;
+  run: string | null;
+  error: string | null;
+};
+export type WfRun = {
   id: string;
-  flow: string;
+  workflow: string;
   version: number;
   title: string;
   by: string;
   trigger: string | null;
   status: "running" | "ended" | "stuck" | "stopped";
-  exit: string | null;
+  end: string | null;
   why: string | null;
   started_at: number;
   ended_at: number | null;
-  step: string | null;
-  ticket: string | null;
-  ask: string | null;
-  branches: { name: string | null; ticket: string | null; child: string | null; status: string }[];
-  states: string[];
-  taken: { step: string; ticket: string | null; child: string | null; left_on: string | null; next: string | null }[];
+  nodes: WfRunNode[];
 };
-export type FlowsView = { flows: FlowsFlow[]; runs: FlowsRun[] };
+export type WfView = { flows: WfFlow[]; runs: WfRun[] };
+export type WfVersion = {
+  name: string;
+  version: number;
+  by: string;
+  at: number;
+  why: string;
+  hypothesis: string | null;
+  parent: number | null;
+};
+/** What a save, edit or check answers: a refused one has `ok: false` and every problem. */
+export type WfSaved = {
+  ok: boolean;
+  error?: string;
+  problems?: WfProblem[];
+  version?: number;
+  live?: boolean;
+  warnings?: WfProblem[];
+  changes?: string[];
+};
 
 /** A plugin as the Plugins page shows it (src/plugins/web.ts). */
 export type PluginStatus = "ready" | "installable" | "unavailable";

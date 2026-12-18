@@ -15,6 +15,7 @@ import { LAYER_SOURCES } from "../lib/layers.ts";
 import type { Module } from "../lib/modules.ts";
 import { AGENT_PATH } from "../lib/self.ts";
 import { PLACEMENT_RULES } from "../machines/machines.ts";
+import { NODE_SOURCES } from "../nodes/types.ts";
 import { DOCTOR_CHECKS } from "../onboarding/doctor.ts";
 import { BASH_RULES, HOME_WRITABLE } from "../policy/policy.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
@@ -25,6 +26,7 @@ import { draftsDir } from "./drafts.ts";
 import { doctorChecks, setupProblems } from "./health.ts";
 import { conductorJob } from "./jobs.ts";
 import { pluginServers } from "./mcp.ts";
+import { pluginNodeTypes } from "./nodes.ts";
 import { pluginLayers } from "./plugins.ts";
 import { adviseRoutes, briefing, placement, skillNotes } from "./ready.ts";
 import { roleNote } from "./roles.ts";
@@ -42,6 +44,7 @@ export default {
     SETUP_PROBLEMS.add(setupProblems);
     BRIEFING.add(briefing);
     CONDUCTOR_JOBS.add({ name: "plugin-jobs", run: (c) => conductorJob(c) });
+    NODE_SOURCES.add(pluginNodeTypes);
     SKILL_NOTES.add(skillNotes);
     PLACEMENT_RULES.add(placement);
     // Last in the chain: what a ticket's skills need of a harness reorders whatever came before.

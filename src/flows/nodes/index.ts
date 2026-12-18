@@ -1,0 +1,23 @@
+// The core's node types (docs/plans/workflow-language.md, "The core node types"), added to NODE_TYPES by the flows
+// module.
+
+import type { NodeType } from "../../nodes/types.ts";
+import { emitNode, groupNode, loopNode, switchNode, waitNode, workflowNode } from "./control.ts";
+import { scriptNode } from "./script.ts";
+import { eventNode, scheduleNode, startNode } from "./triggers.ts";
+import { agentNode, askNode } from "./work.ts";
+
+export const CORE_NODE_TYPES: NodeType[] = [
+  startNode,
+  eventNode,
+  scheduleNode,
+  agentNode,
+  scriptNode,
+  askNode,
+  waitNode,
+  switchNode,
+  groupNode,
+  loopNode,
+  workflowNode,
+  emitNode,
+];

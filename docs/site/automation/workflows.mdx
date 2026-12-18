@@ -114,7 +114,7 @@ radar workflow repeats --stage pr-round --since 30d
 `radar workflow repeats` lists the runs of a stage that ran the same shell commands in the same order, on at least two tasks and at least three times (`--min` changes that), and changed no file by hand. Commands that only read (`git status`, `radar pr show`, `ls`) and the final `radar done` are left out, and quoted text shows as `"…"`. For each, it prints the tokens a run spent and the `radar role new … --script` command that would make it a [script role](/docs/using-radar/roles#a-script-instead-of-an-agent). It's a draft: fill in the quoted text, check each command, then put the role first in a workflow rule with an agent's rule after it. Radar has the same command, for finding work to make cheaper.
 
 <Cards>
-  <Card title="Flows" href="/docs/automation/flows" />
+  <Card title="Workflows you design" href="/docs/automation/flows" />
   <Card title="Radar improving itself" href="/docs/automation/improving" />
   <Card title="Roles" href="/docs/using-radar/roles" />
 </Cards>

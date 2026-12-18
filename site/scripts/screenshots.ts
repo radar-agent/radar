@@ -167,24 +167,41 @@ const SHOTS: Shot[] = [
   },
   {
     name: "flows",
-    shows: "The Flow page's flows: report-to-fix drawn as its steps and the states between them, and its runs",
+    shows: "The Flow page's workflows: report-to-fix drawn as its nodes and the outcomes between them, with its numbers and runs",
     route: "/flow",
     waitFor: ".react-flow__node",
-    steps: [{ wait: 1200 }, { scroll: 'section[aria-label="Flows"]' }, { wait: 1500 }],
-    crop: { selectors: ['section[aria-label="Flows"]'], pad: 12 },
+    steps: [{ wait: 1200 }, { scroll: 'section[aria-label="Workflows"]' }, { wait: 1500 }],
+    crop: { selectors: ['section[aria-label="Workflows"]'], pad: 12 },
   },
   {
     name: "flows-compose",
-    shows: "The flow ship-feature: a build, then its docs flow and a phone check at once, then a question for the person",
+    shows:
+      "The workflow ship-feature: a build, then a group running its docs workflow and a phone check at once, then a question for the person",
     route: "/flow",
     waitFor: ".react-flow__node",
     steps: [
       { wait: 1200 },
-      { scroll: 'section[aria-label="Flows"]' },
-      { click: 'section[aria-label="Flows"] button:has-text("ship-feature")' },
+      { scroll: 'section[aria-label="Workflows"]' },
+      { click: 'section[aria-label="Workflows"] button:has-text("ship-feature")' },
       { wait: 1500 },
     ],
-    crop: { selectors: ['section[aria-label="Flows"]'], pad: 12 },
+    crop: { selectors: ['section[aria-label="Workflows"]'], pad: 12 },
+  },
+  {
+    name: "flows-edit",
+    shows:
+      "Editing report-to-fix on the canvas: the palette of node types, the graph with each node's handles, and Triage picked in the inspector",
+    route: "/flow",
+    waitFor: ".react-flow__node",
+    steps: [
+      { wait: 1200 },
+      { scroll: 'section[aria-label="Workflows"]' },
+      { click: 'section[aria-label="Workflows"] button:text-is("Edit")' },
+      { wait: 2000 },
+      { click: '[aria-label="Workflow editor"] .react-flow__node[data-id="triage"]' },
+      { wait: 800 },
+    ],
+    crop: { selectors: ['section[aria-label="Workflows"]'], pad: 12 },
   },
   {
     name: "flow-rules",
