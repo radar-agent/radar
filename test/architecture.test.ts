@@ -154,6 +154,9 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "evals",
       // which role runs each stage, per stream and repo (a module: fills the stage-roles point)
       "workflows",
+      // the workflow language: the document, the catalog of node types and value types modules add to, the checker,
+      // edits by operations, the text view (filled by modules; run by flows)
+      "nodes",
       // work in steps that follow each other by state, each a ticket or another flow (a module: a conductor job)
       "flows",
       // Radar's commands as typed tools for agents (a module: its files are module.ts and cli.ts, in the top layer)

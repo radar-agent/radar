@@ -67,9 +67,9 @@ const { writeDraft } = await import("../../src/tasks/pr-draft.ts");
 const { createStream } = await import("../../src/tasks/streams.ts");
 const { chooseRole } = await import("../../src/tasks/stage-roles.ts");
 const { setWorkflow } = await import("../../src/workflows/workflows.ts");
-const { setFlow } = await import("../../src/flows/flows.ts");
-const { advanceFlows, startRun } = await import("../../src/flows/engine.ts");
-const flowSteps = await import("../../src/flows/data/flow-steps.ts");
+const { saveWorkflow } = await import("../../src/flows/store.ts");
+const { advanceAll, startRun } = await import("../../src/flows/run.ts");
+const flowExecs = await import("../../src/flows/data/wf-execs.ts");
 const { claim, createTicket, getTicket, heartbeat, relate, setStatus } = await import("../../src/tasks/tickets.ts");
 const { createVoice } = await import("../../src/voices/voices.ts");
 const { ingest, record } = await import("../../src/ingest/ingest.ts");
@@ -1700,10 +1700,10 @@ for (let i = 60; i >= 0; i--) {
   at(lt);
   recordVitals(db, "local", lv);
 }
-// Flows: reports (started by a ticket labelled report) go through triage, then a fix or an answer; a feature is built,
-// then its docs (a flow of its own) and a phone check at once, then the person says whether it ships.
+// Workflows: reports (started by a ticket labelled report) go through triage, then a fix or an answer; a feature is
+// built, then its docs (a workflow of its own) and a phone check at once, then the person says whether it ships.
 at(ago(26 * HOUR));
-setFlow(
+saveWorkflow(
   db,
   home,
   PERSON,
@@ -1711,100 +1711,130 @@ setFlow(
   {
     title: "A customer report, triaged, then fixed or answered",
     about: "Every support report gets a cheap read first: most are questions or noise, and only bugs reach a coder.",
-    start: "triage",
-    steps: {
+    goal: {
+      about: "Reports end fixed or answered, and only real bugs reach a coder.",
+      metric: { name: "fixed or answered", ends: ["fixed", "answered"], want: "high", target: 0.8 },
+    },
+    nodes: {
+      start: { type: "core/start@1" },
+      "on-report": {
+        type: "core/event@1",
+        params: { event: "created", where: "'report' in event.labels", title: "{event.title}", max: 20 },
+      },
       triage: {
+        type: "core/agent@1",
         title: "Triage",
-        ticket: {
-          title: "Triage: {title}",
+        params: {
+          title: "Triage: {run.title}",
           repo: null,
           role: "researcher",
           brief: "Read the report, reproduce it if you can, and decide what it is.",
         },
-        results: ["bug", "question", "noise"],
-        output: { severity: "string" },
-        on: { bug: "fix", question: "answer", noise: "end:closed", otherwise: "end:unclear" },
+        outcomes: ["bug", "question", "noise"],
+        outputs: { severity: { type: "text" } },
+        after: ["start.fired", "on-report.fired"],
       },
       fix: {
+        type: "core/agent@1",
         title: "Fix",
-        ticket: { title: "Fix ({steps.triage.severity}): {title}", repo: "shop" },
-        retry: { on: ["cancelled"], max: 1 },
-        on: { done: "end:fixed", cancelled: "end:dropped" },
+        params: { title: "Fix ({triage.severity}): {run.title}", repo: "shop" },
+        policy: { retry: { max: 1, on: ["cancelled"] } },
+        after: ["triage.bug"],
       },
-      answer: {
-        title: "Answer",
-        ticket: { title: "Answer: {title}", repo: null },
-        on: { "handed-back": "end:answered", done: "end:answered", cancelled: "end:closed" },
-      },
+      answer: { type: "core/agent@1", title: "Answer", params: { title: "Answer: {run.title}", repo: null }, after: ["triage.question"] },
     },
-    triggers: [{ event: "created", where: { labels: "report" }, title: "{event.title}", max: 20 }],
+    ends: {
+      fixed: ["fix.done"],
+      answered: ["answer.done"],
+      closed: ["triage.noise", "answer.cancelled"],
+      dropped: ["fix.cancelled"],
+      unclear: ["triage.done", "triage.cancelled", "triage.no-output"],
+    },
   },
-  "support reports were going straight to the coder, and most weren't bugs",
+  { why: "support reports were going straight to the coder, and most weren't bugs" },
 );
-setFlow(
+saveWorkflow(
   db,
   home,
   PERSON,
   "docs-update",
   {
     title: "The docs for a change",
-    about: "",
-    start: "write",
-    steps: {
+    nodes: {
+      start: { type: "core/start@1" },
       write: {
+        type: "core/agent@1",
         title: "Write the docs",
-        ticket: { title: "Docs: {title}", repo: "docs" },
-        on: { done: "end:documented", cancelled: "end:skipped" },
+        params: { title: "Docs: {run.title}", repo: "docs" },
+        after: ["start.fired"],
       },
     },
+    ends: { documented: ["write.done"], skipped: ["write.cancelled"] },
   },
-  "every shipped feature needs its docs page",
+  { why: "every shipped feature needs its docs page" },
 );
-setFlow(
+saveWorkflow(
   db,
   home,
   PERSON,
   "ship-feature",
   {
     title: "A feature, built and documented",
-    about: "",
-    start: "build",
-    steps: {
-      build: { title: "Build", ticket: { title: "Build: {title}", repo: "shop" }, on: { done: "finish", cancelled: "end:dropped" } },
+    nodes: {
+      start: { type: "core/start@1" },
+      build: { type: "core/agent@1", title: "Build", params: { title: "Build: {run.title}", repo: "shop" }, after: ["start.fired"] },
       finish: {
+        type: "core/group@1",
         title: "Docs and a phone check",
-        parallel: {
-          docs: { flow: "docs-update" },
-          phone: { ticket: { title: "Check {title} on a phone", repo: null } },
+        after: ["build.done"],
+        nodes: {
+          docs: { type: "core/workflow@1", params: { workflow: "docs-update" } },
+          phone: { type: "core/agent@1", params: { title: "Check {run.title} on a phone", repo: null } },
+          both: {
+            type: "core/switch@1",
+            params: {
+              cases: [{ outcome: "dropped", when: "docs.outcome != 'documented' or phone.outcome != 'done'" }],
+              otherwise: "ready",
+            },
+            after: ["docs.documented", "docs.skipped", "docs.stuck", "docs.stopped", "phone.done", "phone.cancelled"],
+            join: "all",
+          },
         },
-        on: { "all:over": "ship", "any:cancelled": "end:dropped" },
+        exits: { ready: ["both.ready"], dropped: ["both.dropped"] },
       },
       ship: {
+        type: "core/ask@1",
         title: "Ship it?",
-        ask: {
-          question: "Ship {title}?",
-          why: "Docs: {steps.finish.docs.state}. Phone check: {steps.finish.phone.state}.",
+        params: {
+          question: "Ship {run.title}?",
+          why: "Its docs are written and it works on a phone.",
           options: [
-            { state: "ship", choice: "Ship it" },
-            { state: "hold", choice: "Hold it for now" },
+            { outcome: "ship", choice: "Ship it" },
+            { outcome: "hold", choice: "Hold it for now" },
           ],
           recommend: "ship",
         },
-        on: { ship: "end:shipped", hold: "end:held", otherwise: "end:held" },
+        after: ["finish.ready"],
       },
     },
+    ends: {
+      shipped: ["ship.ship"],
+      held: ["ship.hold", "ship.answered", "ship.withdrawn", "ship.timed-out"],
+      dropped: ["build.cancelled", "finish.dropped"],
+    },
   },
-  "a feature isn't shipped until its docs are",
+  { why: "a feature isn't shipped until its docs are" },
 );
-/** A flow's current ticket step hands back, as its worker would with `radar done --handoff`. */
+const flowCtx = { db, home, wc: { db, home, cfg, log } };
+/** A run's waiting agent node hands back, as its worker would with `radar done --handoff`. */
 const flowHandBack = (run: string, handoff: string) => {
-  const id = flowSteps.current(db, run)?.ticket as string;
+  const id = flowExecs.runningOf(db, run).find((e) => e.job.ticket)?.job.ticket as string;
   const { epoch } = claim(db, "conductor", id, `demo-${id}`, cfg.leaseMs);
   finish({ db, home, cfg, log }, `agent:worker-${id}`, id, epoch, "review", { handoff });
-  advanceFlows(db);
+  advanceAll(flowCtx);
 };
 at(ago(9 * HOUR));
-const noise = startRun(db, PERSON, "report-to-fix", {
+const noise = startRun(flowCtx, PERSON, "report-to-fix", {
   title: "Prices show twice on mobile",
   brief: "From support: a screenshot of a product page.",
   repo: "shop",
@@ -1815,7 +1845,7 @@ flowHandBack(
   "The screenshot is from a browser extension that injects a price comparison: the page renders one price.\n\nResult: noise",
 );
 at(ago(5 * HOUR));
-const bug = startRun(db, PERSON, "report-to-fix", {
+const bug = startRun(flowCtx, PERSON, "report-to-fix", {
   title: "Coupon codes rejected at checkout",
   brief: "Three customers since Monday.",
   repo: "shop",
@@ -1826,9 +1856,13 @@ flowHandBack(
   'Reproduced: a code with a lowercase letter fails the uppercase-only check added last week (checkout/coupon.ts:41).\n\n```json\n{"severity": "high"}\n```\n\nResult: bug',
 );
 at(ago(40 * MIN));
-startRun(db, PERSON, "report-to-fix", { title: "Can I change my delivery address after ordering?", repo: "shop" });
+startRun(flowCtx, PERSON, "report-to-fix", { title: "Can I change my delivery address after ordering?", repo: "shop" });
 at(ago(3 * HOUR));
-startRun(db, PERSON, "ship-feature", { title: "Saved carts", brief: "Signed-in shoppers keep their cart across devices.", repo: "shop" });
+startRun(flowCtx, PERSON, "ship-feature", {
+  title: "Saved carts",
+  brief: "Signed-in shoppers keep their cart across devices.",
+  repo: "shop",
+});
 
 // The running workers' last heartbeats.
 at(ago(15_000));

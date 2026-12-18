@@ -1,216 +1,420 @@
-// `radar flow`: the flows (work in steps that follow each other by state), one in full, saving one from JSON, its
-// history, its triggers, locking, and starting, following, resuming and stopping runs. Changing and starting them is
-// the lead's and the person's, and a locked one only the person's (flows.ts, mayChange).
+// `radar flow`: workflows written in the workflow language (docs/plans/workflow-language.md). Reading them (the list,
+// one as text or JSON, the guide, the node types, their numbers), changing them (a whole document or operations, each
+// save checked whole; history, restore, promote, rollback), running them (start, runs, one run, stop, resume) and the
+// person's lock. Who may change and start what is store.ts's.
 import { readFileSync } from "node:fs";
+import { Type } from "typebox";
 import { bool, flag, need, UsageError } from "../cli/args.ts";
 import { defineCommand } from "../cli/command.ts";
 import { out } from "../cli/output.ts";
 import { local } from "../lib/time.ts";
-import type { RunRow } from "./data/flow-runs.ts";
-import * as runs from "./data/flow-runs.ts";
-import * as steps from "./data/flow-steps.ts";
-import { resumeRun, runNow, startRun, stopRun } from "./engine.ts";
+import { DocError, parseDoc } from "../lib/workflow-doc.ts";
+import { problemText } from "../nodes/check.ts";
+import { diffDocs, parseOps } from "../nodes/ops.ts";
+import { newestType, nodeType, nodeTypes, parseTypeRef } from "../nodes/types.ts";
+import { viewDoc } from "../nodes/view.ts";
+import * as execs from "./data/wf-execs.ts";
+import type { RunRow } from "./data/wf-runs.ts";
+import * as runs from "./data/wf-runs.ts";
+import { guideText, typeJson, typesText, typeText } from "./guide.ts";
+import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
+import { resumeRun, runNow, startRun, stopRun } from "./run.ts";
 import {
-  ASK_TIMEOUT,
-  doesText,
-  END,
-  endsOf,
-  type Flow,
+  checkDoc,
+  editWorkflow,
   FlowError,
-  gaps,
-  getFlow,
+  historyOf,
   isLocked,
-  listFlows,
-  parseFlow,
-  removeFlow,
-  setFlow,
+  listWorkflows,
+  liveVersion,
+  promote,
+  removeWorkflow,
+  restore,
+  rollback,
+  type SaveResult,
+  saveWorkflow,
   setLocked,
-  versionsOf,
-} from "./flows.ts";
-import { triggersOf, triggerText } from "./triggers.ts";
+} from "./store.ts";
+import { triggersOf } from "./triggers.ts";
 
-const to = (t: string) => (t.startsWith(END) ? `end (${t.slice(END.length)})` : t);
+const G = "roles";
+const CTX = { proc: "cli", console: "info" } as const;
 
-/** A flow as text: its inputs and triggers, each step, what it does, and where each state takes it. */
-export function flowText(f: Flow): string {
-  const b = f.body;
-  const extras = (s: Flow["body"]["steps"][string]) =>
-    [
-      s.results?.length ? `reports ${s.results.join(" | ")}` : "",
-      s.output
-        ? `outputs ${Object.entries(s.output)
-            .map(([k, v]) => `${k} (${v})`)
-            .join(", ")}`
-        : "",
-      s.timeout || s.ask ? `times out after ${s.timeout ?? ASK_TIMEOUT}` : "",
-      s.retry ? `retries on ${s.retry.on.join(" | ")} up to ${s.retry.max}×` : "",
-      s.maxVisits ? `at most ${s.maxVisits} visits` : "",
-    ].filter(Boolean);
-  return [
-    `${f.name}: ${b.title}  (v${f.version}, starts at ${b.start}, ends ${endsOf(b).join(" | ")})`,
-    ...(b.about ? [b.about] : []),
-    ...(Object.keys(b.inputs ?? {}).length
-      ? [
-          `Inputs: ${Object.entries(b.inputs ?? {})
-            .map(([k, v]) => `${k}${v.default !== undefined ? ` (default "${v.default}")` : " (needed)"}${v.about ? `: ${v.about}` : ""}`)
-            .join("; ")}`,
-        ]
-      : []),
-    ...(b.triggers ?? []).map(
-      (t, i) => `Trigger ${i + 1}: ${t.schedule ? "schedule " : "on "}${triggerText(t)} → "${t.title}" (at most ${t.max ?? 10} a day)`,
-    ),
-    "",
-    ...Object.entries(b.steps).flatMap(([id, s]) => [
-      `  ${id}${id === b.start ? " (start)" : ""}: ${doesText(s)}${extras(s).length ? `; ${extras(s).join("; ")}` : ""}`,
-      ...Object.entries(s.on).map(([state, t]) => `      ${state.padEnd(18)} → ${to(t)}`),
-    ]),
-  ].join("\n");
+/** A document from --file (a path, or - for stdin). */
+const fileText = (path: string) => readFileSync(path === "-" ? 0 : path, "utf8");
+
+const listOf = (v: string | undefined) =>
+  (v ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+const num = (v: string | undefined, what: string): number | undefined => {
+  if (v === undefined) return undefined;
+  const n = Number(v.replace(/^v/, ""));
+  if (!Number.isInteger(n) || n < 1) throw new UsageError(`${what} is a version number, not ${v}`);
+  return n;
+};
+
+/** What a save says: its version, whether it's live, what changed, and its warnings. */
+const savedText = (name: string, r: SaveResult) =>
+  `Saved ${name} v${r.version}${r.live ? " (live: new runs take it)" : " (a draft: radar flow promote makes it live)"}.${r.changes.length ? `\n${r.changes.map((c) => `  ${c}`).join("\n")}` : ""}${r.warnings.length ? `\n\nWarnings:\n${problemText(r.warnings)}` : ""}\n`;
+
+/** A save that was refused, with every problem. */
+function saving<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (e instanceof DocError && e.problems.length) throw new FlowError(`${e.message.split("\n")[0]}\n${problemText(e.problems)}`);
+    throw e;
+  }
 }
 
-/** The endings with no exit, as a warning under a saved flow. */
-const gapText = (g: string[]) =>
-  g.length
-    ? `\n\nEndings with no exit (a run that ends one stops as stuck; add the exit or "otherwise"):\n${g.map((x) => `  ${x}`).join("\n")}`
-    : "";
+const jobText = (j: Record<string, unknown>) =>
+  j.ticket
+    ? ` (${String(j.ticket)})`
+    : j.ask
+      ? ` (ask ${String(j.ask)})`
+      : j.run
+        ? ` (run ${String(j.run)})`
+        : j.until
+          ? ` (until ${local(Number(j.until))})`
+          : "";
 
 const runLine = (db: Parameters<typeof runNow>[0], r: RunRow) => {
-  const now = r.status === "running" ? runNow(db, r) : null;
   const where =
     r.status === "running"
-      ? now
-        ? `at ${now.step.step}${now.step.ticket ? ` (${now.step.ticket})` : now.step.child ? ` (run ${now.step.child})` : now.step.ask ? ` (ask ${now.step.ask})` : now.branches.length ? ` (${now.branches.map((b) => `${b.branch}: ${b.ticket ?? `run ${b.child}`}`).join(", ")})` : ""}: ${now.states.join(", ") || "waiting"}`
-        : "starting"
+      ? `at ${
+          runNow(db, r)
+            .running.filter((e) => e.job.scope !== true)
+            .map((e) => `${e.node}${jobText(e.job)}`)
+            .join(", ") || "starting"
+        }`
       : r.status === "ended"
-        ? `ended at ${r.exit}`
+        ? `ended at ${r.ended_by}`
         : `${r.status}: ${r.why ?? ""}`;
-  return `${r.id}  ${r.flow} v${r.version}  ${local(r.started_at)}${r.trigger ? `  (trigger ${r.trigger})` : ""}  ${r.title}\n    ${where}`;
+  return `${r.id}  ${r.workflow} v${r.version}  ${local(r.started_at)}${r.trigger ? `  (by ${r.trigger})` : ""}  ${r.title}\n    ${where}`;
 };
 
 export const flowList = defineCommand({
   name: "flow",
   aliases: ["flows"],
-  group: "roles",
+  group: G,
   flags: ["json"],
-  help: "radar flow                                      the flows: work in steps that follow each other by the state each ends in",
-  context: { proc: "cli", console: "info" },
+  help: "radar flow                                      the workflows: graphs of typed nodes (radar flow guide explains them)",
+  context: CTX,
   accepts: (pos) => pos.length === 0,
   run: (c, a) => {
-    const all = listFlows(c.db);
+    const all = listWorkflows(c.db);
     if (bool(a, "json")) return out(JSON.stringify(all, null, 2));
-    if (!all.length) return out('No flows. Write one as JSON and save it with radar flow set <name> --file <path> --why "…".\n');
+    if (!all.length) return out("No workflows. radar flow guide explains them; radar flow types lists what a node can be.\n");
     const live = runs.running(c.db);
     return out(
       `${all
-        .map(
-          (f) =>
-            `${f.name}  v${f.version}  ${Object.keys(f.body.steps).length} steps, ends ${endsOf(f.body).join(" | ")}${live.some((r) => r.flow === f.name) ? `  (${live.filter((r) => r.flow === f.name).length} running)` : ""}\n    ${f.body.title}`,
-        )
+        .map((w) => {
+          const d = (w.live ?? w.latest).doc;
+          const n = live.filter((r) => r.workflow === w.name).length;
+          return `${w.name}  ${w.live ? `v${w.live.version} live` : "no live version"}${w.latest.version !== w.live?.version ? `, v${w.latest.version} newest` : ""}  ${Object.keys(d.nodes).length} nodes, ends ${Object.keys(d.ends).join(" | ") || "none"}${n ? `  (${n} running)` : ""}${isLocked(c.db, w.name) ? "  locked" : ""}\n    ${d.title}`;
+        })
         .join("\n")}\n`,
     );
   },
 });
 
+export const flowGuide = defineCommand({
+  name: "flow guide",
+  group: G,
+  help: "radar flow guide                                the workflow language on one page: the document, values, changing one, running one",
+  context: CTX,
+  run: () => out(guideText()),
+});
+
+export const flowTypes = defineCommand({
+  name: "flow types",
+  group: G,
+  flags: ["json"],
+  help: "radar flow types [--json]                       the node types a workflow can use, by category",
+  context: CTX,
+  run: (_c, a) => out(bool(a, "json") ? JSON.stringify(nodeTypes().map(typeJson), null, 2) : typesText()),
+});
+
+export const flowType = defineCommand({
+  name: "flow type",
+  group: G,
+  flags: ["json"],
+  help: "radar flow type <type> [--json]                 one node type in full: params, ports, outcomes, examples (core/agent, core/agent@1)",
+  context: CTX,
+  run: (_c, a) => {
+    const ref = need(a.pos[0], "a node type (radar flow types lists them)");
+    const t = parseTypeRef(ref) ? nodeType(ref) : newestType(ref);
+    if (!t) throw new FlowError(`no node type ${ref} (radar flow types lists them)`);
+    return out(bool(a, "json") ? JSON.stringify(typeJson(t), null, 2) : `${typeText(t)}\n`);
+  },
+});
+
 export const flowShow = defineCommand({
   name: "flow show",
-  group: "roles",
-  flags: ["version", "json"],
-  help: "radar flow show <name> [--version n] [--json]   one flow: each step, what it runs, and where each state takes it",
-  context: { proc: "cli", console: "info" },
+  group: G,
+  flags: ["version", "json", "days"],
+  help: "radar flow show <name> [--version n] [--json]   one workflow: each node in run order, what starts it, where each outcome goes, and its numbers",
+  context: CTX,
+  tool: {
+    doc: "Read a workflow: its nodes in run order, what starts each, where each outcome goes, and each node's numbers from recent runs. json: the document itself, to change.",
+    params: Type.Object({ name: Type.String(), version: Type.Optional(Type.String()), json: Type.Optional(Type.Boolean()) }),
+    pos: ["name"],
+  },
   run: (c, a) => {
-    const name = need(a.pos[0], "a flow's name");
-    const v = flag(a, "version");
-    const f = getFlow(c.db, name, v ? Number(v.replace(/^v/, "")) : undefined);
-    if (!f) throw new FlowError(`no flow ${name}${v ? ` at version ${v}` : ""} (radar flow)`);
-    if (bool(a, "json")) return out(`${JSON.stringify(f.body, null, 2)}\n`);
+    const name = need(a.pos[0], "a workflow's name");
+    const version = num(flag(a, "version"), "--version");
+    const v =
+      liveVersion(c.db, name, version) ??
+      (version === undefined ? (listWorkflows(c.db).find((w) => w.name === name)?.latest ?? null) : null);
+    if (!v) throw new FlowError(`no workflow ${name}${version ? ` at version ${version}` : ""} (radar flow)`);
+    if (bool(a, "json")) return out(`${JSON.stringify(v.doc, null, 2)}\n`);
+    const live = liveVersion(c.db, name);
+    const numbers = numbersOf(c.db, name, v.doc, { days: Number(flag(a, "days") ?? 30) });
+    const warnings = checkDoc(c.db, c.home, name, v.doc);
     return out(
-      `${flowText(f)}${gapText(gaps(c.db, name, f.body))}\n\nChanged ${local(f.at)} by ${f.by}: ${f.why}${isLocked(c.db, name) ? "\nLocked: only the person changes it." : ""}\n`,
+      `${viewDoc(v.doc, { header: `${name} v${v.version}${live?.version === v.version ? " (live)" : ""}`, numbers: nodeNotes(numbers) })}${warnings.length ? `\n\nProblems:\n${problemText(warnings)}` : ""}\n\nv${v.version} by ${v.by}, ${local(v.at)}: ${v.why}${v.hypothesis ? `\nHypothesis: ${v.hypothesis}` : ""}${isLocked(c.db, name) ? "\nLocked: only the person changes it." : ""}\n`,
     );
   },
 });
 
+export const flowCheck = defineCommand({
+  name: "flow check",
+  group: G,
+  flags: ["file"],
+  help: "radar flow check [<name>] --file <path|->        check a document without saving it: every problem, with its path and a fix",
+  context: CTX,
+  run: (c, a) => {
+    const d = saving(() => parseDoc(fileText(need(flag(a, "file"), "--file <path> (or - for stdin)"))));
+    const name = a.pos[0] ?? "";
+    const ps = checkDoc(c.db, c.home, name, d);
+    const before = name ? (liveVersion(c.db, name)?.doc ?? null) : null;
+    const changes = before ? diffDocs(before, d) : [];
+    return out(
+      `${ps.length ? problemText(ps) : "No problems."}${changes.length ? `\n\nAgainst ${name}'s live version:\n${changes.map((x) => `  ${x}`).join("\n")}` : ""}\n`,
+    );
+  },
+});
+
+const saveFlags = ["why", "hypothesis", "removes", "base", "draft"] as const;
+const saveOpts = (a: Parameters<typeof flag>[0]) => {
+  const base = num(flag(a, "base"), "--base");
+  return {
+    why: flag(a, "why") ?? "",
+    ...(flag(a, "hypothesis") ? { hypothesis: flag(a, "hypothesis") as string } : {}),
+    removes: listOf(flag(a, "removes")),
+    ...(base !== undefined ? { base } : {}),
+    draft: bool(a, "draft"),
+  };
+};
+
 export const flowSet = defineCommand({
   name: "flow set",
-  group: "roles",
-  flags: ["file", "why"],
+  group: G,
+  flags: ["file", ...saveFlags],
+  text: { flags: ["hypothesis"] },
   help: [
-    'radar flow set <name> --file <path|-> --why "…"  save a flow from JSON (a new version): {title, about, start, steps: {id: {ticket|flow|parallel|ask, on}}, inputs?, triggers?}',
-    "                                                  radar workflow states lists the states a step may leave by; it warns of endings with no exit",
+    'radar flow set <name> --file <path|-> --why "…" [--hypothesis "…"] [--removes a,b] [--base n] [--draft]',
+    "                                                  save a whole document as a new version (checked whole; --removes names nodes it drops)",
   ],
-  context: { proc: "cli", console: "info" },
+  context: CTX,
   run: (c, a) => {
-    const name = need(a.pos[0], "a flow's name");
-    const file = need(flag(a, "file"), "--file <path> (or - for stdin)");
-    const f = setFlow(c.db, c.home, c.actor, name, parseFlow(readFileSync(file === "-" ? 0 : file, "utf8")), flag(a, "why") ?? "");
-    return out(`${flowText(f)}${gapText(gaps(c.db, name, f.body))}\n`);
+    const name = need(a.pos[0], "a workflow's name");
+    const text = fileText(need(flag(a, "file"), "--file <path> (or - for stdin)"));
+    return out(
+      savedText(
+        name,
+        saving(() => saveWorkflow(c.db, c.home, c.actor, name, text, saveOpts(a))),
+      ),
+    );
+  },
+});
+
+export const flowEdit = defineCommand({
+  name: "flow edit",
+  group: G,
+  flags: ["ops", "file", ...saveFlags],
+  help: [
+    'radar flow edit <name> --ops \'<json>\' | --file <path> --why "…" [--hypothesis "…"] [--base n] [--draft]',
+    "                                                  change the live version by operations (add, remove, set, connect, disconnect, end, unend, insert, replace, wrap)",
+  ],
+  context: CTX,
+  tool: {
+    doc: 'Change a workflow by operations, applied in order to its live version and saved as a new version, checked whole. ops is a JSON list: {"op":"set","path":"triage.params.role","value":"triager"}, {"op":"add","id":"review","node":{…}}, {"op":"connect","from":"triage.bug","to":"fix"}, {"op":"insert","id":"x","node":{…},"from":"a.done","to":"b"}, {"op":"wrap","id":"fix-loop","type":"core/loop@1","params":{"max":3},"nodes":["fix","checks"]}, remove, disconnect, end, unend, replace. radar flow guide has them all. Say why, and what it should do to the numbers (hypothesis).',
+    params: Type.Object({
+      name: Type.String(),
+      ops: Type.String({ description: "the operations, as a JSON list" }),
+      why: Type.String(),
+      hypothesis: Type.Optional(Type.String()),
+      base: Type.Optional(Type.String({ description: "the version you read: refused if it changed since" })),
+      draft: Type.Optional(Type.Boolean()),
+    }),
+    pos: ["name"],
+  },
+  text: { flags: ["ops", "hypothesis"] },
+  run: (c, a) => {
+    const name = need(a.pos[0], "a workflow's name");
+    const text = flag(a, "ops") ?? (flag(a, "file") ? fileText(flag(a, "file") as string) : undefined);
+    const ops = parseOps(need(text, "--ops '<json>' or --file <path>"));
+    const r = saving(() => editWorkflow(c.db, c.home, c.actor, name, ops, saveOpts(a)));
+    return out(`${r.did.map((d) => `did: ${d}`).join("\n")}\n${savedText(name, r)}`);
   },
 });
 
 export const flowRm = defineCommand({
   name: "flow rm",
   aliases: ["flow remove"],
-  group: "roles",
+  group: G,
   flags: ["why"],
-  help: 'radar flow rm <name> --why "…"                  remove a flow (runs under way finish; its versions stay)',
-  context: { proc: "cli", console: "info" },
+  help: 'radar flow rm <name> --why "…"                  remove a workflow (runs under way finish; its versions stay)',
+  context: CTX,
   run: (c, a) => {
-    const name = need(a.pos[0], "a flow's name");
-    removeFlow(c.db, c.actor, name, flag(a, "why") ?? "");
+    const name = need(a.pos[0], "a workflow's name");
+    removeWorkflow(c.db, c.home, c.actor, name, flag(a, "why") ?? "");
     return out(`Removed ${name}. Runs under way finish as they started; radar flow history ${name} has every version.\n`);
   },
 });
 
 export const flowHistory = defineCommand({
   name: "flow history",
-  group: "roles",
+  group: G,
   flags: ["json"],
-  help: "radar flow history <name>                       every version of a flow: who changed it, when and why",
-  context: { proc: "cli", console: "info" },
+  help: "radar flow history <name>                       every version: who changed it, when, why, what it should do, and what changed",
+  context: CTX,
   run: (c, a) => {
-    const name = need(a.pos[0], "a flow's name");
-    const vs = versionsOf(c.db, name);
+    const name = need(a.pos[0], "a workflow's name");
+    const vs = historyOf(c.db, name);
     if (bool(a, "json")) return out(JSON.stringify(vs, null, 2));
-    if (!vs.length) throw new FlowError(`no flow ${name} has ever been saved`);
-    return out(`${vs.map((v) => `v${v.version}  ${local(v.at)}  ${v.by}${v.body ? "" : "  (removed)"}\n    ${v.why}`).join("\n")}\n`);
+    if (!vs.length) throw new FlowError(`no workflow ${name} has ever been saved`);
+    const live = liveVersion(c.db, name)?.version;
+    return out(
+      `${vs
+        .map((v) => {
+          const from = v.parent ? (vs.find((x) => x.version === v.parent)?.doc ?? null) : null;
+          const changes = v.doc ? diffDocs(from, v.doc) : [];
+          return `v${v.version}${v.version === live ? " (live)" : ""}  ${local(v.at)}  ${v.by}${v.doc ? "" : "  (removed)"}${v.parent ? `  from v${v.parent}` : ""}\n    ${v.why}${v.hypothesis ? `\n    Hypothesis: ${v.hypothesis}` : ""}${changes.length ? `\n    ${changes.join("  ")}` : ""}`;
+        })
+        .join("\n")}\n`,
+    );
+  },
+});
+
+export const flowRestore = defineCommand({
+  name: "flow restore",
+  group: G,
+  flags: ["why", "draft"],
+  help: 'radar flow restore <name> <version> --why "…" [--draft]   save an old version again, as a new one',
+  context: CTX,
+  run: (c, a) => {
+    const name = need(a.pos[0], "a workflow's name");
+    const v = num(need(a.pos[1], "the version to restore"), "the version") as number;
+    return out(
+      savedText(
+        name,
+        saving(() => restore(c.db, c.home, c.actor, name, v, { why: flag(a, "why") ?? "", draft: bool(a, "draft") })),
+      ),
+    );
+  },
+});
+
+export const flowPromote = defineCommand({
+  name: "flow promote",
+  group: G,
+  flags: ["why"],
+  help: 'radar flow promote <name> <version> --why "…"   make a version live: new runs take it (runs under way keep theirs)',
+  context: CTX,
+  run: (c, a) => {
+    const name = need(a.pos[0], "a workflow's name");
+    const v = saving(() =>
+      promote(c.db, c.home, c.actor, name, num(need(a.pos[1], "the version"), "the version") as number, flag(a, "why") ?? ""),
+    );
+    return out(`${name} v${v.version} is live.\n`);
+  },
+});
+
+export const flowRollback = defineCommand({
+  name: "flow rollback",
+  group: G,
+  flags: ["why"],
+  help: 'radar flow rollback <name> --why "…"            put the version the live one was made from back live',
+  context: CTX,
+  run: (c, a) => {
+    const name = need(a.pos[0], "a workflow's name");
+    const v = saving(() => rollback(c.db, c.home, c.actor, name, flag(a, "why") ?? ""));
+    return out(`${name} v${v.version} is live again.\n`);
+  },
+});
+
+export const flowNumbers = defineCommand({
+  name: "flow numbers",
+  group: G,
+  flags: ["days", "version", "json"],
+  help: "radar flow numbers <name> [--days 30] [--version n] [--json]   how its runs end, its goal, and each node's outcomes, time and cost",
+  context: CTX,
+  tool: {
+    doc: "A workflow's numbers over recent runs: how runs end, its goal's metric and guardrails, and per node how often each outcome came, median minutes, cost and contract. Read before and after changing one.",
+    params: Type.Object({ name: Type.String(), days: Type.Optional(Type.String()), version: Type.Optional(Type.String()) }),
+    pos: ["name"],
+  },
+  run: (c, a) => {
+    const name = need(a.pos[0], "a workflow's name");
+    const version = num(flag(a, "version"), "--version");
+    const d = liveVersion(c.db, name, version)?.doc ?? null;
+    const n = numbersOf(c.db, name, d, { days: Number(flag(a, "days") ?? 30), ...(version !== undefined ? { version } : {}) });
+    return out(bool(a, "json") ? JSON.stringify(n, null, 2) : numbersText(n));
   },
 });
 
 export const flowStart = defineCommand({
   name: "flow start",
-  group: "roles",
-  flags: ["title", "brief", "repo", "stream", "input"],
-  help: 'radar flow start <name> --title "…" [--input k=v]… [--brief "…"] [--repo r] [--stream s]   start a run: its first step\'s work is queued as you',
-  context: { proc: "cli", console: "info" },
+  group: G,
+  flags: ["title", "brief", "repo", "stream", "input", "version"],
+  help: 'radar flow start <name> --title "…" [--input k=v]… [--brief "…"] [--repo r] [--stream s] [--version n]   start a run: its work is filed as you',
+  context: CTX,
   run: (c, a) => {
-    const name = need(a.pos[0], "a flow's name");
-    const input: Record<string, string> = {};
+    const name = need(a.pos[0], "a workflow's name");
+    const input: Record<string, unknown> = {};
     for (const kv of a.flags.get("input") ?? []) {
       const i = kv.indexOf("=");
       if (i < 1) throw new UsageError(`--input takes name=value, not ${kv}`);
       input[kv.slice(0, i)] = kv.slice(i + 1);
     }
-    const r = startRun(c.db, c.actor, name, {
-      title: flag(a, "title") ?? "",
-      brief: flag(a, "brief") ?? "",
-      repo: flag(a, "repo") ?? null,
-      stream: flag(a, "stream") ?? null,
-      input,
-    });
+    const version = num(flag(a, "version"), "--version");
+    const r = saving(() =>
+      startRun(c, c.actor, name, {
+        title: flag(a, "title") ?? "",
+        brief: flag(a, "brief") ?? "",
+        repo: flag(a, "repo") ?? null,
+        stream: flag(a, "stream") ?? null,
+        input,
+        ...(version !== undefined ? { version } : {}),
+      }),
+    );
     return out(`Started ${runLine(c.db, r)}\nradar flow run ${r.id} follows it.\n`);
   },
 });
 
 export const flowRuns = defineCommand({
   name: "flow runs",
-  group: "roles",
+  group: G,
   flags: ["flow", "all", "json"],
-  help: "radar flow runs [--flow name] [--all]           runs: where each is and the states that hold for its step (--all: ended ones too)",
-  context: { proc: "cli", console: "info" },
+  help: "radar flow runs [--flow name] [--all]           runs running or stuck, and where each is (--all: ended ones too)",
+  context: CTX,
   run: (c, a) => {
-    const flow = flag(a, "flow");
+    const workflow = flag(a, "flow");
     const list = runs
-      .recent(c.db, { ...(flow ? { flow } : {}), limit: 200 })
+      .recent(c.db, { ...(workflow ? { workflow } : {}), limit: 200 })
       .filter((r) => !r.parent && (bool(a, "all") || r.status === "running" || r.status === "stuck"));
-    if (bool(a, "json")) return out(JSON.stringify(list, null, 2));
+    if (bool(a, "json"))
+      return out(
+        JSON.stringify(
+          list.map(({ doc: _d, ...r }) => r),
+          null,
+          2,
+        ),
+      );
     if (!list.length) return out(`No runs${bool(a, "all") ? "" : " running or stuck (--all for every run)"}.\n`);
     return out(`${list.map((r) => runLine(c.db, r)).join("\n")}\n`);
   },
@@ -218,96 +422,86 @@ export const flowRuns = defineCommand({
 
 export const flowRun = defineCommand({
   name: "flow run",
-  group: "roles",
+  group: G,
   flags: ["json"],
-  help: "radar flow run <id>                             one run: every step it took, what each ran and the state it left by",
-  context: { proc: "cli", console: "info" },
+  help: "radar flow run <id>                             one run: every node it ran, its outcome, and what it waits on",
+  context: CTX,
   run: (c, a) => {
-    const id = need(a.pos[0], "a run's id (fr-…)");
+    const id = need(a.pos[0], "a run's id (wr-…)");
     const r = runs.get(c.db, id);
     if (!r) throw new UsageError(`no run ${id} (radar flow runs)`);
-    const taken = steps.ofRun(c.db, id);
-    if (bool(a, "json")) return out(JSON.stringify({ run: r, steps: taken }, null, 2));
+    const rows = execs.ofRun(c.db, id);
+    if (bool(a, "json")) return out(JSON.stringify({ run: { ...r, doc: undefined }, nodes: rows }, null, 2));
+    const under = rows.flatMap((e) => (e.job.run ? [String(e.job.run)] : []));
     return out(
-      `${runLine(c.db, r)}\n${taken
-        .map((s) =>
-          [
-            `  ${local(s.started_at, "time")}  ${s.step}${s.ticket ? ` (${s.ticket})` : s.child ? ` (run ${s.child})` : s.ask ? ` (ask ${s.ask})` : ""}${s.status === "left" ? `  left on ${s.left_on}${s.next ? ` → ${to(s.next)}` : ""}` : "  now"}`,
-            ...(s.output ? [`      output ${JSON.stringify(s.output)}`] : []),
-            ...steps
-              .branchesOf(c.db, s.id)
-              .map(
-                (b) =>
-                  `      ${b.branch}: ${b.ticket ?? `run ${b.child}`}${b.status === "left" ? `  left at ${b.left_on || "–"}` : "  now"}${b.output ? `  output ${JSON.stringify(b.output)}` : ""}`,
-              ),
-          ].join("\n"),
+      `${runLine(c.db, r)}\n${rows
+        .filter((e) => e.status !== "skipped")
+        .map(
+          (e) =>
+            `  ${local(e.started_at, "time")}  ${e.scope ? `${e.scope}/` : ""}${e.node}${e.attempt > 1 ? ` (try ${e.attempt})` : ""}${jobText(e.job)}  ${e.status === "running" ? "now" : e.status === "cancelled" ? `stopped here: ${e.error ?? ""}` : `→ ${e.outcome}`}${e.error && e.status === "ended" ? ` (${e.error})` : ""}${Object.keys(e.outputs).length ? `\n      ${JSON.stringify(e.outputs)}` : ""}${e.contract?.length ? `\n      contract failed: ${e.contract.join(", ")}` : ""}`,
         )
-        .join("\n")}\n`,
+        .join("\n")}${under.length ? `\nRuns under it: ${under.join(", ")}` : ""}\n`,
     );
   },
 });
 
 export const flowStop = defineCommand({
   name: "flow stop",
-  group: "roles",
+  group: G,
   flags: ["why"],
   help: 'radar flow stop <id> --why "…"                  stop a run and the runs under it (their tickets are left as they are)',
-  context: { proc: "cli", console: "info" },
+  context: CTX,
   run: (c, a) => {
-    const r = stopRun(c.db, c.actor, need(a.pos[0], "a run's id (fr-…)"), flag(a, "why") ?? "");
-    const cur = steps.ofRun(c.db, r.id).at(-1);
+    const r = stopRun(c, c.actor, need(a.pos[0], "a run's id (wr-…)"), flag(a, "why") ?? "");
+    const tickets = execs.ofRun(c.db, r.id).flatMap((e) => (e.status === "cancelled" && e.job.ticket ? [String(e.job.ticket)] : []));
     return out(
-      `Stopped ${r.id}.${cur?.ticket ? ` Its last ticket, ${cur.ticket}, is left as it is: cancel it if it shouldn't go on.` : ""}\n`,
+      `Stopped ${r.id}.${tickets.length ? ` Its tickets ${tickets.join(", ")} are left as they are: cancel any that shouldn't go on.` : ""}\n`,
     );
   },
 });
 
 export const flowResume = defineCommand({
   name: "flow resume",
-  group: "roles",
+  group: G,
   flags: ["at", "latest", "why"],
-  help: 'radar flow resume <id> [--at step] [--latest] --why "…"   start a stuck run again at the step it stuck at (or --at), on its flow\'s newest version with --latest',
-  context: { proc: "cli", console: "info" },
+  help: 'radar flow resume <id> [--at node] [--latest] --why "…"   start a stuck run again: the node it stuck at (or --at) runs again; --latest moves it to the live version',
+  context: CTX,
   run: (c, a) => {
     const at = flag(a, "at");
-    const r = resumeRun(c.db, c.actor, need(a.pos[0], "a run's id (fr-…)"), {
-      why: flag(a, "why") ?? "",
-      latest: bool(a, "latest"),
-      ...(at ? { at } : {}),
-    });
+    const r = saving(() =>
+      resumeRun(c, c.actor, need(a.pos[0], "a run's id (wr-…)"), {
+        why: flag(a, "why") ?? "",
+        latest: bool(a, "latest"),
+        ...(at ? { at } : {}),
+      }),
+    );
     return out(`Resumed ${runLine(c.db, r)}\n`);
   },
 });
 
 export const flowTriggers = defineCommand({
   name: "flow triggers",
-  group: "roles",
+  group: G,
   flags: ["json"],
-  help: "radar flow triggers                             what starts runs by itself: each flow's schedules and events, when next due, runs today",
-  context: { proc: "cli", console: "info" },
+  help: "radar flow triggers                             what starts runs by itself: each workflow's schedules and events, and runs today",
+  context: CTX,
   run: (c, a) => {
-    const all = listFlows(c.db).flatMap((f) => triggersOf(c.db, f).map((t) => ({ flow: f.name, by: f.by, ...t })));
+    const all = listWorkflows(c.db).flatMap((w) => triggersOf(c, w.name).map((t) => ({ workflow: w.name, by: w.live?.by ?? "", ...t })));
     if (bool(a, "json")) return out(JSON.stringify(all, null, 2));
-    if (!all.length) return out('No triggers. A flow\'s "triggers" start runs on a schedule or an event (radar flow set).\n');
+    if (!all.length) return out("No triggers. A core/schedule or core/event node starts runs by itself (radar flow type core/event).\n");
     return out(
-      `${all
-        .map(
-          (t) =>
-            `${t.key}  ${t.trigger.schedule ? `schedule ${triggerText(t.trigger)}${t.next ? `, next ${local(t.next)}` : ""}` : `on ${triggerText(t.trigger)}`}
-    ${t.today} of ${t.trigger.max ?? 10} runs today; started as ${t.by}`,
-        )
-        .join("\n")}\n`,
+      `${all.map((t) => `${t.workflow}.${t.node}  ${t.type}\n    ${t.today} of ${t.max} runs today; started as ${t.by}`).join("\n")}\n`,
     );
   },
 });
 
 export const flowLock = defineCommand({
   name: "flow lock",
-  group: "roles",
+  group: G,
   help: "radar flow lock <name>                          yours: only you change it from now on (unlock: radar flow unlock <name>)",
-  context: { proc: "cli", console: "info" },
+  context: CTX,
   run: (c, a) => {
-    const name = need(a.pos[0], "a flow's name");
+    const name = need(a.pos[0], "a workflow's name");
     setLocked(c.db, c.actor, name, true);
     return out(`Locked ${name}: only you change it now.\n`);
   },
@@ -315,11 +509,11 @@ export const flowLock = defineCommand({
 
 export const flowUnlock = defineCommand({
   name: "flow unlock",
-  group: "roles",
+  group: G,
   help: "radar flow unlock <name>                        Radar may change it again",
-  context: { proc: "cli", console: "info" },
+  context: CTX,
   run: (c, a) => {
-    const name = need(a.pos[0], "a flow's name");
+    const name = need(a.pos[0], "a workflow's name");
     setLocked(c.db, c.actor, name, false);
     return out(`Unlocked ${name}: Radar may change it again.\n`);
   },
@@ -327,10 +521,19 @@ export const flowUnlock = defineCommand({
 
 export const FLOW_COMMANDS = [
   flowList,
+  flowGuide,
+  flowTypes,
+  flowType,
   flowShow,
+  flowCheck,
   flowSet,
+  flowEdit,
   flowRm,
   flowHistory,
+  flowRestore,
+  flowPromote,
+  flowRollback,
+  flowNumbers,
   flowStart,
   flowRuns,
   flowRun,
