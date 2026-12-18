@@ -45,8 +45,8 @@ Radar uses each of these words in one sense only, everywhere it appears: its com
 | **Checkout steps** | Setting up a working copy before the agent starts | A repo's `setup`, `up`, `health` and `down`: what readies a checkout beyond the install (services, migrations) and tears it down after. |
 | **Machine** | A computer that runs agents | Where a worker runs: this one (`local`) or a worker machine. Each has a switch, a worker cap and labels. |
 | **Hub** | The main computer | The machine with Radar's database, when other machines run workers for it. |
-| **Node** | A helper computer | A worker machine: another computer running `radar node run`, taking work from the hub. |
-| **Module** | A feature that can be taken out | A feature in a folder of its own that adds to the core only through named extension points, so Radar still builds and runs without it: today `invariants`, `services`, `ingest`, `evals` and `tools`. See [How Radar works](/docs/concepts/how-radar-works#a-core-and-modules-you-can-take-out). |
+| **Node** (machine) | A helper computer | A worker machine: another computer running `radar node run`, taking work from the hub. Not the same as a node in a workflow (below). |
+| **Module** | A feature that can be taken out | A feature in a folder of its own that adds to the core only through named extension points, so Radar still builds and runs without it: today `invariants`, `services`, `ingest`, `evals`, `tools`, `workflows`, `flows`, `plugins`, `trackers` and `fit`. See [How Radar works](/docs/concepts/how-radar-works#a-core-and-modules-you-can-take-out). |
 | **Salvage** | Work saved from a computer that dropped out | Work a worker machine hadn't committed when it lost the hub, pushed to the hub later at `refs/radar/salvage/<ticket>/<epoch>`. |
 
 ## Models
@@ -72,7 +72,7 @@ Radar uses each of these words in one sense only, everywhere it appears: its com
 | **Round** | Another go at fixing something | On a pull request: one run of its own ticket that ended. Queuing or refreshing a round isn't one. |
 | **Step-back** | A fresh look when fixes aren't working | A read-only pass that recommends what to do instead, filed in place of another round when rounds aren't converging: on a pull request, or in the review gate. |
 | **Shepherded** | A pull request Radar works on | A pull request Radar spends workers on: rounds for failing checks, conflicts and review threads. One that isn't is only read and shown. |
-| **Stage** | Where a pull request stands | `ready`, `approved_blocked`, `feedback`, `needs_review` or `other`: the tabs on the Pull requests page and `radar pr list --stage`. |
+| **PR stage** | Where a pull request stands | `ready`, `approved_blocked`, `feedback`, `needs_review` or `other`: the tabs on the Pull requests page and `radar pr list --stage`. |
 | **Messages** (outbox) | Messages waiting for your OK | What Radar would send that other people read, held in your inbox to send, edit, send back or drop. Anything that would appear as you always waits. |
 | **Grant** | Whether Radar may send without asking | Per service action: `auto` (sends at once), `ask` (waits for you) or `never`. Set only by you, with `radar services set <id> --grant`. |
 | **Policy engine** (guardrail) | A check on every action an agent takes, before it happens | Plain code that every tool call goes through (`radar hook pre-tool`), the same rules on every harness. It fails closed. See [Security](/docs/concepts/security). |
@@ -88,7 +88,7 @@ Radar uses each of these words in one sense only, everywhere it appears: its com
 | **Trunk** | A local branch that collects finished work | A local branch that gathers tickets' landed work and goes to the remote as one pull request. Moved only by `radar trunk` commands and `radar land`. |
 | **Fast-forward** | Adding on top, never changing what's there | A push or pull that only adds commits, never rewriting history. Radar's `push-fast-forward` commands refuse anything else. |
 | **Rewrite** | Changing work already pushed | A push or rebase that changes commits already there (`push-rebased`, `rebase-onto-base`, `adopt`). On a trunk it needs your yes; a worker may rewrite its own pull request's branch, with a lease. |
-| **Webhook** | The git host telling Radar right away | A git host's message that a pull request changed, so Radar reads it at once instead of within the minute. |
+| **Webhook** | Another system telling Radar right away | A git host's message that a pull request changed, so Radar reads it at once instead of within the minute. A workflow can also have an address of its own (`core/webhook`) that another system calls to start a run. |
 
 ## Knowledge
 
@@ -102,6 +102,23 @@ Radar uses each of these words in one sense only, everywhere it appears: its com
 | **Service** | An outside tool Radar connects to | Slack, Google, Intercom, Linear or an MCP server you connected (`radar connect`). See [Tools and services](/docs/integrations/tools-and-services). |
 | **Triage pass** | Sorting incoming messages | A run on the `triager` role that reads new messages from watched Slack channels and Intercom and turns requests and problems into proposals, and promises into commitments, each quoting its message. |
 | **Masked** | Personal details hidden | Emails, phone, card and ID numbers replaced before a model reads someone else's words; secrets and tokens replaced before anything is logged. |
+
+## Workflows and plugins
+
+| Word | In plain words | Exactly |
+|---|---|---|
+| **Workflow** | A process Radar follows every time | A graph of typed nodes you or Radar design, saved as versions (`radar flow`). See [Workflows](/docs/automation/flows). The `radar workflow` command is for stage rules, below. |
+| **Node** (in a workflow) | One step | One step of a workflow, of a type that says what it does (`core/agent`, `core/ask`, `mcp/<server>/<tool>`…), ending by exactly one outcome. |
+| **Outcome** | How a step turned out | The named result a node ends by (`done`, `bug`, `yes`); later nodes start `after` an outcome. |
+| **Trigger** | What starts a run | A node that starts runs: by hand (`core/start`), on a schedule, when an event happens, or when another system calls the workflow's address. |
+| **Starter** | A workflow to begin from | A ready-made workflow (`radar flow starters`) to save as your own and change. |
+| **Try** | A change on some of the runs | A new version of a workflow run on a share of new runs beside the live one, with guardrails that roll it back if it does worse (`radar flow try`). |
+| **Shadow** | Deciding alongside, without acting | A workflow that makes the same decisions as Radar's built-in process and records whether it agrees, so it can be trusted before it acts (`radar flow shadow`). |
+| **Stage** | One step of the development work | Build, research, plan, a pull request's round, a step-back, a review: what a run does. Ticket field `stage`. |
+| **Stage rules** | Who does each step | Rules that pick the role for each stage per workstream and repo (`radar workflow`). See [Stage rules](/docs/automation/workflows). |
+| **Script role** | A step done by a command, not a model | A role whose work is shell commands with no model, so it costs no tokens. |
+| **Plugin** | An add-on | A folder in Claude Code's plugin format that adds skills, roles and workflow steps, checked and installed for every harness. See [Plugins and skills](/docs/using-radar/plugins). |
+| **Skill** | Know-how an agent can load | Instructions and files for one kind of job, loaded by the agent when it needs them; a plugin's are named `<plugin>:<skill>`. |
 
 ## Visibility
 

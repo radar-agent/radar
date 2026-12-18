@@ -52,7 +52,7 @@ export const NAV: { id: string; href: string; label: string; icon: LucideIcon; h
     icon: UsersRoundIcon,
     hint: "The kinds of agent Radar runs: what each is for, its prompt, skills, tools and models",
   },
-  { id: "flow", href: "#/flow", label: "Flow", icon: WaypointsIcon, hint: "How work moves through the stages, and which role runs each" },
+  { id: "flow", href: "#/flow", label: "Flow", icon: WaypointsIcon, hint: "Your workflows, and which role does each stage of the work" },
   { id: "models", href: "#/models", label: "Models", icon: CpuIcon, hint: "Which model does each kind of work, and the fallbacks" },
   {
     id: "machines",

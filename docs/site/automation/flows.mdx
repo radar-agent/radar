@@ -1,9 +1,13 @@
 ---
-title: Workflows you design
+title: Workflows
 description: Draw how work moves (who looks first, what happens on each answer, where you decide) as a graph Radar runs, measures and improves for you.
 ---
 
-A workflow is a plan for a kind of work that Radar follows every time. You say what happens first, what comes next for each way it can turn out, where a person decides, and when it's finished. Radar runs it without you in between, keeps every version, and counts how each one does, so you (or Radar) can tell whether a change made it better.
+A workflow is how a piece of work gets done, written down so Radar can run it: what starts it, each step, what happens after each way a step can turn out, and where a person decides. Agents do the steps that need judgement, scripts and rules do the ones that don't, and you answer the questions you kept. It needs no code: a workflow can answer customers, review the week, prepare a release, or reach anything you've connected. If a tool can reach it, a workflow can run it.
+
+Radar runs it the same way every time, keeps every version, and counts how each step does, so you (or Radar, as far as you allow) can tell whether a change made it better. Here is one run of a workflow, recorded from Radar's engine for a fictional shop:
+
+<Replay />
 
 Say Sam's support reports all went straight to a coding agent, and most of them weren't bugs. Sam writes a workflow called `report-to-fix`. A cheap research task reads each report first and says what it is and how bad. A bug goes to a fix in `acme/app`, titled with its severity. A question goes to an answer. Noise is closed. Every task labelled `report` starts a run by itself, and Sam gives the workflow a goal: 80% of reports end fixed or answered. A month later, the **Flow** page shows how close it gets, and which step costs the most.
 
@@ -29,8 +33,9 @@ A workflow is a graph of **nodes**. Each node has a **type** that says what it d
 | `core/map` | Runs a graph once for each item of a list, a few at a time | `done`, or `failed` once more items failed than it allows |
 | `core/loop` | Runs a graph again and again, at most `max` times | its exits; `limit` past its max |
 | `core/workflow` | Runs another workflow | the end that run reached, `stuck`, `stopped` |
-| `core/start`, `core/schedule`, `core/event` | Start runs: by hand, on a schedule, or when something happens | `fired` |
+| `core/start`, `core/schedule`, `core/event`, `core/webhook` | Start runs: by hand, on a schedule, when something happens in Radar or a service, or when another system calls the workflow's own address | `fired` |
 | `mcp/<server>/<tool>` | Calls one tool of an MCP server you connected, with no agent | `done`, `failed` |
+| `<plugin>/<name>` | A step a [plugin](/docs/using-radar/plugins) adds, such as a script it ships | what the plugin declares |
 
 `radar flow types` lists them, and `radar flow type core/agent` shows one in full: its settings, its outcomes and an example.
 
@@ -504,9 +509,9 @@ On a pull request, only rounds a model ran count toward the round budget. A roun
 
 The development workflow never starts a run, and its node types can't be used in another workflow. Radar saves it once, the first time the conductor runs; a workflow of yours already named `development` is left alone, and then nothing is compared.
 
-## Flows written before workflows
+## Workflows in the old step format
 
-Flows saved in the older step format become workflows the first time the conductor runs after the update: each step becomes a node, exits become `after`s and `ends`, and parallel steps become groups. Runs of the old format still under way are stopped, and Radar hears which. A flow that loops back to an earlier step can't be converted (loops are `core/loop` now). Radar is told so, and its old version stays until it's rewritten.
+Workflows saved in the older step format become workflows the first time the conductor runs after the update: each step becomes a node, exits become `after`s and `ends`, and parallel steps become groups. Runs of the old format still under way are stopped, and Radar hears which. A flow that loops back to an earlier step can't be converted (loops are `core/loop` now). Radar is told so, and its old version stays until it's rewritten.
 
 ## What workflows don't do yet
 
@@ -515,6 +520,6 @@ Flows saved in the older step format become workflows the first time the conduct
 - The canvas lays itself out: you can't move nodes by hand, and positions aren't saved.
 
 <Cards>
-  <Card title="Workflows: stage rules" href="/docs/automation/workflows" />
+  <Card title="Stage rules" href="/docs/automation/workflows" />
   <Card title="Autonomy" href="/docs/automation/autonomy" />
 </Cards>

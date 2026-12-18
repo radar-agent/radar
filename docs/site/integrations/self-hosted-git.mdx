@@ -3,9 +3,9 @@ title: Self-hosted git
 description: Use Radar with code on your own git server (Forgejo, Gitea, GitLab or a bare repo). Radar pushes each task's branch there, and on Forgejo and Gitea opens and follows its pull request as it does on GitHub.
 ---
 
-**Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** a clone whose remote is your server, with credentials git already uses (an ssh key, or a credential helper). For pull requests on Forgejo or Gitea, an API token for the account Radar acts as.
-
 Not all code lives on GitHub. If your team runs its own git server, Radar still hands its work to you there: each finished task's branch is pushed to your server, and on Forgejo or Gitea it becomes a pull request (a proposed change your team reviews before it goes in) that Radar keeps working on until it's ready for you to merge.
+
+**Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** a clone whose remote is your server, with credentials git already uses (an ssh key, or a credential helper). For pull requests on Forgejo or Gitea, an API token for the account Radar acts as.
 
 Your code lives on a Forgejo server in the office, `git.home.lan`. Connect it once with an API token, and Radar treats it like GitHub: each reviewed task becomes a pull request there, a failed Forgejo Actions job or a reviewer's comment becomes a round of fixes on its branch, and Radar answers in the review. A repo on GitHub and one on Forgejo can sit side by side in the same Radar.
 

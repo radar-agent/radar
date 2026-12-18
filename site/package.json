@@ -9,7 +9,8 @@
     "build": "pnpm generate && react-router build && node scripts/postbuild.ts",
     "preview": "wrangler dev",
     "typecheck": "pnpm generate && react-router typegen && tsc --noEmit",
-    "screenshots": "node scripts/screenshots.ts"
+    "screenshots": "node scripts/screenshots.ts",
+    "gifs": "node scripts/gifs.ts"
   },
   "packageManager": "pnpm@12.23.0",
   "dependencies": {
@@ -35,6 +36,7 @@
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "gifenc": "1.0.3",
     "playwright-core": "1.65.2",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",

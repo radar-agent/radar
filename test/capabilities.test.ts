@@ -47,3 +47,11 @@ test("the person's change to the scale is news to the lead, with what it moves; 
   assert.ok(lastEventSeq(w.db) > after, "the lead's change was recorded, and isn't news");
   assert.match(capabilityReport({ ...w, cfg: loadConfig(w.home) }), /\[on \] Grant a role more power yourself/);
 });
+
+test("changing designed workflows follows General's ceiling: settings at 3, shape at 4", () => {
+  assert.match(capabilityReport(w), /\[on \] Change the workflows you design.*\n?.*settings only, shape as a draft for the person/);
+  setAutonomy(w, "human:sam", null, { max: 4 });
+  assert.match(capabilityReport({ ...w, cfg: loadConfig(w.home) }), /settings and shape, at General's ceiling 4/);
+  setAutonomy({ ...w, cfg: loadConfig(w.home) }, "human:sam", null, { max: 2, level: 2 });
+  assert.match(capabilityReport({ ...w, cfg: loadConfig(w.home) }), /\[off\] Change the workflows you design/);
+});

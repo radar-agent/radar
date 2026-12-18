@@ -218,6 +218,7 @@ const SHOTS: Shot[] = [
     crop: { selectors: ['div.rounded-lg.border.bg-card:has(button:has-text("Save"))'], pad: 12 },
   },
   { name: "board", shows: "The board: tickets in columns by where each stands", route: "/board" },
+  { name: "plugins", shows: "Plugins: each plugin as a card, whether it's on and ready here, and what it adds", route: "/plugins" },
   {
     name: "inbox-message",
     shows: "The inbox's Messages tab with a Slack reply selected: the message it answers, the text, send, drop, edit, send back",

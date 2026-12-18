@@ -1,4 +1,4 @@
-// The agent network: the person, then Radar (captain of every stream today), then its workers, grouped by stream when
+// The agent network: the person, then Radar (the lead of every stream today), then its workers, grouped by stream when
 // it shows more than one. Each worker is a card with its tokens, time, steps and context against its window. Hovering
 // a card lights its lane and tickets; clicking opens its worker panel. Radar's card is one quiet line unless something
 // waits on you or it's working (what waits on a person first; a healthy state takes no space).
@@ -15,7 +15,7 @@ import { href } from "@/lib/router";
 import { agoText, cn } from "@/lib/utils";
 import { AgentEvents } from "./Items";
 
-/** Radar, as the captain: one line (its state and what it handed out), what it's doing when it's working, and what
+/** Radar, as the lead: one line (its state and what it handed out), what it's doing when it's working, and what
  *  waits on you when anything does. */
 export function CaptainCard({ f, scope }: { f: Fleet; scope?: string }) {
   const r = f.radar;
@@ -33,7 +33,7 @@ export function CaptainCard({ f, scope }: { f: Fleet; scope?: string }) {
           <RadarIcon className="size-3.5" />
         </span>
         <span className="font-heading text-heading">Radar</span>
-        <Badge variant="signal">captain{scope ? ` of ${scope}` : " of every stream"}</Badge>
+        <Badge variant="signal">{scope ? `leads ${scope}` : "leads every stream"}</Badge>
         <Tip label={r.lastAt ? `Last acted ${dayClock(r.lastAt)}` : "No action in this window"}>
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <span className={cn("size-1.5 rounded-full", r.state === "working" ? "animate-pulse bg-primary" : "bg-muted-foreground/50")} />
@@ -209,7 +209,7 @@ export function Network({
           </span>
           <span className="font-heading text-heading">Radar</span>
           <span className="text-xs text-muted-foreground">
-            captain{f.stream ? ` of ${f.stream === "general" ? "General" : f.stream}` : ""}: every worker below reports to it
+            {f.stream ? `leads ${f.stream === "general" ? "General" : f.stream}` : "leads every stream"}: every worker below reports to it
           </span>
         </div>
       )}

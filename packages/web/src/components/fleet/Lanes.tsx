@@ -97,7 +97,7 @@ export const Lanes = memo(function Lanes({
     const byId = new Map(f.agents.map((a) => [a.id, a]));
     const out: Lane[] = [];
     if (f.events.some((e) => e.lane === "you")) out.push({ id: "you", label: "You", sub: "the person", kind: "you" });
-    out.push({ id: "radar", label: "Radar", sub: `captain of ${f.stream ?? "every stream"}`, kind: "radar" });
+    out.push({ id: "radar", label: "Radar", sub: `leads ${f.stream ?? "every stream"}`, kind: "radar" });
     for (const s of f.streams)
       for (const id of s.agents) {
         const a = byId.get(id);

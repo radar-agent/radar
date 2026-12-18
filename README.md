@@ -4,17 +4,52 @@
 
 <h1 align="center">Radar</h1>
 
-<p align="center"><b>You set the direction and the checkpoints. AI agents move the work forward.</b></p>
+<p align="center"><b>You decide what matters. Radar runs the rest.</b></p>
 
 <p align="center"><a href="https://radar-agent.dev"><b>radar-agent.dev</b></a> · <a href="https://radar-agent.dev/docs/quickstart">Quickstart</a> · <a href="https://radar-agent.dev/docs">Docs</a> · <a href="https://radar-agent.dev/docs/changelog">Changelog</a></p>
 
-Radar is a place to organize what you're working on, and a team of AI agents that moves it forward.
+Describe a piece of work once: its steps, and the decisions between them. Radar gives each step to an AI agent, a script or a person, follows it through, and brings you the calls you choose to keep. It can be the way your team answers a customer, a Monday review, a release, or building software, which Radar does out of the box. If a tool can reach it, a workflow can run it.
 
-You tell it what matters: your projects, the workstreams inside them, and what comes first. You choose where a person has to decide, such as approving a change before it ships or answering a question only you can answer. Everywhere else, the agents get on with it: they plan the work, do it, check each other's work and follow it through to done, coming back to you only for the decisions that are yours. As it goes, Radar builds up what it knows about your world (your code, your decisions, how you like things done, what your team and customers say), and it keeps improving how it works on that world, testing changes on your real work and keeping what does better, within limits you set. It records every step on your machine, so you can see what it did, what it cost and where your data went.
+<p align="center"><img src="assets/docs/gifs/replay.gif" alt="A recorded run of a workflow called Fix a customer's records: a customer writes in about VAT charged twice; a researcher agent finds a tax rule that applied VAT twice on 14 invoices; a coder agent writes a correction; a reviewer agent checks it; the run pauses, amber, until you answer that you ran it; a rule sees the customer was affected; a writer agent drafts a reply in your voice; the run pauses again until you say send it" width="540"></p>
+<p align="center"><sub>A recorded run of one workflow, for a fictional shop: agents do the steps that need judgement, a rule decides whether the customer is told, and the run waits, amber, at the two questions kept for you.</sub></p>
 
-For developers: Radar drives **Claude Code**, **Codex**, **[pi](https://github.com/earendil-works/pi)** and **Grok Build** on a subscription, an API key or a model you run, on this machine or your others. A scheduler in plain code (no model) starts each task when its blockers are done, in its own working copy from a fixed pool; reviewer agents (up to two, on different models) and a verifier check the work before you see it; pull requests are followed to merge; every action an agent takes passes a guardrail first; and your MCP servers are signed in once, in Radar, not in each tool. It's a small core plus modules (services, ingest, self-checks, the self-improvement loop, agent tools) that can each be taken out. Apache 2.0, one runtime dependency, no telemetry.
+**You set the shape.** A workflow is a picture of how you want the work done: what starts it, each step, what happens when one goes wrong, and where a person decides. Draw it on the Flow page or describe it to Radar; change a step and every future run follows. Radar's own way of building software is one, built in.
+
+**You choose how much waits for you.** Turn it up and Radar runs whole processes end to end; turn it down and it drafts while you decide. Either way it stops at the line you drew, and it can't move that line itself.
+
+<p align="center"><img src="assets/docs/gifs/checkpoints.gif" alt="Six settings, each with its choices and default: work Radar plans for a workstream, a question in a workflow, a message other people will read, finished code, Radar changing its own workflows, Radar improving its roles. The presets Hands on, Radar's defaults and Hands off change how many of the six wait for you" width="720"></p>
+
+**It reaches what you connect.** AI coding tools, models, where your code lives, Slack, Google, Intercom, Linear, any MCP server, plugins with new skills and steps, and more computers. Each connects once, in Radar, and every workflow can use it. Radar itself is a small core and ten modules, any one of which can be taken out.
+
+<p align="center"><img src="assets/docs/gifs/plugs.gif" alt="What plugs into Radar around its core: AI coding tools, models, where your code lives, services and MCP servers, workflow steps, plugins, modules and other computers, each opening to its list" width="720"></p>
+
+**It gets better on evidence.** Every step of every workflow is measured. Replay past runs through a new version or send it a share of new runs before it goes live, and run Radar's own development loop as a workflow in shadow beside its code. Radar tunes its own agents the same way and tells you with the numbers, as far as you allow.
+
+<p align="center"><img src="assets/docs/gifs/shadow.gif" alt="Radar's development workflow deciding beside its code on 14 pull request rounds: at the live limit of 3 rounds it agrees on all 14; moved to 2 it agrees on 10, each difference listed; at 4 it agrees on 12" width="720"></p>
+
+As it goes, Radar builds up what it knows about your world (your code, your decisions, how you like things done, what your team and customers say), and it records every step on your machine, so you can see what it did, what it cost and where your data went.
+
+For developers: Radar drives **Claude Code**, **Codex**, **[pi](https://github.com/earendil-works/pi)** and **Grok Build** on a subscription, an API key or a model you run, on this machine or your others. A scheduler in plain code (no model) starts each task when its blockers are done, in its own working copy from a fixed pool; reviewer agents (up to two, on different models) and a verifier check the work before you see it; pull requests are followed to merge; every action an agent takes passes a guardrail first; and your MCP servers are signed in once, in Radar, not in each tool. It's a small core plus ten modules (services, ingest, self-checks, the self-improvement loop, agent tools, stage rules, workflows, plugins, issue trackers, task matching) that can each be taken out. Apache 2.0, one runtime dependency, no telemetry.
 
 [![CI](https://github.com/radar-agent/radar/actions/workflows/ci.yml/badge.svg)](https://github.com/radar-agent/radar/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) ![Node 26 LTS](https://img.shields.io/badge/node-26%20LTS-brightgreen) ![TypeScript 7](https://img.shields.io/badge/TypeScript-7-blue) ![Runtime dependencies: 1](https://img.shields.io/badge/runtime%20deps-1%20(TypeBox)-brightgreen) ![No telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
+
+
+## Quick start
+
+You need Node 26 (the current LTS), git, [Herdr](https://herdr.dev) (the terminal workspace Radar's tabs live in), and an agent CLI: [Claude Code](https://claude.com/claude-code), pi, Codex or Grok Build. The [quickstart](https://radar-agent.dev/docs/quickstart) has the steps for each.
+
+```sh
+npm install -g radar-agent   # or pnpm add -g radar-agent. The package is radar-agent; the command is radar
+radar init      # checks your setup, then offers a 5-minute get-to-know-you (or skip straight to the demo)
+radar demo      # a tiny project with a real bug
+radar           # opens the workspace: watch an agent find the bug, fix it and hand back
+```
+
+The workspace opens with a **radar** tab to talk to it (plan work, ask what it knows, tell it how you like things done), an **inbox** tab with everything waiting on you, the **conductor**, the **logs**, and the **web UI**: a board, a blocker graph, your memory and rules, voices, repos, and every record, editable, updating live.
+
+From source instead: `git clone https://github.com/radar-agent/radar && cd radar && pnpm install && pnpm add -g link:$PWD` (run `pnpm setup` once first if pnpm hasn't set up its global folder, then open a new terminal).
+
+What `radar demo` looks like, from a real run:
 
 ```text
 $ radar demo
@@ -40,21 +75,6 @@ agent exited with 0  (15 s, $0.08)
 $ radar status rd-r5hrhn done    # approve: "Document the fix" is unblocked and starts next, in the same checkout
 ```
 
-## Quick start
-
-You need Node 26 (the current LTS), git, [Herdr](https://herdr.dev) (the terminal workspace Radar's tabs live in), and an agent CLI: [Claude Code](https://claude.com/claude-code), pi, Codex or Grok Build. The [quickstart](https://radar-agent.dev/docs/quickstart) has the steps for each.
-
-```sh
-npm install -g radar-agent   # or pnpm add -g radar-agent. The package is radar-agent; the command is radar
-radar init      # checks your setup, then offers a 5-minute get-to-know-you (or skip straight to the demo)
-radar demo      # a tiny project with a real bug
-radar           # opens the workspace: watch an agent find the bug, fix it and hand back
-```
-
-The workspace opens with a **radar** tab to talk to it (plan work, ask what it knows, tell it how you like things done), an **inbox** tab with everything waiting on you, the **conductor**, the **logs**, and the **web UI**: a board, a blocker graph, your memory and rules, voices, repos, and every record, editable, updating live.
-
-From source instead: `git clone https://github.com/radar-agent/radar && cd radar && pnpm install && pnpm add -g link:$PWD` (run `pnpm setup` once first if pnpm hasn't set up its global folder, then open a new terminal).
-
 Then point it at your own code: `radar repo add ~/code/my-app` and `radar new "Add rate limiting" --repo my-app`. The [getting-started guide](docs/GETTING-STARTED.md) walks through it, including troubleshooting, and [radar-agent.dev](https://radar-agent.dev/docs) has the guides, recipes and the full command and config reference.
 
 ## Why Radar is different
@@ -68,7 +88,8 @@ Then point it at your own code: `radar repo add ~/code/my-app` and `radar new "A
 | Treat every passing remark as an order, or ignore what you said yesterday | Learn **rules from your edits**, propose them only when the evidence agrees, and let **only you** accept them. "Maybe we should…" stays a suggestion. |
 | Tie you to one agent, model or machine | Run on **Claude Code, pi, Codex or Grok Build**, on a subscription, an API key or a model you run, on **this machine or your others**, with the **same guardrails** on each. When one hits a usage limit, the work moves to the next. |
 | Run background daemons you can't see | Run everything in **named terminal tabs**. Close them and nothing of Radar is running. |
-| Come as one block you take or leave | Are a **small core plus modules**: connected services, meeting ingest, self-checks, self-improvement and agent tools each plug in through named extension points, and any one can be taken out with Radar still working. |
+| Come as one block you take or leave | Are a **small core plus modules**: connected services, meeting ingest, self-checks, self-improvement, agent tools, stage rules, workflows, plugins, issue trackers and task matching each plug in through named extension points, and any one can be taken out with Radar still working. |
+| Run one fixed pipeline | Let you **design workflows** as graphs (agents, scripts, Radar's own commands, MCP tools and questions for you), started by hand, on a schedule, by an event or by a webhook, then measure each step and improve them within limits you set. |
 | Spend model calls on bookkeeping | Do everything that doesn't need judgment (queueing, git, scheduling, retrieval, rendering, the guardrails) **in plain code**. Agents start with about 1k tokens of context, built for their job. |
 
 ## What it does
@@ -82,8 +103,11 @@ Then point it at your own code: `radar repo add ~/code/my-app` and `radar new "A
 - **Steer it while it runs.** `radar tell` reaches a running worker between steps; `radar peek` shows what it's doing. → [Architecture](docs/ARCHITECTURE.md#talking-to-a-running-worker-srcconductortellts)
 - **Memory.** `radar search` finds what you know across notes, decisions, meetings and tickets, and agents get the few records relevant to their task. → [Vision: memory](docs/VISION.md#memory)
 - **Workstreams and checkpoints.** Group work into workstreams with a goal, reserved workers and a level of autonomy: from asking you about every batch to planning its own next work when it runs dry. Hold any stream, or everything, with a reason. → [Autonomy](https://radar-agent.dev/docs/automation/autonomy)
-- **Connected to where your work lives.** Slack, Intercom, Google Drive, Docs, Sheets, Slides and Calendar, Linear and MCP servers feed what Radar knows and let it act; anything other people will read waits for your OK. Radar holds MCP servers and their sign-ins itself (`radar mcp login`), so every harness gets them and switching harness never asks you to sign in again. → [Tools and services](https://radar-agent.dev/docs/integrations/tools-and-services)
-- **Improves itself (RSI).** A recursive self-improvement loop measures, tests, applies and watches: `radar eval scorecard` shows how each configuration did on your real work; within the limits you set (`radar improve`), Radar tries a role's next configuration on some tasks, applies what wins and tells you with the numbers, and undoes a change that falls short. → [Architecture](docs/ARCHITECTURE.md#core-and-modules)
+- **Connected to where your work lives.** Slack, Intercom, Google Drive, Docs, Sheets, Slides and Calendar, Linear and MCP servers feed what Radar knows and let it act; you choose, per action, whether what other people will read goes out on its own or waits for your OK. Radar holds MCP servers and their sign-ins itself (`radar mcp login`), so every harness gets them and switching harness never asks you to sign in again. → [Tools and services](https://radar-agent.dev/docs/integrations/tools-and-services)
+- **Improves itself (RSI).** A recursive self-improvement loop measures, tests, applies and watches: `radar eval scorecard` shows how each configuration did on your real work; within the limits you set (`radar improve`), Radar tries a role's next configuration on some tasks, applies what wins and tells you with the numbers, and undoes a change that falls short. → [Radar improving itself](https://radar-agent.dev/docs/automation/improving)
+- **Workflows you design.** Draw any process as a graph of steps: an agent's task, a script, one of Radar's commands, a call to an MCP tool, a question for you, a branch on a rule. Start it by hand, on a schedule, when something happens or from a webhook; begin from a starter (`radar flow starters`); try a change on a share of runs before it goes live. → [Workflows](https://radar-agent.dev/docs/automation/flows)
+- **Plugins.** Add skills, roles and workflow steps in Claude Code's plugin format, from a folder, a git repo or a marketplace; Radar checks what each needs and installs it for every harness. → [Plugins and skills](https://radar-agent.dev/docs/using-radar/plugins)
+- **Your issue tracker and the right model for each task.** A task's issue in Linear moves as the work moves, and each task is scored for kind, difficulty and size, so Radar can learn which model does which work well (choosing by it starts in shadow, recording what it would have picked). → [Issue trackers](https://radar-agent.dev/docs/integrations/issue-trackers), [Task profiles](https://radar-agent.dev/docs/automation/task-profiles)
 - **Insights.** An event log of every change and a ledger of every model request and tool call, on your machine: what each task cost, what an agent was refused, what left your computer. → [Insights](https://radar-agent.dev/docs/insights)
 - **Learning.** Edit what Radar wrote, and `radar sleep` turns your edits into proposed rules. `radar digest` shows what's waiting for you. → [Vision: rules](docs/VISION.md#rules)
 - **Voices.** Writing profiles for you, your company or a character. Describe one, learn it from your old messages, or tune it by pasting back your edits. `radar write "…" --voice me`. → [Voices](docs/GETTING-STARTED.md#write-in-your-voice)
@@ -101,11 +125,11 @@ flowchart LR
   policy -- allowed --> pool
   worker -- radar done --> db
   db -- edits --> sleep[Sleep pass] -- proposed rules --> you
-  modules[Modules: services, ingest, invariants, evals, tools] -- extension points --> conductor
+  modules[Modules: services, ingest, invariants, evals, tools, workflows, flows, plugins, trackers, fit] -- extension points --> conductor
   modules -- rows and events --> db
 ```
 
-- **A small core plus modules.** The core keeps the records, runs the queue and checks every tool call; modules (connected services, meeting ingest, Radar's self-checks, self-improvement, agent tools) plug in through named extension points, share information only through the database, and can each be taken out. → [Core and modules](docs/ARCHITECTURE.md#core-and-modules)
+- **A small core plus modules.** The core keeps the records, runs the queue and checks every tool call; modules (connected services, meeting ingest, Radar's self-checks, self-improvement, agent tools, stage rules, workflows, plugins, issue trackers, task matching) plug in through named extension points, share information only through the database, and can each be taken out. → [Core and modules](docs/ARCHITECTURE.md#core-and-modules)
 - **One database** (Node's built-in SQLite) holds everything; every change is an event in an append-only log.
 - **The conductor is plain code.** It claims ready tickets as leases with a fencing token, retries with backoff, and parks a ticket for you after three failures instead of looping.
 - **The context compiler** builds each agent's first prompt from its role, your accepted rules for this repo, and what memory finds relevant, within a token budget.
@@ -123,16 +147,16 @@ Agents run with your user's permissions, so Radar puts a policy engine in front 
 
 It fails closed, and every denial is logged. It reads commands as the shell will, but it's a guardrail, not a sandbox: code an agent writes and then runs isn't checked. Use your harness's sandbox too when you can. [SECURITY.md](SECURITY.md) has the full model and its known gaps.
 
-**Radar has no telemetry.** Your data stays in `~/.radar`. Agents talk only to the model provider you chose.
+**Radar has no telemetry.** Your data stays in `~/.radar`. Once a day Radar downloads public lists of AI models and their benchmark scores, which carry nothing of yours. Agents talk only to the model provider you chose.
 
 ## What Radar doesn't do (yet)
 
-- **The web UI is new.** It covers the board, the work graph, workstreams, inbox, memory, rules, voices, repos and every record; richer views (diffs, drag-and-drop) are on the [roadmap](docs/ROADMAP.md).
+- **The web UI is new.** It covers the board, the work graph, workstreams, inbox, workflows, plugins, models, machines, insights, memory, rules, voices, repos and every record; richer views (diffs, drag-and-drop) are on the [roadmap](docs/ROADMAP.md).
 - **macOS first.** Linux should work (the macOS-only touches are skipped) but is less tested. Windows isn't supported.
 - **Worker machines are new.** Other computers can run workers (`radar machine add`, `radar node run`; [Getting started](docs/GETTING-STARTED.md), section 8, or the Machines page). Tested between two homes on one Mac and live with a real agent; not yet across a real network of machines.
 - **GitLab merge requests aren't followed yet.** Branches push to GitLab; GitHub, Forgejo and Gitea pull requests are followed.
 - **Four harnesses.** Claude Code, pi (any provider, or a local model server), Codex (a ChatGPT plan, an OpenAI key or OpenRouter) and Grok Build (a Cursor plan or a Grok subscription). Adding another is one adapter, mostly description ([docs/MODELS.md](docs/MODELS.md)); agents that only speak ACP are next.
-- **It doesn't merge or deploy for you, or write to other people without your OK.** It prepares the work and the messages; you approve them.
+- **It doesn't merge or deploy for you.** It prepares the work and follows it; merging has no setting that gives it to Radar.
 
 ## Commands
 

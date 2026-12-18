@@ -3,9 +3,9 @@ title: GitHub
 description: Have Radar open a pull request on GitHub for each finished task, and follow it through checks and review comments until you merge it.
 ---
 
-**Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** the [GitHub CLI](https://cli.github.com) (`gh`), and a clone whose remote is on github.com.
-
 When your code lives on GitHub, Radar hands its work to you there, the way a teammate would. Each finished task becomes a pull request (a proposed change your team reviews before it goes in). If the automatic checks fail or a reviewer asks for something, Radar fixes it and answers in the review. You decide what gets merged: Radar never merges.
+
+**Assumes** the [quickstart](/docs/quickstart) and a repo added with `radar repo add`. **Needs** the [GitHub CLI](https://cli.github.com) (`gh`), and a clone whose remote is on github.com.
 
 You file "Fix the login redirect" on `acme/app` and go to lunch. An agent fixes it, a second agent checks the work, and Radar opens a pull request from the branch `radar/fix-the-login-redirect`. The automatic checks (CI) fail on a lint rule, so an agent runs a round of fixes on the pull request's branch and pushes them. A teammate asks for a test; the next round adds it and replies in the thread. When you're back, the pull request is green and waiting for your approval.
 
