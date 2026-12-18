@@ -52,7 +52,7 @@ const saved = (v: VersionRow): Saved | null => (v.doc ? { ...v, doc: v.doc } : n
 /** Moves `live` to a version. A try under way ends with it: as promoted when its candidate goes live, else as
  *  replaced, since what it was compared with is no longer what runs. */
 export function setLive(db: Db, actor: Actor, name: string, version: number, why: string): void {
-  aliases.set(db, { name, alias: LIVE, version, by: actor, at: nowMs() });
+  aliases.set(db, { name, alias: LIVE, version, by: changedBy(actor), at: nowMs() });
   const t = tries.open(db, name);
   if (t && t.against !== version) endTry(db, name, t.version === version ? "promoted" : "replaced", why);
 }
@@ -129,17 +129,33 @@ export function structureOf(d: Doc): string {
   });
 }
 
-/** Whether `actor` may change `name` from `before` to `after` (null: removing it); null when they may, else why not. */
+/** Who a change is recorded as: the lead's own, however its command was run (`human:<you> via lead` included), is
+ *  `agent:lead`, so its history and every check that asks whether the person made it read it as the lead's. */
+export const changedBy = (actor: Actor): Actor => (isLead(actor) && !isPerson(actor) ? "agent:lead" : actor);
+
+/** Whether `actor` may change `name` from `before` to `after` (null: removing it), making it what new runs take; null
+ *  when they may, else why not. The lead is held to General's ceiling, which only the person sets: levels above 3
+ *  can't be set yet, so the ceiling is how the person lets it change a workflow's structure. */
 export function mayChange(db: Db, home: Home, actor: Actor, name: string, before: Doc | null, after: Doc | null): string | null {
   if (isPerson(actor)) return null;
   if (!isLead(actor)) return "workflows are the lead's and the person's to change: say what you'd change, and why, in your handoff";
   if (isLocked(db, name)) return `${name} is locked: only the person changes it (they unlock it with radar flow unlock ${name})`;
   const ceiling = streamAutonomy(db, loadConfig(home), null).max;
+  const how = `save it as a draft (--draft) and ask the person to promote it (radar ask, with radar flow promote ${name} <version> as the recommended option)`;
   const structural = !before || !after || structureOf(before) !== structureOf(after);
   if (structural && ceiling < STRUCTURE_LEVEL)
-    return `changing ${name}'s structure (its nodes, what starts each, its ends) takes autonomy ${STRUCTURE_LEVEL} (drive), and General's ceiling is ${ceiling}: ask the person (radar ask), with the change as the recommended option`;
+    return `changing ${name}'s structure (its nodes, what starts each, its ends) takes General's ceiling at ${STRUCTURE_LEVEL} (drive), which only the person sets, and it's ${ceiling}: ${how}`;
   if (ceiling < PARAMS_LEVEL)
-    return `changing ${name} takes autonomy ${PARAMS_LEVEL} (plan), and General's ceiling is ${ceiling}: ask the person (radar ask), with the change as the recommended option`;
+    return `changing ${name} takes General's ceiling at ${PARAMS_LEVEL} (plan), which only the person sets, and it's ${ceiling}: ${how}`;
+  return null;
+}
+
+/** Whether `actor` may save a draft of `name`: a draft runs nothing until it's promoted or tried, so the lead may draft
+ *  any change to a workflow that isn't locked, and making it live is what's held to General's level. */
+export function mayDraft(db: Db, actor: Actor, name: string): string | null {
+  if (isPerson(actor)) return null;
+  if (!isLead(actor)) return "workflows are the lead's and the person's to change: say what you'd change, and why, in your handoff";
+  if (isLocked(db, name)) return `${name} is locked: only the person changes it (they unlock it with radar flow unlock ${name})`;
   return null;
 }
 
@@ -165,11 +181,11 @@ export function saveWorkflow(db: Db, home: Home, actor: Actor, name: string, inp
   const latest = versions.latest(db, name);
   if (o.base !== undefined && latest && latest.version !== o.base)
     throw new FlowError(
-      `${name} changed since version ${o.base}: it's at ${latest.version} now (by ${latest.by}: ${latest.why}). Read it again (radar flow show ${name}) and make your change on that`,
+      `${name} changed since version ${o.base}: it's at ${latest.version} now (by ${latest.by}: ${latest.why}). Read it again (radar flow show ${name} --version ${latest.version}), make your change on that, and save it with --base ${latest.version}`,
     );
   const live = liveVersion(db, name);
   const before = live?.doc ?? (latest?.doc ? latest.doc : null);
-  const refused = mayChange(db, home, actor, name, before, d);
+  const refused = o.draft ? mayDraft(db, actor, name) : mayChange(db, home, actor, name, before, d);
   if (refused) throw new FlowError(refused);
   const problems = checkDoc(db, home, name, d);
   const errors = errorsOf(problems);
@@ -186,7 +202,7 @@ export function saveWorkflow(db: Db, home: Home, actor: Actor, name: string, inp
       name,
       version,
       doc: d,
-      by: actor,
+      by: changedBy(actor),
       at: nowMs(),
       why: o.why.trim(),
       hypothesis: o.hypothesis?.trim() || null,

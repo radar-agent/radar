@@ -384,10 +384,9 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
   if (problems.length) {
     event(c.db, "radar", "check_failed", id, { epoch, problems });
     const misses = eventCount(c.db, "check_failed", id);
-    const moved =
-      up && ran && decide(c.db, "checks", id, { misses }) === "move-up"
-        ? escalate(c.db, id, ran, `its change failed Radar's checks ${misses} times`, { small })
-        : "";
+    // The rule is asked on every miss, whether or not this ticket can move up, so its observers see each decision.
+    const moveUp = decide(c.db, "checks", id, { misses }) === "move-up";
+    const moved = up && ran && moveUp ? escalate(c.db, id, ran, `its change failed Radar's checks ${misses} times`, { small }) : "";
     process.stdout.write(
       `\x1b[33m! the change failed Radar's checks: back to the worker\x1b[0m\n${problems.map((p) => `  - ${p}`).join("\n")}\n`,
     );
@@ -453,10 +452,9 @@ function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: 
     // One blocked review is a small model's last: the round goes to a frontier model (src/conductor/small.ts). Other
     // work that moves up does on its second failure, checks and blocked reviews counted together.
     const failures = eventCount(c.db, "check_failed", id) + r.round;
+    const moveUp = decide(c.db, "checks", id, { misses: failures }) === "move-up";
     const moved =
-      ran && (small || (up && decide(c.db, "checks", id, { misses: failures }) === "move-up"))
-        ? escalate(c.db, id, ran, `its change was blocked in review (round ${r.round})`, { small })
-        : "";
+      ran && (small || (up && moveUp)) ? escalate(c.db, id, ran, `its change was blocked in review (round ${r.round})`, { small }) : "";
     finish(c, actor, id, epoch, "todo", { handoff: [handoff, roundBrief(r, id), moved].filter(Boolean).join("\n\n"), handedBack: true });
   } else if (r.status === "secret")
     finish(c, actor, id, epoch, "todo", {

@@ -19,7 +19,17 @@ import { FLOWS_INVARIANTS } from "../src/flows/invariants.ts";
 import { convertLegacy, template } from "../src/flows/legacy.ts";
 import { numbersOf } from "../src/flows/numbers.ts";
 import { advanceAll, resumeRun, startRun, stopRun } from "../src/flows/run.ts";
-import { editWorkflow, FlowError, liveVersion, promote, restore, rollback, saveWorkflow, setLocked } from "../src/flows/store.ts";
+import {
+  editWorkflow,
+  FlowError,
+  historyOf,
+  liveVersion,
+  promote,
+  restore,
+  rollback,
+  saveWorkflow,
+  setLocked,
+} from "../src/flows/store.ts";
 import { fireTriggers } from "../src/flows/triggers.ts";
 import { FLOW_ROUTES } from "../src/flows/web.ts";
 import { answerAsk, getAsk } from "../src/inbox/asks.ts";
@@ -238,12 +248,24 @@ test("who changes what: workers never; the lead params at 3 and structure at 4; 
   );
   assert.throws(
     () => editWorkflow(s.db, s.w.home, LEAD, "triage", structure, { why: "x" }),
-    /takes autonomy 4 \(drive\), and General's ceiling is 3/,
+    /takes General's ceiling at 4 \(drive\), which only the person sets, and it's 3: save it as a draft/,
   );
+  // The lead's own session runs commands as `human:<you> via lead`: still the lead's change, held and recorded as such.
+  assert.throws(() => editWorkflow(s.db, s.w.home, "human:sam via lead", "triage", structure, { why: "x" }), /General's ceiling at 4/);
+  const draft = editWorkflow(s.db, s.w.home, "human:sam via lead", "triage", structure, { why: "support hears of every fix", draft: true });
+  assert.equal(draft.live, false, "a draft runs nothing, so the lead may save one");
+  assert.equal(historyOf(s.db, "triage").find((v) => v.version === draft.version)?.by, "agent:lead");
+  assert.throws(() => promote(s.db, s.w.home, LEAD, "triage", draft.version, "x"), /General's ceiling at 4/, "making it live is held");
+  promote(s.db, s.w.home, ME, "triage", draft.version, "yes");
   ceiling(s, 4);
-  assert.equal(editWorkflow(s.db, s.w.home, LEAD, "triage", structure, { why: "support hears of every fix" }).version, 3);
+  assert.equal(
+    editWorkflow(s.db, s.w.home, LEAD, "triage", [{ op: "set", path: "notify.params.title", value: "Tell support: {run.title}" }], {
+      why: "x",
+    }).version,
+    4,
+  );
   ceiling(s, 2);
-  assert.throws(() => editWorkflow(s.db, s.w.home, LEAD, "triage", role, { why: "x" }), /takes autonomy 3/);
+  assert.throws(() => editWorkflow(s.db, s.w.home, LEAD, "triage", role, { why: "x" }), /General's ceiling at 3/);
   ceiling(s, 4);
   assert.throws(() => setLocked(s.db, LEAD, "triage", true), /locking a workflow is the person's/);
   setLocked(s.db, ME, "triage", true);

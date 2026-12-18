@@ -6,9 +6,10 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { MODULES } from "../src/cli/modules.ts";
+import { dryRun } from "../src/flows/dry-run.ts";
 import { DEVELOPMENT, DEVELOPMENT_DOC } from "../src/flows/nodes/development.ts";
 import { startRun } from "../src/flows/run.ts";
-import { shadowReport, shadowText, shipDevelopment } from "../src/flows/shadow.ts";
+import { shadowByNode, shadowNodesText, shadowReport, shadowText, shipDevelopment } from "../src/flows/shadow.ts";
 import { checkDoc, editWorkflow, liveVersion, saveWorkflow } from "../src/flows/store.ts";
 import { loadModules } from "../src/lib/modules.ts";
 import { FORMAT } from "../src/lib/workflow-doc.ts";
@@ -98,4 +99,54 @@ test("each decision the code makes is answered by the live development workflow;
   assert.equal(r.differences[0]?.ticket, "rd-b", "newest first");
   assert.match(shadowText(r, 14), /6 decisions, 2 where the development workflow would have chosen differently/);
   assert.equal(LOOP_DEFAULTS.gate.rounds, 2);
+});
+
+test("a decision asked again with nothing new is kept once; the report lists each, and the numbers count them per node", () => {
+  const s = fresh();
+  shipDevelopment(s.db, s.w.home);
+  // Each read of a PR asks again: the same facts, the same answers.
+  for (let i = 0; i < 5; i++) decide(s.db, "step-back", "rd-b", { findingRounds: 0, checkRounds: 0, rounds: 1 });
+  decide(s.db, "step-back", "rd-b", { findingRounds: 0, checkRounds: 0, rounds: 2 });
+  decide(s.db, "step-back", "rd-c", { findingRounds: 0, checkRounds: 0, rounds: 1 });
+  decide(s.db, "checks", "rd-d", { misses: 1 });
+  assert.equal(shadows(s).length, 4, "one per new set of facts, per ticket");
+  const r = shadowReport(s.db, 0);
+  assert.equal(r.decisions, 4);
+  assert.deepEqual(
+    r.all.map((d) => [d.ticket, d.at, d.node, d.chose, d.graph]),
+    [
+      ["rd-b", "step-back", "decide", "round", "round"],
+      ["rd-b", "step-back", "decide", "round", "round"],
+      ["rd-c", "step-back", "decide", "round", "round"],
+      ["rd-d", "checks", "checks", "retry", "retry"],
+    ],
+  );
+  const nodes = shadowByNode(r);
+  assert.deepEqual(
+    nodes.map((n) => [n.node, n.decisions, n.graph]),
+    [
+      ["decide", 3, { round: 3 }],
+      ["checks", 1, { retry: 1 }],
+    ],
+  );
+  assert.match(shadowNodesText(nodes, 30), /decide\s+3 decided {2}round 3/);
+});
+
+test("the development workflow dry-runs: its decision nodes end by an assumed outcome, or their first", () => {
+  const s = fresh();
+  shipDevelopment(s.db, s.w.home);
+  const c = { db: s.db, home: s.w.home };
+  const guessed = dryRun(c, ME, DEVELOPMENT, {});
+  assert.equal(guessed.stuck, null, guessed.stuck ?? "");
+  assert.ok(guessed.end, "it reaches an end");
+  assert.equal(guessed.steps.find((x) => x.node === "checks")?.outcome, "passed");
+  const passed = dryRun(c, ME, DEVELOPMENT, { assume: { checks: "passed" } });
+  assert.deepEqual(
+    passed.steps.filter((x) => x.node === "checks").map((x) => [x.outcome, x.how]),
+    [["passed", "assumed"]],
+  );
+  // Assumed on every pass, move-up sends the work back each time: the path loops, as the loop would.
+  const moved = dryRun(c, ME, DEVELOPMENT, { assume: { checks: "move-up" } });
+  const at = moved.steps.findIndex((x) => x.node === "checks");
+  assert.deepEqual([moved.steps[at]?.outcome, moved.steps[at]?.how, moved.steps[at + 1]?.node], ["move-up", "assumed", "work"]);
 });

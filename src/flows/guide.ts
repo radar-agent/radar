@@ -71,7 +71,7 @@ Every change is a new version; the live one is what new runs take. A save is che
       {"op": "wrap", "id": "fix-loop", "type": "core/loop@1", "params": {"max": 3}, "nodes": ["fix", "checks"]}
   radar flow history <name>; radar flow restore <name> <version> --why "…"; radar flow promote <name> <version> --why "…"; radar flow rollback <name> --why "…"
 
-Who changes what: the person always; Radar at autonomy ${PARAMS_LEVEL} (General's ceiling) changes params, titles, timeouts and an agent node's role, and at ${STRUCTURE_LEVEL} the structure too (nodes, edges, ends); below that it asks the person. A locked workflow is the person's alone. Say in --hypothesis what a change should do to the numbers, and read them again after (radar flow numbers <name>).
+Who changes what: the person always; Radar, when the person has set General's ceiling (not its level: radar stream lists both) at ${PARAMS_LEVEL} or more, changes params, titles, timeouts and an agent node's role, and at a ceiling of ${STRUCTURE_LEVEL} the structure too (nodes, edges, ends). Below that, save the change with --draft (any change to a workflow that isn't locked; a draft runs nothing) and ask the person to promote it; promoting or trying a draft is held to the same levels. A locked workflow is the person's alone. Say in --hypothesis what a change should do to the numbers, and read them again after (radar flow numbers <name>).
 
 ## Improving one
 

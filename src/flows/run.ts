@@ -16,6 +16,7 @@ import { check, durationMs, errorsOf, MAX_STEPS, problemText } from "../nodes/ch
 import {
   type Ended,
   type ExecCtx,
+  fits,
   isEnded,
   type NodeType,
   nodeType,
@@ -81,10 +82,28 @@ export function inputsFor(d: Doc, given: Record<string, unknown>): Record<string
       .map(([k, v]) => `give input ${k}${v.about ? ` (${v.about})` : ""}`),
   ];
   if (bad.length) throw new FlowError(bad.join("; "));
+  const typed = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, asDeclared(k, v, have[k]?.type)]));
   return {
     ...Object.fromEntries(Object.entries(have).flatMap(([k, v]) => (v.default !== undefined ? [[k, v.default]] : []))),
-    ...given,
+    ...typed,
   };
+}
+
+/** A value given as text (`--input k=v`, a form field) read as its input's declared type; refused when it isn't one. */
+function asDeclared(k: string, v: unknown, type: string | undefined): unknown {
+  if (!type || typeof v !== "string" || type === "text" || type === "any") return v;
+  let out: unknown = v;
+  if (type === "bool") out = v === "true" ? true : v === "false" ? false : v;
+  else if (type === "number") out = v.trim() === "" ? v : Number(v);
+  else if (type === "json" || type.startsWith("list<")) {
+    try {
+      out = JSON.parse(v);
+    } catch {
+      out = type === "json" ? v : undefined;
+    }
+  }
+  if (!fits(out, type)) throw new FlowError(`input ${k} is a ${type}, and ${JSON.stringify(v)} isn't one`);
+  return out;
 }
 
 /** Starts a run of a workflow's live version (or `o.version`). A trigger's run starts at that trigger; one started by
@@ -469,13 +488,14 @@ function startNode(c: Ctx, run: RunRow, rows: ExecRow[], id: string, n: Node, sc
     endNode(c, run, execs.get(c.db, eid) as ExecRow, n, { outcome: "done", outputs: { results: [], failed: 0 } });
   if (t.scope) return;
   const e = execs.get(c.db, eid) as ExecRow;
-  if (!t.start) {
+  const dry = DRY.get(c.db);
+  if (!t.start && !dry) {
     endNode(c, run, e, n, { outcome: "done" });
     return;
   }
   try {
     const x = ctxFor(c, run, e, n, ps.params, resolved.values, handedOnTo(n, rows, scope, run));
-    const r = DRY.get(c.db)?.(x, t, n) ?? t.start(x);
+    const r = dry?.(x, t, n) ?? (t.start ? t.start(x) : { outcome: "done" });
     if (isEnded(r)) endNode(c, run, e, n, r);
     else execs.patch(c.db, eid, { job: r.job });
   } catch (err) {

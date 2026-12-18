@@ -23,9 +23,10 @@ import { open as openTry, of as triesOf } from "./data/wf-tries.ts";
 import { dryRun, dryRunText } from "./dry-run.ts";
 import { syncInbox } from "./events.ts";
 import { guideText, typeJson, typesText, typeText } from "./guide.ts";
+import { DEVELOPMENT } from "./nodes/development.ts";
 import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
 import { resumeRun, runNow, startRun, stopRun } from "./run.ts";
-import { shadowReport, shadowText } from "./shadow.ts";
+import { shadowByNode, shadowNodesText, shadowReport, shadowText } from "./shadow.ts";
 import {
   checkDoc,
   editWorkflow,
@@ -436,9 +437,13 @@ export const flowNumbers = defineCommand({
   run: (c, a) => {
     const name = need(a.pos[0], "a workflow's name");
     const version = num(flag(a, "version"), "--version");
-    const d = liveVersion(c.db, name, version)?.doc ?? null;
-    const n = numbersOf(c.db, name, d, { days: Number(flag(a, "days") ?? 30), ...(version !== undefined ? { version } : {}) });
-    return out(bool(a, "json") ? JSON.stringify(n, null, 2) : numbersText(n));
+    const days = Number(flag(a, "days") ?? 30);
+    const live = liveVersion(c.db, name, version);
+    const n = numbersOf(c.db, name, live?.doc ?? null, { days, ...(version !== undefined ? { version } : {}) });
+    // The development workflow decides in shadow beside the loop's code: its decisions are its only numbers so far.
+    const shadow = name === DEVELOPMENT ? shadowByNode(shadowReport(c.db, nowMs() - days * 86_400_000), version) : [];
+    if (bool(a, "json")) return out(JSON.stringify(shadow.length ? { ...n, shadow } : n, null, 2));
+    return out([numbersText(n), shadowNodesText(shadow, days)].filter(Boolean).join("\n\n"));
   },
 });
 

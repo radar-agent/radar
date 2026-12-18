@@ -250,3 +250,52 @@ test("a map runs its graph once per item, a few at a time, reads each item, and 
   (outside.nodes.sum as Node).params = { values: { x: { expr: "item", type: "text" } } };
   assert.ok(problems(s, outside).some((p) => /item is only inside a core\/map/.test(p.message)));
 });
+
+test("inputs given as text are read as their declared types, and comparing a typed input with another type warns", () => {
+  const s = fresh();
+  const d = doc(
+    {
+      pick: {
+        type: "core/compute@1",
+        params: {
+          values: {
+            urgent: { expr: "input.urgent", type: "bool" },
+            more: { expr: "input.count + 1", type: "number" },
+            names: { expr: "input.names", type: "list<text>" },
+          },
+        },
+        after: ["start.fired"],
+      },
+    },
+    { done: ["pick.done"], failed: ["pick.failed"] },
+    { inputs: { urgent: { type: "bool" }, count: { type: "number" }, names: { type: "list<text>" } } },
+  );
+  save(s, "typed", d);
+  // `--input urgent=false` arrives as text: it's the bool false, not a string that's always true.
+  const r = startRun(ctx(s), ME, "typed", { title: "t", input: { urgent: "false", count: "2", names: '["a","b"]' } });
+  assert.deepEqual(execs.ofRun(s.db, r.id).find((e) => e.node === "pick")?.outputs, { urgent: false, more: 3, names: ["a", "b"] });
+  assert.throws(
+    () => startRun(ctx(s), ME, "typed", { title: "t", input: { urgent: "no", count: "2", names: "[]" } }),
+    /input urgent is a bool, and "no" isn't one/,
+  );
+  assert.throws(
+    () => startRun(ctx(s), ME, "typed", { title: "t", input: { urgent: "true", count: "two", names: "[]" } }),
+    /input count is a number/,
+  );
+
+  const quoted = doc(
+    {
+      only: {
+        type: "core/compute@1",
+        params: { values: { yes: { expr: "input.urgent == 'true'", type: "bool" } } },
+        after: ["start.fired"],
+      },
+    },
+    { done: ["only.done"], failed: ["only.failed"] },
+    { inputs: { urgent: { type: "bool" } } },
+  );
+  const warned = problems(s, quoted).filter((p) => p.code === "compare");
+  assert.equal(warned.length, 1);
+  assert.match(warned[0]?.message ?? "", /input.urgent is a bool, compared here with the text "true": they're never equal/);
+  assert.equal(warned[0]?.level, "warning");
+});

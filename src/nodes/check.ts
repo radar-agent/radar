@@ -3,7 +3,7 @@
 // document; errors stop a save, warnings (an outcome nothing handles, a value that may be missing) don't.
 
 import { Value } from "typebox/value";
-import { type ExprError, parseExpr, pathsOf, templatePaths } from "../lib/expr.ts";
+import { type Expr, type ExprError, parseExpr, pathsOf, templatePaths } from "../lib/expr.ts";
 import { type Doc, FORMAT, ID, type Metric, type Node, type Problem, RESERVED, splitPort, walk } from "../lib/workflow-doc.ts";
 import {
   assignable,
@@ -461,10 +461,46 @@ function refProblems(where: string, paths: string[][], i: Info, info: Map<string
 
 function exprProblems(where: string, src: string, i: Info, info: Map<string, Info>, doc: Doc): Problem[] {
   try {
-    return refProblems(where, pathsOf(parseExpr(src)), i, info, doc);
+    const e = parseExpr(src);
+    return [...refProblems(where, pathsOf(e), i, info, doc), ...comparisonProblems(where, e, doc)];
   } catch (e) {
     return [{ path: where, code: "expr", message: (e as ExprError).message, level: "error" }];
   }
+}
+
+const litType = (v: unknown): string | null =>
+  typeof v === "boolean" ? "bool" : typeof v === "number" ? "number" : typeof v === "string" ? "text" : null;
+
+/** A workflow input compared with a literal of another type (`input.urgent == 'true'` for a bool): never equal. */
+function comparisonProblems(where: string, e: Expr, doc: Doc): Problem[] {
+  const out: Problem[] = [];
+  const walkExpr = (x: Expr): void => {
+    if (x.k === "bin") {
+      if (["==", "!="].includes(x.op))
+        for (const [p, l] of [
+          [x.a, x.b],
+          [x.b, x.a],
+        ] as const) {
+          if (p.k !== "path" || l.k !== "lit" || p.p[0] !== "input" || p.p.length !== 2) continue;
+          const declared = doc.inputs?.[p.p[1] as string]?.type;
+          const lit = litType(l.v);
+          if (!declared || !lit || declared === lit || !["bool", "number", "text"].includes(declared)) continue;
+          out.push({
+            path: where,
+            code: "compare",
+            message: `input.${p.p[1]} is a ${declared}, compared here with the ${lit} ${JSON.stringify(l.v)}: they're never equal`,
+            level: "warning",
+            fix: `compare it with a ${declared}${declared === "bool" ? " (true or false, unquoted), or use it on its own" : ""}`,
+          });
+        }
+      walkExpr(x.a);
+      walkExpr(x.b);
+    } else if (x.k === "not" || x.k === "neg") walkExpr(x.e);
+    else if (x.k === "list") x.items.forEach(walkExpr);
+    else if (x.k === "call") x.args.forEach(walkExpr);
+  };
+  walkExpr(e);
+  return out;
 }
 
 const templateProblems = (where: string, t: string, i: Info, info: Map<string, Info>, doc: Doc): Problem[] =>

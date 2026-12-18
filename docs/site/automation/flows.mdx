@@ -199,7 +199,21 @@ The question goes to your Inbox. Each option may carry a `cost` and a `risk`. `"
 }
 ```
 
-Each command goes through the same policy check as the role's own shell commands, and a refused command ends the node by `failed` without running. `exits` names an outcome for each exit code, and an exit code with no name is `failed`. A last output line of `{"outcome": "…", "outputs": {…}}` overrides both. The commands run in Radar's logs folder, never in a copy of your code.
+Each command goes through the same policy check as the role's own shell commands, and a refused command ends the node by `failed` without running. `exits` names an outcome for each exit code, and an exit code with no name is `failed`.
+
+A script can also name its outcome on its last line of output, with outputs for the nodes after it. Declare the outcomes and outputs on the node:
+
+```json
+"flaky": {
+  "type": "core/script@1",
+  "after": ["start.fired"],
+  "params": { "role": "checker", "commands": ["count-flaky"] },
+  "outcomes": ["flaky", "clean"],
+  "outputs": { "count": { "type": "number" } }
+}
+```
+
+If `count-flaky` (a command on the path) ends by printing `{"outcome": "flaky", "outputs": {"count": 3}}`, the node ends by `flaky` and `flaky.count` is 3, whatever its exit code. A last line that names an outcome the node doesn't have (in `outcomes` or `exits`) is ignored, and the exit code decides. The commands run in Radar's logs folder, never in a copy of your code.
 
 ### Start runs by themselves
 
@@ -309,11 +323,13 @@ radar flow restore report-to-fix 3 --why "back to the three-way triage"
 
 ## Who may change what
 
-Radar and you start, stop and resume runs. Other agents can't. What Radar may change depends on how much you let it decide ([autonomy](/docs/automation/autonomy)), read from General's ceiling:
+Radar and you start, stop and resume runs. Other agents can't. What Radar may change depends on how much you let it decide ([autonomy](/docs/automation/autonomy)), read from the ceiling you set for General (the most autonomy any workstream may have, `radar stream set general --autonomy-max N`), not from its level:
 
 - **Autonomy 3**: Radar changes a workflow's settings and roles (a node's `params`, its policy, titles).
 - **Autonomy 4**: Radar changes the structure too: adding, removing and rewiring nodes, ends and triggers.
-- **Below that**, Radar asks you to make the change.
+- **Below that**, Radar can save its change as a draft, which runs nothing, and asks you to promote it. Making a draft live, or trying it on some runs, is held to the same levels.
+
+Radar's changes are recorded as Radar's (`agent:lead` in `radar flow history`), even when it runs the command in a session you're watching.
 
 **Lock** a workflow (on the Flow page, or `radar flow lock <name>`) and only you change it. Radar can still start runs of it. Only you lock and unlock.
 
@@ -414,6 +430,17 @@ radar flow shadow --days 14
 | `review` (`core/gate-review`) | `rounds` | 2 | blocked reviews before the next one steps back instead |
 | `decide` (`core/step-back`) | `findingBack`, `checkFailing`, `rounds` | 1, 2, 3 | on a pull request: rounds on a review finding before its coming back steps back, rounds on a failing check, rounds in all |
 | `land` (`core/land`) | `rounds` | 2 | rebase rounds for work that doesn't apply when it lands |
+
+A decision is recorded when the code asks its rule, once for each new set of facts (a pull request read again with nothing new isn't a new decision):
+
+- **Radar's checks**: each time a change fails them.
+- **The review gate**: each time a review blocks. A review that passes decides nothing, so it isn't counted.
+- **A pull request**: each time Radar reads it after a round, whether to run another round or step back.
+- **Landing**: each time work doesn't apply cleanly, whether to run a rebase round.
+
+`radar flow shadow --json` lists every decision: the task, the node, the facts, what the code chose and what the workflow chose. `radar flow numbers development` counts them per node and per outcome, marked as shadow. To see the path a changed limit would take, dry-run it with the outcome you want to test: `radar flow dry-run development --assume checks=move-up`.
+
+On a pull request, only rounds a model ran count toward the round budget. A round run by a script role (a rebase, say) and a round you or Radar queued by hand don't.
 
 The development workflow never starts a run, and its node types can't be used in another workflow. Radar saves it once, the first time the conductor runs; a workflow of yours already named `development` is left alone, and then nothing is compared.
 

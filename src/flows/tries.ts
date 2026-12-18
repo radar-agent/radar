@@ -13,7 +13,7 @@ import { errorsOf, problemText } from "../nodes/check.ts";
 import * as tries from "./data/wf-tries.ts";
 import { MIN_RUNS } from "./guard.ts";
 import { type MetricValue, type Numbers, numbersOf } from "./numbers.ts";
-import { checkDoc, endTry, FlowError, isLocked, listWorkflows, liveVersion, mayChange } from "./store.ts";
+import { changedBy, checkDoc, endTry, FlowError, isLocked, listWorkflows, liveVersion, mayChange } from "./store.ts";
 
 /** The most of new runs a candidate takes: past half, promote it. */
 export const MAX_SHARE = 50;
@@ -35,7 +35,15 @@ export function startTry(db: Db, home: Home, actor: Actor, name: string, version
   if (bad.length) throw new DocError(`${name} v${version} can't run as it is now:\n${problemText(bad)}`, bad);
   return tx(db, () => {
     endTry(db, name, "replaced", `v${version} is tried instead`);
-    const id = tries.insert(db, { name, version, against: live.version, share, why: why.trim(), by: actor, started_at: nowMs() });
+    const id = tries.insert(db, {
+      name,
+      version,
+      against: live.version,
+      share,
+      why: why.trim(),
+      by: changedBy(actor),
+      started_at: nowMs(),
+    });
     event(db, actor, "flow_try_started", null, { flow: name, try: id, version, against: live.version, share, why: why.trim() });
     return tries.open(db, name) as tries.TryRow;
   });

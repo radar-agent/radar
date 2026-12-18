@@ -42,7 +42,7 @@ export const scriptNode: NodeType = {
   kind: "script",
   title: "Script",
   summary:
-    "Runs commands with no model, each checked by the policy as its role's shell commands are; ends by the outcome its exit code (or its last line) names.",
+    'Runs commands with no model, each checked by the policy as its role\'s shell commands are; ends by the outcome its exit code names in exits, or that its last line of output names as {"outcome": "…", "outputs": {…}} (one the node declares in outcomes or exits; the last line wins).',
   category: "work",
   keywords: ["shell", "command", "run", "check", "test", "lint"],
   use: "Work a model isn't needed for: running checks, calling a CLI, reading a file. Its inputs are in $RADAR_INPUTS (a JSON file).",
@@ -53,6 +53,16 @@ export const scriptNode: NodeType = {
       node: {
         type: "core/script@1",
         params: { role: "triage-script", commands: ["./triage.sh"], exits: { "0": "blocked", "2": "handed-on" } },
+      },
+    },
+    {
+      about:
+        'a script that names its outcome and an output on its last line of output, e.g. echo \'{"outcome": "flaky", "outputs": {"count": 3}}\'',
+      node: {
+        type: "core/script@1",
+        params: { role: "checker", commands: ["count-flaky"] },
+        outcomes: ["flaky", "clean"],
+        outputs: { count: { type: "number", about: "the flaky tests it found" } },
       },
     },
   ],

@@ -40,6 +40,13 @@ export function shadowDecision(db: Db, d: LoopDecision): void {
   const node = nodes.find((x) => typeOf(x.node.type) === LOOP_NODE[d.at]);
   const params = { ...LOOP_DEFAULTS[d.at], ...(node?.node.params ?? {}) };
   const graph = node ? (LOOP_RULES[d.at] as (f: unknown, p: unknown) => string)(d.facts, params) : null;
+  // The code asks again on each read of a PR with nothing new: one decision is one set of facts, kept once.
+  const last = shadowRows.lastOf(db, d.ticket, d.at);
+  if (last) {
+    const p = JSON.parse(last.payload) as { version: number; facts: unknown; chose: string; graph: string | null };
+    if (p.version === live.version && p.chose === d.chose && p.graph === graph && JSON.stringify(p.facts) === JSON.stringify(d.facts))
+      return;
+  }
   event(db, "radar", "loop_shadow", d.ticket, {
     at: d.at,
     version: live.version,
@@ -61,18 +68,52 @@ export type ShadowDiff = {
   graph: string | null;
   facts: unknown;
 };
-export type ShadowReport = { since: number; decisions: number; differ: number; by: ShadowAt[]; differences: ShadowDiff[] };
+export type ShadowDecision = ShadowDiff & { node: string | null; same: boolean };
+export type ShadowReport = {
+  since: number;
+  decisions: number;
+  differ: number;
+  by: ShadowAt[];
+  differences: ShadowDiff[];
+  /** Every decision, oldest first. */
+  all: ShadowDecision[];
+};
 
 /** The shadow's record since `since`: decisions and differences per decision, and the latest differences. */
 export function shadowReport(db: Db, since: number, limit = 20): ShadowReport {
   const by = new Map<LoopAt, ShadowAt>((Object.keys(LOOP_DEFAULTS) as LoopAt[]).map((at) => [at, { at, decisions: 0, differ: 0 }]));
   const differences: ShadowDiff[] = [];
+  const all: ShadowDecision[] = [];
+  const lastKey = new Map<string, string>();
   let decisions = 0;
   let differ = 0;
   for (const r of shadowRows.since(db, since)) {
-    const p = JSON.parse(r.payload) as { at: LoopAt; version: number; chose: string; graph: string | null; same: boolean; facts: unknown };
+    const p = JSON.parse(r.payload) as {
+      at: LoopAt;
+      version: number;
+      node: string | null;
+      chose: string;
+      graph: string | null;
+      same: boolean;
+      facts: unknown;
+    };
     const a = by.get(p.at);
     if (!a) continue;
+    // The same decision asked again with nothing new (as each read of a PR once did) counts once.
+    const key = JSON.stringify([p.version, p.chose, p.graph, p.facts]);
+    if (lastKey.get(`${r.ticket}/${p.at}`) === key) continue;
+    lastKey.set(`${r.ticket}/${p.at}`, key);
+    all.push({
+      at: p.at,
+      ticket: r.ticket,
+      when: r.at,
+      version: p.version,
+      node: p.node ?? null,
+      chose: p.chose,
+      graph: p.graph,
+      facts: p.facts,
+      same: p.same,
+    });
     a.decisions++;
     decisions++;
     if (p.same) continue;
@@ -80,7 +121,7 @@ export function shadowReport(db: Db, since: number, limit = 20): ShadowReport {
     differ++;
     differences.push({ at: p.at, ticket: r.ticket, when: r.at, version: p.version, chose: p.chose, graph: p.graph, facts: p.facts });
   }
-  return { since, decisions, differ, by: [...by.values()], differences: differences.slice(-limit).reverse() };
+  return { since, decisions, differ, by: [...by.values()], differences: differences.slice(-limit).reverse(), all };
 }
 
 const WORDS: Record<LoopAt, string> = {
@@ -107,7 +148,38 @@ export function shadowText(r: ShadowReport, days: number): string {
   }
   lines.push(
     "",
+    "A decision is counted when the code asks its rule: Radar's checks on each miss, the review gate when a review blocks (a pass decides nothing), a PR after each round, landing when a rebase is needed. radar flow shadow --json lists each one.",
     "The code runs the loop; the development workflow only decides beside it. Change its params (radar flow edit development) to see what a different limit would have done.",
   );
   return lines.join("\n");
+}
+
+export type ShadowNode = { node: string; at: LoopAt; decisions: number; differ: number; graph: Record<string, number> };
+
+/** The shadow's decisions per node of the development workflow: how often each outcome came (an edge taken in shadow),
+ *  and how often it differed from the code. Read beside `radar flow numbers development`, which counts real runs. */
+export function shadowByNode(r: ShadowReport, version?: number): ShadowNode[] {
+  const by = new Map<string, ShadowNode>();
+  for (const d of r.all) {
+    if (!d.node || (version !== undefined && d.version !== version)) continue;
+    const n = by.get(d.node) ?? { node: d.node, at: d.at, decisions: 0, differ: 0, graph: {} };
+    n.decisions++;
+    if (!d.same) n.differ++;
+    if (d.graph) n.graph[d.graph] = (n.graph[d.graph] ?? 0) + 1;
+    by.set(d.node, n);
+  }
+  return [...by.values()];
+}
+
+export function shadowNodesText(nodes: ShadowNode[], days: number): string {
+  if (!nodes.length) return "";
+  return [
+    `In shadow, the last ${days} days (the development workflow deciding beside the code, nothing acted on; radar flow shadow):`,
+    ...nodes.map(
+      (n) =>
+        `  ${n.node.padEnd(12)} ${String(n.decisions).padStart(4)} decided  ${Object.entries(n.graph)
+          .map(([o, k]) => `${o} ${k}`)
+          .join(", ")}${n.differ ? `  (${n.differ} differ from the code)` : ""}`,
+    ),
+  ].join("\n");
 }
