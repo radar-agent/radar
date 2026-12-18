@@ -10,6 +10,7 @@ import { MODULE_COMMANDS } from "../cli/command.ts";
 import { argsProblem, argvOf, judgeTooled, tooledNamed } from "../cli/tooled.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
 import { GLANCE } from "../context/briefing.ts";
+import { CAPABILITIES } from "../context/capabilities.ts";
 import { MODULE_SCHEMA } from "../data/schema.ts";
 import { HOOK_ROUTES } from "../forge/hooks.ts";
 import { first, NEWS } from "../lead/wake.ts";
@@ -19,6 +20,7 @@ import { nowMs } from "../lib/time.ts";
 import { EVENT_TYPES } from "../nodes/events.ts";
 import { NODE_TYPES } from "../nodes/types.ts";
 import { BASH_RULES } from "../policy/policy.ts";
+import { streamAutonomy } from "../tasks/autonomy.ts";
 import { LOOP_DECISIONS } from "../tasks/loop.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { FLOW_COMMANDS } from "./cli.ts";
@@ -33,6 +35,7 @@ import { DEVELOPMENT_NODE_TYPES } from "./nodes/development.ts";
 import { CORE_NODE_TYPES } from "./nodes/index.ts";
 import { advanceAll, forgetSensitive } from "./run.ts";
 import { shadowDecision, shipDevelopment } from "./shadow.ts";
+import { isLocked, listWorkflows, PARAMS_LEVEL, STRUCTURE_LEVEL } from "./store.ts";
 import { guardTries } from "./tries.ts";
 import { fireTriggers } from "./triggers.ts";
 import { FLOW_ROUTES } from "./web.ts";
@@ -66,6 +69,33 @@ export default {
     UI_ROUTES.add(...FLOW_ROUTES);
     HOOK_ROUTES.add(FLOW_HOOK_ROUTE);
     INVARIANT_RULES.add(...FLOWS_INVARIANTS);
+    CAPABILITIES.add({
+      id: "flows",
+      area: "Improving itself",
+      title: "Change the workflows you design, and make a change live",
+      means:
+        "Radar changes a workflow's settings (limits, timeouts, an agent step's role) when General's ceiling is at 3, and its shape too (its steps, what starts each, how it ends) at 4. Below that it saves a draft and asks you to make it live. Every change is a version you can put back, and a change it tries on a share of runs rolls back by itself if it does worse. A workflow you lock only you change.",
+      control: `General's ceiling: ${PARAMS_LEVEL} for settings, ${STRUCTURE_LEVEL} for shape; radar flow lock|unlock <name>. Yours`,
+      events: ["flow_locked", "flow_unlocked", "autonomy_set"],
+      state: (c) => {
+        const max = streamAutonomy(c.db, c.cfg, null).max;
+        const all = listWorkflows(c.db);
+        const locked = all.filter((w) => isLocked(c.db, w.name)).length;
+        const count = `${all.length} workflow${all.length === 1 ? "" : "s"}${locked ? `, ${locked} locked` : ""}`;
+        if (max >= STRUCTURE_LEVEL) return { on: true, now: `${count}; settings and shape, at General's ceiling ${max}` };
+        if (max >= PARAMS_LEVEL)
+          return {
+            on: true,
+            now: `${count}; settings only, shape as a draft for the person, at General's ceiling ${max}`,
+            next: `the person raises General's ceiling to ${STRUCTURE_LEVEL}: radar stream set general --autonomy-max ${STRUCTURE_LEVEL}`,
+          };
+        return {
+          on: false,
+          now: `${count}; drafts only, at General's ceiling ${max}`,
+          next: `the person raises General's ceiling to ${PARAMS_LEVEL}: radar stream set general --autonomy-max ${PARAMS_LEVEL}`,
+        };
+      },
+    });
     CONDUCTOR_JOBS.add({
       name: "flows",
       run: (c) => {

@@ -12,7 +12,7 @@ Radar is a place to organize what you're working on, and a team of AI agents tha
 
 You tell it what matters: your projects, the workstreams inside them, and what comes first. You choose where a person has to decide, such as approving a change before it ships or answering a question only you can answer. Everywhere else, the agents get on with it: they plan the work, do it, check each other's work and follow it through to done, coming back to you only for the decisions that are yours. As it goes, Radar builds up what it knows about your world (your code, your decisions, how you like things done, what your team and customers say), and it keeps improving how it works on that world, testing changes on your real work and keeping what does better, within limits you set. It records every step on your machine, so you can see what it did, what it cost and where your data went.
 
-For developers: Radar drives **Claude Code**, **Codex**, **[pi](https://github.com/earendil-works/pi)** and **Grok Build** on a subscription, an API key or a model you run, on this machine or your others. A scheduler in plain code (no model) starts each task when its blockers are done, in its own working copy from a fixed pool; reviewer agents (up to two, on different models) and a verifier check the work before you see it; pull requests are followed to merge; every action an agent takes passes a guardrail first; and your MCP servers are signed in once, in Radar, not in each tool. It's a small core plus modules (services, ingest, self-checks, the self-improvement loop, agent tools) that can each be taken out. Apache 2.0, one runtime dependency, no telemetry.
+For developers: Radar drives **Claude Code**, **Codex**, **[pi](https://github.com/earendil-works/pi)** and **Grok Build** on a subscription, an API key or a model you run, on this machine or your others. A scheduler in plain code (no model) starts each task when its blockers are done, in its own working copy from a fixed pool; reviewer agents (up to two, on different models) and a verifier check the work before you see it; pull requests are followed to merge; every action an agent takes passes a guardrail first; and your MCP servers are signed in once, in Radar, not in each tool. It's a small core plus ten modules (services, ingest, self-checks, the self-improvement loop, agent tools, stage rules, workflows, plugins, issue trackers, task matching) that can each be taken out. Apache 2.0, one runtime dependency, no telemetry.
 
 [![CI](https://github.com/radar-agent/radar/actions/workflows/ci.yml/badge.svg)](https://github.com/radar-agent/radar/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) ![Node 26 LTS](https://img.shields.io/badge/node-26%20LTS-brightgreen) ![TypeScript 7](https://img.shields.io/badge/TypeScript-7-blue) ![Runtime dependencies: 1](https://img.shields.io/badge/runtime%20deps-1%20(TypeBox)-brightgreen) ![No telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
 
@@ -68,7 +68,8 @@ Then point it at your own code: `radar repo add ~/code/my-app` and `radar new "A
 | Treat every passing remark as an order, or ignore what you said yesterday | Learn **rules from your edits**, propose them only when the evidence agrees, and let **only you** accept them. "Maybe we should…" stays a suggestion. |
 | Tie you to one agent, model or machine | Run on **Claude Code, pi, Codex or Grok Build**, on a subscription, an API key or a model you run, on **this machine or your others**, with the **same guardrails** on each. When one hits a usage limit, the work moves to the next. |
 | Run background daemons you can't see | Run everything in **named terminal tabs**. Close them and nothing of Radar is running. |
-| Come as one block you take or leave | Are a **small core plus modules**: connected services, meeting ingest, self-checks, self-improvement and agent tools each plug in through named extension points, and any one can be taken out with Radar still working. |
+| Come as one block you take or leave | Are a **small core plus modules**: connected services, meeting ingest, self-checks, self-improvement, agent tools, stage rules, workflows, plugins, issue trackers and task matching each plug in through named extension points, and any one can be taken out with Radar still working. |
+| Run one fixed pipeline | Let you **design workflows** as graphs (agents, scripts, Radar's own commands, MCP tools and questions for you), started by hand, on a schedule, by an event or by a webhook, then measure each step and improve them within limits you set. |
 | Spend model calls on bookkeeping | Do everything that doesn't need judgment (queueing, git, scheduling, retrieval, rendering, the guardrails) **in plain code**. Agents start with about 1k tokens of context, built for their job. |
 
 ## What it does
@@ -82,8 +83,11 @@ Then point it at your own code: `radar repo add ~/code/my-app` and `radar new "A
 - **Steer it while it runs.** `radar tell` reaches a running worker between steps; `radar peek` shows what it's doing. → [Architecture](docs/ARCHITECTURE.md#talking-to-a-running-worker-srcconductortellts)
 - **Memory.** `radar search` finds what you know across notes, decisions, meetings and tickets, and agents get the few records relevant to their task. → [Vision: memory](docs/VISION.md#memory)
 - **Workstreams and checkpoints.** Group work into workstreams with a goal, reserved workers and a level of autonomy: from asking you about every batch to planning its own next work when it runs dry. Hold any stream, or everything, with a reason. → [Autonomy](https://radar-agent.dev/docs/automation/autonomy)
-- **Connected to where your work lives.** Slack, Intercom, Google Drive, Docs, Sheets, Slides and Calendar, Linear and MCP servers feed what Radar knows and let it act; anything other people will read waits for your OK. Radar holds MCP servers and their sign-ins itself (`radar mcp login`), so every harness gets them and switching harness never asks you to sign in again. → [Tools and services](https://radar-agent.dev/docs/integrations/tools-and-services)
-- **Improves itself (RSI).** A recursive self-improvement loop measures, tests, applies and watches: `radar eval scorecard` shows how each configuration did on your real work; within the limits you set (`radar improve`), Radar tries a role's next configuration on some tasks, applies what wins and tells you with the numbers, and undoes a change that falls short. → [Architecture](docs/ARCHITECTURE.md#core-and-modules)
+- **Connected to where your work lives.** Slack, Intercom, Google Drive, Docs, Sheets, Slides and Calendar, Linear and MCP servers feed what Radar knows and let it act; you choose, per action, whether what other people will read goes out on its own or waits for your OK. Radar holds MCP servers and their sign-ins itself (`radar mcp login`), so every harness gets them and switching harness never asks you to sign in again. → [Tools and services](https://radar-agent.dev/docs/integrations/tools-and-services)
+- **Improves itself (RSI).** A recursive self-improvement loop measures, tests, applies and watches: `radar eval scorecard` shows how each configuration did on your real work; within the limits you set (`radar improve`), Radar tries a role's next configuration on some tasks, applies what wins and tells you with the numbers, and undoes a change that falls short. → [Radar improving itself](https://radar-agent.dev/docs/automation/improving)
+- **Workflows you design.** Draw any process as a graph of steps: an agent's task, a script, one of Radar's commands, a call to an MCP tool, a question for you, a branch on a rule. Start it by hand, on a schedule, when something happens or from a webhook; begin from a starter (`radar flow starters`); try a change on a share of runs before it goes live. → [Workflows](https://radar-agent.dev/docs/automation/flows)
+- **Plugins.** Add skills, roles and workflow steps in Claude Code's plugin format, from a folder, a git repo or a marketplace; Radar checks what each needs and installs it for every harness. → [Plugins and skills](https://radar-agent.dev/docs/using-radar/plugins)
+- **Your issue tracker and the right model for each task.** A task's issue in Linear moves as the work moves, and each task is scored for kind, difficulty and size, so Radar can learn which model does which work well (choosing by it starts in shadow, recording what it would have picked). → [Issue trackers](https://radar-agent.dev/docs/integrations/issue-trackers), [Task profiles](https://radar-agent.dev/docs/automation/task-profiles)
 - **Insights.** An event log of every change and a ledger of every model request and tool call, on your machine: what each task cost, what an agent was refused, what left your computer. → [Insights](https://radar-agent.dev/docs/insights)
 - **Learning.** Edit what Radar wrote, and `radar sleep` turns your edits into proposed rules. `radar digest` shows what's waiting for you. → [Vision: rules](docs/VISION.md#rules)
 - **Voices.** Writing profiles for you, your company or a character. Describe one, learn it from your old messages, or tune it by pasting back your edits. `radar write "…" --voice me`. → [Voices](docs/GETTING-STARTED.md#write-in-your-voice)
@@ -101,11 +105,11 @@ flowchart LR
   policy -- allowed --> pool
   worker -- radar done --> db
   db -- edits --> sleep[Sleep pass] -- proposed rules --> you
-  modules[Modules: services, ingest, invariants, evals, tools] -- extension points --> conductor
+  modules[Modules: services, ingest, invariants, evals, tools, workflows, flows, plugins, trackers, fit] -- extension points --> conductor
   modules -- rows and events --> db
 ```
 
-- **A small core plus modules.** The core keeps the records, runs the queue and checks every tool call; modules (connected services, meeting ingest, Radar's self-checks, self-improvement, agent tools) plug in through named extension points, share information only through the database, and can each be taken out. → [Core and modules](docs/ARCHITECTURE.md#core-and-modules)
+- **A small core plus modules.** The core keeps the records, runs the queue and checks every tool call; modules (connected services, meeting ingest, Radar's self-checks, self-improvement, agent tools, stage rules, workflows, plugins, issue trackers, task matching) plug in through named extension points, share information only through the database, and can each be taken out. → [Core and modules](docs/ARCHITECTURE.md#core-and-modules)
 - **One database** (Node's built-in SQLite) holds everything; every change is an event in an append-only log.
 - **The conductor is plain code.** It claims ready tickets as leases with a fencing token, retries with backoff, and parks a ticket for you after three failures instead of looping.
 - **The context compiler** builds each agent's first prompt from its role, your accepted rules for this repo, and what memory finds relevant, within a token budget.
@@ -123,16 +127,16 @@ Agents run with your user's permissions, so Radar puts a policy engine in front 
 
 It fails closed, and every denial is logged. It reads commands as the shell will, but it's a guardrail, not a sandbox: code an agent writes and then runs isn't checked. Use your harness's sandbox too when you can. [SECURITY.md](SECURITY.md) has the full model and its known gaps.
 
-**Radar has no telemetry.** Your data stays in `~/.radar`. Agents talk only to the model provider you chose.
+**Radar has no telemetry.** Your data stays in `~/.radar`. Once a day Radar downloads public lists of AI models and their benchmark scores, which carry nothing of yours. Agents talk only to the model provider you chose.
 
 ## What Radar doesn't do (yet)
 
-- **The web UI is new.** It covers the board, the work graph, workstreams, inbox, memory, rules, voices, repos and every record; richer views (diffs, drag-and-drop) are on the [roadmap](docs/ROADMAP.md).
+- **The web UI is new.** It covers the board, the work graph, workstreams, inbox, workflows, plugins, models, machines, insights, memory, rules, voices, repos and every record; richer views (diffs, drag-and-drop) are on the [roadmap](docs/ROADMAP.md).
 - **macOS first.** Linux should work (the macOS-only touches are skipped) but is less tested. Windows isn't supported.
 - **Worker machines are new.** Other computers can run workers (`radar machine add`, `radar node run`; [Getting started](docs/GETTING-STARTED.md), section 8, or the Machines page). Tested between two homes on one Mac and live with a real agent; not yet across a real network of machines.
 - **GitLab merge requests aren't followed yet.** Branches push to GitLab; GitHub, Forgejo and Gitea pull requests are followed.
 - **Four harnesses.** Claude Code, pi (any provider, or a local model server), Codex (a ChatGPT plan, an OpenAI key or OpenRouter) and Grok Build (a Cursor plan or a Grok subscription). Adding another is one adapter, mostly description ([docs/MODELS.md](docs/MODELS.md)); agents that only speak ACP are next.
-- **It doesn't merge or deploy for you, or write to other people without your OK.** It prepares the work and the messages; you approve them.
+- **It doesn't merge or deploy for you.** It prepares the work and follows it; merging has no setting that gives it to Radar.
 
 ## Commands
 

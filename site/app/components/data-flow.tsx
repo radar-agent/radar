@@ -5,7 +5,7 @@
 import { asMarkdown } from "fumadocs-core/server";
 import { type KeyboardEvent, useId, useState } from "react";
 import { cn } from "@/lib/cn";
-import { dataFlowMarkdown, FLOWS, type Flow, INSTALLS_NOTE, MACHINE, NO_TELEMETRY } from "@/lib/explainers";
+import { dataFlowMarkdown, FLOWS, type Flow, INSTALLS_NOTE, MACHINE, NO_TELEMETRY, PUBLIC_DATA_NOTE } from "@/lib/explainers";
 import { Frame, Label } from "./explainer-ui";
 
 type Services = { slack: boolean; intercom: boolean; google: boolean; linear: boolean };
@@ -287,7 +287,7 @@ function DataFlowView() {
             <p className="text-sm font-medium text-fd-primary">Nothing. Every model runs on a server you run, and no work is pushed.</p>
           )}
           <p className="mt-3 text-xs leading-relaxed text-fd-muted-foreground">
-            {NO_TELEMETRY} {INSTALLS_NOTE}
+            {NO_TELEMETRY} {PUBLIC_DATA_NOTE} {INSTALLS_NOTE}
           </p>
         </div>
         <Details id={sel} local={local} on={on[sel]} />

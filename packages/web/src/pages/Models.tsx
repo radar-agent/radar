@@ -143,7 +143,7 @@ export function Models() {
     <>
       <PageHeader
         title="Models"
-        sub="Four layers decide what a worker runs on: the harness (Claude Code or pi), the connection it reaches models through (a subscription, an API key, a server you run), the model, and its effort. Switch on what Radar may use; then choose what each kind of work runs on, with fallbacks."
+        sub="Four layers decide what a worker runs on: the harness (the AI coding tool: Claude Code, Codex, pi or Grok Build), the connection it reaches models through (a subscription, an API key, a server you run), the model, and its effort. Switch on what Radar may use; then choose what each kind of work runs on, with fallbacks."
       >
         <Button size="sm" variant="outline" onClick={() => setRefresh((n) => n + 1)} disabled={v.isFetching}>
           <RefreshCwIcon className={cn(v.isFetching && "animate-spin")} /> {v.isFetching ? "Checking…" : "Check again"}

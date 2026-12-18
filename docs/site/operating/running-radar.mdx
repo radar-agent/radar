@@ -140,6 +140,7 @@ What reaches out:
 - **Services you connect** (Google, Slack, Intercom, Linear): Radar reads them while the conductor runs, during your working hours (weekdays 8:00 to 18:00 by default; `radar services set <id> --days mon-fri --from 8 --to 18 --every 60` changes one), and writes to them when you or Radar ask. A message other people will read waits for your OK first ([Tools and services](/docs/integrations/tools-and-services)).
 - **Private package registries**, for worker machines' installs.
 - **Worker machines** dial out to the hub; the hub never connects to them.
+- **Public model data**, once a day while the conductor runs: lists of AI models and their benchmark scores from Epoch AI, OpenRouter and models.dev, which carry nothing of yours ([Task profiles](/docs/automation/task-profiles)).
 
 Radar itself sends nothing else anywhere: no telemetry, no update checks.
 

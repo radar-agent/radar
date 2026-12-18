@@ -318,7 +318,7 @@ radar pr round acme/app#123 --brief "Only fix the flaky upload test; leave the A
 
 This queues a round with your brief as its scope. Your brief is kept as its own record, apart from Radar's reads of the pull request: later reads go under it, for reference, and never replace it. Text you add to the round's task brief by hand is kept the same way.
 
-The brief goes to the next round a model runs. When a [workflow](/docs/automation/workflows) gives the round to a script role (a rebase, say), the script runs and the round is queued again at once for a model, with your brief still at the top. Once a model's round ends without an error, your brief is used and done: the next round Radar files is briefed from its own read alone. A round that fails, or one stopped because the agent was down, leaves it waiting. `radar pr show` lists a brief that's still waiting. Editing it out of the task's brief withdraws it.
+The brief goes to the next round a model runs. When a [stage rule](/docs/automation/workflows) gives the round to a script role (a rebase, say), the script runs and the round is queued again at once for a model, with your brief still at the top. Once a model's round ends without an error, your brief is used and done: the next round Radar files is briefed from its own read alone. A round that fails, or one stopped because the agent was down, leaves it waiting. `radar pr show` lists a brief that's still waiting. Editing it out of the task's brief withdraws it.
 
 </Step>
 <Step>

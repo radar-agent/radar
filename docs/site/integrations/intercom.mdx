@@ -3,9 +3,9 @@ title: Intercom
 description: Have Radar read your customers' Intercom conversations for problems and requests, look them up for context, and draft replies you approve, with customers' details kept out of sight and out of training.
 ---
 
-**Assumes** the [quickstart](/docs/quickstart). **Needs** an Intercom workspace where you can make a private app, and a model that doesn't train on what it's sent (below).
-
 Your customers tell you what's broken and what they need, one conversation at a time. Connect Intercom and Radar reads each new message, picks out the problems and requests, and suggests tasks for them, quoting the customer. When it works on a fix, it can look up every conversation about the same problem. Customers' contact details are masked before any AI model reads them, only models that promise not to train on what they're sent read them, and nothing reaches a customer without your OK.
+
+**Assumes** the [quickstart](/docs/quickstart). **Needs** an Intercom workspace where you can make a private app, and a model that doesn't train on what it's sent (below).
 
 On Tuesday morning a customer writes in: "The CSV export has been timing out since yesterday, we can't send our month-end report." Radar reads it on its next pass (every 15 minutes) and files a proposed task labelled `customer`, quoting that message. You queue it. The researcher on the task searches Intercom for "csv export" and finds four more customers with the same problem since Monday, which goes in the task's brief. Once the fix ships, Radar drafts a reply to the first customer. It waits in your inbox, because it would appear as you, until you edit it and send it.
 
