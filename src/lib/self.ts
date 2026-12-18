@@ -1,6 +1,7 @@
 // How to run this radar from a shell: this node and this checkout's entry point, so tabs and hooks never pick up a
 // different install.
 import { delimiter, join } from "node:path";
+import { isPerson } from "./actor.ts";
 import { APP_ROOT, type Home } from "./home.ts";
 import { point } from "./modules.ts";
 
@@ -46,3 +47,16 @@ export function pathWithRadar(homeRoot: string, path = process.env.PATH ?? "/usr
 
 /** Environment every tab Radar opens gets on top of Herdr's: its home, and the shim first on PATH. */
 export const tabEnv = (home: Home): Record<string, string> => ({ RADAR_HOME: home.root, PATH: pathWithRadar(home.root) });
+
+/** The environment a `radar …` command Radar runs for `actor` reads its actor from: nothing for the person
+ *  (`human:<you>`, or `via ui`), RADAR_ROLE for an agent's role or the lead's session (`human:<you> via lead`), and
+ *  none of a run's own markers (ticket, claim, plugin), so the command is judged as that author's own. Throws for an
+ *  actor that can't author one (a worker), rather than run it as anyone else. */
+export function envAs(actor: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env };
+  for (const k of ["RADAR_ROLE", "RADAR_TICKET", "RADAR_EPOCH", "RADAR_PLUGIN", "RADAR_PLUGIN_SERVICES"]) delete out[k];
+  if (isPerson(actor)) return out;
+  const role = /^agent:([a-z0-9-]+)$/.exec(actor)?.[1] ?? /^human:[^ ]+ via ([a-z0-9-]+)$/.exec(actor)?.[1];
+  if (!role || role.startsWith("worker-")) throw new Error(`${actor} can't run Radar's commands as their author`);
+  return { ...out, RADAR_ROLE: role };
+}

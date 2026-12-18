@@ -3,14 +3,23 @@
 // so a plugin's script reads Linear, Notion or any server the person connected without a key of its own. A hosted
 // server is spoken to over streamable HTTP, a local one over stdio; each call opens, initializes, asks and closes.
 import { type ChildProcess, spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { isHosted } from "../harness/mcp.ts";
+import type { Home } from "../lib/home.ts";
 import { mcpDef, mcpRunEnv } from "./custom.ts";
 import { serviceByMcp } from "./index.ts";
 import { sseMessages } from "./mcp-proxy.ts";
 import { isConnected, type ServiceCtx, ServiceError } from "./service.ts";
 
-export type McpTool = { name: string; description?: string; inputSchema?: unknown; annotations?: { readOnlyHint?: boolean } };
+export type McpTool = {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+  outputSchema?: unknown;
+  annotations?: { readOnlyHint?: boolean };
+};
 export type McpResult = { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
 
 type Rpc = { id?: number; result?: unknown; error?: { message?: string } };
@@ -152,10 +161,20 @@ export async function mcpTools(c: ServiceCtx, name: string): Promise<(McpTool & 
       tools.push(...(r.tools ?? []));
       cursor = r.nextCursor;
     } while (cursor);
-    return tools.map((x) => ({ ...x, reads: reads(x.name) }));
+    const listed = tools.map((x) => ({ ...x, reads: reads(x.name) }));
+    keepTools(c.home, name, listed);
+    return listed;
   } finally {
     t.close();
   }
+}
+
+/** Where the tools last listed for each MCP server are kept: each becomes a workflow node type (src/services/nodes.ts). */
+export const toolsDir = (home: Home) => join(home.root, "cache", "mcp-tools");
+
+function keepTools(home: Home, server: string, tools: (McpTool & { reads: boolean })[]): void {
+  mkdirSync(toolsDir(home), { recursive: true });
+  writeFileSync(join(toolsDir(home), `${server}.json`), JSON.stringify(tools));
 }
 
 /** Calls one tool. `mayWrite` false refuses a tool Radar doesn't count a read, before anything is sent. */

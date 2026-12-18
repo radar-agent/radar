@@ -13,12 +13,15 @@ import { TOOL_GUARDS } from "../hook/guards.ts";
 import { INBOX_SOURCES } from "../inbox/inbox.ts";
 import { NEWS } from "../lead/wake.ts";
 import type { Module } from "../lib/modules.ts";
+import { nowMs } from "../lib/time.ts";
+import { NODE_SOURCES } from "../nodes/types.ts";
 import { BASH_RULES } from "../policy/policy.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { servicesBrief } from "./brief.ts";
 import { COMMANDS, HELP } from "./cli.ts";
 import { outboxItems } from "./inbox.ts";
 import { allServices, serviceByMcp } from "./index.ts";
+import { mcpNodeTypes, refreshTools } from "./nodes.ts";
 import { sourceCtx } from "./pipelines.ts";
 import { grantOf, isConnected, mcpServers, optionOf, pollServices, roleGrants, serviceProblems, verbReads } from "./service.ts";
 import { ROUTES } from "./web.ts";
@@ -75,6 +78,12 @@ export default {
     MCP_SOURCES.add((c, role) => mcpServers(c.db, allServices(c.cfg), role, roleGrants(c.home, role).mcp));
     // A service's news: a send's outcome, a message for Radar. Its own words, whoever's actor.
     NEWS.add({ kind: "service_news", text: (p) => `${p.service}: ${String(p.text ?? "")}` });
+    // Each tool of a connected MCP server is a workflow node type (mcp/<server>/<tool>@1), from the list kept daily.
+    NODE_SOURCES.add(mcpNodeTypes);
+    CONDUCTOR_JOBS.add({
+      name: "mcp-tools",
+      run: (c) => refreshTools(sourceCtx({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor: "conductor" }), nowMs()),
+    });
     CONDUCTOR_JOBS.add({
       name: "services",
       run: async (c) =>

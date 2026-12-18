@@ -187,7 +187,7 @@ radar mcp call linear list_issues team=ENG limit=50 --json
 radar mcp call linear list_customers --args '{"first": 100}' --json
 ```
 
-Each `key=value` is one argument: a value that reads as JSON (a number, `true`, a list) is passed as JSON, anything else as text. `--json` prints what the tool returned as data (its structured result, or its text read as JSON), for a script to read.
+Each `key=value` is one argument: a value that reads as JSON (a number, `true`, a list) is passed as JSON, anything else as text. `--args -` reads the arguments as a JSON object from stdin. `--json` prints what the tool returned as data (its structured result, or its text read as JSON), for a script to read.
 
 Who may call what:
 
@@ -196,6 +196,8 @@ Who may call what:
 - **A plugin's command** (run by `radar plugin run`): the servers and services you [approved](/docs/using-radar/plugins#approve-what-it-may-use) for it from its manifest's `metadata.radar.services`, only to read unless it says `"write"`, whichever role runs it. This holds a plugin to what it says it does. It isn't a sandbox: a plugin's code runs as whoever runs it.
 
 A call that changes something is recorded like an agent's. A server that signs in through the AI coding tool itself (`--auth oauth` without Radar's sign-in) can't be called from a script.
+
+Each tool is also a node type for [workflows](/docs/automation/flows#call-an-mcp-servers-tools) (`mcp/<server>/<tool>@1`), called the same way, as the workflow's author.
 
 ## How tokens stay out of reach
 
