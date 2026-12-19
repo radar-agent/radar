@@ -192,8 +192,11 @@ export type Actionable = {
   /** What a round would act on now: open findings of kinds that start rounds here. None while the PR is in its base's
    *  merge queue (a push would take it out), and never a review's words a round already worked. */
   items: Item[];
-  /** Open findings of kinds that don't start rounds here (its triggers): shown, never worked. */
+  /** Open findings of kinds that don't start rounds here (its triggers), and failing checks that fail upstream too:
+   *  shown, never worked. */
   unworked: Item[];
+  /** Failing checks that fail upstream too (on the base, or on other PRs), by name, with where. */
+  upstream: Map<string, string>;
   /** Each reviewer whose latest verdict requests changes, and whether it's addressed. */
   reviews: ReviewWait[];
   /** Nothing for a round, and the PR waits only on people's re-review or on the merge queue; null otherwise. */
@@ -201,17 +204,32 @@ export type Actionable = {
 };
 
 /** What's actionable on a PR: the one answer the follower queues rounds from and the step-back counts against. */
-export function actionable(p: Read, viewer: string, ledger: Ledger, triggers: ShepherdTrigger[]): Actionable {
+export function actionable(
+  p: Read,
+  viewer: string,
+  ledger: Ledger,
+  triggers: ShepherdTrigger[],
+  failsUpstream: Map<string, string> = new Map(),
+): Actionable {
   const all = workItems(p, viewer);
   const reviews = reviewWaits(p, viewer, ledger);
   const worked = new Set(reviews.filter((w) => w.worked).map((w) => `review:${w.review.id}`));
   const open = all.filter((i) => !SET_ASIDE.includes(ledger.get(i.key)?.disposition ?? "") && !worked.has(i.key));
-  const due = open.filter((i) => triggers.includes(triggerOf(i.kind)));
+  // A failing check that fails upstream too: no round here can fix it.
+  const where = (i: Item) => (i.kind === "check" ? failsUpstream.get(i.fp?.slice("check:".length) ?? "") : undefined);
+  const upstream = new Map<string, string>();
+  for (const i of open) {
+    const w = where(i);
+    if (w) upstream.set(i.fp?.slice("check:".length) ?? "", w);
+  }
+  const due = open.filter((i) => triggers.includes(triggerOf(i.kind)) && !where(i));
   const items = p.queued ? [] : due;
-  const unworked = open.filter((i) => !triggers.includes(triggerOf(i.kind)));
+  const unworked = open
+    .filter((i) => !triggers.includes(triggerOf(i.kind)) || where(i))
+    .map((i) => (where(i) ? { ...i, text: `${i.text}: it fails on ${where(i)}, so no round here can fix it` } : i));
   let awaits: Awaits | null = null;
   if (p.queued) awaits = { on: "merge-queue" };
   else if (!due.length && !unworked.length && reviews.length && reviews.every((w) => w.addressed && !w.bot))
     awaits = { on: "rereview", reviewers: reviews.map((w) => w.reviewer) };
-  return { all, items, unworked, reviews, awaits };
+  return { all, items, unworked, reviews, awaits, upstream };
 }

@@ -144,7 +144,7 @@ export const SETTINGS: Setting[] = [
     kind: "list",
     summary: "Pull request labels that mean the PR can't converge on its own (waiting on its base, say): no step-back while one is on.",
     detail:
-      "Radar steps back from a pull request whose rounds aren't converging. A PR blocked by something outside it (its base failing the same checks, a PR it waits on) can't converge, so its step-backs only spend. While it carries a label named here no step-back fires, and the rounds run meanwhile never count toward one: counting starts again when the label comes off. For example blocked-upstream.",
+      "Radar steps back from a pull request whose rounds aren't converging. A PR blocked by something outside it can't converge, so its step-backs only spend. A check that fails on the base's latest build or on 3 or more other open PRs is already left alone without a label; a label covers what Radar can't see, such as a PR it waits on. While it carries a label named here no step-back fires, and the rounds run meanwhile never count toward one: counting starts again when the label comes off. For example blocked-upstream.",
     asks: ["stop stepping back on blocked PRs", "a PR waits on master", "too many step-backs", "blocked upstream"],
   },
   {
