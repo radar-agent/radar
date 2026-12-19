@@ -1,3 +1,0 @@
-### Fixed
-
-- A worker that typed its `radar done …` in its last message instead of running it (smaller models do this) no longer leaves its finished change waiting in your inbox unreviewed. When that message holds exactly one `radar done` for the worker's own task, read the way the command reads its words, Radar applies it as if the worker had run it: the same checks, then the review gate. The task's history marks it (`handback_from_reply`). Radar never runs anything else from the message, and one it can't apply (two of them, one for another task, one that needs a shell, or one whose change isn't ready) parks the task as before, with the reason in its handoff.
