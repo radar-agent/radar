@@ -13,7 +13,7 @@ import type { Route } from "./+types/home";
 export function meta(_: Route.MetaArgs) {
   const title = `${appName}: ${tagline}`;
   const description =
-    "Radar is a team of AI agents that does work for you, and stops for the decisions that are yours. Open source, on your own computer, with Claude Code, Codex, pi or Grok Build.";
+    "Describe the work you want done. Radar builds a workflow for it and runs it with AI agents, stopping only for the decisions you keep. Open source, on your own computer, with Claude Code, Codex, pi or Grok Build.";
   return [
     { title },
     { name: "description", content: description },
@@ -282,8 +282,8 @@ export default function Home() {
                 {tagline}
               </h1>
               <p className="max-w-xl text-lg leading-relaxed text-[#d5ddd8]">
-                Radar is a team of AI agents that does work for you. Explain how a job should go, the way you'd explain it to a new hire.
-                Radar hands each step to an agent, checks the work, and only asks you about the decisions you want to make.
+                Describe the kind of work you want Radar to do. Radar builds a workflow for it, with each step done by an AI agent, a script
+                or you. You keep control where you want it, and Radar automates the rest.
               </p>
               <p className="max-w-xl text-sm leading-relaxed text-radar-mist/80">
                 On the right is a real recorded run. Change who answers the customer, and play it again. Same work, less of it waiting for
@@ -372,9 +372,9 @@ export default function Home() {
 
         <div className="border-t border-fd-border bg-fd-card/30">
           <Section
-            kicker="You decide how the work goes"
-            title="Write it down once, like a checklist for a new hire"
-            lede="Radar calls it a workflow. Draw it on the Flow page, or just describe it to Radar. Change a step, and every run after that follows the new way. Radar keeps every version, with who changed it and why, so you can always go back."
+            kicker="You describe the work, Radar builds the workflow"
+            title="Every workflow is a graph you can see and change"
+            lede="Each box is a step, and each arrow is what happens next. Ask Radar to change it, or edit it yourself on the Flow page. Every run follows the latest version, and Radar keeps every past version, with who changed it and why."
           >
             <figure className="overflow-hidden rounded-xl border border-fd-border bg-fd-card shadow-xl shadow-black/20">
               <img

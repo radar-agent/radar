@@ -1,7 +1,7 @@
 {
   "name": "radar-agent",
   "version": "0.6.0",
-  "description": "Radar organizes your projects into work that AI agents move forward. You set the direction and the checkpoints; agents on Claude Code, Codex, pi or Grok Build plan, build, review and follow through, in parallel, on this machine or your others. It builds a knowledge base of your world and records every step locally.",
+  "description": "Describe the work you want done. Radar builds a workflow for it and runs each step with AI agents on Claude Code, Codex, pi or Grok Build, scripts or you, on your own computer. You keep control where you want it, and Radar automates the rest.",
   "keywords": [
     "ai",
     "agents",

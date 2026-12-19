@@ -3,7 +3,7 @@ title: How Radar works
 description: What Radar is made of, and how a piece of work moves through it.
 ---
 
-Radar is a team of AI agents that does work for you. You talk to one of them, Radar itself, the way you'd talk to the lead of a team. You say what you want. Radar plans it, hands each piece to an agent, has the result checked, and brings you only the decisions you kept for yourself.
+Radar runs your work through AI agents, on your own computer. You tell Radar what you want done. It turns that into a workflow, a graph of steps, and hands each step to an AI agent, a script or you. It checks the results as they come in, and brings you only the decisions you want to make.
 
 Two things make that safe to leave running. Plain code, with no AI in it, checks every action an agent takes before it happens. And Radar writes down every step, so you can always see what happened and what it cost.
 
@@ -11,7 +11,7 @@ Two things make that safe to leave running. Plain code, with no AI in it, checks
 
 Radar is built around four ideas.
 
-1. **You decide how the work goes.** Think of the checklist you'd hand a new hire. It says what starts the job, the steps, what to do when something goes wrong, and when to come and ask you. In Radar, that checklist is called a **workflow**. Radar comes with one for building software, and you can write your own for anything else, like answering a customer or a weekly review.
+1. **You describe the work, Radar builds the workflow.** A **workflow** is a graph of steps. It says what starts the work, who does each step, what happens after each result, and where you decide. Describe what you want and Radar builds it, or draw it yourself. Radar comes with one for building software, and you can add your own for anything else, like answering customers or a weekly review.
 2. **You decide what needs your OK.** Should a project plan its own next tasks? Should a reply to a customer wait for you to read it first? Each kind of decision has its own setting. Loosen them, and Radar runs whole processes by itself. Tighten them, and it drafts things for you to approve. Radar can never give itself more freedom than you allowed.
 3. **It works with the tools you already use.** You connect your AI coding tools, GitHub, Slack and your other services once. From then on, every workflow can use them.
 4. **It gets better, and shows you the proof.** Radar measures how every task and every step goes. Before it changes how it works, it tries the change on real work first. It only keeps what does better, and it shows you the numbers.
@@ -99,7 +99,7 @@ Reusing copies keeps your disk from filling up. Dependencies reinstall only when
 
 ### Roles and models
 
-Every agent runs as a **role**. A role is like a job description: the agent's instructions, the skills and tools it gets, and whether it's allowed to change anything. The work Radar hands out goes to roles such as coder, researcher, planner, writer and reviewer. Radar's own jobs have roles too, such as the reviewers that check work before you see it. You can change any role, or add your own. [Roles](/docs/using-radar/roles)
+Every agent runs as a **role**. A role sets the agent's instructions, the skills and tools it gets, and whether it's allowed to change anything. The work Radar hands out goes to roles such as coder, researcher, planner, writer and reviewer. Radar's own jobs have roles too, such as the reviewers that check work before you see it. You can change any role, or add your own. [Roles](/docs/using-radar/roles)
 
 Each role runs on a list of **configurations**, best first. A configuration says which AI coding tool to use, which account pays, which model to run, and how hard the model should think. It's written like `claude/subscription/opus@high`. You decide which ones are allowed, and Radar uses the first one on the list that's available right now. [Models](/docs/concepts/models)
 
@@ -121,9 +121,9 @@ You choose where Radar stops for your OK. Out of the box, it stops at the moment
 
 ### The review gate
 
-The **review gate** is a second opinion on every change, before you see it. Two reviewer agents, on different AI models, read the change cold, without seeing how it was made. Then a third agent, the verifier, double-checks every problem they report against the actual code.
+The **review gate** is a second opinion on every change, before you see it. Two reviewer agents, on different AI models, read the change without seeing how it was made. Then a third agent, the verifier, double-checks every problem they report against the actual code.
 
-Real bugs and security problems go back to the agent to fix. Each trip back is called a **round**. Smaller suggestions are passed along as notes. If the rounds stop making progress, a **step-back** agent looks at the whole thing fresh and recommends a different approach. You can turn the gate off with [`gate`](/docs/reference/config#gate). [The review gate](/docs/automation/review-gate)
+Real bugs and security problems go back to the agent to fix. Each pass at fixing is called a **round**. Smaller suggestions are passed along as notes. If the rounds stop making progress, a **step-back** agent looks at the whole thing fresh and recommends a different approach. You can turn the gate off with [`gate`](/docs/reference/config#gate). [The review gate](/docs/automation/review-gate)
 
 ### Pull requests, followed to the end
 
@@ -176,7 +176,7 @@ Your own workflows can improve the same way. Radar runs a new version of a workf
 
 ## Workflows: processes you design
 
-Everything above is the workflow Radar comes with, for building software. You can write your own for any process you repeat. Radar then runs it the same way every time.
+Everything above is Radar's built-in way of building software. Radar also ships it as a workflow named `development`, which you can read and tune. Describe any other process you repeat, and Radar builds a workflow for it and runs it the same way every time.
 
 A step can be:
 

@@ -76,7 +76,7 @@ export async function llmsIndex(): Promise<string> {
     .join("\n");
   return `# Radar
 
-> ${tagline} Radar runs workflows (steps done by AI agents, scripts and people, with the decisions between them) and its own development loop, with agents on Claude Code, Codex, pi or Grok Build, on your machine. The npm package is radar-agent; the command is radar.
+> ${tagline} Describe the work you want done, and Radar builds a workflow for it (a graph of steps done by AI agents, scripts and people, with the decisions between them) and runs it, including its own development loop, with agents on Claude Code, Codex, pi or Grok Build, on your machine. The npm package is radar-agent; the command is radar.
 
 If you're an agent asked to install or configure Radar for someone, start with [Setting Radar up for someone](${siteUrl}/docs/getting-started/agents.md).
 Every page is Markdown at its URL plus \`.md\`; all of them in one file: ${siteUrl}/llms-full.txt

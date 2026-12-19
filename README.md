@@ -8,14 +8,14 @@
 
 <p align="center"><a href="https://radar-agent.dev"><b>radar-agent.dev</b></a> · <a href="https://radar-agent.dev/docs/quickstart">Quickstart</a> · <a href="https://radar-agent.dev/docs">Docs</a> · <a href="https://radar-agent.dev/docs/changelog">Changelog</a></p>
 
-Radar is a team of AI agents that does work for you. You explain how a job should go, the way you'd explain it to a new hire: the steps, and when to come and ask you. Radar hands each step to an agent, checks the result, and only stops to ask you about the decisions you want to make yourself.
+Describe the kind of work you want Radar to do. Radar builds a workflow for it: a graph of steps, each one done by an AI agent, a script or you. You keep control where you want it, and Radar automates the rest.
 
-Out of the box, it knows how to build software. You can also teach it to answer customers, run your Monday review or prepare a release. If there's a tool for it, Radar can use it.
+Radar comes with a workflow for building software: agents write the code, other agents review it, and Radar follows each pull request until you merge it. You can add workflows for anything else, like answering customers, a weekly review or preparing a release. If there's a tool for it, a workflow can use it.
 
 <p align="center"><img src="assets/docs/gifs/replay.gif" alt="A recorded run of a workflow called Fix a customer's records: a customer writes in about VAT charged twice; a researcher agent finds a tax rule that applied VAT twice on 14 invoices; a coder agent writes a correction; a reviewer agent checks it; the run pauses, amber, until you answer that you ran it; a rule sees the customer was affected; a writer agent drafts a reply in your voice; the run pauses again until you say send it" width="540"></p>
 <p align="center"><sub>A recorded run of one workflow, for a fictional shop: agents do the steps that need judgement, a rule decides whether the customer is told, and the run waits, amber, at the two questions kept for you.</sub></p>
 
-**You decide how the work goes.** Write down how a job should go, once, like a checklist for a new hire. Radar calls it a workflow. Draw it on the Flow page or just describe it to Radar. Change a step, and every run after that follows the new way. Radar's own way of building software is one, built in.
+**You describe the work, Radar builds the workflow.** Tell Radar what you want done, and it builds the graph of steps and decisions. Change any step, by asking Radar or on the Flow page, and every run after that follows it. Radar's own way of building software is a workflow too.
 
 **You decide what needs your OK.** Let Radar run a whole process by itself, or have it draft things for you to approve. It can never give itself more freedom than you allowed.
 

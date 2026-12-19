@@ -16,15 +16,15 @@ Both are served by the same page when it's built in layers: plain words first, d
 
 Use this framing so every page tells the same story. Don't paste it. Say the part the page needs.
 
-**In one breath:** Radar is a team of AI agents that does work for you. You explain how a job should go, the way you'd explain it to a new hire: the steps, and when to come and ask you. Radar hands each step to an agent, checks the result, and only asks you about the decisions you want to make yourself. It runs on your computer and writes down everything it does.
+**In one breath:** Describe the kind of work you want Radar to do. Radar builds a workflow for it: a graph of steps, each one done by an AI agent, a script or you. You keep control where you want it, and Radar automates the rest. It runs on your computer and writes down everything it does.
 
 **The promise:** "You decide what matters. Radar runs the rest."
 
-**The picture to keep:** a team with a lead. You're the one who decides. Radar is the lead you talk to. The agents are the team. Use this one picture everywhere. Don't mix in factories, robots, pilots or copilots.
+**Say what it is, not what it's like.** Radar is software that runs AI agents through workflows. Call a workflow a graph of steps: readers understand that, and it's what they see on the Flow page. Don't explain Radar with analogies (a team, a new hire, a checklist, a job description, a pilot). An analogy makes the reader translate it back, and it can give them the wrong idea of what Radar is. If something is hard to say literally, say it in two plain sentences instead.
 
 **Four ideas carry the product.** Each page serves one of them. Say each in plain words first:
 
-1. **You decide how the work goes.** You write down how a job should go, once, like a checklist for a new hire. Radar calls it a **workflow**: the steps, what to do when one goes wrong, and when to come and ask you. Building software comes built in. Answering customers or a Monday review can be others.
+1. **You describe the work, Radar builds the workflow.** A **workflow** is a graph of steps: what starts the work, who does each step, what happens after each result, and where you decide. Describe it and Radar builds it, or draw it on the Flow page. Building software comes built in. Answering customers or a weekly review can be others.
 2. **You decide what needs your OK.** Each kind of decision has its own setting. Loosen it, and Radar runs a whole process by itself. Tighten it, and Radar drafts things for you to approve. Describe these as limits the reader sets, never as things Radar "never" does. The fixed lines are few: Radar can't widen its own limits, every agent action passes the guardrail, and merging has no setting (say that last one on the autonomy page, not on the front door).
 3. **It works with the tools you already use.** AI coding tools, AI models, GitHub, Slack, Google and other services, and more computers. Connect each one once, and every workflow can use it. Say "if there's a tool for it, Radar can use it", never "unlimited".
 4. **It gets better, and shows you the proof.** It measures how every step goes. Before it changes how it works, it tries the change on real work, keeps only what does better, and shows you the numbers. What it remembers about your work (decisions, rules and notes, each with its evidence) sits under this idea.
@@ -55,7 +55,7 @@ Headings say what the section holds ("Give a workstream a goal", "What gets reco
 
 | Internal word | Say first, to a new reader |
 |---|---|
-| metaharness, orchestrator | a team of AI agents that Radar runs for you |
+| metaharness, orchestrator | software that runs AI agents through your workflows |
 | harness | the AI coding tool an agent runs in (Claude Code, Codex, pi, Grok Build) |
 | lead | Radar, the agent you talk to |
 | worker | an agent working on one task |
@@ -112,7 +112,7 @@ After the voice, sentence shape is what makes a page hard to read. A reader hold
 Before and after, from Radar's own pages:
 
 - Before: "Radar runs work for you with a team of AI agents: you describe how it should go, choose how much of it waits for you, and Radar does the rest, records every step and gets better at it on evidence."
-- After: "Radar is a team of AI agents that does work for you. You describe how the work should go and choose what waits for your yes. Radar does the rest, and writes down every step."
+- After: "Describe the kind of work you want Radar to do. Radar builds a workflow for it. Each step is set up the way you like to get things done, so you keep control where you want it and Radar automates the rest."
 
 - Before: "When an agent hits a usage limit, loses its login or keeps dying within seconds, the conductor holds that connection (or only that model on it, when the limit is the model's own): it starts nothing more on it (for a usage limit, until the reset), and moves the work to the next configuration on the role's list."
 - After: "Sometimes an agent can't work at all. It hit a usage limit, lost its login, or keeps failing within seconds. Radar then stops starting agents on that connection, and moves the work to the next model on the list. For a usage limit, it waits until the limit resets."
@@ -121,9 +121,9 @@ Before and after, from Radar's own pages:
 
 From docs and product pages people praise (Docker's overview, Tailscale's "How Tailscale works", Raycast, Basecamp, Plausible):
 
-- **Start from a scene the reader knows.** Docker opens with "Say you join a team that builds a to-do app." Keep that scene through the page.
+- **Start from a scene the reader knows.** Docker opens with "Say you join a team that builds a to-do app." Keep that scene through the page. A scene is a real example of Radar at work, not an analogy for it.
 - **Name the problem, then the fix.** "Hub-and-spoke works well, but it has some downsides." Then what changes.
-- **Compare to something familiar.** Tailscale's coordination server is "a shared drop box for public keys." For Radar, a workflow is the checklist you'd give a new hire.
+- **Say what happens, not what it's like.** The clearest pages describe the product literally ("Radar opens a pull request and fixes failing checks until you merge it"). Analogies are rare on them, and never carry the main idea.
 - **Plain headline, detail under it.** The headline names the outcome. The jargon comes after, for whoever wants it.
 - **Show a real task instead of a feature list.** One request and what happened to it beats ten capabilities.
 - **Make it countable.** One real number beats three adjectives.
