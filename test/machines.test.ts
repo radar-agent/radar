@@ -4,7 +4,10 @@ import { execFileSync } from "node:child_process";
 import { afterEach, test } from "node:test";
 import { withNodeServers } from "../src/harness/models-view.ts";
 import { parseRoute } from "../src/harness/routes.ts";
-import { getMachine, listMachines, needsOf, nodeCanRun, nodeModels, patchMachine, placeTicket } from "../src/machines/machines.ts";
+import { consoleLogger } from "../src/lib/log.ts";
+import { RADAR_VERSION } from "../src/lib/version.ts";
+import { getMachine, listMachines, needsOf, nodeCanRun, nodeModels, noWork, patchMachine, placeTicket } from "../src/machines/machines.ts";
+import { startHub } from "../src/node/hub.ts";
 import { createTicket, patchTicket } from "../src/tasks/tickets.ts";
 import { Sim } from "./sim.ts";
 
@@ -209,4 +212,45 @@ test("a pull request's round goes to a worker machine like any work: radar pr ru
   const started = await sim.tick();
   assert.ok(started.includes(busy.id) && started.includes(round), "this machine's one worker, and box's");
   assert.ok(sim.db.prepare("SELECT 1 FROM workers WHERE ticket = ? AND machine = 'box'").get(round), "the round runs on box");
+});
+
+test("work a worker machine hasn't picked up goes back to the queue, at no cost, once the machine stops taking work", async () => {
+  sim = new Sim({ start: "2026-12-18T20:00:00Z", maxWorkers: 1 });
+  const offers = { harnesses: ["pi"], connections: { "pi/llamacpp": { ready: true, why: null, custom: true, models: ["local"] } } };
+  sim.db
+    .prepare(
+      "INSERT INTO machines (name, kind, enabled, max_workers, labels, notes, created_at, updated_at, token_hash, last_seen, offers, version) VALUES ('box', 'node', 1, 1, '[]', '', ?, ?, 'h', ?, ?, ?)",
+    )
+    .run(sim.now(), sim.now(), sim.now(), JSON.stringify(offers), RADAR_VERSION);
+  const busy = sim.ticket("Order history: gate the clear button");
+  const t = createTicket(sim.db, "human:me", { title: "Docs: tidy the glossary", repo: "clone", model: "pi/llamacpp/local" });
+  const started = await sim.tick();
+  assert.ok(started.includes(t.id) && started.includes(busy.id));
+  assert.ok(sim.db.prepare("SELECT 1 FROM assignments WHERE ticket = ? AND picked_at IS NULL").get(t.id), "waiting for box");
+
+  // Box is switched off before its next poll: its assignment goes back at once, not when the claim's lease runs out.
+  patchMachine(sim.db, "human:me", "box", { enabled: false });
+  sim.advance("10s");
+  await sim.tick();
+  assert.equal(sim.get(t.id).status, "todo");
+  assert.equal(sim.get(t.id).attempts, 0, "the machine kept it from starting, not the ticket");
+  assert.equal(sim.count("assignment_withdrawn"), 1);
+  assert.equal(sim.db.prepare("SELECT COUNT(*) AS n FROM assignments WHERE ticket = ?").get(t.id)?.n, 0);
+});
+
+test("a hub that starts on a new version refuses a machine whose last poll was another, before its next poll", async () => {
+  sim = new Sim({ start: "2026-12-18T20:40:00Z" });
+  sim.db
+    .prepare(
+      "INSERT INTO machines (name, kind, enabled, max_workers, labels, notes, created_at, updated_at, token_hash, last_seen, offers, version) VALUES ('box', 'node', 1, 1, '[]', '', ?, ?, 'h', ?, '{}', '0.0.1')",
+    )
+    .run(sim.now(), sim.now(), sim.now());
+  assert.equal(noWork(getMachine(sim.db, "box") as never), null, "the old hub took its work");
+  const hub = await startHub({ db: sim.db, home: sim.w.home, log: consoleLogger("t", "off") }, { port: 0, host: "127.0.0.1" });
+  try {
+    assert.match(noWork(getMachine(sim.db, "box") as never) ?? "", /runs Radar 0\.0\.1/);
+    assert.equal(sim.count("machine_refused"), 1);
+  } finally {
+    hub.close();
+  }
 });

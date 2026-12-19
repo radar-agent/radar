@@ -79,6 +79,7 @@ import { ledgerOf, needPowers, nodeOf, ownPr, type PrRow, type PrStatus, prStatu
 import { stepBack } from "./stepback.ts";
 import { askToClose, closesAnswered, noteSuperseded, openCloseAsk, SUPERSEDED_BY } from "./superseded.ts";
 import { requestUnreviewed } from "./unreviewed.ts";
+import { failingUpstream } from "./upstream.ts";
 
 export {
   type Actionable,
@@ -177,7 +178,7 @@ const names = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, 
 function waitingOn(
   p: Read,
   before?: PrStatus | null,
-  a?: Pick<Actionable, "reviews" | "awaits">,
+  a?: Pick<Actionable, "reviews" | "awaits"> & { upstream?: Map<string, string> },
 ): { settled: boolean; waiting: string; awaits?: Awaits } {
   const pending = p.checks.some((c) => c.state === "pending");
   if (p.isDraft) return { settled: false, waiting: "a draft" };
@@ -196,6 +197,12 @@ function waitingOn(
   // A failing check reaches here only once it's out of rounds (skipped, escalated, or of a kind not worked): the PR
   // isn't green, and says what's left.
   const failing = p.checks.filter(fails).map((c) => c.name);
+  const upstream = failing.filter((n) => a?.upstream?.has(n));
+  if (upstream.length && upstream.length === failing.length && !canMerge(p))
+    return {
+      settled: true,
+      waiting: `failing ${upstream.join(", ")}, which fail${upstream.length === 1 ? "s" : ""} on ${a?.upstream?.get(upstream[0] as string)}: waiting on a fix there`,
+    };
   if (failing.length && canMerge(p))
     return { settled: true, waiting: `approved and can merge: failing ${failing.join(", ")}, not required` };
   if (failing.length || beyondListed(p))
@@ -449,7 +456,7 @@ function leftRed<T extends PrSnap>(snap: T, repo: Repo): T {
 function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: string, repo: Repo, report: SyncReport) {
   const done = handled(c.db, row.key);
   // Findings of kinds that don't start rounds on this PR are shown, and nothing is spent on them.
-  const a = actionable(snap, viewer, done, triggersOf(row, c.cfg));
+  const a = actionable(snap, viewer, done, triggersOf(row, c.cfg), failingUpstream(c.db, row));
   const { unworked } = a;
   const worked = a.items;
   const items: Item[] = [];
@@ -524,8 +531,10 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   }
   // Reviewers whose requested changes are all addressed are asked to look again, once nothing is left for a round.
   const rereview = rerequestAddressed(c, actor, row, snap, a, { act: !items.length && !back });
-  const left = [...new Set(unworked.map((i) => triggerOf(i.kind)))];
-  const calm = settled && !items.length && !unworked.length;
+  // Checks failing upstream wait on a fix there (waitingOn says so); the rest are left to the person.
+  const own = unworked.filter((i) => !(i.kind === "check" && a.upstream.has(i.fp?.slice("check:".length) ?? "")));
+  const left = [...new Set(own.map((i) => triggerOf(i.kind)))];
+  const calm = settled && !items.length && !own.length;
   const status: PrStatus = {
     snap,
     items,
@@ -535,8 +544,8 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
       ? `stepping back (${back})`
       : items.length
         ? `${items.length} thing(s) to fix`
-        : unworked.length
-          ? `${unworked.length} thing(s) left to you: rounds here don't start on ${left.join(" or ")}`
+        : own.length
+          ? `${own.length} thing(s) left to you: rounds here don't start on ${left.join(" or ")}`
           : waiting,
     readAt: nowMs(),
     viewer,

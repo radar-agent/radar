@@ -55,12 +55,13 @@ import {
   machineCap,
   nodeCanRun,
   noteMachineChanges,
+  noWork,
   placementRuledOut,
   placeTicket,
   runningOn,
 } from "../machines/machines.ts";
 import { sampleHubSoon } from "../machines/vitals.ts";
-import { assign } from "../node/assign.ts";
+import { assign, withdrawUnpicked } from "../node/assign.ts";
 import { dockerBudgetSoon, dockerRoom } from "../pool/docker.ts";
 import { sweepLeftovers } from "../pool/leftovers.ts";
 import {
@@ -185,6 +186,18 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   const report: TickReport = { reaped: [], closedTabs: 0, started: [], waiting: [], failed: [] };
   // Worker machines that went offline or came back: the lead hears.
   noteMachineChanges(c.db, now);
+  // Work handed to a machine that stopped taking work before picking it up goes back to the queue.
+  const byName = new Map(listMachines(c.db).map((m) => [m.name, m]));
+  withdrawUnpicked(
+    c.db,
+    actor,
+    (name) => {
+      const m = byName.get(name);
+      return m ? noWork(m) : `${name} is gone`;
+    },
+    policy,
+    now,
+  );
   // Docker's disk, checked while runs fill it, not only when one ends (detached; once in ten minutes: src/pool/docker.ts).
   dockerBudgetSoon(pc, now);
   // This machine's vitals for the Machines page (worker machines send theirs with each poll): once in 20 s, in place.
@@ -379,9 +392,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   let hubFree = c.cfg.maxWorkers - (running - away.size);
   let room =
     Math.max(0, hubFree) +
-    nodes
-      .filter((m) => m.online && m.enabled && !m.refused)
-      .reduce((n, m) => n + Math.max(0, machineCap(m, c.cfg.maxWorkers) - (onMachine.get(m.name) ?? 0)), 0);
+    nodes.filter((m) => !noWork(m)).reduce((n, m) => n + Math.max(0, machineCap(m, c.cfg.maxWorkers) - (onMachine.get(m.name) ?? 0)), 0);
   const repoRoom = new Map<string, number>();
   // A PR being opened, or waiting for a checkout to open, goes first: each keeps a checkout it may use from new work.
   const kept = openingsAwaitingCheckout({ db: c.db, home: c.home }, now);
