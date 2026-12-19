@@ -287,6 +287,14 @@ export function placementRuledOut(home: Home, t: { labels: string[]; role?: stri
   return null;
 }
 
+/** Why a machine takes no new work now (not connected, switched off, refused by the hub), or null when it does. */
+export function noWork(m: Pick<Machine, "name" | "online" | "enabled" | "refused">): string | null {
+  if (!m.online) return `${m.name} isn't connected (radar node run on it)`;
+  if (!m.enabled) return `${m.name} is switched off`;
+  if (m.refused) return `${m.name} gets no work: ${m.refused}`;
+  return null;
+}
+
 /** Where a ticket can run now: an enabled machine that's online, with room and every label the ticket needs. The
  *  machine that ran it last first (its checkout, install and services are warm), then this one, then worker machines
  *  (src/node/) in name order. */
@@ -301,16 +309,9 @@ export function placeTicket(
   const reasons: string[] = [];
   const last = machines.find((m) => m.name === t.last_machine);
   for (const m of last ? [last, ...machines.filter((x) => x !== last)] : machines) {
-    if (!m.online) {
-      reasons.push(`${m.name} isn't connected (radar node run on it)`);
-      continue;
-    }
-    if (!m.enabled) {
-      reasons.push(`${m.name} is switched off`);
-      continue;
-    }
-    if (m.refused) {
-      reasons.push(`${m.name} gets no work: ${m.refused}`);
+    const off = noWork(m);
+    if (off) {
+      reasons.push(off);
       continue;
     }
     const out = ruledOut(m);

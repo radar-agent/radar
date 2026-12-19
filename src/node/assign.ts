@@ -1,7 +1,7 @@
 // Work handed to a worker machine, on the hub. The conductor claims the ticket as it does for a worker here, then
-// records an assignment instead of opening a tab; the node picks it up on its next poll. Fencing does the rest: an
-// assignment the node never picks up expires with the claim's lease, and a node holding a run whose claim moved on is
-// told to stop.
+// records an assignment instead of opening a tab; the node picks it up on its next poll. One its machine stops taking
+// work before picking up (offline, switched off, refused) goes back to the queue at no cost (`withdrawUnpicked`);
+// fencing does the rest: a node holding a run whose claim moved on is told to stop.
 import { type Db, event } from "../data/db.ts";
 import { lastReleaseOfRun, machineBranches, machineRunsSince } from "../data/queries/node.ts";
 import * as assignments from "../data/tables/assignments.ts";
@@ -14,7 +14,7 @@ import { newRunToken } from "../machines/trust.ts";
 import { git, gitMust } from "../pool/git.ts";
 import { startRef } from "../pool/pool.ts";
 import { findRepo, landing, type Repo } from "../pool/repos.ts";
-import { getTicket, type Ticket } from "../tasks/tickets.ts";
+import { getTicket, release, type Ticket } from "../tasks/tickets.ts";
 
 /** The ref a node fetches its starting commit from. */
 export const startRefName = (ticket: string) => `refs/radar/start/${ticket}`;
@@ -38,6 +38,31 @@ export function assign(c: { db: Db; log: Logger }, t: Ticket, epoch: number, mac
     epoch,
     ...(spendLimit !== null ? { spendLimit: Number(spendLimit.toFixed(4)) } : {}),
   });
+}
+
+/** Claims handed to a machine that no longer takes work and that it hasn't picked up: each goes back to the queue,
+ *  costing the ticket no attempt (the machine's state, not the ticket, kept it from starting), so another machine can
+ *  run it now instead of when its lease runs out. `why` says why a machine takes no work, or null when it does.
+ *  Returns the tickets withdrawn. */
+export function withdrawUnpicked(
+  db: Db,
+  actor: string,
+  why: (machine: string) => string | null,
+  policy: { maxAttempts: number; retryBaseMs: number },
+  now = nowMs(),
+): string[] {
+  const out: string[] = [];
+  for (const r of assignments.list(db, { picked_at: null })) {
+    const reason = why(r.machine);
+    if (!reason) continue;
+    assignments.remove(db, { ticket: r.ticket, epoch: r.epoch });
+    const t = getTicket(db, r.ticket);
+    if (t?.status !== "in_progress" || t.claim_epoch !== r.epoch) continue;
+    release(db, actor, t.id, r.epoch, { to: "todo" }, policy, now);
+    event(db, actor, "assignment_withdrawn", t.id, { machine: r.machine, epoch: r.epoch, why: reason });
+    out.push(t.id);
+  }
+  return out;
 }
 
 /** What a node needs to start a run: the ticket, its repo's settings, where to start, and the run's own token. */

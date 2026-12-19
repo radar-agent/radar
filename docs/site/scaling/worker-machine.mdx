@@ -147,7 +147,7 @@ Each commit reaches the hub within seconds of being made (the run checks every t
 
 **Services.** A repo whose tests need services runs them on the worker machine too, from its [checkout steps](/docs/scaling/checkout-setup); a machine whose Docker differs can have its own (`radar machine set box --step my-app.up="…"`). If a step fails there, that machine gets none of the repo's work for a while, and the ticket runs elsewhere.
 
-**Versions.** A worker machine gets work only while it runs exactly the hub's version of Radar. The guardrails are code, so a machine on another version would apply other rules. `radar machine list` says why it gets none, and Radar hears about it once.
+**Versions.** A worker machine gets work only while it runs exactly the hub's version of Radar. The guardrails are code, so a machine on another version would apply other rules. `radar machine list` says why it gets none, and Radar hears about it once. When the hub itself starts on a new version, it stops giving work to a machine on the old one at once, without waiting for that machine's next check-in. Work handed to a machine that then stops taking work (it goes offline, you switch it off, or the hub refuses it) goes back to the queue before the machine picks it up, and the task isn't charged a try.
 
 ## Use this machine only as the host
 
