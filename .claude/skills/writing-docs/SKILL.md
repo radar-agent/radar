@@ -16,7 +16,7 @@ Both are served by the same page when it's built in layers: plain words first, d
 
 Use this framing so every page tells the same story. Don't paste it. Say the part the page needs.
 
-**In one breath:** Describe the kind of work you want Radar to do. Radar builds a workflow for it: a graph of steps, each one done by an AI agent, a script or you. You keep control where you want it, and Radar automates the rest. It runs on your computer and writes down everything it does.
+**In one breath, in the person's own words:** Describe the type of work you want Radar to do. Radar builds a custom workflow for you. Each step is configured for how you like to get things done, giving you control where you want it and automating the rest. Keep it exactly this. Explain the parts (what a workflow is, who does the steps) in the sentences after it, never inside it. It runs on your computer and writes down everything it does.
 
 **The promise:** "You decide what matters. Radar runs the rest."
 
@@ -120,7 +120,7 @@ After the voice, sentence shape is what makes a page hard to read. A reader hold
 Before and after, from Radar's own pages:
 
 - Before: "Radar runs work for you with a team of AI agents: you describe how it should go, choose how much of it waits for you, and Radar does the rest, records every step and gets better at it on evidence."
-- After: "Describe the kind of work you want Radar to do. Radar builds a workflow for it. Each step is set up the way you like to get things done, so you keep control where you want it and Radar automates the rest."
+- After: "Describe the type of work you want Radar to do. Radar builds a custom workflow for you. Each step is configured for how you like to get things done, giving you control where you want it and automating the rest."
 
 - Before: "When an agent hits a usage limit, loses its login or keeps dying within seconds, the conductor holds that connection (or only that model on it, when the limit is the model's own): it starts nothing more on it (for a usage limit, until the reset), and moves the work to the next configuration on the role's list."
 - After: "Sometimes an agent can't work at all. It hit a usage limit, lost its login, or keeps failing within seconds. Radar then stops starting agents on that connection, and moves the work to the next model on the list. For a usage limit, it waits until the limit resets."

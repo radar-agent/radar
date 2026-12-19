@@ -282,8 +282,8 @@ export default function Home() {
                 {tagline}
               </h1>
               <p className="max-w-xl text-lg leading-relaxed text-[#d5ddd8]">
-                Describe the kind of work you want Radar to do. Radar builds a workflow for it, with each step done by an AI agent, a script
-                or you. You keep control where you want it, and Radar automates the rest.
+                Describe the type of work you want Radar to do. Radar builds a custom workflow for you. Each step is configured for how you
+                like to get things done, giving you control where you want it and automating the rest.
               </p>
               <p className="max-w-xl text-sm leading-relaxed text-radar-mist/80">
                 On the right is a real recorded run. Change who answers the customer, and play it again. Same work, less of it waiting for

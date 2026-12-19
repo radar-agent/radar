@@ -1,6 +1,6 @@
 # Vision
 
-Describe the kind of work you want Radar to do. Radar builds a workflow for it: a graph of steps, each one done by an AI agent, a script or you. Each step is set up the way you like to get things done, so you keep control where you want it and Radar automates the rest.
+Describe the type of work you want Radar to do. Radar builds a custom workflow for you. Each step is configured for how you like to get things done, giving you control where you want it and automating the rest.
 
 What's built is in the [README](../README.md) and [Architecture](ARCHITECTURE.md); what's next is in the [Roadmap](ROADMAP.md). This document is the why.
 
