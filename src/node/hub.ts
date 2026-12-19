@@ -29,7 +29,7 @@ import * as toolCalls from "../data/tables/tool-calls.ts";
 import * as workers from "../data/tables/workers.ts";
 import type { Ledger } from "../harness/harness.ts";
 import { parseRoute } from "../harness/routes.ts";
-import { loadConfig } from "../lib/config.ts";
+import { followConfig, loadConfig } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { RADAR_CMD } from "../lib/self.ts";
@@ -104,7 +104,20 @@ const runs = new Map<string, { role: string; tokens: number; effort: string | nu
 
 export function startHub(c: HubCtx, o: { port: number; host?: string }): Promise<{ port: number; close: () => void }> {
   const { key, cert } = hubCert(c.home);
-  const wc = (): WorkerCtx => ({ db: c.db, home: c.home, cfg: loadConfig(c.home), log: c.log });
+  // Settings changed while it runs apply to the next call; a config.json that doesn't load (a value it rejects, a file
+  // half-written) leaves the settings in use, so no run's calls fail on it.
+  const cfg = loadConfig(c.home);
+  let seen = 0;
+  let badConfig = "";
+  const wc = (): WorkerCtx => {
+    seen = followConfig(c.home, cfg, seen, (e) => {
+      if (e.message === badConfig) return;
+      badConfig = e.message;
+      c.log.warn("config.invalid", `config.json didn't load, so the hub keeps the settings in use: ${e.message}`);
+    });
+    return { db: c.db, home: c.home, cfg, log: c.log };
+  };
+  refuseStale(c);
   const server = createServer({ key, cert }, async (req, res) => {
     const url = new URL(req.url ?? "/", "https://hub");
     const path = url.pathname;
@@ -219,6 +232,17 @@ export function startHub(c: HubCtx, o: { port: number; host?: string }): Promise
       resolve({ port: typeof a === "object" && a ? a.port : o.port, close: () => server.close() });
     });
   });
+}
+
+/** Machines whose last poll came from another Radar version than this hub's: refused now, before their next poll says
+ *  so, so nothing is placed on them in between (the conductor reads `refused`). */
+function refuseStale(c: HubCtx) {
+  for (const m of machines.list(c.db)) {
+    if (m.kind !== "node" || !m.version || m.version === RADAR_VERSION || m.refused) continue;
+    const refused = versionMismatch({ version: m.version, protocol: NODE_PROTOCOL });
+    machines.patch(c.db, m.name, { refused });
+    event(c.db, `machine:${m.name}`, "machine_refused", null, { machine: m.name, why: refused, version: m.version, at: "hub start" });
+  }
 }
 
 /** Why a node's poll gets no work: another Radar version, or another protocol. Null when they match. */
