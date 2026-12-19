@@ -1,5 +1,0 @@
-### Added
-
-- `stepBackSkip`: pull request labels that hold a step-back. While a PR carries one (say `blocked-upstream`, for a PR failing the same checks as its base), its rounds still run and no step-back fires; when the label comes off, rounds count toward one again from zero. Radar now reads a PR's labels on GitHub and Gitea. Set it with `radar patch config config --stepBackSkip blocked-upstream`, or **Labels that hold a step-back** on the Settings page.
-- `gateScope`: what a review after the first reads. `since-last-pass` reviews only the commits since the last review, with that review's findings, instead of the whole change again, which cuts the gate's cost on long back-and-forths; a rebased branch is read whole again. The default, `branch`, reads the whole change every time. Each `gate` event names the commit a review read from. It's **What a second review reads** on the Settings page.
-- The development workflow's `decide` and `review` nodes take `skip` and `scope`. The shipped workflow leaves them unset, so the shadow compares with your settings; set one to see what a different value would have done.
