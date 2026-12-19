@@ -210,10 +210,22 @@ export type ModuleFields = {
   check?: (c: Ctx, values: Record_, id: string | null) => void;
   /** Stores the values given for record `id`, in the transaction that created or changed it. */
   apply: (c: Ctx, id: string, values: Record_) => void;
+  /** The values it holds for record `id`, shown with the record (`radar get`, the web API). Fields it leaves out aren't
+   *  shown. */
+  read?: (c: Ctx, id: string) => Record_;
 };
 export const RESOURCE_FIELDS = point<ModuleFields>("resource-fields");
 
 const moduleFields = (r: Resource): ModuleFields[] => RESOURCE_FIELDS.list().filter((m) => m.resource === r.name);
+
+/** The record with what the loaded modules hold for it. */
+function withModules(c: Ctx, r: Resource, v: Record_): Record_ {
+  const id = v.id ?? v.name;
+  if (id === undefined || id === null) return v;
+  let out = v;
+  for (const m of moduleFields(r)) if (m.read) out = { ...out, ...m.read(c, String(id)) };
+  return out;
+}
 
 /** A resource's fields: its own, then those the loaded modules add (one that repeats its own is ignored). */
 export function fieldsOf(r: Resource): Record<string, Field> {
@@ -1553,18 +1565,18 @@ export function perform(
       case "get": {
         const v = r.get(c, need());
         if (!v) throw new ResourceError(`no ${r.name} ${o.id}`);
-        return v;
+        return withModules(c, r, v);
       }
       case "create": {
         if (!r.create) throw new ResourceError(`can't create a ${r.name}: ${operations(r).create}`);
         const create = r.create.bind(r);
         const { own, mods } = splitInput(c, r, prepareInput(r, "create", o.input ?? {}), null);
-        if (!mods.length) return create(c, own);
+        if (!mods.length) return withModules(c, r, create(c, own));
         // What a module stores goes in with the record, or neither does.
         return tx(c.db, () => {
           const made = create(c, own);
-          for (const [m, values] of mods) m.apply(c, String(made.id), values);
-          return made;
+          for (const [m, values] of mods) m.apply(c, String(made.id ?? made.name), values);
+          return withModules(c, r, made);
         });
       }
       case "patch": {
@@ -1580,7 +1592,7 @@ export function perform(
           const { own, mods } = splitInput(c, r, input, need());
           const changed = Object.keys(own).length ? patch(c, need(), own) : cur;
           for (const [m, values] of mods) m.apply(c, need(), values);
-          return changed;
+          return withModules(c, r, changed);
         });
       }
       case "delete":

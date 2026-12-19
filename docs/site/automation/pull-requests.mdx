@@ -48,7 +48,7 @@ From each read, Radar sorts every pull request into one of five stages, checked 
 |---|---|---|
 | `ready` | Ready to merge | Approved, every required check passed, no conflict, and nothing open: it can go into the merge queue. |
 | `approved_blocked` | Approved, blocked | Approved, but a required check is failing, it conflicts, it's behind a base it must be up to date with, or a branch rule blocks it. |
-| `feedback` | Feedback | Changes requested, or an unresolved review thread, a bot's included. |
+| `feedback` | Feedback | Changes requested, or an unresolved review thread, a bot's included, that its reviewer hasn't signed off. |
 | `needs_review` | Needs review | Required checks passed, no conflict, nothing open, and no approval yet: it needs a reviewer. |
 | `other` | Everything else | Failing or conflicting with no approval, drafts, and pull requests whose checks are still running. |
 
@@ -56,7 +56,7 @@ GitHub says which checks the base branch requires, so a failing check it doesn't
 
 The **Can merge** tab lists every pull request your git host would merge right now, including approved ones under Feedback that still have an open review thread. `radar pr list --can-merge` lists the same.
 
-Threads count as they do for rounds (below): resolved and outdated ones don't, and neither do threads opened by outside accounts. It works the same on every git host. A pull request whose mergeability your git host hasn't worked out yet waits on "the git host is still working out mergeability".
+Threads count as they do for rounds (below): resolved and outdated ones don't, and neither do threads opened by outside accounts. A thread its reviewer has **signed off** doesn't count either: someone answered it, and the reviewer who opened it approved the pull request after that answer. Radar resolves such a thread on its own pull requests when it may reply on them ([`prPowers`](/docs/reference/config#prpowers) `push-reply`), so a branch rule that requires resolved threads doesn't hold up the merge. A reviewer who approved before the answer still has it to read, so the thread still counts. It works the same on every git host. A pull request whose mergeability your git host hasn't worked out yet waits on "the git host is still working out mergeability".
 
 The **Your review** tab lists the pull requests asking for your review right now: requested from you by name (not through a team), as your git host's own list has it. Once you review one, the host drops the request and it leaves the tab, though Radar still follows it. `radar pr list --review` lists the same.
 
@@ -79,7 +79,7 @@ When there are findings of the checked kinds, Radar queues the pull request's ow
 
 A run that stopped because the agent was down (a usage limit, a lost login) isn't a round. Before a worker starts on anything tied to a pull request (a round, a step-back, a review, or work stacked on its branch), Radar asks your git host once whether the pull request is still open. If it was merged or closed in the meantime, no worker starts: the ticket goes to Radar's backlog for it to decide (cancel it, or re-brief it onto another base), and no attempt is spent. If the git host doesn't answer, the work starts anyway.
 
-The worker answers what it fixed on each thread. It resolves a bot's thread once it's fixed, and leaves a person's thread for them to resolve. A finding it doesn't accept gets a reply with its reasons, and is skipped from then on. Rounds aren't put through the [review gate](/docs/automation/review-gate): the PR's own checks and reviewers judge them.
+The worker answers what it fixed on each thread. It resolves a bot's thread once it's fixed, and leaves a person's thread for them to resolve, or for Radar to resolve once they approve after the answer. A finding it doesn't accept gets a reply with its reasons, and is skipped from then on. Rounds aren't put through the [review gate](/docs/automation/review-gate): the PR's own checks and reviewers judge them.
 
 A [stream hold](/docs/automation/autonomy#hold-a-stream) doesn't stop rounds on a stream's open pull requests, unless it's held with `--all`. A pull request whose rounds a hold stops names the hold first in what it waits on.
 
@@ -92,6 +92,18 @@ radar repo set my-app --ignore_checks "nightly-audit,Deploy / *"
 ```
 
 A `*` matches anything, and case doesn't matter. A check named there starts no round, step-back or question when it fails, and a pull request red only on such checks counts as green (stage `ready` once approved). `radar pr show` still lists it as failing. Changing the list has every pull request in the repo read again. You don't have to edit it yourself: tell Radar "ignore that failing workflow" and it adds the check. Radar adds one only when you ask, never on its own judgement, and workers can't change it.
+
+### Folders that must stay in order
+
+Some folders only work when their files land in the order of their names, like database migrations. Two pull requests can each add one, and your git host merges both cleanly, but the one that merges second may now run before a migration that's already on the base. Name those folders in the repo's `ordered_paths`, and Radar checks every open pull request against its base:
+
+```sh
+radar repo set my-app --ordered_paths db/migrations
+```
+
+Say Sam's pull request adds `db/migrations/0005_order_notes.sql`, and then Alex's `0006_invoices.sql` merges first. Sam's pull request stops reading "ready to merge": it now conflicts with its base, and its next round rebases it and renames the migration to sort after `0006_invoices.sql`.
+
+Radar compares the names directly inside each folder (a file, or a folder holding one migration) as text, so numbered names need the same width (`0009` before `0010`); timestamps work as they are. It reads them from the repo's clone: it fetches the base at most every 5 minutes, and a pull request's branch only when the clone doesn't have its latest commit, so a newer migration on the base shows within about 5 minutes. A pull request from a fork isn't checked. Give several folders separated by commas, and an empty value to stop.
 
 ### Whose comments become work
 

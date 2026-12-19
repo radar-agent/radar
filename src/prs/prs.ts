@@ -61,12 +61,17 @@ import {
   type Awaits,
   actionable,
   beyondListed,
+  type Clash,
   clip,
-  counts,
+  conflicts,
+  feedbackThreads,
   type Item,
   isBot,
+  type Ledger,
   lastCounted,
+  openThread,
   type Read,
+  signedOff,
   triggerOf,
   triggersOf,
   verdicts,
@@ -153,10 +158,9 @@ const holdsMerge = (p: PrSnap) => {
   const requires = p.checks.some((c) => c.required);
   return (c: Check) => !requires || c.required === true;
 };
-const conflicts = (p: PrSnap) => p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY";
 /** Behind a base that must be up to date to merge (GitHub says BEHIND only where a branch rule requires it): no
  *  conflict, and no round unless its `behind` trigger is on. */
-const behind = (p: PrSnap) => !conflicts(p) && p.mergeState === "BEHIND";
+const behind = (p: Read) => !conflicts(p) && p.mergeState === "BEHIND";
 /** A check that holds up the merge fails. GitHub's UNSTABLE says none of the required ones does, listed or not. */
 const mergeFailing = (p: Read): boolean =>
   p.checks.some((c) => fails(c) && holdsMerge(p)(c)) ||
@@ -192,7 +196,13 @@ function waitingOn(
   if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha)
     return { settled: true, waiting: before.waiting, ...(before.awaits ? { awaits: before.awaits } : {}) };
   // A conflict reaches here only once it's out of rounds, as a failing check does below.
-  if (conflicts(p)) return { settled: false, waiting: `conflicts with ${p.baseRef}: needs a rebase, left to you` };
+  if (conflicts(p))
+    return {
+      settled: false,
+      waiting: p.clashes?.length
+        ? `conflicts with ${p.baseRef} where git sees none (${p.clashes.map((x) => x.text).join(" ")}): left to you`
+        : `conflicts with ${p.baseRef}: needs a rebase, left to you`,
+    };
   if (behind(p))
     return { settled: false, waiting: `behind ${p.baseRef}, which must be up to date to merge: update the branch, left to you` };
   if (p.mergeable !== "MERGEABLE") return { settled: false, waiting: "the git host is still working out mergeability" };
@@ -226,7 +236,8 @@ function waitingOn(
  *  - ready: the forge would merge it (canMerge), and no open feedback: it can go into the merge queue;
  *  - approved_blocked: approved, but a required check fails, it conflicts, it's behind a base it must be up to date
  *    with, or (nothing else open) the forge blocks it for a rule of its own;
- *  - feedback: changes requested, or an unresolved review thread (a bot's too) from someone with standing in the repo;
+ *  - feedback: changes requested, or an unresolved review thread (a bot's too) from someone with standing in the repo
+ *    that its opener hasn't signed off (approved after it was answered);
  *  - needs_review: required checks passed, mergeable, nothing open, and no approval yet: it needs a reviewer;
  *  - other: the rest (failing or conflicting without an approval, a draft, checks still running, mergeability unknown). */
 export const PR_STAGES = ["ready", "approved_blocked", "feedback", "needs_review", "other"] as const;
@@ -246,7 +257,7 @@ export function prStage(p: Read): PrStage {
   const feedback =
     p.reviewDecision === "CHANGES_REQUESTED" ||
     [...verdicts(p).values()].some((r) => r.state === "CHANGES_REQUESTED") ||
-    p.threads.some((t) => !t.isResolved && !t.isOutdated && !!t.comments[0] && counts(t.comments[0]));
+    feedbackThreads(p).length > 0;
   const approved = p.reviewDecision === "APPROVED";
   if (canMerge(p) && !feedback) return "ready";
   if (approved && (mergeFailing(p) || conflicts(p) || behind(p))) return "approved_blocked";
@@ -267,8 +278,8 @@ export function prStates(row: Pick<PrRow, "state" | "status">): string[] {
   const open = [...s.items, ...(s.unworked ?? [])];
   const out = ["open"];
   if (p.isDraft) out.push("draft");
-  if (p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY") out.push("conflict");
-  else if (p.mergeState === "BEHIND") out.push("behind");
+  if (conflicts(p)) out.push("conflict");
+  else if (behind(p)) out.push("behind");
   if (mergeFailing(p)) out.push("failing");
   if (optionalFailing(p).length) out.push("failing-optional");
   if (p.checks.some((c) => c.state === "pending")) out.push("checks-running");
@@ -402,6 +413,7 @@ export function syncPrs(c: PrCtx): SyncReport {
 
   // Full reads only for what moved.
   const changed: PrRef[] = [];
+  const clashes = new Map<string, Clash[]>();
   for (const [, s] of seen) {
     const fp = fingerprint(s.snap);
     // A new PR's switch: ours (opened or adopted) by prShepherd; one asking for your review by prReviews.
@@ -409,7 +421,13 @@ export function syncPrs(c: PrCtx): SyncReport {
     // A stored read without mergeability is read again, once, in full.
     const stored = getPr(c.db, prKey(s.snap));
     const unmerged = !!stored && prStatus(stored)?.snap.mergeable === undefined;
-    if ((upsert(c.db, s.snap, s.kind, s.repo.name, fp, shepherd).changed || unmerged) && s.snap.state === "OPEN") changed.push(ref(s.snap));
+    // A clash comes from the base moving, which changes nothing the forge says about the PR: one found or gone is a
+    // change too.
+    const open = s.snap.state === "OPEN";
+    if (open) clashes.set(prKey(s.snap), clashesOf(c, s.repo, s.snap));
+    const clashed =
+      open && !!stored && !sameClashes((prStatus(stored)?.snap as Read | undefined)?.clashes, clashes.get(prKey(s.snap)) ?? []);
+    if ((upsert(c.db, s.snap, s.kind, s.repo.name, fp, shepherd).changed || unmerged || clashed) && open) changed.push(ref(s.snap));
     else if (s.snap.state !== "OPEN") prs.patch(c.db, prKey(s.snap), { fingerprint: fp });
   }
   const full = changed.length ? c.gh.details(changed) : [];
@@ -425,7 +443,8 @@ export function syncPrs(c: PrCtx): SyncReport {
     }
     // The full read carries no mergeability on GitHub: the one asked apart, above, goes with it.
     const read = full.find((f) => prKey(f) === key);
-    const snap = read && leftRed({ ...read, ...merge.get(key) }, s.repo);
+    const found = clashes.get(key) ?? [];
+    const snap = read && leftRed({ ...read, ...merge.get(key), ...(found.length ? { clashes: found } : {}) }, s.repo);
     if (!snap) {
       // Unchanged since the last read: nothing to decide, but "read at" moves.
       prs.touchReadAt(c.db, key, nowMs());
@@ -447,6 +466,25 @@ export function syncPrs(c: PrCtx): SyncReport {
   followBaseBuilds(c, actor);
   return report;
 }
+
+/** Conflicts with its base the git host doesn't see, by a module's rule (the ordered module: a file added in a folder
+ *  whose names must sort in order, that now sorts before one the base gained). Asked on every read of an open PR, so
+ *  each answers from what it keeps, and fetches no more than it must; one that fails is logged and counts nothing. */
+export type ClashRule = { by: string; find: (c: { db: Db; log: Logger; repo: Repo }, pr: PrSnap) => Clash[] };
+export const PR_CLASHES = point<ClashRule>("pr-clashes");
+
+function clashesOf(c: PrCtx, repo: Repo, pr: PrSnap): Clash[] {
+  return PR_CLASHES.list().flatMap((r) => {
+    try {
+      return r.find({ db: c.db, log: c.log, repo }, pr);
+    } catch (e) {
+      c.log.warn("pr.clash_failed", `${r.by} on ${prKey(pr)}: ${(e as Error).message}`);
+      return [];
+    }
+  });
+}
+const sameClashes = (a: Clash[] | undefined, b: Clash[]) =>
+  JSON.stringify((a ?? []).map((x) => [x.key, x.text])) === JSON.stringify(b.map((x) => [x.key, x.text]));
 
 /** The read with each failing check the person leaves red in its repo (ignore_checks) marked: it starts no round,
  *  step-back or ask, and a PR red only on such checks reads as green. */
@@ -480,6 +518,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   }
   if (snap.changedFiles === 0) return emptyPr(c, actor, row, snap, a.all);
   withdrawCleared(c.db, actor, row.key, a.all);
+  resolveSignedOff(c, actor, row, snap, done);
   const t0 = row.ticket ? getTicket(c.db, row.ticket) : null;
   // Waiting on a decision: the person's on closing it (superseded, or nothing beyond its base), or the lead's on its
   // last round's case (already-done, propose). No round, step-back or escalation until it's made; new findings wait
@@ -1386,6 +1425,29 @@ export function resolveThread(c: { db: Db; cfg: Config; gh: Forge }, actor: Acto
   rereadAfterWrite(c.db, row.key);
   dispose(c.db, row.key, `thread:${t.id}:${lastCounted(t)?.id}`, "fixed");
   event(c.db, actor, "pr_resolved", row.ticket, { pr: row.key, thread: t.id });
+}
+
+/** Resolves the threads on one of Radar's own PRs that their openers signed off (approved after the answer), where
+ *  Radar may reply on PRs: the reviewer's approval settles them, and a branch rule may require every thread resolved to
+ *  merge. Once each: one the forge refuses is logged and left. */
+function resolveSignedOff(c: PrCtx, actor: Actor, row: PrRow, snap: Read, done: Ledger): void {
+  if (c.cfg.prPowers !== "push-reply") return;
+  for (const t of snap.threads.filter((x) => openThread(x) && signedOff(snap, x))) {
+    const key = `signed-off:${t.id}`;
+    if (done.has(key)) continue;
+    let why: string | null = null;
+    try {
+      c.gh.resolve(t.id);
+    } catch (e) {
+      why = (e as Error).message;
+      c.log.warn("pr.resolve_failed", `${row.key} thread ${t.id}: ${why}`);
+    }
+    dispose(c.db, row.key, key, why ? "resolve-failed" : "resolved", why ?? `${t.comments[0]?.author} approved after it was answered`);
+    if (!why) {
+      rereadAfterWrite(c.db, row.key);
+      event(c.db, actor, "pr_resolved", row.ticket, { pr: row.key, thread: t.id, why: "signed off" });
+    }
+  }
 }
 
 /** A comment on one of Radar's own PRs, its screenshots and recordings hosted on the repo. */
