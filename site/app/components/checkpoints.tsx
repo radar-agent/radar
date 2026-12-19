@@ -76,7 +76,7 @@ export const CHECKPOINTS: Row[] = [
       { label: "Everything", means: "Radar changes a workflow's steps too, and tells you why.", waits: false },
     ],
     def: 1,
-    href: "/docs/automation/flows#who-may-change-what",
+    href: "/docs/automation/flows#who-can-change-what",
   },
   {
     id: "improve",

@@ -3,24 +3,24 @@ title: Local models
 description: Run Radar's agents on an AI model on your own computer, so your code stays home.
 ---
 
-An AI model running on your own computer costs nothing per use and never sends your code anywhere. Point Radar at it, and research, reviews or all the work can run there. Keep a hosted model behind it, and Radar moves a task to the hosted one when the local model isn't up to it.
+An AI model running on your own computer costs nothing per use, and it never sends your code anywhere. Point Radar at it, and research, reviews or all of your work can run there. Keep a hosted model behind it as well. Radar then moves a task to the hosted model when the local one isn't up to it.
 
 **Assumes** the [quickstart](/docs/quickstart). **Needs** pi (`npm install -g @earendil-works/pi-coding-agent`) and a model server with an OpenAI-compatible API, serving a model that can call tools.
 
-Say you have a desktop with a good graphics card running Ollama. You add it to Radar, test it on a small task, and give it all the research. Coding stays on your Claude subscription. A month later your research has cost nothing, and none of it left the building.
+Say you have a desktop with a good graphics card, running Ollama. You add it to Radar, test it on a small task, and give it all the research. Coding stays on your Claude subscription. A month later, your research has cost nothing, and none of it left the building.
 
 ## How it works
 
-Local models run through **pi**, one of the AI coding tools (harnesses) Radar can run its agents in. Claude Code, Codex and Grok Build can't reach a server you run. You add your model server to Radar once; its models become configurations named `pi/<server>/<model>`, such as `pi/ollama/qwen3-coder:30b`, and you put them in a role's list like any other ([Hosted models](/docs/integrations/hosted-models#the-words-on-this-page) explains the words).
+Local models run through **pi**, one of the AI coding tools (harnesses) Radar runs its agents in. It's the only harness that can reach a server you run. You add your model server to Radar once. Its models become configurations named `pi/<server>/<model>`, such as `pi/ollama/qwen3-coder:30b`. You put them in a role's list like any other configuration. [Hosted models](/docs/integrations/hosted-models#what-a-configuration-is) explains the words.
 
-Nothing but the agent's own traffic to your server leaves your machine, and a server you run counts as **not trained on** for the [privacy switch](/docs/integrations/hosted-models#keep-your-code-away-from-models-that-train-on-it).
+The only traffic that leaves your machine is the agent's own traffic to your server. A server you run counts as **not trained on** for the [privacy switch](/docs/integrations/hosted-models#keep-your-code-away-from-models-that-train-on-it).
 
 ## Servers that work
 
 | Server | Default address | Start it |
 |---|---|---|
-| Ollama | `http://127.0.0.1:11434/v1` | `ollama serve`; pull a model with tool calling (`qwen3-coder`, `gpt-oss`) and raise its context (`OLLAMA_CONTEXT_LENGTH=32768`) |
-| LM Studio | `http://127.0.0.1:1234/v1` | start the server in LM Studio's Developer tab, with a model loaded |
+| Ollama | `http://127.0.0.1:11434/v1` | `ollama serve`. Pull a model with tool calling (`qwen3-coder`, `gpt-oss`) and raise its context (`OLLAMA_CONTEXT_LENGTH=32768`) |
+| LM Studio | `http://127.0.0.1:1234/v1` | Start the server in LM Studio's Developer tab, with a model loaded |
 | llama.cpp | `http://127.0.0.1:9931/v1` | `llama serve -ngl all -c 32768` (models load on demand) |
 | vLLM | `http://127.0.0.1:8000/v1` | `vllm serve <model> --enable-auto-tool-choice --tool-call-parser <parser>` |
 
@@ -58,7 +58,13 @@ Saved ollama. Its models are pi/ollama/<model>, switched on; check one: radar mo
 
 </Output>
 
-`--model <id>:<context>` names a model and its context window, in tokens (how much it can read at once): 32768 if you leave it out, and at least 4096. Repeat it for more models. `--key` gives a server that wants an API key its key, and `--name` a display name. The server's id is lowercase letters, digits and dashes, and can't be one of pi's hosted providers (`openai`, `openrouter`…). The server goes into pi's own `models.json` (`~/.pi/agent/`), so pi on its own can use it too.
+`--model <id>:<context>` names a model and its context window, in tokens. The context window is how much the model can read at once. It's 32768 if you leave it out, and it must be at least 4096. Repeat `--model` for more models.
+
+- `--key` gives the server its API key, if it wants one.
+- `--name` gives it a display name.
+- The server's id is lowercase letters, digits and dashes. It can't be one of pi's hosted providers (`openai`, `openrouter`…).
+
+Radar adds the server to pi's own `models.json` (`~/.pi/agent/`), so pi on its own can use it too.
 
 </Step>
 <Step>
@@ -69,7 +75,7 @@ Saved ollama. Its models are pi/ollama/<model>, switched on; check one: radar mo
 radar models test pi/ollama/qwen3-coder:30b
 ```
 
-The test runs one small task that needs a tool call, which is what local models most often get wrong, and prints the time it took. If it fails, try a larger model or a longer context before routing real work to it. If it prints `not tested: <reason>`, the configuration is switched off: switch it on (`radar models enable pi/ollama/qwen3-coder:30b`) and test again.
+The test runs one small task that needs a tool call, because tool calls are what local models most often get wrong. Then it prints the time it took. If it fails, try a larger model or a longer context before you route real work to it. If it prints `not tested: <reason>`, the configuration is switched off. Switch it on with `radar models enable pi/ollama/qwen3-coder:30b`, and test again.
 
 </Step>
 <Step>
@@ -124,19 +130,19 @@ The server's models are switched on, and each role lists them first. The next ta
 
 ## When a local model isn't enough
 
-A small model can loop or stall on a task a frontier model (the largest hosted models) finishes in minutes. Radar treats a model on your own server as small, and gives it narrower work:
+A small model can loop or stall on a task that a frontier model finishes in minutes. Frontier models are the largest hosted models. Radar treats a model on your own server as small, and gives it narrower work:
 
-1. **A frontier model plans first.** Before a small model codes, a read-only pass on a frontier model writes the plan: the files, the change, the test, and roughly how big it should be. The small model carries it out.
-2. **Code checks before review.** Radar checks that the commits are on the task's branch and that the change stays inside the plan's files and near its size. A miss goes straight back with the reason, without spending a reviewer.
-3. **It moves early.** A run that lasts past [`smallRunMinutes`](/docs/reference/config#smallrunminutes) (25 minutes by default; 0 for no limit), a second failed check, or one blocked review moves the task to a frontier configuration. The task is labelled `escalated` and doesn't run on a small model again.
+1. **A frontier model plans first.** Before a small model writes code, a frontier model writes the plan, without editing anything. The plan names the files, the change, the test, and roughly how big the change should be. The small model carries it out.
+2. **Code checks come before review.** Radar checks that the commits are on the task's branch. It also checks that the change stays inside the plan's files and near its planned size. A miss goes straight back with the reason, without spending a reviewer.
+3. **The task moves early.** Radar moves the task to a frontier configuration after any of these: a run longer than [`smallRunMinutes`](/docs/reference/config#smallrunminutes), a second failed check, or one blocked review. `smallRunMinutes` is 25 by default, and 0 means no limit. The task is labelled `escalated`, and it doesn't run on a small model again.
 
-A small model that types its `radar done` in its last message instead of running it has still handed back: Radar applies that one command, and the change goes through the [review gate](/docs/automation/review-gate#how-it-works) as usual.
+Sometimes a small model types `radar done` in its last message instead of running it. That still counts as handing the work back. Radar runs that one command for it, and the change goes through the [review gate](/docs/automation/review-gate#how-it-works) as usual.
 
-Keeping a hosted model in the list, as above, is what gives it somewhere to go. If your server runs a model you trust with bigger work, tag it `frontier` and Radar treats it like any other: `radar models note pi/vllm/big-model "strong enough for whole features" --tag frontier`. A hosted model tagged `small` gets the small-model treatment.
+Keep a hosted model in the list, as in the example above. That gives the task somewhere to go. If your server runs a model you trust with bigger work, tag it `frontier`, and Radar treats it like any other model: `radar models note pi/vllm/big-model "strong enough for whole features" --tag frontier`. It works the other way too. A hosted model tagged `small` gets the small-model treatment.
 
 ## A GPU on another computer
 
-If the model server runs on another machine, make that machine a [worker machine](/docs/scaling/worker-machine) and add the server there with `radar models server add`. The hub then sees its models (`radar machine list` shows `its servers: pi/llamacpp/local`), and you route a role to one on the hub as above. Work that needs it runs on that machine.
+If the model server runs on another machine, make that machine a [worker machine](/docs/scaling/worker-machine). Then add the server there with `radar models server add`. The hub then sees its models, and `radar machine list` shows them as `its servers: pi/llamacpp/local`. Route a role to one of them on the hub, as above. Work that needs that model runs on that machine.
 
 ## Remove a server
 
@@ -144,7 +150,7 @@ If the model server runs on another machine, make that machine a [worker machine
 radar models server remove ollama
 ```
 
-It comes out of pi's `models.json`. Take it out of any role's list too (`radar models route '*' …`).
+Radar takes it out of pi's `models.json`. Take it out of any role's list too, with `radar models route '*' …`.
 
 ## Next
 

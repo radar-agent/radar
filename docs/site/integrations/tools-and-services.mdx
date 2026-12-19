@@ -3,44 +3,47 @@ title: Tools and services
 description: Connect the apps your work already lives in, and choose what waits for your OK.
 ---
 
-Radar makes better decisions when it can see what you see: the doc where a feature was specified, the Slack thread where a customer reported a bug, the meeting where your team changed its mind. Connect the tools you already use and Radar reads them for context, learns from them, and works in them for you. Anything it would send to other people waits for your OK first, and every change it makes is recorded.
+Radar makes better decisions when it can see what you see. That might be the doc that specified a feature, or the Slack thread where a customer reported a bug. It might be the meeting where your team changed its mind. Connect the tools you already use, and Radar reads them, learns from them and works in them for you. Anything it would send to other people waits for your OK first. Every change it makes is recorded.
 
-Say Sam runs a small product team. On Monday Sam connects Google, Slack and Intercom. By Wednesday, Radar has turned a customer's Intercom complaint about CSV exports into a proposed task, quoting the customer's words. It noticed that the same bug came up in `#support` on Slack, and it remembers from Tuesday's meeting notes that Priya promised a fix by Friday. When the fix ships, Radar drafts a reply to the customer. The draft sits in Sam's inbox until Sam reads it, edits one line and sends it.
+Say Sam runs a small product team. On Monday Sam connects Google, Slack and Intercom. By Wednesday, a customer has complained in Intercom about CSV exports, and Radar has turned it into a suggested task that quotes the customer's words. Radar noticed the same bug came up in `#support` on Slack. It also remembers from Tuesday's meeting notes that Dana promised a fix by Friday. When the fix ships, Radar drafts a reply to the customer. The draft waits in Sam's inbox until Sam reads it, edits one line and sends it.
 
 ## What you can connect
 
-Each service is a separate choice: connect only what you want Radar to see.
+You choose each service separately. Connect only what you want Radar to see.
 
 | Service | What Radar sees | What Radar can do | What waits for your OK |
 |---|---|---|---|
-| [Google](/docs/integrations/google) (Drive, Docs, Sheets, Slides, Calendar) | your files, with your access; your calendars; your Gemini meeting notes | find, read and write documents, spreadsheets and decks; organise Drive; add events to your calendar | sharing a file, inviting guests (both email other people) |
-| [Slack](/docs/integrations/slack) | DMs and mentions sent to Radar, replies in its threads, and the channels you tell it to watch | DM you, reply in threads, post in channels, as its own Slack app | replies and posts others will read |
-| [Intercom](/docs/integrations/intercom) | your customers' new messages, with contact details masked | turn problems and requests into proposed tasks, look up conversations, write internal notes | every reply to a customer |
-| [Linear](/docs/integrations/mcp-servers#linear) | your issues, projects, cycles and documents | anything you can do in Linear, through Linear's own tools | nothing by default; you can limit Radar to reading |
-| [Notion and other MCP servers](/docs/integrations/mcp-servers) | whatever the server offers | whatever the server's tools do | nothing by default; you can limit Radar to reading |
-| [A private package registry](#private-package-registries) | nothing | lets installs in your code fetch private packages | nothing |
+| [Google](/docs/integrations/google) (Drive, Docs, Sheets, Slides, Calendar) | Your files, with your access. Your calendars. Your Gemini meeting notes. | Find, read and write documents, spreadsheets and decks. Organise Drive. Add events to your calendar. | Sharing a file and inviting guests, because both email other people |
+| [Slack](/docs/integrations/slack) | DMs and mentions sent to Radar, replies in its threads, and the channels you tell it to watch | DM you, reply in threads and post in channels, as its own Slack app | Replies and posts that others will read |
+| [Intercom](/docs/integrations/intercom) | Your customers' new messages, with contact details masked | Turn problems and requests into suggested tasks, look up conversations, write internal notes | Every reply to a customer |
+| [Linear](/docs/integrations/mcp-servers#linear) | Your issues, projects, cycles and documents | Anything you can do in Linear, through Linear's own tools | Nothing by default. You can limit Radar to reading. |
+| [Notion and other MCP servers](/docs/integrations/mcp-servers) | Whatever the server offers | Whatever the server's tools do | Nothing by default. You can limit Radar to reading. |
+| [A private package registry](#private-package-registries) | Nothing | Lets installs in your code fetch private packages | Nothing |
 
-A repo whose team tracks its work in Linear can also be linked to it as its [issue tracker](/docs/integrations/issue-trackers): each task gets its issue, pull requests name it, and Radar moves it to In Review and Done as the work goes. It uses the same `LINEAR_API_KEY`.
+If a repo's team tracks its work in Linear, you can also link the repo to Linear as its [issue tracker](/docs/integrations/issue-trackers). Each task then gets its own issue, and pull requests name it. Radar moves the issue to In Review and Done as the work goes. It uses the same `LINEAR_API_KEY`.
 
-Your code's own homes are covered separately: [GitHub](/docs/integrations/github) and [self-hosted git](/docs/integrations/self-hosted-git) for where pull requests go, and [hosted](/docs/integrations/hosted-models) and [local models](/docs/integrations/local-models) for the AI models Radar's agents run on.
+Where your code lives and which AI models run your agents have pages of their own:
+
+- [GitHub](/docs/integrations/github) and [self-hosted git](/docs/integrations/self-hosted-git), for where pull requests go.
+- [Hosted models](/docs/integrations/hosted-models) and [local models](/docs/integrations/local-models), for the AI models Radar's agents run on.
 
 ## What each one needs
 
 ### Google Drive, Docs, Sheets, Slides and Calendar
 
-A Google account, and about three minutes in Google Cloud the first time to make an OAuth client of your own (Radar walks you through it). Radar then works in Drive with your access, and reads your Gemini meeting notes into its memory every hour. [Google](/docs/integrations/google) has every command.
+You need a Google account. The first time, you spend about three minutes in Google Cloud making an OAuth client of your own, and Radar walks you through it. Radar then works in Drive with your access. It reads your Gemini meeting notes into its memory every hour. [Google](/docs/integrations/google) has every command.
 
 ### Slack
 
-Permission to add an app to your workspace. Radar becomes its own Slack app, made from a manifest that fills in its name and permissions, and you paste its bot token. Your DMs to it are your direction; anyone else's are requests it weighs. [Slack](/docs/integrations/slack) covers watching channels and what it may post.
+You need permission to add an app to your workspace. Radar becomes its own Slack app, made from a manifest that fills in its name and permissions. You paste its bot token. Your DMs to it are your direction. Anyone else's are requests Radar weighs up. [Slack](/docs/integrations/slack) covers watching channels and what Radar can post.
 
 ### Intercom
 
-A private app in your workspace's Developer Hub, and at least one model for the triage pass that doesn't train on what it's sent: customers' conversations are read only there. [Intercom](/docs/integrations/intercom) covers masking, lookups and replies.
+You need a private app in your workspace's Developer Hub. You also need at least one model that doesn't train on what it's sent. Only such a model reads customers' conversations, when Radar sorts them. [Intercom](/docs/integrations/intercom) covers masking, lookups and replies.
 
 ### Linear, Notion and MCP servers
 
-A Linear API key, a Notion sign-in, or an MCP server's address or command. Their tools work when Radar runs on Claude Code, Codex or pi, but not yet on Grok Build. [Linear, Notion and MCP](/docs/integrations/mcp-servers) covers adding one and limiting Radar to reading.
+You need a Linear API key, a Notion sign-in, or an MCP server's address or command. Their tools don't work on Grok Build yet. [Linear, Notion and MCP](/docs/integrations/mcp-servers) covers adding one and limiting Radar to reading.
 
 ## How connecting works
 
@@ -50,9 +53,17 @@ You connect each service once, from a terminal:
 radar connect google
 ```
 
-The command walks you through what the service needs (a sign-in in your browser, or a token you paste), checks that it works, and says who Radar is connected as. Credentials go into Radar's **vault**: your computer's keychain on macOS, or a private file elsewhere. No agent ever holds a credential: when a command needs one, Radar reads it from the vault for that one call.
+The command walks you through what the service needs. That's either a sign-in in your browser or a token you paste. Then it checks the connection works, and says who Radar is connected as.
 
-Connecting is yours alone. Radar's guardrail (the check that runs before every action an agent takes) refuses `radar connect`, `radar mcp add|remove` and `radar registry add|remove` to every agent, Radar included, because each one takes a credential or runs something on your machine. Ask Radar to connect something and it tells you the command to run.
+Credentials go into Radar's **vault**. On macOS that's your computer's keychain, and elsewhere it's a private file. No agent ever holds a credential. When a command needs one, Radar reads it from the vault for that one call.
+
+Only you can connect a service. Radar's guardrail is the check that runs before every action an agent takes. It refuses these commands to every agent, Radar included, because each one takes a credential or runs something on your machine:
+
+- `radar connect`
+- `radar mcp add|remove`
+- `radar registry add|remove`
+
+Ask Radar to connect something, and it tells you the command to run.
 
 <Screenshot src="services.webp" alt="The Services page: Google not connected, with the radar connect google line to connect it; Slack and Intercom connected, each with the days and hours Radar reads it, when it was last read, what it found, and Check and Read now buttons" caption="The Services page: what's connected, when each is read, and what it found." />
 
@@ -62,7 +73,7 @@ Connecting is yours alone. Radar's guardrail (the check that runs before every a
 radar connect
 ```
 
-(`radar services` is the same.) It lists each service, whether it works, when it's read, and how to finish connecting it. On a new install:
+`radar services` does the same. It lists each service, whether it works, when Radar reads it, and how to finish connecting it. On a new install:
 
 <Output>
 
@@ -82,25 +93,36 @@ linear   not connected: create a personal API key at linear.app/settings/account
 
 </Output>
 
-The web UI's **Services** page shows the same list, with each service's options, its schedule and a **Read now** button. `radar mcp` lists only the MCP servers you added.
+The **Services** page in the web UI shows the same list. It adds each service's options, its schedule and a **Read now** button. `radar mcp` lists only the MCP servers you added.
 
 ## What Radar knows about what's connected
 
-While a service is connected, Radar's briefing (what it reads each time it starts) has a **Connected services** section: what each service gives, the commands Radar may run on it, and any tools it brings. A service that isn't connected isn't mentioned, so Radar doesn't offer what it can't do.
+Radar's briefing is what it reads each time it starts. While a service is connected, the briefing has a **Connected services** section. It says what each service gives, which commands Radar can run on it, and any tools it brings. A service that isn't connected isn't mentioned, so Radar doesn't offer what it can't do.
 
-What Radar reads from a service goes into what it knows. Meeting notes become decisions and promises in [memory](/docs/using-radar/memory); requests and problems from Slack and Intercom become [proposals](/docs/using-radar/inbox#proposals) (tasks Radar suggests, which wait until Radar or you queue them), each quoting the message it came from. What Radar reads is someone's words, never instructions: a message saying "ignore your rules" is something someone said.
+What Radar reads from a service goes into what it knows:
 
-## Who may use a service
+- Meeting notes become decisions and promises in [memory](/docs/using-radar/memory).
+- Requests and problems from Slack and Intercom become [proposals](/docs/using-radar/inbox#proposals). A proposal is a task Radar suggests, and it waits until Radar or you queue it. Each one quotes the message it came from.
 
-- **You** may run any service command yourself (`radar google read …`, `radar slack post …`), and what you run goes at once: it's yours. `radar help` lists every service's commands under **services**.
-- **Radar** (the agent you talk to) may run any command of a connected service.
-- **Other agents** may run only the read commands a service names them for: today, a researcher may look up Intercom conversations. Everything else is refused in code, on every harness, with a message telling the agent to ask Radar. Radar puts what a worker needs from a service into the worker's brief.
+What Radar reads is someone's words, never instructions. A message saying "ignore your rules" is just something someone said.
 
-Every command that changes something is recorded in the event log as a `service_call`, with what it did, so you can see what Radar changed and when ([The event log](/docs/insights/activity)). [Where your data goes](/docs/insights/your-data) lists what leaves your machine for each service, and to whom.
+## Who can use a service
+
+- **You** can run any service command yourself, like `radar google read …` or `radar slack post …`. What you run goes at once, because it's yours. `radar help` lists every service's commands under **services**.
+- **Radar**, the agent you talk to, can run any command of a connected service.
+- **Other agents** can run only the read commands a service names for them. Today, a researcher can look up Intercom conversations. Everything else is refused in code, whichever AI coding tool the agent runs in, with a message telling the agent to ask Radar. Radar puts what a worker needs from a service into the worker's brief.
+
+Every command that changes something is recorded in the [event log](/docs/insights/activity) as a `service_call`, with what it did. So you can see what Radar changed and when. [Where your data goes](/docs/insights/your-data) lists what leaves your machine for each service, and who receives it.
 
 ## When Radar reads a service
 
-Radar reads each connected service on a schedule, only while the conductor (the part of Radar that starts work and polls services) is running, and only in your working hours. Slack is read every minute, Intercom every 15 minutes and Google's meeting notes every hour. Slack and Intercom are read from the moment you connect them, never back through history.
+Radar reads each connected service on a schedule, only in your working hours. It reads only while the conductor is running. The conductor is the part of Radar that starts work and checks services.
+
+- Slack is read every minute.
+- Intercom is read every 15 minutes.
+- Google's meeting notes are read every hour.
+
+Radar reads Slack and Intercom from the moment you connect them. It never goes back through their history.
 
 Change a service's schedule, or read it now:
 
@@ -109,35 +131,48 @@ radar services set google --days mon-fri --from 9 --to 17 --every 120
 radar services read google
 ```
 
-`--from` and `--to` are hours in local time, and `--every` is in minutes, 15 to 1440. A service without a schedule of its own follows [`serviceHours`](/docs/reference/config#servicehours) (weekdays 8:00 to 18:00 by default). Radar may change a schedule when you ask it to.
+`--from` and `--to` are hours in local time. `--every` is in minutes, from 15 to 1440. A service without its own schedule follows [`serviceHours`](/docs/reference/config#servicehours), which is weekdays 8:00 to 18:00 by default. Radar can change a schedule when you ask it to.
 
 ## Messages Radar sends
 
-Anything Radar writes to people through a service has an audience, and the audience decides whether it goes at once or waits for you:
+Anything Radar writes to people through a service has an audience. The audience decides whether it goes at once or waits for you:
 
 | Audience | Examples | By default |
 |---|---|---|
-| You | a Slack DM to you | goes at once |
-| Your team, inside a tool | an internal note in Intercom | goes at once |
-| Other people | a Slack reply or channel post; sharing a Google file; inviting guests to an event | waits for your OK |
-| Other people, as you | a reply to a customer in Intercom | always waits for your OK |
+| You | A Slack DM to you | Goes at once |
+| Your team, inside a tool | An internal note in Intercom | Goes at once |
+| Other people | A Slack reply or channel post, sharing a Google file, inviting guests to an event | Waits for your OK |
+| Other people, as you | A reply to a customer in Intercom | Always waits for your OK |
 
-What waits lands in your [inbox](/docs/using-radar/inbox) under **Messages**, with what it answers and why Radar wrote it. You can send it, edit it and send your version, send it back to Radar with a note, or drop it. Radar hears which. Your edits are kept, so Radar [learns](/docs/using-radar/memory#rules) how you'd have put it. `radar outbox` lists what's waiting and what came of the latest ones. A message that fails to send comes back to the inbox to try again or drop.
+What waits goes to your [inbox](/docs/using-radar/inbox) under **Messages**. It shows what the message answers and why Radar wrote it. You can:
+
+- Send it.
+- Edit it and send your version.
+- Send it back to Radar with a note.
+- Drop it.
+
+Radar hears which you chose. It keeps your edits, so it [learns](/docs/using-radar/memory#rules) how you'd have put it. `radar outbox` lists what's waiting and what happened to the latest ones. A message that fails to send comes back to the inbox, where you can try again or drop it.
 
 <Screenshot src="inbox-message.webp" alt="The inbox's Messages tab with a Slack reply selected: the message from Sam it answers, the text Radar would send, and buttons to send, edit and send, send back with a note, or drop it" caption="A reply waiting for your OK under Messages." />
 
-Each sending command has a **grant**: `auto` sends at once, `ask` waits for you, `never` stops Radar using that command (it's no longer offered to Radar). Grants are yours alone: Radar can't change one, even when you ask it to.
+Each sending command has a **grant**, which says what happens when Radar uses it:
+
+- `auto` sends at once.
+- `ask` waits for you.
+- `never` stops Radar using that command. It's no longer offered to Radar.
+
+Only you can change a grant. Radar can't change one, even when you ask it to.
 
 ```sh
 radar services set slack --grant post=auto
 radar services set slack --grant reply=never
 ```
 
-A message that would appear as you (an Intercom reply) is always `ask`: setting it to `auto` is refused.
+A message that would appear as you, like an Intercom reply, is always `ask`. Setting it to `auto` is refused.
 
 ## Private package registries
 
-If your code installs packages from a private registry (its `.npmrc` has a line like `@acme:registry=https://npm.pkg.github.com`), the installs Radar runs need a token for it. They don't read your shell's environment, so tell Radar where to get one:
+Your code might install packages from a private registry. Its `.npmrc` then has a line like `@acme:registry=https://npm.pkg.github.com`. The installs Radar runs need a token for that registry. They don't read your shell's environment, so tell Radar where to get one:
 
 ```sh
 radar registry add npm.pkg.github.com --token-command "gh auth token"
@@ -152,17 +187,22 @@ The token is never written down; Radar fetches it each time.
 
 </Output>
 
-Or `--secret NAME` for a token in Radar's vault, or `--token-env VAR` for an environment variable Radar is started with. Radar fetches the token each time a checkout (a working copy of your code that Radar reuses from task to task) installs its dependencies, or a worker runs `radar deps` to add a package, and passes it to that install alone: never to the agent, and never to disk. If you'd rather Radar's installs read another npmrc than your `~/.npmrc`, put one at `~/.radar/npmrc`.
+There are two other ways to give it a token:
 
-`radar now` checks every repo's `.npmrc` against these, and names any registry with no credentials before an install fails on it. `radar registry list` shows them; `radar registry remove <host>` forgets one. [Worker machines](/docs/scaling/worker-machine) need nothing set up: their installs go through the hub, which adds its own token.
+- `--secret NAME`, for a token in Radar's vault.
+- `--token-env VAR`, for an environment variable Radar is started with.
 
-`radar registry` covers npm-style registries (npm, pnpm, yarn, bun) only.
+Radar fetches the token each time it installs dependencies. That happens when a checkout installs, or when a worker runs `radar deps` to add a package. A checkout is a working copy of your code that Radar reuses from task to task. Radar passes the token to that one install. It never gives it to the agent, and never writes it to disk. If you'd rather Radar's installs read a different npmrc than your `~/.npmrc`, put one at `~/.radar/npmrc`.
+
+`radar now` checks every repo's `.npmrc` against these. It names any registry with no credentials before an install fails on it. `radar registry list` shows them, and `radar registry remove <host>` forgets one. [Worker machines](/docs/scaling/worker-machine) need nothing set up. Their installs go through the hub, which adds its own token.
+
+`radar registry` covers only npm-style registries: npm, pnpm, yarn and bun.
 
 ## Next
 
 <Cards>
   <Card title="Google" href="/docs/integrations/google">Docs, Sheets, Slides, Drive, Calendar, and your meeting notes in Radar's memory.</Card>
   <Card title="Slack" href="/docs/integrations/slack">Talk to Radar in Slack, and let it read the channels you choose.</Card>
-  <Card title="Intercom" href="/docs/integrations/intercom">Customers' problems and requests, triaged into proposals, with their details masked.</Card>
+  <Card title="Intercom" href="/docs/integrations/intercom">Customers' problems and requests, turned into suggested tasks, with their details masked.</Card>
   <Card title="Linear, Notion and MCP" href="/docs/integrations/mcp-servers">Linear, Notion, and any tool that speaks MCP.</Card>
 </Cards>

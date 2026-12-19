@@ -130,5 +130,5 @@
   <!-- what plugs in -->
   <rect x="190" y="628" width="982" height="64" rx="12" fill="#0e0f0f" stroke="#2e3131"/>
   <text x="210" y="654" fill="#f3f6f4" font-size="13" font-weight="700" letter-spacing="1">PLUGS IN</text>
-  <text x="210" y="676" fill="#8e9a94" font-size="12">plugins: skills, roles, workflow steps, pages · ten modules, any one removable · AI coding tools · git hosts · services</text>
+  <text x="210" y="676" fill="#8e9a94" font-size="12">plugins: skills, roles, workflow steps, pages · modules, any one removable · AI coding tools · git hosts · services</text>
 </svg>

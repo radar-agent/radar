@@ -3,25 +3,47 @@ title: Usage and cost
 description: See what your agents cost in time, tokens and money.
 ---
 
-AI models are paid by the **token**, a piece of a word: every request an agent makes costs the tokens it sends (its instructions, the task, the code it has read so far) plus the tokens it writes back. A long task can make hundreds of requests. Radar counts every one of them, along with every tool an agent ran and how long it took, so you can see where the money and time go and what to change.
+AI models charge by the **token**, which is a piece of a word. Every request an agent makes costs the tokens it sends, plus the tokens it writes back. What it sends includes its instructions, the task, and the code it has read so far. A long task can make hundreds of requests.
 
-Say your coders' runs feel slow and expensive. `radar usage --by program --role coder` might show they spend a third of their time in `pnpm test`; `radar usage --by section`, that every run starts with thousands of tokens of rules before it reads the task; and `radar usage --by waste` finds the pull request rounds that pushed nothing. You can ask Radar the same questions ("where did today's tokens go?"), or open the **Insights** page and click through them.
+Radar counts every one of them. It also counts every tool an agent ran, and how long each took. So you can see where the money and time go, and what to change.
 
-Claude Code, Codex and pi runs are counted request by request, including the model calls a tool makes on its own; Grok Build runs are counted turn by turn. [Insights](/docs/insights) has the other records Radar keeps.
+Say your coders' runs feel slow and expensive. A few commands tell you why:
+
+- `radar usage --by program --role coder` might show they spend a third of their time in `pnpm test`.
+- `radar usage --by section` might show every run starts with thousands of tokens of rules before it reads the task.
+- `radar usage --by waste` finds the pull request rounds that pushed nothing.
+
+You can also ask Radar the same questions, like "where did today's tokens go?". Or open the **Insights** page and click through them.
+
+Most harnesses are counted request by request, including the model calls a tool makes on its own. Grok Build is counted turn by turn. [Where the numbers come from](#where-the-numbers-come-from) has the details, and [Insights](/docs/insights) has the other records Radar keeps.
 
 ## What Radar records
 
-Every run Radar starts records three things in its database, numbers only (no prompts, commands or output):
+Every run Radar starts records three things in its database. It records numbers only, never prompts, commands or output.
 
-- **Its starting context**, by section: the stance, the role, the rules (and how many), memory, its skills, the brief. This is what every run pays before it does anything.
-- **Each model request**: its input, the tokens read from and written to the cache, its output, how full the context window was, how long it took and how many tool calls it asked for. A subagent's requests count too, under the call that started it.
-- **Each tool call**: the tool, the program a shell call ran (`git`, `pnpm`, `docker`), how long it took, whether it failed, and roughly how many tokens it put into the conversation.
+- **Its starting context**, by section. The sections are the stance, the role, the rules and how many there are, memory, its skills and the brief. This is what every run pays before it does anything.
+- **Each model request.** Radar records its input and output, and the tokens read from and written to the cache. It also records how full the context window was, how long the request took, and how many tool calls it asked for. A subagent's requests count too, under the call that started it.
+- **Each tool call.** Radar records the tool, and the program a shell call ran, such as `git`, `pnpm` or `docker`. It also records how long the call took, whether it failed, and roughly how many tokens it put into the conversation.
 
-Each row is tagged as it's written with the ticket, its epic, workstream and repo, the role, the configuration (`claude/subscription/opus@high`), the harness, the machine, its PR, and what kind of run it was (`run`, `round`, `stepback`, `gate` for the review's reviewers and verifiers, `lead` for your conversations with Radar, `oneshot` for anything else run once, including a question you ask Radar about an inbox item).
+Radar tags each row as it writes it. The tags are:
 
-Every run reaches it, whatever its harness ([Where the numbers come from](#where-the-numbers-come-from) says how for each). A run whose report couldn't be read is one summary row with its exact totals and all its tags. Anything Radar couldn't pin (a run with no role recorded, a session of Radar's from before its configuration was noted) is left empty and shown as **Unattributed**, never guessed.
+- the ticket, its epic, its workstream and its repo
+- the role and the configuration, such as `claude/subscription/opus@high`
+- the harness, the machine and the pull request
+- the kind of run, listed below
 
-A worker's requests are added when its run ends, so a run shows up then. A card or report that's missing data says what's missing rather than guessing.
+| Kind | What it is |
+|---|---|
+| `round` | A run of a pull request's own task |
+| `stepback` | A step-back |
+| `run` | A worker's run of any other task |
+| `gate` | The review's reviewers and verifiers |
+| `lead` | Your conversations with Radar |
+| `oneshot` | Anything else run once, including a question you ask Radar about an inbox item |
+
+Every run is recorded, whatever its harness. If Radar couldn't read a run's report, it records one summary row with the run's exact totals and all its tags. Sometimes Radar can't tell a tag. A run might have no role recorded, or be one of Radar's sessions from before its configuration was noted. Radar leaves that tag empty and shows it as **Unattributed**. It never guesses.
+
+A worker's requests are added when its run ends, so a run shows up then. A card or report that's missing data says what's missing, rather than guessing.
 
 ## Break it down
 
@@ -34,11 +56,27 @@ radar usage --by run --since all      # every run, biggest first
 radar usage --by tool --run rd-a1b2c3#3   # one run's tool calls
 ```
 
-Tokens come first, in two measures: `fresh` is input + written (to the cache) + output, and `cache rd`, the tokens read from the cache, apart. Cache reads are cheap but not free, and they're usually most of a long run: a long conversation re-reads its whole context on every request, so a total that adds them in mostly measures how long conversations got. Then time: `model` is the time requests took, `tools` the time tool calls took. `max ctx` is the fullest the context window got.
+Tokens come first, in two columns:
 
-Narrow any breakdown with `--ticket`, `--run <ticket>#<epoch>`, `--stream` (`general` for a ticket in no stream), `--epic`, `--role`, `--repo`, `--kind` or `--harness`, and add `--json` for the raw numbers. A group Radar couldn't pin reads `Unattributed` (`(unattributed)` in JSON, and as a filter: `--role '(unattributed)'`). Plain `radar usage` still shows totals by harness and role with their cost, from the per-run records spending caps read.
+- `fresh` is the input, plus what was written to the cache, plus the output.
+- `cache rd` is the tokens read from the cache, counted apart.
 
-A breakdown starts where the ledger covers everything: every run and your conversations with Radar. If `--since` reaches further back, the report starts at that point and says so, rather than setting a fortnight of one against a few days of the other.
+Cache reads are cheap but not free. They're usually most of a long run, because a long conversation re-reads its whole context on every request. So a total that adds them in mostly measures how long the conversations got.
+
+Then comes time. `model` is the time requests took, and `tools` is the time tool calls took. `max ctx` is the fullest the context window got.
+
+To narrow any breakdown, add one of these filters:
+
+- `--ticket`, or `--run <ticket>#<epoch>` for one run
+- `--stream`, with `general` for a ticket in no stream
+- `--epic`, `--role` or `--repo`
+- `--kind` or `--harness`
+
+Add `--json` for the raw numbers. A group Radar couldn't tag reads `Unattributed`. In JSON it reads `(unattributed)`, and you filter on it the same way: `--role '(unattributed)'`.
+
+Plain `radar usage` still shows totals by harness and role, with their cost. Those come from the per-run records that spending caps read.
+
+A breakdown starts from the point where the ledger covers everything, meaning every run and your conversations with Radar. If `--since` reaches further back, the report starts at that point and says so. That way it never sets two weeks of one against a few days of the other.
 
 Radar reads the same numbers, so you can ask it.
 
@@ -49,18 +87,20 @@ radar usage --by waste                # the last 7 days
 radar usage --by waste --since 30d --role shepherd
 ```
 
-`--by waste` totals the tokens spent on runs that produced nothing, and lists the costliest of them. Each run counts once, under the first of these that fits:
+`--by waste` adds up the tokens spent on runs that produced nothing, and lists the costliest of them. Each run counts once, under the first of these that fits:
 
-- **reaped after a hand-back**: the agent handed its work back, then its lease expired before Radar took it, so the run was thrown away;
-- **cut short by infrastructure**: the run ended because the agent was down (a usage limit, a lost login) or its worker or checkout was lost, so the retry pays again;
-- **PR rounds that re-ran checks**: a round on a PR that pushed nothing and only re-ran its checks (what a round on a cancelled check used to do);
-- **PR rounds with no commits**: a round that pushed nothing at all. Some of these are rounds that only replied to a review comment, which can be right; the list shows each one so you can tell.
+- **Reaped after a hand-back.** The agent handed its work back, but its lease ran out before Radar took the work. The run was thrown away.
+- **Cut short by infrastructure.** The run ended because the agent was down, say from a usage limit or a lost login. Or its worker or checkout was lost. Either way, the retry pays again.
+- **PR rounds that re-ran checks.** A round on a pull request that pushed nothing and only re-ran its checks.
+- **PR rounds with no commits.** A round that pushed nothing at all. Some of these only replied to a review comment, which can be the right call. The list shows each one so you can tell.
 
 It takes the same scope flags as the other breakdowns.
 
 ## Which model does each kind of work best
 
-When you run more than one model, you'll want to know which one earns its cost on which work. The scorecard answers from the work Radar has already done, without running anything new. Say your agents have written docs on both Opus and Sonnet for a month: the scorecard shows Sonnet handed back nearly as many of them at a fifth of the tokens and a third of the time.
+When you run more than one model, you'll want to know which one is worth its cost for which work. The scorecard answers from work Radar has already done, without running anything new.
+
+Say your agents have written docs on both Opus and Sonnet for a month. The scorecard shows Sonnet handed back nearly as many, with a fifth of the tokens and a third of the time.
 
 ```sh
 radar eval scorecard                    # the last 30 days, every role
@@ -76,22 +116,33 @@ coder
   fix   claude/subscription/opus@high        31          87%         24/27       0           2        3.4M  $4.80       14
 ```
 
-Each row is one role, one kind of work and one configuration (which model a task ran on, and how it's paid for). The kind of work is the step the run was, when it isn't the task's own work (`pr-round`, `plan`, `stepback`, `stream-plan`, `pr-review`). For the task's own work it comes from the task's labels (`docs`, `tests`, `bug` or `fix`, `feature`, `refactor`, `research`), then from a prefix on its title (`fix: …`, `docs: …`), and is `build` for the rest, or `research` for a task outside a repo. A module that knows a task's kind can name it instead.
+Each row is one role, one kind of work and one configuration. A configuration is which model a task ran on, and how it's paid for.
+
+Radar works out the kind of work like this:
+
+- If the run was a step other than the task's own work, the kind is that step: `pr-round`, `plan`, `stepback`, `stream-plan` or `pr-review`.
+- Otherwise it comes from the task's labels: `docs`, `tests`, `bug` or `fix`, `feature`, `refactor` or `research`.
+- With no matching label, it comes from a prefix on the title, such as `fix: …` or `docs: …`.
+- Anything left is `build`, or `research` for a task outside a repo.
+
+A module that knows a task's kind can name it instead.
 
 | Column | What it counts |
 |---|---|
 | runs | Runs on this configuration that ended in the period |
-| handed back | Of the runs that handed their task back or failed, the share that handed it back. A run that was stopped, or put back on the queue without spending an attempt, counts neither way |
+| handed back | Of the runs that handed their task back or failed, the percentage that handed it back. A run that was stopped, or put back on the queue without spending an attempt, counts neither way |
 | tickets done | Of the tasks whose first run was on this configuration, how many are done |
 | rounds, step-backs | PR rounds and step-backs on those tasks |
 | tokens/run, min/run | The median run's tokens (every class, cache reads included) and minutes |
 | $/run | The average run's tokens at the provider's list price. On a subscription that's what the same work would cost metered, not what you pay |
 
-**The numbers suggest, they don't prove.** Each configuration got different tasks, so a model that was given the easy ones looks better than it is. Read the scorecard as a list of what's worth testing. Rounds on a pull request are counted on that PR's own task, so a coder's rows show none.
+**These numbers are a hint, not proof.** Each configuration got different tasks. A model that was given the easy ones looks better than it is. Read the scorecard as a list of what's worth testing.
+
+Rounds on a pull request are counted on that pull request's own task, so a coder's rows show none.
 
 ## Radar acting on the scorecard
 
-Radar uses the same numbers to improve how its roles run: within limits you set, it tests a role's next configuration on some real tasks, applies what wins and tells you with the numbers. [Radar improving itself](/docs/automation/improving) has how it works and your controls (`radar improve`).
+Radar uses the same numbers to improve how its roles run. Within limits you set, it tests a role's next configuration on some real tasks. It keeps what does better, and tells you with the numbers. [Radar improving itself](/docs/automation/improving) explains how, and covers your controls (`radar improve`).
 
 ## The Insights page
 
@@ -99,33 +150,56 @@ The web UI has an **Insights** page in its sidebar, just above Activity.
 
 <Screenshot src="insights.webp" alt="The Insights page: runs, tokens, estimated cost, cache hits, tool calls and active time, an eight-week activity heatmap, and tokens by day" />
 
-It draws the same numbers:
+It shows the same numbers, in these parts:
 
-- **Filters**: today, 7 days or 30 days, then workstream, repo, role, configuration and machine. Clicking a row in any ranking adds it as a filter, and clicking a day in the chart or the heatmap narrows the page to that day. The filters are in the page's address, so a view can be bookmarked or shared.
-- **Tokens first, then time**: fresh tokens and cache reads apart, requests, the cache hit rate and tokens per finished ticket; then active agent time, tool calls and time per finished ticket.
-- **Seven tiles**: runs and sessions, fresh tokens (with cache reads beside them) and requests, the estimated cost (what the runs reported, and how many reported one), the cache hit rate, tool calls and their time, active time, and **Unattributed**: the share of tokens with no role, configuration or model recorded, by field. Click a field to narrow the page to those rows.
-- **An 8-week heatmap** shaded by runs or by tokens, and **tokens by day**, stacked by class, fresh tokens by default (switch to include cache reads). Click a day to narrow the page to it.
-- **Where the ledger starts**: a range that reaches before the ledger covered every run and Radar's own sessions starts at that point instead, and the page says so.
-- **Token stats**: every token, by what it was. The categories are the system prompt, tool schemas, injected context (Radar's prompt, the repo's CLAUDE.md, what Radar's hooks add), skill injections, user messages (the task, your messages), tool calls (their arguments and results), reasoning and answers.
-- **Timing stats**: active time as waiting for the first token, reasoning, answers, writing tool arguments, tools running and overhead, with the output tokens per second.
-- **What each role starts with**: one row per role, its first request by category. Switch to **Per run** for what an average run of it spends.
-- **Rankings**: by workstream and repo, skill loads, tool calls and command executions, then by role and configuration, the starting context's sections, and **Waste** (the same list as `radar usage --by waste`).
+- **Filters.** Pick today, 7 days or 30 days. Then filter by workstream, repo, role, configuration and machine. Click a row in any ranking to add it as a filter. Click a day in the chart or the heatmap to narrow the page to that day. The filters live in the page's address, so you can bookmark or share a view.
+- **Tokens first, then time.** Fresh tokens and cache reads, shown apart, then requests, the cache hit rate and tokens per finished ticket. After that come active agent time, tool calls and time per finished ticket.
+- **Seven tiles.** Each tile shows one of these:
+  - runs and sessions
+  - fresh tokens and requests, with cache reads beside them
+  - the estimated cost: what the runs reported, and how many reported one
+  - the cache hit rate
+  - tool calls and their time
+  - active time
+  - **Unattributed**, the percentage of tokens with no role, configuration or model recorded, by field. Click a field to narrow the page to those rows.
+- **An 8-week heatmap** shaded by runs or by tokens. Beside it, **tokens by day**, stacked by class. It shows fresh tokens by default, and you can switch it to include cache reads. Click a day to narrow the page to it.
+- **Where the ledger starts.** A range can reach back before the ledger covered every run and Radar's own sessions. Then the page starts at that point instead, and says so.
+- **Token stats.** Every token, by what it was. The categories are:
+  - the system prompt and tool schemas
+  - injected context: Radar's prompt, the repo's CLAUDE.md, and what Radar's hooks add
+  - skill injections
+  - user messages: the task and your messages
+  - tool calls, with their arguments and results
+  - reasoning and answers
+- **Timing stats.** Active time split into waiting for the first token, reasoning, answers, writing tool arguments, tools running and overhead. It also shows output tokens per second.
+- **What each role starts with.** One row per role, showing its first request by category. Switch to **Per run** to see what an average run of that role spends.
+- **Rankings.** By workstream and repo, skill loads, tool calls and command executions. Then by role and configuration, and by the starting context's sections. Last is **Waste**, the same list as `radar usage --by waste`.
 
 <Screenshot src="insights-tokens.webp" alt="Three Insights cards: Token stats, a ring of 272 million tokens by what they were, with tool calls the largest share; Timing stats, a ring of 30 hours of active time split into waiting, answers, reasoning, tools and overhead; and What each role starts with, one bar per role from lead to writer" caption="Token stats, Timing stats, and what each role pays before it does anything." />
 
-Totals are exact: the provider reports them. Splits marked ≈ are estimates. Radar measures each part of a request's window from the transcript at about 4 characters a token, then scales the parts so they add up to the reported size exactly. Reasoning output is the exception: Claude Code reports thinking tokens, so that part is counted. The system prompt and tool schemas are told apart when the harness records both (Claude Code does); otherwise they show as one "System prompt + tools" segment.
+Totals are exact, because the provider reports them. Splits marked ≈ are estimates. Radar measures each part of a request's window from the transcript, at about 4 characters a token. Then it scales the parts so they add up exactly to the reported size.
+
+Reasoning output is the exception. Claude Code reports thinking tokens, so that part is counted, not estimated. The system prompt and tool schemas show apart when the harness records both, as Claude Code does. Otherwise they show as one "System prompt + tools" segment.
 
 ## Read a card
 
-Every card answers a pointer and a click. Point at a segment, a legend entry or a row and it's highlighted everywhere on the card, with its exact value. Click a category to see what it's made of: injected context opens Radar's sections by role, skill injections each skill, tool calls each tool and then a shell's programs. Click a role, a workstream or a configuration to narrow the page to it, or open its arrow for its costliest runs. Every run in a list links to its view. Tab reaches every row, Enter opens it and Escape closes it.
+Every card responds to pointing and clicking. Point at a segment, a legend entry or a row, and it's highlighted everywhere on the card, with its exact value.
+
+Click a category to see what it's made of:
+
+- **Injected context** opens Radar's sections, by role.
+- **Skill injections** opens each skill.
+- **Tool calls** opens each tool, and then a shell's programs.
+
+Click a role, a workstream or a configuration to narrow the page to it. Or open its arrow to see its costliest runs. Every run in a list links to its own view. With the keyboard, Tab reaches every row, Enter opens it and Escape closes it.
 
 ## One run, step by step
 
 A **ticket's page** has a **Runs** section. Pick a run to see:
 
-- **Current context**: what the last request held, by category, against the model's window. Where the run compacts on its own is marked, with the headroom past it hatched. That point is the harness's own setting when it says (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` for Claude Code), or else the fullest window seen before a compaction on the same configuration.
-- **Context timeline**: the window by category, step by step or turn by turn, in Total or Delta. Under it, on its own scale, is a lane with each step's duration, throughput or cache share. Badges mark compactions, PR rounds, the review gate, the biggest jump and skill loads. Click a step, or focus the chart and use the arrow keys, to open that request: what its window held and added, how long it took, the tool calls it made and what happened there.
-- **Timing**: the run's wall clock, with model calls, tool runs and the review gate.
+- **Current context.** What the last request held, by category, against the model's window. A mark shows where the run compacts its context on its own, and the space past it is hatched. Radar takes that point from the harness's own setting, when the harness has one. For Claude Code that's `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`. Otherwise it's the fullest window seen before a compaction on the same configuration.
+- **Context timeline.** The window by category, step by step or turn by turn, shown as Total or Delta. Under it is a lane on its own scale, with each step's duration, throughput or cache share. Badges mark compactions, PR rounds, the review gate, the biggest jump and skill loads. Click a step to open that request, or focus the chart and use the arrow keys. You see what its window held and added, how long it took, and the tool calls it made and what happened in them.
+- **Timing.** The run's wall clock, with model calls, tool runs and the review gate.
 - The run's own **Token stats** and **Timing stats**.
 
 <Screenshot src="insights-run.webp" alt="One coder run on claude/subscription/opus@high: 7.6 million tokens over 113 requests and $8.03; its last request held 122k of a 1 million token window, mostly tool calls; a timing strip of model calls and tool runs; and a context timeline climbing step by step, with badges for the biggest jump and the review" caption="One run: what its window held, where its time went, and how its context grew, request by request." />
@@ -134,11 +208,13 @@ A **ticket's page** has a **Runs** section. Pick a run to see:
 
 ## Radar's own sessions
 
-Your conversations with Radar are counted too, as the role `lead` and kind `lead`. Every session `radar lead` starts is noted with its harness and configuration, including the one it switches to when a connection stops. Every two minutes the conductor reads what's new, from the same sources as a run's (below). `radar usage` reads it before it reports. One of Radar's sessions opens in Insights like a run (`scope=session:<id>`). A question you ask Radar from the inbox runs once, so it counts as a `oneshot`, not as Radar's session.
+Your conversations with Radar are counted too, as the role `lead` and kind `lead`. Radar notes every session `radar lead` starts, with its harness and configuration. If a connection stops and the session switches to another, Radar notes that one too.
+
+Every two minutes the conductor reads what's new in these sessions, from the same sources as a run's (below). `radar usage` also reads them before it reports. You open one of Radar's sessions in Insights the same way as a run, with `scope=session:<id>`. A question you ask Radar from the inbox runs once, so it counts as a `oneshot`, not as Radar's session.
 
 ## Where the numbers come from
 
-Each AI coding tool (a harness) reports its usage in its own way, so Radar reads each one where it's most complete. Every source stays on your machine: nothing goes anywhere but Radar's own folder.
+Each AI coding tool, or harness, reports its usage in its own way. Radar reads each one from wherever its numbers are most complete. Every source stays on your computer, and nothing goes anywhere but Radar's own folder.
 
 | Harness | Read from | Per | What it doesn't say |
 |---|---|---|---|
@@ -147,15 +223,21 @@ Each AI coding tool (a harness) reports its usage in its own way, so Radar reads
 | pi | Radar's own pi extension | request | what each window held |
 | Grok Build | its own usage report (`usage.json`) | turn | each request, cost, tool calls, whether a compaction's model calls count |
 
-Some model calls never show in a harness's transcript or event stream. Claude Code's WebSearch tool makes a model call of its own (a research run that searches a lot can spend a quarter of its tokens there), and pi makes one to summarise a conversation when it compacts and another to keep its prompt cache warm. Radar records these too, each marked with what made it (`web_search_tool`, `compaction`, `cache_warm`) and placed under the tool call that made it.
+Some model calls never show in a harness's transcript or event stream:
+
+- Claude Code's WebSearch tool makes a model call of its own. A research run that searches a lot can spend a quarter of its tokens there.
+- pi makes one to summarise a conversation when it compacts.
+- pi makes another to keep its prompt cache warm.
+
+Radar records these too. Each is marked with what made it (`web_search_tool`, `compaction` or `cache_warm`), and placed under the tool call that made it.
 
 How it's captured:
 
-- **Claude Code and Codex** send OpenTelemetry, a standard format for reporting what a program does. Radar starts each of them under `radar telemetry-sink`, which receives that report on a local port (`127.0.0.1`) while the agent runs. Claude Code is told to send logs only, with no prompts, tool details or request bodies. Codex is set up the same way, and its metrics, which go to OpenAI by default, are turned off.
-- **pi** loads Radar's extension (`radar-usage.ts`), which writes each request, tool call, compaction and cache refresh as it happens. A session with no such record falls back to pi's own session file.
-- **Grok Build** keeps a usage report per session, which Radar reads as it is.
+- **Claude Code and Codex** send OpenTelemetry, a standard format for reporting what a program does. Radar starts each of them under `radar telemetry-sink`. While the agent runs, it receives that report on a local port (`127.0.0.1`). Claude Code is told to send logs only, with no prompts, tool details or request bodies. Codex is set up the same way. Its metrics, which go to OpenAI by default, are turned off.
+- **pi** loads Radar's extension, `radar-usage.ts`. It writes down each request, tool call, compaction and cache refresh as it happens. If a session has no such record, Radar reads pi's own session file instead.
+- **Grok Build** keeps a usage report per session, and Radar reads it as it is.
 
-These reports are kept in `~/.radar/telemetry/<harness>/<session>.jsonl` until the ledger has read them, and removed after two weeks. They hold numbers and ids only.
+Radar keeps these reports in `~/.radar/telemetry/<harness>/<session>.jsonl` until the ledger has read them. It removes them after two weeks. They hold numbers and ids only.
 
 ## Next
 

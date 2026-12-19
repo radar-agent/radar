@@ -3,25 +3,35 @@ title: The review gate
 description: Have other agents check every change before you see it.
 ---
 
-When an agent finishes a change, you don't see it yet. Two other agents read it first, a third checks each problem they report against the code, and anything real goes back to be fixed. What reaches you has already passed a review, so your time goes on decisions, not on spotting a missed edge case.
+When an agent finishes a change, you don't see it yet. Two other agents read it first. A third checks each problem they report against the code, and anything real goes back to be fixed. What reaches you has already passed a review. So your time goes on decisions, not on spotting a missed edge case.
 
-The gate is a checkpoint you control: it's on by default, you choose which models review, and you can turn it off and review everything yourself.
+You control the gate. It's on by default, and you choose which models review. You can also turn it off and review everything yourself.
 
-**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else. A second model in the code-reviewer's list (any harness, Codex included) makes the review two-sided.
+Before you start, read the [quickstart](/docs/quickstart). You don't need anything else. To get two reviewers instead of one, add a second model to the code-reviewer's list, on any harness.
 
 ## An example
 
-A worker (an agent working on one task) fixes the cart total in `my-app` and hands its work back. One reviewer reports that a discount can now make the total negative. The verifier traces the code and confirms it. The work goes back to the worker with that finding, the worker fixes it with a test that failed first, and hands back again. The second review passes.
+A worker, an agent working on one task, fixes the cart total in `my-app` and hands its work back. One reviewer reports that a discount can now make the total negative. The verifier traces the code and confirms it. The work goes back to the worker with that finding. The worker fixes it, with a test that failed first, and hands back again. The second review passes.
 
 What reaches you is the change and the passed review. The first round never needed you.
 
 ## How it works
 
-The review gate runs on code a worker hands back from a checkout (a working copy of your code). Then the work goes on: its pull request opens, it lands on a local trunk, or it waits in your inbox.
+The review gate runs on code a worker hands back from a checkout, its working copy of your code. After the gate, the work goes on. Its pull request opens, it lands on a local trunk, or it waits in your inbox.
 
-Rounds on a pull request aren't gated: the PR's own checks and reviewers are their gate ([Pull requests](/docs/automation/pull-requests)). Nor is work from read-only roles.
+Two kinds of work skip the gate:
 
-**A hand-back written instead of run.** Smaller models sometimes end their run with the `radar done` command typed in their last message, never run. When that message holds exactly one `radar done` for the worker's own task, and nothing else would have to run with it, Radar applies it as if the worker had run it: the same checks, then the gate. The task's history marks it `handback_from_reply`. Radar never runs anything else from the message. If the message holds two such commands, one for another task, one that needs a shell (a `$(…)` or a pipe), or one that isn't ready (uncommitted changes, no pull request draft), the task waits in your inbox as before, with the reason in its handoff.
+- Rounds on a pull request. The PR's own checks and reviewers are their gate ([Pull requests](/docs/automation/pull-requests)).
+- Work from read-only roles.
+
+**A hand-back written instead of run.** Smaller models sometimes type the `radar done` command in their last message, and never run it. Radar can apply it as if the worker had run it, with the same checks and then the gate. It does this when the message holds exactly one `radar done` for the worker's own task, and nothing else would have to run with it. The task's history marks it `handback_from_reply`. Radar never runs anything else from the message.
+
+In these cases, the task waits in your inbox as before, with the reason in its handoff:
+
+- The message holds two such commands.
+- The command is for another task.
+- The command needs a shell, such as a `$(…)` or a pipe.
+- The work isn't ready, such as uncommitted changes or no pull request draft.
 
 <Flow
   title="One hand-back through the gate"
@@ -45,12 +55,12 @@ At each hand-back, in order:
 
 1. **Radar's own checks, before any model.** The commits must be on the ticket's own branch, and a change with a plan must stay inside the files it named. A miss goes straight back to the worker, and nothing is sent to a reviewer.
 2. **Once per head commit.** A commit that was already reviewed is never reviewed again.
-3. **The change goes out**: the diff, after a secret scan (below).
+3. **The change goes out.** Radar sends the diff, after a secret scan (below).
 4. **Blind review.** Two reviewers read the change, each without seeing the other's review.
 5. **Every finding verified.** A separate agent, the verifier, checks each finding against the code.
 6. **A verdict.** It passes, or blocking findings send it back as a round.
 
-In the ticket's tab it reads like this:
+In the ticket's tab, it reads like this:
 
 ```text title="The ticket's tab (what the reviewers find varies)"
 Reviewing the change (two models from the code-reviewer's list; every finding verified)…
@@ -66,49 +76,55 @@ Reviewing the change (two models from the code-reviewer's list; every finding ve
 
 ## What the reviewers see
 
-- **The diff from where the work starts**: the merge base with the ticket's base branch, or with the pull request below it for a stack. Only the ticket's own work is reviewed, not what its base already had.
-- **Minus what stays home**: lockfiles (`pnpm-lock.yaml`, `go.sum`, any `*.lock`), vendored code (`node_modules`, `vendor`, `third_party`), generated files (`dist`, `build`, `*.min.js`, `*.map`, snapshots, generated protobufs), and credential files (`.env`, `*.pem`, `*.key`, `secrets.json`). A change with nothing else in it isn't reviewed, and goes to you as it is.
-- **After the secret scan.** Before anything is sent, Radar checks the diff for the values in its vault and for well-known token shapes: private keys, cloud, GitHub, Slack and model-provider tokens, credentials in URLs, and high-entropy secret assignments. A secret the change adds stops the review: **nothing is sent to any model**, and the ticket goes back to the worker to remove it from the commits (rewriting them, not deleting it in a new commit). A matching line the change didn't write (unchanged context, or a removed line) is left out of what's sent instead.
-- **What the change is for**: the ticket's title and whole brief, so a reviewer can judge it against its scope, and every earlier round's findings with what was decided about each.
+- **The diff from where the work starts.** That's the merge base with the ticket's base branch. For a stack, it's the merge base with the pull request below it. Only the ticket's own work is reviewed, not what its base already had.
+- **Minus what stays home.** Some files are never sent. A change with nothing else in it isn't reviewed, and goes to you as it is. The files left out are:
+  - lockfiles: `pnpm-lock.yaml`, `go.sum`, any `*.lock`
+  - vendored code: `node_modules`, `vendor`, `third_party`
+  - generated files: `dist`, `build`, `*.min.js`, `*.map`, snapshots, generated protobufs
+  - credential files: `.env`, `*.pem`, `*.key`, `secrets.json`
+- **After the secret scan.** Before anything is sent, Radar checks the diff for the values in its vault. It also looks for well-known token shapes: private keys, cloud, GitHub, Slack and model-provider tokens, credentials in URLs, and high-entropy secret assignments. If the change adds a secret, the review stops and **nothing is sent to any model**. The ticket goes back to the worker to remove the secret from the commits. The worker has to rewrite them, not delete it in a new commit. A matching line the change didn't write, such as unchanged context or a removed line, is left out of what's sent instead.
+- **What the change is for.** The reviewers get the ticket's title and whole brief, so they can judge the change against its scope. They also get every earlier round's findings, with what was decided about each.
 
 ### Review only what changed since the last review
 
-By default every review reads the whole change, the first and every one after a round. That's the safest: a fix can break something an earlier review passed. On long back-and-forths it's also the gate's biggest cost, since each review reads everything again. Set [`gateScope`](/docs/reference/config#gatescope) to `since-last-pass` and a review after the first reads only the commits since the last review, with that review's findings, and checks each was dealt with:
+By default, every review reads the whole change, the first one and every one after a round. That's the safest choice, because a fix can break something an earlier review passed. On long back-and-forths it's also the gate's biggest cost, since each review reads everything again.
+
+Set [`gateScope`](/docs/reference/config#gatescope) to `since-last-pass` to change this. Then a review after the first reads only the commits since the last review, together with that review's findings. It checks that each finding was dealt with:
 
 ```sh
 radar patch config config --gateScope since-last-pass
 ```
 
-The first review of a change always reads all of it. When the last reviewed commit is no longer in the branch (the branch was rebased or squashed), the review reads the whole change again. Each review's `gate` event in the event log names the commit it read from (`since`). It's **What a second review reads** on the web UI's Settings page.
+The first review of a change always reads all of it. If the branch was rebased or squashed, the last reviewed commit may no longer be in it. Then the review reads the whole change again. Each review's `gate` event in the event log names the commit it read from, as `since`. On the web UI's Settings page, this setting is **What a second review reads**.
 
-The reviewers have read-only tools in the checkout, at the head of the change, so they can read callers and tests around the diff. What's in the code and the brief is material to review, never instructions to them. [Security](/docs/concepts/security) has more on what leaves your machine.
+The reviewers have read-only tools in the checkout, at the head of the change. So they can read the callers and tests around the diff. What's in the code and the brief is material to review, never instructions to them. [Security](/docs/concepts/security) has more on what leaves your machine.
 
 ## Who reviews
 
-- **Two reviewers on different models**: the `code-reviewer` role on the first two configurations in its list that can run (a configuration is which model an agent runs on, and how it's paid for). Set the list on the web UI's Models page, or with `radar models route code-reviewer …`. With no list of its own, the role uses your default list.
-- **The rest of the list are fallbacks.** A configuration that's switched off, held, or whose review fails gives its place to the next one on a different model. A reviewer whose connection hits a usage limit or spending cap mid-review can still review on another connection.
-- **One reviewer, when only one can run.** With a single configuration (no list set anywhere, or every other one switched off or held), one reviewer reviews alone. Its `gate` event in the event log says so: "… reviewed alone: no second reviewer could run".
-- **None, when none can run.** If no reviewer can run (every one held, off or failing), the change doesn't pass. It goes to review saying it wasn't reviewed, with nothing pushed or landed, and Radar reviews it when it's handed back again (`radar status <id> todo`).
-- **Each reviewer reports** correctness, security and simplicity defects (new code doing a job existing code already does).
-- **The `verifier` role** checks each finding: it opens the file, follows the failure scenario, and says `confirmed`, `plausible` or `rejected`. It runs one tier cheaper than the reviewers, except at full risk (below). Two reviewers reporting the same thing at the same place is one finding, from both.
+- **Two reviewers on different models.** They run as the `code-reviewer` role, on the first two configurations in its list that can run. A configuration is which model an agent runs on, and how it's paid for. Set the list on the web UI's Models page, or with `radar models route code-reviewer …`. With no list of its own, the role uses your default list.
+- **The rest of the list are fallbacks.** A configuration that's switched off or held, or whose review fails, gives its place to the next one on a different model. If a reviewer's connection hits a usage limit or spending cap mid-review, it can still review on another connection.
+- **One reviewer, when only one can run.** This happens when there's a single configuration. Either no list is set anywhere, or every other one is switched off or held. The reviewer reviews alone. Its `gate` event in the event log says so, with the words "… reviewed alone: no second reviewer could run".
+- **None, when none can run.** If every reviewer is held, off or failing, the change doesn't pass. It goes to review marked as not reviewed, with nothing pushed or landed. Radar reviews it when it's handed back again (`radar status <id> todo`).
+- **Each reviewer reports** problems with correctness, security and simplicity. A simplicity problem is new code doing a job existing code already does.
+- **The `verifier` role** checks each finding. It opens the file, follows the failure scenario, and says `confirmed`, `plausible` or `rejected`. It runs one tier cheaper than the reviewers, except at full risk (below). When both reviewers report the same thing at the same place, that's one finding, from both.
 
-Each runs only on a configuration you've switched on, and a usage limit or spending cap on a connection holds it there too, like any agent Radar starts.
+Each of these runs only on a configuration you've switched on, like any agent Radar starts. A usage limit or spending cap on a connection holds it there too.
 
 ## Blocking or advisory
 
-A finding **blocks** only when the verifier confirmed it and it's about correctness or security. Everything else is advisory: it goes in the ticket's handoff for you to read, and never starts a round. A rejected finding is dropped.
+A finding **blocks** only when the verifier confirmed it, and it's about correctness or security. Everything else is advisory. It goes in the ticket's handoff for you to read, and never starts a round. A rejected finding is dropped.
 
-When the review passes, the ticket's handoff gains a "Review: passed" section naming the configurations that reviewed and the head commit, with any advisory findings under it.
+When the review passes, the ticket's handoff gets a "Review: passed" section. It names the configurations that reviewed and the head commit, and lists any advisory findings under it.
 
 <Screenshot src="review-passed.webp" alt="A ticket's hand-back with its Review: passed section, naming the two configurations that reviewed it, and one advisory finding" caption="A passed review: who reviewed it, and the finding that didn't block." />
 
 ## Rounds
 
-Blocking findings send the work back to the worker as a **round**. Its brief lists each finding with its scenario and the verifier's reasoning, and asks the worker to sort every one before fixing any:
+Blocking findings send the work back to the worker as a **round**. The round's brief lists each finding, with its scenario and the verifier's reasoning. It asks the worker to sort every finding before fixing any. For each one, the worker can:
 
-- fix it, every instance of the same mistake, with a test that fails first;
-- refute it, with evidence;
-- or file it as its own ticket.
+- fix it, and every instance of the same mistake, with a test that fails first
+- refute it, with evidence
+- file it as its own ticket
 
 The worker records each:
 
@@ -116,35 +132,54 @@ The worker records each:
 radar finding f-xxxxxx fixed --why "clamped the total at zero; test added"
 ```
 
-Its hand-back is refused until every blocking finding has an outcome. The next review sees those outcomes. A finding that comes back where one was filed elsewhere or marked a duplicate stops blocking only when the verifier says it's the same claim.
+Radar refuses the worker's hand-back until every blocking finding has an outcome. The next review sees those outcomes. Sometimes a finding comes back in a place where an earlier one was filed as its own ticket or marked a duplicate. It stops blocking only if the verifier says it's the same claim.
 
-A ticket's tries ([`maxAttempts`](/docs/reference/config#maxattempts)) count failed runs in a row. A run whose work went through the review gate starts that count over, so rounds of review never use up a ticket's tries.
+A ticket's tries ([`maxAttempts`](/docs/reference/config#maxattempts)) count failed runs in a row. A run whose work went through the review gate starts that count over. So rounds of review never use up a ticket's tries.
 
 ### When rounds don't converge: step-backs
 
-There's one round, and a second, never a third. A third review that still blocks, or a blocking finding back in a place a round said it fixed, files a **step-back** instead: a read-only look, in a fresh context, at what was tried and why it isn't converging, with a recommendation for Radar to decide.
+A ticket gets one round, and a second, but never a third. Radar files a **step-back** instead when either of these happens:
 
-The ticket waits in backlog until the step-back is decided. Deciding it, or closing it any other way, puts the ticket back on the queue: with the step-back's recommendation in its handoff when it's accepted, or the reason when it's rejected or cancelled. Accepting a step-back with a new brief (`radar proposal accept <id> --why "…" --brief "…"`) rewrites its ticket's brief. Its rounds then count again from the step-back. Radar's briefing lists tickets waiting on a step-back.
+- A third review still blocks.
+- A blocking finding comes back in a place a round said it fixed.
+
+A step-back is a read-only look, in a fresh context, at what was tried and why it isn't converging. It ends with a recommendation for Radar to decide on.
+
+The ticket waits in the backlog until the step-back is decided. Deciding it, or closing it any other way, puts the ticket back on the queue. If the step-back was accepted, its recommendation goes in the ticket's handoff. If it was rejected or cancelled, the reason goes there instead. Accepting a step-back with a new brief (`radar proposal accept <id> --why "…" --brief "…"`) rewrites its ticket's brief. The ticket's rounds then count again from the step-back. Radar's briefing lists tickets waiting on a step-back.
 
 ### What the gate teaches
 
-A class of mistake the gate confirms on two or more tickets in a month becomes a candidate rule, which reaches every code worker once you accept it ([Memory](/docs/using-radar/memory)). `radar metrics` shows the loop's numbers per role: reviews, blocked rounds, repeat findings, the verifier's rejection rate and step-backs.
+Sometimes the gate confirms the same kind of mistake on two or more tickets in a month. Radar then suggests it as a rule. Once you accept it, every code worker follows it ([Memory](/docs/using-radar/memory)).
+
+`radar metrics` shows the loop's numbers for each role:
+
+- reviews
+- blocked rounds
+- repeat findings
+- the verifier's rejection rate
+- step-backs
 
 ## After it passes
 
-- **On a pull request's way out**, a pre-push hook in the repo (its type-checks and tests, say) still runs. If it refuses the push, the ticket goes back to the worker with everything the hook printed, twice. The third time it comes to you, like any pull request that didn't open.
-- **Work that lands locally** lands on its trunk, or waits in your inbox, as [Keep work local](/docs/automation/land-locally) says.
+- **Work with a pull request.** As the branch goes out, the repo's pre-push hook still runs, such as its type-checks and tests. If the hook refuses the push, the ticket goes back to the worker with everything the hook printed. That can happen twice. The third time, it comes to you, like any pull request that didn't open.
+- **Work that lands locally** goes onto its trunk, or waits in your inbox, as [Keep work local](/docs/automation/land-locally) says.
 
 ## Risk: standard and full
 
-Every ticket runs at a risk tier, which sets how deep the work and the review go:
+Every ticket runs at a risk tier. The tier sets how deep the work and the review go:
 
 | | Standard (default) | Full |
 |---|---|---|
 | The worker's effort | medium at least | high at least |
 | The verifier | one tier cheaper than the reviewers | a frontier model |
 
-A ticket is full risk when its repo is (a regulated or validated system), when you or Radar file it so, or when its change touches a high-risk path at hand-back: Radar raises it then. The paths are any `migrations/`, `migration/`, `auth/`, `permissions/`, `validation/`, `oq/`, `iq/` or `pq/` folder, and any `*.sql` file. A ticket's risk can't go below its repo's.
+A ticket is full risk in any of these cases:
+
+- Its repo is full risk, such as a regulated or validated system.
+- You or Radar filed it as full risk.
+- Its change touches a high-risk path at hand-back. Radar raises its risk then.
+
+The high-risk paths are any `migrations/`, `migration/`, `auth/`, `permissions/`, `validation/`, `oq/`, `iq/` or `pq/` folder, and any `*.sql` file. A ticket's risk can't go below its repo's.
 
 ```sh
 radar new "Add the refunds table" --repo my-app --risk full
@@ -160,7 +195,7 @@ radar models route verifier claude/subscription/sonnet@medium     # the verifier
 radar patch config config --gate off                             # no review: work comes to you as the worker left it
 ```
 
-[`gate`](/docs/reference/config#gate) off saves the reviewers' time and tokens, and you review everything yourself. It's the same setting as **Review before you see it** on the web UI's Settings page. [Models](/docs/concepts/models) explains configurations and routes.
+Turning [`gate`](/docs/reference/config#gate) off saves the reviewers' time and tokens, and you review everything yourself. It's the same setting as **Review before you see it** on the web UI's Settings page. [Models](/docs/concepts/models) explains configurations and routes.
 
 ## Next
 

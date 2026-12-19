@@ -3,21 +3,21 @@ title: Quickstart
 description: Install Radar and watch an agent fix a bug, in about five minutes.
 ---
 
-In five minutes you'll install Radar on your computer, give it a tiny project with a bug in it, and watch an AI agent find the bug, fix it and hand the fix back for you to approve. Nothing is published anywhere: the only thing that leaves your computer is the agent's conversation with its AI model.
+In five minutes, you'll install Radar and give it a tiny project with a bug in it. Then you'll watch an AI agent find the bug, fix it, and hand the fix back for you to approve. Nothing is published anywhere. The only thing that leaves your computer is the agent's conversation with its AI model.
 
-You'll type a few commands in a terminal (on a Mac, the **Terminal** app). Choose the AI coding tool you use, and the steps below show only what it needs:
+You'll type a few commands in a terminal. On a Mac, that's the **Terminal** app. Choose the AI coding tool you use, and the steps below show only what it needs:
 
 <HarnessPicker />
 
 ## What you'll see
 
-- **A task**, which Radar calls a ticket: "Fix the failing test". The demo files two, and the second waits for the first.
-- **The conductor**: the part of Radar that starts a task as soon as it's ready. It needs no AI model, so it costs nothing.
-- **An agent**: one AI working on one task, in your chosen tool (the harness). It gets its own working copy of the code (a checkout), so it can't trip over anything else.
-- **A review** before you see the work: a second agent checks the fix first ([The review gate](/docs/automation/review-gate)).
+- **A task**, which Radar calls a ticket, such as "Fix the failing test". The demo files two, and the second waits for the first.
+- **The conductor**, the part of Radar that starts a task as soon as it's ready. It needs no AI model, so it costs nothing.
+- **An agent**, one AI working on one task in the tool you chose. Radar calls that tool the harness. The agent gets its own working copy of the code, called a checkout, so it can't disturb anything else.
+- **A review** before you see the work. A second agent checks the fix first. See [The review gate](/docs/automation/review-gate).
 - **Your approval.** The task is done when you say so, and the waiting task starts then.
 
-The five minutes start once Node 26, git, Herdr and your AI tool are installed; step 1 has a command for each.
+The five minutes start once Node 26, git, Herdr and your AI tool are installed. Step 1 has a command for each.
 
 <Steps>
 <Step>
@@ -49,7 +49,7 @@ npm install -g @earendil-works/pi-coding-agent
 pi auth login
 ```
 
-pi runs on whichever provider you log in to; Radar starts it on pi's default model.
+pi runs on whichever provider you log in to. Radar starts it on pi's default model.
 
 </Harness>
 <Harness name="codex">
@@ -69,7 +69,7 @@ curl -fsSL https://x.ai/cli/install.sh | bash
 grok login --device-auth
 ```
 
-The device login prints a code and a link: open the link, choose to sign in with Cursor, and enter the code. Radar then runs the models your Cursor plan offers (Grok, and Claude, GPT and Gemini too) on Cursor's usage. Check it with:
+The device login prints a code and a link. Open the link, choose to sign in with Cursor, and enter the code. Radar then runs the models your Cursor plan offers, on your Cursor usage. That includes Grok, and Claude, GPT and Gemini models too. Check it with:
 
 ```sh
 grok models
@@ -87,14 +87,17 @@ grok models
 npm install -g radar-agent
 ```
 
-The npm package is `radar-agent`; the command, and everything else, is `radar`.
+The npm package is `radar-agent`. The command, and everything else, is `radar`.
 
 </Step>
 <Step>
 
 ### Check your setup
 
-`radar init` makes Radar's home folder, `~/.radar`, where your settings, what Radar learns and all its work are kept. Then it checks everything in step 1. `--harness` says which AI tool Radar's agents run in, and `--no-meet` skips the five-minute get-to-know-you conversation for now (`radar meet` has it later).
+`radar init` makes Radar's home folder, `~/.radar`. Radar keeps your settings, what it learns and all its work there. Then it checks everything in step 1.
+
+- `--harness` says which AI tool Radar's agents run in.
+- `--no-meet` skips the five-minute get-to-know-you conversation for now. Run `radar meet` to have it later.
 
 <HarnessTabs>
 <Harness name="claude">
@@ -195,7 +198,7 @@ Ready. Next:  radar meet   (get to know each other, ~5 min)
 </Harness>
 </HarnessTabs>
 
-A line with ✗ comes with the command that fixes it. If you have other AI tools installed too, the last ✓ line names them ("also available: …"); they stay available for later. Without `--harness`, Radar picks the first one installed: pi, then Claude Code, then the rest.
+A line with ✗ comes with the command that fixes it. If you have other AI tools installed too, the last ✓ line names them ("also available: …"). They stay available for later. Without `--harness`, Radar picks the first one installed, in this order: pi, then Claude Code, then the rest.
 
 </Step>
 <Step>
@@ -224,7 +227,7 @@ own checkout. Watch it find the bug, run the test and hand back. Then:
 
 </Output>
 
-The project is a few lines of JavaScript where `sum(2, 3)` returns `-1`, and a test that says so. The second ticket waits for the first. Your ticket ids will differ.
+The project is a few lines of JavaScript where `sum(2, 3)` returns `-1`, and a test that catches it. The second ticket waits for the first. Your ticket ids will differ.
 
 </Step>
 <Step>
@@ -235,7 +238,7 @@ The project is a few lines of JavaScript where `sum(2, 3)` returns `-1`, and a t
 radar
 ```
 
-This opens Radar's workspace in Herdr, a window of named tabs. The **conductor** tab picks up the ready ticket, takes a checkout and opens a tab for the agent. In that tab the agent shows each step on its own line, then says what it did:
+This opens Radar's workspace in Herdr, a window of named tabs. The **conductor** tab picks up the ready ticket, takes a checkout, and opens a tab for the agent. In that tab, the agent shows each step on its own line. Then it says what it did:
 
 ```text title="The ticket's tab (the agent's steps and words vary by model)"
 starting a coder on claude in pool.noindex/demo/slot-1 (804 tokens of starting context, headless)
@@ -251,7 +254,12 @@ agent exited with 0  (15 s, $0.08)
 
 `radar done` is the agent handing the work back. A reviewer agent then reads the change before it's yours to approve.
 
-The workspace has other tabs too: **radar**, where you talk with Radar itself; **inbox**, what waits on you; **logs**; and **ui**, which serves the web UI.
+The workspace has other tabs too:
+
+- **radar**, where you talk with Radar itself
+- **inbox**, what's waiting on you
+- **logs**
+- **ui**, which serves the web UI
 
 </Step>
 <Step>
@@ -266,7 +274,7 @@ radar status rd-fo9ghh done    # approve it: "Document the fix" becomes ready an
 radar pool                     # one checkout, reused for both tickets
 ```
 
-The fix is a commit on the branch `radar/fix-failing-test` (a few words of the ticket's title) in `~/.radar/demo`. Nothing was pushed.
+The fix is a commit on the branch `radar/fix-failing-test` in `~/.radar/demo`. Radar names the branch from a few words of the ticket's title. Nothing was pushed.
 
 </Step>
 <Step>
@@ -277,14 +285,14 @@ The fix is a commit on the branch `radar/fix-failing-test` (a few words of the t
 radar stop
 ```
 
-The conductor stops first, so nothing new starts, then the agents. Anything unfinished is saved as a work-in-progress commit on its branch, and its ticket goes back to the queue without counting as a failed try. Tabs you opened yourself stay. `radar` brings it all back; `radar stop --server` also stops Herdr.
+The conductor stops first, so nothing new starts. Then the agents stop. Anything unfinished is saved as a work-in-progress commit on its branch. Its ticket goes back to the queue, and it doesn't count as a failed try. Tabs you opened yourself stay open. `radar` brings it all back. `radar stop --server` also stops Herdr.
 
 </Step>
 </Steps>
 
 ## What was recorded
 
-Everything you just watched is written down on your machine, in `~/.radar`. `radar show <id>` is one ticket's story; [Insights](/docs/insights) shows every step, what each agent spent, and where your data went.
+Everything you just watched is written down on your computer, in `~/.radar`. `radar show <id>` tells one ticket's story. [Insights](/docs/insights) shows every step, what each agent spent, and where your data went.
 
 ## Next
 

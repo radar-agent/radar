@@ -243,7 +243,7 @@ Radar is built as a small core plus **modules**. The core is the part every task
 
 Each module is one feature, kept in its own folder, and it plugs into the core at named spots. Take a module out, and Radar still runs your tasks. Only that one feature is gone.
 
-Ten features are modules today:
+These features are modules today:
 
 | Module | What it gives you | Without it |
 |---|---|---|
@@ -256,6 +256,7 @@ Ten features are modules today:
 | `flows` | Workflows: your own processes, run by agents, scripts, tools and you, then measured and improved. [Workflows](/docs/automation/flows) | No workflow runs. Tasks they already filed stay as they are. |
 | `plugins` | Plugins in Claude Code's format, with the skills, roles and steps they add. [Plugins and skills](/docs/using-radar/plugins) | Plugins aren't read. Every other skill and role works as before. |
 | `trackers` | Your team's issue tracker, such as Linear: each task's issue, filed or linked, and moved as the work moves. [Issue trackers](/docs/integrations/issue-trackers) | Tasks have no issues, and nothing moves in a tracker. |
+| `ordered` | Folders that must stay in order, such as database migrations. A pull request that adds a file out of order counts as a conflict. [Pull requests](/docs/automation/pull-requests#folders-that-must-stay-in-order) | Files added out of order aren't caught. |
 | `fit` | Matching work to models: how hard and how big each task is, and what each model is good at, learned from its runs. [Task profiles](/docs/automation/task-profiles) | Tasks run on the models their role lists, in order. |
 
 Modules never call each other directly. They share information only through the database, so removing one can't break another. If a module fails to load, Radar starts without it, and `radar doctor` tells you which one and why.

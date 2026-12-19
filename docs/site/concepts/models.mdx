@@ -3,93 +3,113 @@ title: Models
 description: Which AI models your agents use, who pays for them, and what happens at a limit.
 ---
 
-Radar's agents run on AI models you already have access to: a Claude or ChatGPT plan, an API key, or a model running on your own computer. You decide which of them may be used and how much each may spend. Radar picks one for each task from what you allowed, and when one runs out of quota, it moves the work to the next instead of stopping.
+Radar's agents run on AI models you already have access to. That can be a Claude or ChatGPT plan, an API key, or a model running on your own computer. You decide which models Radar can use, and how much each one can spend. Radar picks one for each task from what you allowed. When a model runs out of quota, Radar moves the work to the next one instead of stopping.
 
 ## An example
 
-Say your coding agents run on your Claude plan first, with an OpenRouter key on pi as the fallback, and your reviewers run on a different model from your coders so they don't share blind spots. On Thursday the Claude plan hits its weekly limit. The next coding task starts on OpenRouter instead, nothing is lost, and the first task after the limit resets goes back to Claude. You never had to step in.
+Say your coding agents run on your Claude plan first, with an OpenRouter key on pi as the fallback. Your reviewers run on a different model from your coders, so they don't share the same blind spots. On Thursday, the Claude plan hits its weekly limit. The next coding task starts on OpenRouter instead, and nothing is lost. Once the limit resets, the next task goes back to Claude. You never had to step in.
 
-## What an agent runs on: four layers
+## What an agent runs on
 
-Every agent run (a worker on a ticket, a reviewer, Radar itself) runs on a **configuration**: a short name for four choices, written `harness/connection/model@effort`.
+Every agent run uses a **configuration**. That goes for a worker on a task, a reviewer, and Radar itself. A configuration is four choices, written `harness/connection/model@effort`.
 
 | Layer | In plain words | Examples |
 |---|---|---|
 | **Harness** | The AI coding tool the agent runs in | `claude` (Claude Code), `pi`, `codex` (Codex), `grok` (Grok Build) |
 | **Connection** | How that tool reaches a model, and who pays. Usage limits and spending caps apply here | `claude/subscription`, `claude/api`, `pi/openrouter`, `pi/ollama` (a server you run), `codex/subscription` (a ChatGPT plan), `codex/api`, `codex/openrouter`, `grok/subscription`, `grok/cursor` (a Cursor plan) |
-| **Model** | The model itself | `opus`; `deepseek/deepseek-v4-pro` on OpenRouter; `qwen3-coder:30b` on your server |
-| **Effort** | How hard it thinks, where the model has levels | `low` to `max`; pi also has `off` and `minimal`; Grok Build has `low`, `medium` and `high` |
+| **Model** | The model itself | `opus`, `deepseek/deepseek-v4-pro` on OpenRouter, `qwen3-coder:30b` on your server |
+| **Effort** | How hard it thinks, where the model has levels | `low` to `max`. pi also has `off` and `minimal`. Grok Build has `low`, `medium` and `high` |
 
-So `claude/subscription/opus@high`, `pi/openrouter/deepseek/deepseek-v4-pro`, `pi/ollama/qwen3-coder:30b`. Without an effort, a run uses its ticket's, moved to the nearest level the model has, or, when Radar [chooses by fit](/docs/automation/task-profiles#let-radar-choose-the-model), the level it chose. A role can pin one level for all its runs. `claude` or `pi` alone means that harness's default model.
+So `claude/subscription/opus@high`, `pi/openrouter/deepseek/deepseek-v4-pro` and `pi/ollama/qwen3-coder:30b` are all configurations.
+
+The effort is optional. Without one, a run uses its task's effort, moved to the nearest level the model has. When Radar [chooses by fit](/docs/automation/task-profiles#let-radar-choose-the-model), it uses the level it chose. A role can also pin one level for all its runs. `claude` or `pi` on its own means that harness's default model.
 
 ## Who decides what
 
 | Who | Decides |
 |---|---|
-| **You** | What **may** be used: every harness, connection, model and effort level can be switched off, and hosted catalogs start off until you pick models. What each connection may spend. Keys and servers. Whether models that may train on your code run at all |
-| **You or Radar** | What each role runs on, as a list, best first; a ticket's own configuration |
-| **The conductor** (plain code) | What runs now: the first in the list that's switched on, installed, not held and not over a cap. With [choosing by fit](/docs/automation/task-profiles#let-radar-choose-the-model) on (yours to turn on), it first orders the list for each task by its profile, your floors and the expected cost |
+| **You** | What can be used. You can switch off any harness, connection, model or effort level. Hosted catalogs start switched off until you pick models. You also set what each connection can spend, the keys and servers, and whether models that may train on your code run at all |
+| **You or Radar** | What each role runs on, as a list, best first. A task's own configuration |
+| **The conductor** (plain code) | What runs now. That's the first configuration in the list that's switched on, installed, not held and not over a cap. If you turn on [choosing by fit](/docs/automation/task-profiles#let-radar-choose-the-model), it first sorts the list for each task by the task's profile, your floors and the expected cost |
 
-Radar chooses only among what you've switched on, with each configuration's cost, speed and review record in front of it (`radar models brief`). It can never switch anything on: the policy engine refuses those commands to every agent, Radar included.
+Radar chooses only among what you've switched on. When it chooses, it sees each configuration's cost, speed and review record (`radar models brief`). It can never switch anything on. The policy engine refuses those commands to every agent, Radar included.
 
 ## Models that may train on your code
 
-Radar sends a model your code, tickets and conversations, so every model carries an answer to "may its provider train on what it's sent?":
+Radar sends a model your code, your tasks and your conversations. So every model has an answer to one question: can its provider train on what it's sent?
 
 | Answer | Meaning | Examples |
 |---|---|---|
-| no | Not trained on | a server you run; the Anthropic and OpenAI APIs; OpenRouter when Radar asks it for providers that don't train |
+| no | Not trained on | a server you run, the Anthropic and OpenAI APIs, OpenRouter when Radar asks it for providers that don't train |
 | your setting | Your account's own setting decides, and Radar can't read it | `claude/subscription`, `codex/subscription`, OpenRouter without Radar's routing |
-| may | The provider may train on it | an OpenRouter model none of whose providers is on OpenRouter's no-training list |
+| may | The provider may train on it | an OpenRouter model where none of its providers is on OpenRouter's no-training list |
 | unknown | Radar doesn't know the provider's terms | pi's other hosted providers |
 
-- `radar models checked <connection>` (or "I've checked: it doesn't train" on the Models page) records that you turned training off in that account; it then counts as "no". A check can't vouch for a "may".
-- `radar models privacy on` ("Never use models that may train on my code") skips every configuration that isn't "no" after your checks.
-- **Someone else's data**, such as a customer's Intercom conversation, goes only to a configuration that's "no" after your checks, whether the switch is on or not. With none left, that work waits rather than running elsewhere.
+- `radar models checked <connection>` records that you turned training off in that account. The connection then counts as "no". On the Models page, the same control is "I've checked: it doesn't train". A check can't change a "may".
+- `radar models privacy on` skips every configuration that isn't "no" after your checks. On the Models page, it's the switch "Never use models that may train on my code".
+- **Someone else's data**, such as a customer's Intercom conversation, only goes to a configuration that's "no" after your checks. That's true whether the privacy switch is on or off. If no such configuration is left, that work waits. It doesn't run anywhere else.
 
 <Screenshot src="models-access.webp" alt="The Models page, What Radar may use: the never-train switch, and the Claude subscription opened to show its training answer, a link to check it, and the I've checked: it doesn't train control" caption="Each connection's training answer, and the switch that keeps Radar off any model that may train." />
 
-Both switches are yours alone. [Where your data goes](/docs/insights/your-data) covers what each provider receives.
+Only you can change these two settings. [Where your data goes](/docs/insights/your-data) covers what each provider receives.
 
 ## When a configuration can't run
 
-Radar skips a configuration, in this order, when:
+Radar skips a configuration when any of these is true. It checks them in this order:
 
-1. its harness isn't installed;
-2. any of its layers is switched off (or, with privacy on, its provider may train on your code);
-3. its connection is **held**: a usage limit (until the reset it names, with one worker trying each hour; on Claude Code, Radar also sends one tiny request every 5 minutes and lifts the hold once one goes through), a lost login, or agents dying as they start;
-4. its connection is over a spending cap set to hold.
+1. Its harness isn't installed.
+2. One of its layers is switched off. With privacy on, it's also skipped if its provider may train on your code.
+3. Its connection is **held** (see below).
+4. Its connection is over a spending cap that's set to hold.
+
+Then Radar takes the next configuration in the list.
 
 <Screenshot src="models-held.webp" alt="The Models page with claude/subscription held until its usage limit resets, a Resume now button, and the coder role's next configuration" caption="A connection held at its usage limit, and the configuration that takes over." />
 
-Then it takes the next in the list. A run that stopped because the agent itself was down costs its ticket no attempt. Holds belong to a connection, never a harness: a limit on `claude/subscription` leaves `claude/api` running. When the limit is one model's own (the tool says to switch to another model), only that model is held on that connection, and the connection's other models keep running. `radar resume` lifts every hold; `radar resume <connection>` lifts that connection's; `radar resume <connection>/<model>` lifts one model's.
+### When a connection is held
 
-**Radar moves too.** When the connection Radar itself runs on hits a limit or loses its login, its conversation moves to its next configuration with a summary of what was said, at a quiet moment in its tab, never mid-turn. Every five minutes it checks whether its first choice works again, and once it does, goes back to the conversation it had there.
+A connection is held when its agent can't work. It hit a usage limit, lost its login, or its agents keep dying as they start. For a usage limit, the hold lasts until the reset time the limit names, and one worker tries each hour in case it lifted early. On Claude Code, Radar also sends one tiny request every 5 minutes. It lifts the hold as soon as one goes through.
 
-**Spending caps** are yours: `radar models budget <connection> --day|--week|--month <usd>` warns Radar when spend reaches it, and `--hold` stops new work on that connection until the window ends. The caps count from Radar's own records; your provider's limits are the real ones.
+A run that stopped because the agent itself was down doesn't cost its task an attempt.
+
+Holds belong to a connection, never to a whole harness. A limit on `claude/subscription` leaves `claude/api` running. Sometimes the limit is one model's own, and the tool says to switch to another model. Then only that model is held on that connection, and the connection's other models keep running.
+
+To lift a hold yourself:
+
+- `radar resume` lifts every hold.
+- `radar resume <connection>` lifts that connection's hold.
+- `radar resume <connection>/<model>` lifts one model's hold.
+
+### When Radar's own connection is held
+
+Radar moves too. Say the connection Radar itself runs on hits a limit or loses its login. Radar's conversation then moves to its next configuration, with a summary of what was said. The move waits for a quiet moment in its tab, never in the middle of a turn. Every five minutes, Radar checks whether its first choice works again. Once it does, Radar goes back to the conversation it had there.
+
+### Spending caps
+
+You set spending caps. `radar models budget <connection> --day|--week|--month <usd>` warns Radar when spending reaches that amount. Add `--hold` to stop new work on that connection until the window ends. Caps count from Radar's own records. Your provider's own limits still apply, and they're the ones that count.
 
 ## The review gate's reviewers
 
-The review gate's two reviewers are the first two configurations in the `code-reviewer` role's list that can run, on different models. The rest of the list are fallbacks, used when one is switched off, held or fails. Put a different model from your coders' near the top so a reviewer doesn't share the coder's blind spots. [The review gate](/docs/automation/review-gate)
+The review gate has two reviewers. They're the first two configurations in the `code-reviewer` role's list that can run, on different models. The rest of the list are fallbacks, used when one is switched off, held or fails. Put a model different from your coders' near the top. That way, a reviewer doesn't share the coder's blind spots. [The review gate](/docs/automation/review-gate)
 
 ## Small models
 
-A model you tag `small` on the Models page, or any model on a server you run (tag it `frontier` if it isn't small), gets guard rails on code work, because a small model's misses cost rounds of review on a bigger one:
+Some models get extra guard rails on code work. That's any model you tag `small` on the Models page, and any model on a server you run. Tag a server's model `frontier` if it isn't small. A small model's mistakes cost rounds of review on a bigger model, so Radar does three things:
 
-- a frontier model plans the change first, read-only, and the small model gets the plan;
-- Radar checks the change before any review: commits on the ticket's own branch, and only the files the plan names, at about the size it planned. A miss goes straight back;
-- after [`smallRunMinutes`](/docs/reference/config#smallrunminutes) (25 by default), a second failed check or one blocked review, the ticket moves to a frontier model.
+- A frontier model plans the change first, without editing anything. The small model gets the plan.
+- Radar checks the change before any review. The commits must be on the task's own branch. The change must touch only the files the plan names, at about the size it planned. A miss goes straight back.
+- The task moves to a frontier model after a run longer than [`smallRunMinutes`](/docs/reference/config#smallrunminutes) (25 by default), a second failed check, or one blocked review.
 
-## Where to set it
+## Where to see and change it
 
 <Screenshot src="models.webp" alt="The Models page, Who runs what: each role's configurations in order, Claude Opus first and a Codex model as the fallback, with runs and cost for each" caption="The Models page: what each role runs on, best first." />
 
-`radar models` in the terminal shows what's switched on, who runs what and what's held; the **Models** page in the web UI shows the same and changes it. The settings behind it are [`routes`](/docs/reference/config#routes) (what each role runs on) and [`catalog`](/docs/reference/config#catalog) (what may be used). Every detail, for contributors, is in [Models: the internals](/docs/internals/models).
+`radar models` in the terminal shows what's switched on, who runs what and what's held. The **Models** page in the web UI shows the same, and lets you change it. The settings behind it are [`routes`](/docs/reference/config#routes), what each role runs on, and [`catalog`](/docs/reference/config#catalog), what can be used. Every detail, for contributors, is in [Models: the internals](/docs/internals/models).
 
 ## Next
 
 <Cards>
   <Card title="Use more models" href="/docs/integrations/hosted-models">API keys, hosted catalogs, a list per role, and spending caps.</Card>
   <Card title="Use a local model" href="/docs/integrations/local-models">A model you run yourself, through pi.</Card>
-  <Card title="Run several harnesses" href="/docs/integrations/multiple-harnesses">Claude Code, pi, Codex and Grok Build side by side, with fallback between them.</Card>
+  <Card title="Run several harnesses" href="/docs/integrations/multiple-harnesses">More than one AI coding tool, with fallback between them.</Card>
 </Cards>

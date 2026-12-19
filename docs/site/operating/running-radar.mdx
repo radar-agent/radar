@@ -3,13 +3,20 @@ title: Running Radar
 description: Install, upgrade, start and stop Radar, and find its files and logs.
 ---
 
-Radar runs on your own computer as one command and one folder. Nothing is installed as a background service and nothing starts when your computer does: Radar runs while you have it open, and `radar stop` puts everything away.
+Radar runs on your own computer, as one command and one folder. Nothing installs itself as a background service, and nothing starts when your computer does. Radar runs while you have it open, and `radar stop` puts everything away.
 
-A typical week: Sam installs Radar on Monday, opens it with `radar` each morning, and closes it with `radar stop` before shutting the laptop. On Thursday a new version comes out; Sam installs it and runs `radar stop`, then `radar`, and Radar updates its own database as it opens. Everything Sam's agents did all week, every task, decision and cost, is in one folder, `~/.radar`, which Sam can back up or delete like any other.
+Here's a typical week. Sam installs Radar on Monday, opens it with `radar` each morning, and closes it with `radar stop` before shutting the laptop. On Thursday a new version comes out. Sam installs it, runs `radar stop` and then `radar`, and Radar updates its own database as it opens. Everything Sam's agents did all week is in one folder, `~/.radar`: every task, decision and cost. Sam can back it up or delete it like any other folder.
 
 ## Install and upgrade
 
-Radar needs Node 26, git, Herdr (the terminal workspace its tabs live in) and one AI coding tool for its agents to run in (Claude Code, pi, Codex or Grok Build). The [quickstart](/docs/quickstart) has a command for each.
+Radar needs four things:
+
+- Node 26.
+- git.
+- Herdr, the terminal workspace Radar's tabs live in.
+- One AI coding tool for its agents to run in.
+
+The [quickstart](/docs/quickstart) has an install command for each, and lists the AI coding tools Radar supports.
 
 ```sh
 npm install -g radar-agent    # or: pnpm add -g radar-agent
@@ -24,15 +31,15 @@ radar stop
 radar
 ```
 
-- **The conductor, the web UI's server and the hub move to the new version on their own**, a minute or two after it's installed: each notices the new code, checks that it loads, and its tab starts it again on it (work in progress carries on; open web UI pages reconnect). The `radar` tab, your conversation with Radar, keeps the code it started with until you restart it, which is why `radar stop` and `radar` are still the way to move everything at once. A workspace opened by an older version doesn't restart these by itself: its tabs only log that they run old code, until the next `radar stop` and `radar`.
-- **The database upgrades itself** the first time the new version opens it; there's nothing to run. `radar version` says which version you have, and the [changelog](/docs/changelog) says what changed.
-- **Your settings stay as they are.** A new version's defaults apply only to settings your `config.json` doesn't have, so an upgrade never changes a choice you made. The changelog says when a new default is worth adopting by hand. For example, 0.2.0 made autonomy 3 (`plan`, where a workstream that runs out of work plans its own next batch) the default, but a home set up before then keeps its level until you run `radar stream set general --autonomy plan` ([Autonomy](/docs/automation/autonomy)).
-- **A service may need connecting again** when a version asks it for more access: the changelog names it, and `radar connect <service>` grants it (0.2.0 did this for Google).
-- **With [worker machines](/docs/scaling/worker-machine)**, upgrade each of them to the same version and restart its `radar node run`: a worker machine on another version gets no work until it matches.
+- **The conductor, the web UI's server and the hub move to the new version by themselves**, a minute or two after you install it. Each one notices the new code and checks that it loads. Then its tab starts it again on the new code. Work in progress carries on, and open web UI pages reconnect. The `radar` tab, your conversation with Radar, keeps its old code until you restart it. That's why `radar stop` and then `radar` is still the way to move everything at once. A workspace opened by an older version doesn't restart these by itself. Its tabs only log that they run old code, until the next `radar stop` and `radar`.
+- **The database upgrades itself** the first time the new version opens it. There's nothing to run. `radar version` says which version you have, and the [changelog](/docs/changelog) says what changed.
+- **Your settings stay as they are.** A new version's defaults only fill in settings your `config.json` doesn't have, so an upgrade never changes a choice you made. The changelog says when a new default is worth adopting by hand. For example, 0.2.0 made autonomy 3 the default. That's `plan`, where a workstream that runs out of work plans its next batch itself. A home set up before then keeps its old level until you run `radar stream set general --autonomy plan` ([Autonomy](/docs/automation/autonomy)).
+- **A service can need connecting again** when a new version asks it for more access. The changelog names it, and `radar connect <service>` grants the access. 0.2.0 did this for Google.
+- **With [worker machines](/docs/scaling/worker-machine)**, upgrade each one to the same version and restart its `radar node run`. A worker machine on another version gets no work until it matches.
 
-**Staging builds.** Builds of Radar's `main` branch, ahead of the next release, are published from time to time as `radar-agent@next` (a version like `0.1.0-next.12`). Install one with `npm install -g radar-agent@next`; go back with `npm install -g radar-agent@latest`.
+**Staging builds.** Builds of Radar's `main` branch, ahead of the next release, are published from time to time as `radar-agent@next`, with a version like `0.1.0-next.12`. Install one with `npm install -g radar-agent@next`. Go back with `npm install -g radar-agent@latest`.
 
-**From source**, to run a checkout of the repo (your edits to its code take effect immediately):
+**From source.** You can run a checkout of the repo, and your edits to its code take effect immediately:
 
 ```sh
 git clone https://github.com/radar-agent/radar && cd radar
@@ -41,7 +48,7 @@ pnpm build:web        # the web UI's page, which radar ui serves
 pnpm add -g link:$PWD # run `pnpm setup` once first if pnpm hasn't set up its global folder
 ```
 
-To upgrade a source checkout, pull, then rebuild what's built and restart:
+To upgrade a source checkout, pull, rebuild what's built, and restart:
 
 ```sh
 git pull
@@ -51,43 +58,43 @@ radar stop
 radar
 ```
 
-In a checkout, the conductor, the web UI's server and the hub also move to your edits and pulls on their own, once the code has stayed unchanged for a minute and `radar help` runs on it. New code that fails to load leaves them on what they run, and the logs say so (`code.broken`).
+In a checkout, the conductor, the web UI's server and the hub also move to your edits and pulls by themselves. They wait until the code has stayed unchanged for a minute and `radar help` runs on it. If the new code fails to load, they stay on what they run, and the logs say so (`code.broken`).
 
-Radar runs its TypeScript directly, with no build step, unless the checkout has a `dist/` folder (made by `pnpm build`, for publishing). When `dist/` exists, `radar` runs it instead of the source, so run `pnpm build` again after each pull, or delete `dist/`.
+Radar runs its TypeScript directly, with no build step. The exception is a checkout with a `dist/` folder, which `pnpm build` makes for publishing. When `dist/` exists, `radar` runs it instead of the source. So run `pnpm build` again after each pull, or delete `dist/`.
 
-**Platforms.** macOS is the main platform. Linux should work (the macOS-only touches are skipped) but nobody has run the quickstart there yet. Windows isn't supported.
+**Platforms.** macOS is the main platform. Linux should work, since the macOS-only parts are skipped there, but nobody has run the quickstart on it yet. Windows isn't supported.
 
 ## Start and stop
 
-`radar` opens Radar's workspace in Herdr, starting Herdr if it isn't running, and attaches to it. Everything runs in named tabs there:
+`radar` opens Radar's workspace in Herdr and attaches to it. It starts Herdr first if it isn't running. Everything runs in named tabs there:
 
 | Tab | What it is |
 |---|---|
 | **radar** | Radar itself, the agent you talk to |
 | **inbox** | Everything waiting on you |
-| **conductor** | The part of Radar that starts tasks when they're ready: plain code, no AI model |
-| **workers** | A pane per running task, showing each step as it happens; each closes soon after its task is done. Radar's own jobs run here too: reading meeting notes and messages from connected services (`ingest`) and the daily memory pass (`sleep`) |
+| **conductor** | The part of Radar that starts tasks when they're ready. It's plain code, with no AI model |
+| **workers** | A pane for each running task, showing each step as it happens. Each pane closes soon after its task is done. Radar's own jobs run here too: reading meeting notes and messages from connected services (`ingest`), and the daily memory pass (`sleep`) |
 | **ui** | The web UI's server (`radar ui`, on 127.0.0.1) |
 | **hub** | Where [worker machines](/docs/scaling/worker-machine) reach this one (`radar hub`), once you've added one |
 | **logs** | Every process's log, live |
 
-Ctrl-C stops only the tab you're in. `radar now` says what's running, what starts next and what waits on you.
+Ctrl-C stops only the tab you're in. `radar now` says what's running, what starts next and what's waiting on you.
 
-`radar stop`, from any terminal, stops everything Radar started, in order:
+`radar stop`, from any terminal, stops everything Radar started, in this order:
 
-1. the conductor first, so nothing new starts;
-2. then the workers: each task in progress goes back to `todo`, its uncommitted work saved as a work-in-progress commit on its branch and its checkout returned to the pool;
-3. then Radar's own tabs.
+1. The conductor goes first, so nothing new starts.
+2. Then the workers. Each task in progress goes back to `todo`. Its uncommitted work is saved as a work-in-progress commit on its branch, and its checkout goes back to the pool.
+3. Then Radar's own tabs.
 
-Tabs you opened yourself stay. `radar stop --server` also stops Herdr, which closes every workspace. `radar` brings it all back.
+Tabs you opened yourself stay open. `radar stop --server` also stops Herdr, which closes every workspace. `radar` brings it all back.
 
-On a [worker machine](/docs/scaling/worker-machine), `radar node run` is the one long-running process: keep it in a terminal tab, tmux or Herdr.
+On a [worker machine](/docs/scaling/worker-machine), `radar node run` is the one long-running process. Keep it in a terminal tab, tmux or Herdr.
 
-In Activity Monitor, `ps` and `top`, Radar's processes are named for what they do: `radar-conductor`, `radar-worker`, `radar-ui`, `radar-lead`, `radar-inbox`, `radar-hub`, `radar-node`, and plain `radar` for most one-off commands. The agents keep their own names (`claude`, `pi`, `codex`, `grok`).
+In Activity Monitor, `ps` and `top`, Radar's processes are named for what they do. They are `radar-conductor`, `radar-worker`, `radar-ui`, `radar-lead`, `radar-inbox`, `radar-hub` and `radar-node`. Most one-off commands show as plain `radar`. The agents keep their own AI coding tool's name, like `claude` or `codex`.
 
 ## Change how it works
 
-The web UI's **Settings** page has the settings most people change (how many agents run at once, whether work is reviewed before you see it, how pull requests open, disk limits), with the rest under **Advanced**. Hover a **?** for what a setting does and its default; the search box finds one by what you want ("drafts", "docker"). Each repo's own settings are on the **Repos** page, under **Settings**.
+The web UI's **Settings** page has the settings most people change. That includes how many agents run at once, whether work is reviewed before you see it, how pull requests open, and disk limits. The rest are under **Advanced**. Hover a **?** to see what a setting does and its default. The search box finds a setting by what you want, like "drafts" or "docker". Each repo's own settings are on the **Repos** page, under **Settings**.
 
 <Screenshot src="settings.webp" alt="The Settings page: a search box, then groups of settings (how work runs, pull requests, you and the lead, disk and Docker), each with a ? that explains it" caption="The Settings page. Search for a setting, or hover its ? to see what it does." />
 
@@ -99,59 +106,86 @@ radar settings open prs as drafts   # the setting that does what you describe
 radar settings --repo my-app --all  # a repo's, the advanced ones too
 ```
 
-Or tell Radar what you want ("open pull requests as drafts", "you don't need to ask me before rebasing a trunk"). It finds the setting, changes it and tells you what it changed. Other agents can't change settings, and some stay yours alone, even for Radar: anything that runs a command on your machine (a repo's install and checkout steps) or hands out credentials or network access (registries, MCP servers, git hosts, passed variables, ports; see [Tools and services](/docs/integrations/tools-and-services)). Radar tells you what to set there instead.
+Or tell Radar what you want, like "open pull requests as drafts" or "you don't need to ask me before rebasing a trunk". It finds the setting, changes it, and tells you what it changed.
+
+Other agents can't change settings. Some settings stay yours alone, and even Radar can't change them:
+
+- Anything that runs a command on your machine, like a repo's install and checkout steps.
+- Anything that hands out credentials or network access: registries, MCP servers, git hosts, passed variables and ports. See [Tools and services](/docs/integrations/tools-and-services).
+
+For those, Radar tells you what to set instead.
 
 ## Files and logs
 
-Everything Radar keeps is in one folder, `~/.radar` (or the folder `RADAR_HOME` names; `radar -p <name>` uses a separate profile under it, in `profiles/<name>`). Radar never writes into its own installation.
+Everything Radar keeps is in one folder, `~/.radar`. Set `RADAR_HOME` to use another folder. `radar -p <name>` uses a separate profile inside it, in `profiles/<name>`. Radar never writes into its own installation.
 
 | Path | What |
 |---|---|
-| `config.json` | Your settings ([reference](/docs/reference/config)); the web UI's **Settings** page edits every one |
-| `radar.db` | The database: tickets, memory, rules, the event log (everything that happened, in order) and the usage ledger (every model request and tool call), in SQLite |
+| `config.json` | Your settings ([reference](/docs/reference/config)). The web UI's **Settings** page edits every one |
+| `radar.db` | The database, in SQLite. It holds tickets, memory and rules. It also holds the event log, everything that happened in order, and the usage ledger, every model request and tool call |
 | `logs/` | One JSON-lines log per process, rotated at 10 MB with three kept. `radar logs --follow`, `--level warn`, `--task <id>` |
 | `pool.noindex/<repo>/slot-N` | The checkouts: git worktrees of your clones, reused from task to task |
-| `trash.noindex/` | Checkouts being removed, deleted slowly by `radar trash empty` |
+| `trash.noindex/` | Checkouts being removed. `radar trash empty` deletes them slowly |
 | `context/` | Each ticket's long-form context |
 | `documents/` | What Radar writes for you: drafts, documents, decks |
-| `telemetry/<harness>/` | What each AI coding tool reported about its runs' model requests and tool calls (numbers and ids only), until the usage ledger reads it; removed after two weeks ([where the numbers come from](/docs/insights/usage#where-the-numbers-come-from)) |
+| `telemetry/<harness>/` | What each AI coding tool reported about its runs' model requests and tool calls, as numbers and ids only. It stays until the usage ledger reads it, and is removed after two weeks ([where the numbers come from](/docs/insights/usage#where-the-numbers-come-from)) |
 | `sources/`, `drop/` | Meeting notes and transcripts Radar has read, and the folder `radar ingest` reads new ones from |
 | `bin/radar` | A small script that lets every agent Radar starts run `radar` |
 | `roles/`, `prompts/`, `skills/`, `styles/`, `voices/` | Your overrides of Radar's defaults, by name |
 | `ui-token` | The web UI's login token. Whoever holds it acts as you, so agents can't read it |
-| `hub/` | The hub's certificate, if you use worker machines, and the package tarballs it has fetched for them (`hub/registry-cache`) |
+| `hub/` | The hub's certificate, if you use worker machines. Also the package tarballs it has fetched for them (`hub/registry-cache`) |
 | `repos/`, `node-runs/`, `node.json` | On a worker machine: its copies of the hub's repos, its runs, and its pairing with the hub |
 
-On macOS your secrets are in Radar's own keychain, `~/.radar/radar.keychain-db`, under the service `radar:<home path>`. It never locks, so Radar reads it without asking you. Its password is random and kept in your login keychain (service `radar-keychain:<home path>`): Radar reads it once after each restart of your Mac to unlock its keychain, so if your login keychain is locked then, macOS asks once. A backup of `~/.radar` can't open it without that password, and agents can't read the keychain. Secrets saved before Radar had its own keychain are in your login keychain, where Radar doesn't read them on its own: run `radar secret move` once to move them (macOS asks for your login password once). Elsewhere they're in `~/.radar/vault.env`, readable only by you. `radar secret list` shows their names.
+### Where secrets are kept
 
-Back up `~/.radar` like any folder (skip `pool.noindex/` and `trash.noindex/`, which are checkouts of your repos).
+On macOS, your secrets are in Radar's own keychain, `~/.radar/radar.keychain-db`, under the service `radar:<home path>`. That keychain never locks, so Radar reads it without asking you. Agents can't read it.
 
-To see what Radar did, rather than where it keeps it: [The event log](/docs/insights/activity) covers what happened, step by step, and [Your data](/docs/insights/your-data) what's recorded and where your data goes.
+Its password is random. It's kept in your login keychain, under the service `radar-keychain:<home path>`. Radar reads it once after each restart of your Mac to unlock its own keychain. If your login keychain is locked then, macOS asks you once. A backup of `~/.radar` can't open Radar's keychain without that password.
+
+Secrets saved before Radar had its own keychain are still in your login keychain, and Radar doesn't read them there on its own. Run `radar secret move` once to move them. macOS asks for your login password once.
+
+On other systems, secrets are in `~/.radar/vault.env`, readable only by you. `radar secret list` shows their names.
+
+### Backups
+
+Back up `~/.radar` like any folder. Skip `pool.noindex/` and `trash.noindex/`, since those are only checkouts of your repos.
+
+To see what Radar did, rather than where it keeps it, read [The event log](/docs/insights/activity). [Your data](/docs/insights/your-data) covers what's recorded and where your data goes.
 
 ## Network and ports
 
 | Listens on | When | What |
 |---|---|---|
-| `127.0.0.1:7420` ([`uiPort`](/docs/reference/config#uiport)) | `radar ui` is running | The web UI. This computer only, behind a token traded for a cookie, with Host and Origin checks |
-| every interface, `:7421` ([`hubPort`](/docs/reference/config#hubport)) | `radar hub` is running (only with worker machines) | The hub: HTTPS with its own certificate, which worker machines pin |
-| every interface, `:7422` ([`hookPort`](/docs/reference/config#hookport)) | the conductor is running and a git host or a workflow has a webhook (`radar forge hook`, `radar flow webhook`) | Webhooks from your git hosts and to your workflows (`/hooks/flow/…`), plain HTTP, each delivery checked against its own secret |
+| `127.0.0.1:7420` ([`uiPort`](/docs/reference/config#uiport)) | `radar ui` is running | The web UI. Only this computer can reach it. It sits behind a token traded for a cookie, with Host and Origin checks |
+| every interface, `:7421` ([`hubPort`](/docs/reference/config#hubport)) | `radar hub` is running (only with worker machines) | The hub, over HTTPS with its own certificate. Worker machines pin that certificate |
+| every interface, `:7422` ([`hookPort`](/docs/reference/config#hookport)) | the conductor is running, and a git host or a workflow has a webhook (`radar forge hook`, `radar flow webhook`) | Webhooks from your git hosts, and to your workflows (`/hooks/flow/…`). Plain HTTP. Each delivery is checked against its own secret |
 
-What reaches out:
+What Radar reaches out to:
 
 - **Each agent** talks to the model provider you chose, through its AI coding tool.
-- **Your git host**, if you set one up: Radar pushes branches to your git remote, and reads and writes pull requests through the GitHub CLI or the API of a Forgejo or Gitea server you connected.
-- **Services you connect** (Google, Slack, Intercom, Linear): Radar reads them while the conductor runs, during your working hours (weekdays 8:00 to 18:00 by default; `radar services set <id> --days mon-fri --from 8 --to 18 --every 60` changes one), and writes to them when you or Radar ask. A message other people will read waits for your OK first ([Tools and services](/docs/integrations/tools-and-services)).
+- **Your git host**, if you set one up. Radar pushes branches to your git remote. It reads and writes pull requests through the GitHub CLI, or through the API of a Forgejo or Gitea server you connected.
+- **[Services](/docs/integrations/tools-and-services) you connect.** Radar reads them while the conductor runs, during your working hours. By default that's weekdays, 8:00 to 18:00. `radar services set <id> --days mon-fri --from 8 --to 18 --every 60` changes it for one service. Radar writes to a service when you or Radar ask. A message other people will read waits for your OK first.
 - **Private package registries**, for worker machines' installs.
-- **Worker machines** dial out to the hub; the hub never connects to them.
-- **Public model data**, once a day while the conductor runs: lists of AI models and their benchmark scores from Epoch AI, OpenRouter and models.dev, which carry nothing of yours ([Task profiles](/docs/automation/task-profiles)).
+- **The hub.** Worker machines dial out to it. The hub never connects to them.
+- **Public model data**, once a day while the conductor runs. These are lists of AI models and their benchmark scores, from Epoch AI, OpenRouter and models.dev. Nothing of yours is sent ([Task profiles](/docs/automation/task-profiles)).
 
-Radar itself sends nothing else anywhere: no telemetry, no update checks.
+Radar itself sends nothing else anywhere. There's no telemetry, and no update check.
 
 ## Security
 
-Agents run with your user's permissions, so every tool call, in every AI coding tool, goes through Radar's policy engine first (a check on every action an agent takes, before it happens), and it fails closed: when in doubt, it refuses. In short, agents can't push, change anything on GitHub, write outside their checkout, change your setup or Radar's, read credentials, or switch on models and spend money: those are Radar's own job or yours. Every refusal is logged (`radar logs --level warn`).
+Agents run with your user's permissions. So every action an agent takes, in every AI coding tool, first goes through Radar's policy engine, a check that runs before the action does. It fails closed: when in doubt, it refuses. Every refusal is logged (`radar logs --level warn`).
 
-The policy reads commands, so it's a strong layer but not a sandbox: use your AI coding tool's own sandbox too where it has one. [Security](/docs/concepts/security) has the full list, why each rule exists, and what it doesn't cover; how to report a vulnerability privately is in [SECURITY.md](https://github.com/radar-agent/radar/blob/main/SECURITY.md).
+In short, agents can't:
+
+- push, or change anything on GitHub
+- write outside their checkout
+- change your setup or Radar's
+- read credentials
+- switch on models or spend money
+
+Those jobs are Radar's own, or yours.
+
+The policy engine reads commands. That makes it a strong layer, but not a sandbox, so use your AI coding tool's own sandbox too where it has one. [Security](/docs/concepts/security) has the full list, why each rule exists, and what it doesn't cover. To report a vulnerability privately, see [SECURITY.md](https://github.com/radar-agent/radar/blob/main/SECURITY.md).
 
 ## Uninstall
 
@@ -182,7 +216,9 @@ git -C ~/code/my-app branch --list 'radar/*'   # Radar's branches: delete the on
 
 ### Remove the secrets
 
-`radar secret list` shows each one; `radar secret rm NAME` removes it. Keys you added for pi with `radar models key` live in pi's own `~/.pi/agent/auth.json`, and servers you added in its `models.json`: remove them with `radar models key <provider> --remove` and `radar models server remove <id>`, or keep them for pi.
+`radar secret list` shows each one, and `radar secret rm NAME` removes it.
+
+Keys you added for pi with `radar models key` live in pi's own `~/.pi/agent/auth.json`. Servers you added are in pi's `models.json`. Remove them with `radar models key <provider> --remove` and `radar models server remove <id>`, or keep them for pi.
 
 </Step>
 <Step>

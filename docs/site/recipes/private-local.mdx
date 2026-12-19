@@ -3,18 +3,24 @@ title: Everything on this machine
 description: Keep all of Radar's work on your own computer and off the internet.
 ---
 
-**You get:** AI agents running on a model you run yourself, Radar refusing every model whose provider may train on what it's sent, and finished work collected on a branch on your computer instead of being pushed anywhere. With only your own model switched on and nothing else connected, your code and your conversations with Radar never leave your computer.
+**You get:**
+
+- AI agents running on a model you run yourself.
+- Radar refusing every model whose provider can train on what it's sent.
+- Finished work collected on a branch on your computer, instead of pushed anywhere.
+
+With only your own model switched on and nothing else connected, your code and your conversations with Radar never leave your computer.
 
 ## An example
 
-Sam works on code a client wants kept in-house. Sam runs a coding model with Ollama on a desktop with a large graphics card, and points Radar at it. Every agent, the reviewer and Radar itself run on that model. Each finished task lands on a local branch called `trunk`; nothing is pushed. When the work is done, Sam reads the trunk and pushes it by hand.
+Sam works on code a client wants kept in-house. Sam runs a coding model with Ollama on a desktop with a large graphics card, and points Radar at it. Every agent, the reviewer and Radar itself run on that model. Radar adds each finished task to a local branch called `trunk`, and pushes nothing. When the work is done, Sam reads the trunk and pushes it by hand.
 
 ## How it works
 
-- **pi** is the AI coding tool that can talk to a model on your own computer. Radar runs every agent in it here.
-- **A model server** (Ollama, LM Studio, llama.cpp, vLLM) runs the model and answers on a local address. Radar adds it to pi as a connection of its own.
-- **The privacy switch** makes Radar refuse every configuration whose provider may train on what it's sent. A server you run counts as not trained on.
-- **A trunk** is a local branch that collects finished work. Each task starts from it and, once its review passes, Radar puts the task's commits back on it ([Keep work local](/docs/automation/land-locally)).
+- **pi** is the AI coding tool that can talk to a model on your own computer. Here, Radar runs every agent in it.
+- **A model server** runs the model and answers on a local address. Ollama, LM Studio, llama.cpp and vLLM all work. Radar adds the server to pi as a connection of its own.
+- **The privacy switch** makes Radar refuse every configuration whose provider can train on what it's sent. A server you run counts as not trained on.
+- **A trunk** is a local branch that collects finished work. Each task starts from it. Once the task's review passes, Radar puts its commits back on the trunk ([Keep work local](/docs/automation/land-locally)).
 
 This recipe puts four pages in order. Each step links to its page for the details.
 
@@ -50,17 +56,17 @@ Saved ollama. Its models are pi/ollama/<model>, switched on; check one: radar mo
 
 </Output>
 
-- `--model qwen3-coder:30b:65536` is the model's name on the server, then its context window in tokens (at least 4096; 32768 or more for real work).
-- `radar models server add` writes the server into pi's own settings (`~/.pi/agent/models.json`), keeping everything else there.
-- `radar models test` runs one small task that needs a tool call, and prints its time and cost; if it prints `not tested: <reason>`, the configuration is switched off.
-- `route '*'` puts every role (job) on your model: the agents, the reviewers and Radar itself.
+- `--model qwen3-coder:30b:65536` is the model's name on the server, then its context window in tokens. The window must be at least 4096. Use 32768 or more for real work.
+- `radar models server add` writes the server into pi's own settings, `~/.pi/agent/models.json`, and keeps everything else there.
+- `radar models test` runs one small task that needs a tool call, and prints its time and cost. If it prints `not tested: <reason>`, the configuration is switched off.
+- `route '*'` puts every role on your model: the agents, the reviewers and Radar itself.
 
 [Use a local model](/docs/integrations/local-models) covers Ollama, LM Studio, llama.cpp and vLLM, and what to do when the test fails.
 
 </Step>
 <Step>
 
-### Rule out models that may train on your code
+### Rule out models that can train on your code
 
 ```sh
 radar models privacy on
@@ -74,9 +80,9 @@ Radar won't run a model that may train on what it's sent: only your servers, API
 
 </Output>
 
-A server you run counts as not trained on, so your local model still runs. Anything else that may train is skipped everywhere, Radar itself included. Turning privacy on also tells pi to ask OpenRouter, on every request, only for providers that don't train.
+A server you run counts as not trained on, so your local model still runs. Anything else that can train is skipped everywhere, Radar itself included. Turning privacy on also tells pi to ask OpenRouter for providers that don't train, on every request.
 
-The review gate's reviewers come from the code-reviewer's list, which here holds only your model, so every review runs on it too: one reviewer, since a model reviews a change once.
+The review gate's reviewers come from the code-reviewer's list. Here that list holds only your model, so every review runs on it too. There's only one reviewer, because a model reviews a change once.
 
 </Step>
 <Step>
@@ -97,13 +103,13 @@ my-app: made trunk at f2abc410e. Work that lands on it: radar new … --base tru
 
 </Output>
 
-File tickets with `--base trunk` (`radar new "…" --repo my-app --base trunk`). Once a ticket's review passes, Radar lands its commits on the trunk by itself.
+File tickets with `--base trunk`, as in `radar new "…" --repo my-app --base trunk`. Once a ticket's review passes, Radar adds its commits to the trunk by itself.
 
-- `--land local`: the repo's tickets are never pushed and open no pull request.
-- `--trunk-push ask`: only you push the trunk. Without it, Radar fast-forwards the remote's copy of the trunk after each landing.
-- To land each one yourself from your inbox instead, add `--land-by person`.
+- `--land local` means the repo's tickets are never pushed and open no pull request.
+- `--trunk-push ask` means only you push the trunk. Without it, Radar fast-forwards the remote's copy of the trunk each time it adds a ticket's work.
+- To add each ticket's work yourself from your inbox instead, add `--land-by person`.
 
-A ticket filed without `--base` lands on the repo's base branch (`main`) in your clone, still unpushed. A repo with no remote at all works too. [Keep work local](/docs/automation/land-locally) has the details.
+A ticket filed without `--base` goes onto the repo's base branch (`main`) in your clone, still unpushed. A repo with no remote at all works too. [Keep work local](/docs/automation/land-locally) has the details.
 
 </Step>
 <Step>
@@ -129,20 +135,20 @@ pi asks OpenRouter for providers that don't train: yes
 
 </Output>
 
-The list shows every connection your installed tools have. One marked `setting`, `may` or `unknown` is skipped while privacy is on, unless you've checked your account's setting and said so with `radar models checked <connection>`.
+The list shows every connection your installed tools have. While privacy is on, Radar skips a connection marked `setting`, `may` or `unknown`. The exception is one where you've checked your account's setting and told Radar with `radar models checked <connection>`.
 
 </Step>
 </Steps>
 
 ## What still reaches the network
 
-- **Your model server**, if it isn't on this computer (a machine with a graphics card elsewhere on your network).
-- **Installs.** A repo's install command (`pnpm install`, say) fetches packages as it would for you.
-- **Fetching your repo's base.** Before each ticket, Radar fetches the base branch from the repo's remote, if it has one (`radar repo add … --no-fetch` turns it off).
-- **Public model data.** Once a day Radar downloads public lists of AI models and their benchmark scores (from Epoch AI, OpenRouter and models.dev), to learn which model suits which work; those requests carry nothing of yours. Offline, the download fails and is tried again the next day.
-- **Anything you connect.** A git host, Google, Slack, Intercom, Linear or an MCP server talks to its service ([Tools and services](/docs/integrations/tools-and-services), [Use GitHub](/docs/integrations/github)). This recipe connects none.
+- **Your model server**, if it isn't on this computer. It might be a machine with a graphics card elsewhere on your network.
+- **Installs.** A repo's install command, such as `pnpm install`, fetches packages as it would for you.
+- **Fetching your repo's base.** Before each ticket, Radar fetches the base branch from the repo's remote, if it has one. `radar repo add … --no-fetch` turns this off.
+- **Public model data.** Once a day, Radar downloads public lists of AI models and their benchmark scores from Epoch AI, OpenRouter and models.dev. It uses them to learn which model suits which work. Those requests carry nothing of yours. Offline, the download fails and Radar tries again the next day.
+- **Anything you connect.** A git host or a service you connect talks to its own servers ([Tools and services](/docs/integrations/tools-and-services), [Use GitHub](/docs/integrations/github)). This recipe connects none.
 
-Radar itself sends none of your data anywhere: no telemetry, no update checks. [Where your data goes](/docs/insights/your-data) lists who receives what in any setup.
+Radar itself sends none of your data anywhere. There's no telemetry and no update checks. [Where your data goes](/docs/insights/your-data) lists who receives what in any setup.
 
 ## How this recipe is kept working
 

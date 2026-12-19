@@ -43,8 +43,10 @@ function proseLines(text: string): { line: number; text: string }[] {
     }
     if (fence || !l || l.startsWith("|") || l.startsWith("#") || l.startsWith("import ")) return;
     // A component that spans lines (an open tag without its end) is skipped until it closes; its text is a caption.
+    // HTML's void tags (`<img>`, `<br>`) never close.
     if (jsx || /^<[A-Za-z/]/.test(l)) {
-      if (/^<[A-Za-z]/.test(l) && !/\/>\s*$|<\/[A-Za-z]+>\s*$/.test(l)) jsx++;
+      const closes = /\/>\s*$|<\/[A-Za-z][\w.]*>\s*$/.test(l) || /^<(img|br|hr|source|meta|input)\b/i.test(l);
+      if (/^<[A-Za-z]/.test(l) && !closes) jsx++;
       else if (/^<\//.test(l) || /\/>\s*$/.test(l)) jsx = Math.max(0, jsx - (/^<[A-Za-z]/.test(l) ? 0 : 1));
       return;
     }

@@ -3,17 +3,24 @@ title: Several harnesses
 description: Use more than one AI coding tool, so work carries on when one hits a limit.
 ---
 
-AI subscriptions have usage limits, and they tend to run out at the worst moment. If you have more than one AI coding tool (Claude Code and Codex, say), Radar can switch between them: when one runs out, the next task starts on the other, and work goes back once the limit resets. You can also mix them on purpose, such as having one tool review what the other wrote.
+AI subscriptions have usage limits, and they tend to run out at the worst moment. If you have more than one AI coding tool, such as Claude Code and Codex, Radar can switch between them. When one runs out, the next task starts on the other. Work goes back once the limit resets. You can also mix them on purpose, and have one tool review what the other wrote.
 
 **Assumes** the [quickstart](/docs/quickstart). **Needs** a second AI coding tool installed and logged in.
 
-It's Thursday afternoon and your Claude subscription hits its weekly limit with four tasks queued. With Codex installed and logged in on your ChatGPT plan, nothing stops: the next task starts on Codex, the one after that too, and when the Claude limit resets, work goes back to Claude on its own.
+It's Thursday afternoon, and your Claude subscription hits its weekly limit with four tasks queued. You have Codex installed and logged in on your ChatGPT plan, so nothing stops. The next task starts on Codex, and so does the one after it. When the Claude limit resets, work goes back to Claude on its own.
 
 ## How it works
 
-Radar's agents run inside an AI coding tool: Radar calls it the **harness**. It works with four: Claude Code (`claude`), Codex (`codex`), pi (`pi`) and Grok Build (`grok`). Each harness reaches models through one or more **connections**, such as your subscription or an API key ([Hosted models](/docs/integrations/hosted-models#the-words-on-this-page) has the words).
+Radar's agents run inside an AI coding tool, which Radar calls the **harness**. Radar works with four harnesses:
 
-Each kind of work (a **role**: coder, reviewer, researcher, Radar itself as `lead`) has a list of configurations, best first, across as many harnesses and connections as you have. When a connection is **held** (its agent can't work: a usage limit, a lost login), Radar skips it and moves down the list. Radar's guardrail (the check that runs before every action an agent takes) runs on every harness.
+- Claude Code (`claude`)
+- Codex (`codex`)
+- pi (`pi`)
+- Grok Build (`grok`)
+
+Each harness reaches models through one or more **connections**, such as your subscription or an API key. [Hosted models](/docs/integrations/hosted-models#what-a-configuration-is) explains the words.
+
+Each kind of work is a **role**, such as coder, reviewer or researcher. Radar itself is the role `lead`. Each role has a list of configurations, best first, and the list can mix as many harnesses and connections as you have. A connection is **held** when its agent can't work, for example after a usage limit or a lost login. Radar then skips it and moves down the list. Radar's guardrail checks every action an agent takes before it happens, on every harness.
 
 ## Set it up
 
@@ -22,7 +29,16 @@ Each kind of work (a **role**: coder, reviewer, researcher, Radar itself as `lea
 
 ### Install a second harness
 
-Any of the four, logged in once: Claude Code (`claude`, then `/login`), pi (`pi auth login`), Codex (`codex login`), or Grok Build (`grok login --device-auth`). Then:
+Install any of the four, and log in to it once:
+
+| Harness | Log in with |
+|---|---|
+| Claude Code | `claude`, then `/login` |
+| pi | `pi auth login` |
+| Codex | `codex login` |
+| Grok Build | `grok login --device-auth` |
+
+Then run:
 
 ```sh
 radar models
@@ -51,7 +67,7 @@ radar models route '*' claude/subscription/opus codex/subscription/gpt-6.2-sol
 radar models route reviewer codex/subscription/gpt-6.2-sol claude/subscription/sonnet
 ```
 
-Each entry is `harness/connection/model`, optionally `@effort`; `radar models list --connection codex/subscription` shows what a connection offers. A model on a hosted catalog (OpenRouter, say, or a Cursor plan) runs only once you've switched it on with `radar models enable` ([Hosted models](/docs/integrations/hosted-models)). `claude` or `pi` alone means that harness's own default model. A reviewer on a different harness from the coder is a cheap second opinion.
+Each entry is `harness/connection/model`, with an optional `@effort`. `radar models list --connection codex/subscription` shows what a connection offers. A model on a hosted catalog, such as OpenRouter or a Cursor plan, runs only once you've switched it on with `radar models enable`. [Hosted models](/docs/integrations/hosted-models) shows how. `claude` or `pi` on its own means that harness's own default model. A reviewer on a different harness from the coder is a cheap second opinion.
 
 </Step>
 <Step>
@@ -63,7 +79,7 @@ radar models
 radar models route reviewer
 ```
 
-Each role lists its configurations in order. `radar models route <role>` prints one role's list, why any of them can't start now, and the one its work starts on; with no role, every role's. When a connection hits a usage limit, `radar now` shows it held, with its reset time, and the next task starts on the next configuration in its role's list.
+Each role lists its configurations in order. `radar models route <role>` prints one role's list. It also says why any of them can't start now, and which one its work starts on. With no role, it prints every role's list. When a connection hits a usage limit, `radar now` shows it as held, with its reset time. The next task starts on the next configuration in its role's list.
 
 </Step>
 </Steps>
@@ -72,22 +88,33 @@ Each role lists its configurations in order. `radar models route <role>` prints 
 
 ## When a connection is held
 
-A connection is **held** when its agent is down: a usage limit, a lost login, or three workers in a row dying within 20 seconds of starting. Nothing new starts on it, and each role's list skips it.
+A connection is **held** when its agent is down. That happens in three cases:
 
-Some plans set a limit per model. When the tool says one model's usage is gone and to switch to another (Grok Build on a Cursor plan says "Switch to Auto or Composer"), Radar holds only that model on that connection: `grok/cursor/grok-4.7` is held, and a role whose list goes on to `grok/cursor/composer-2.5` keeps working on the same plan.
+- It hit a usage limit.
+- It lost its login.
+- Three workers in a row died within 20 seconds of starting.
 
-The hold ends:
+Nothing new starts on a held connection, and each role's list skips it.
 
-- at the limit's reset, when the message gave one;
-- for a limit that doesn't say when it resets (a spend cap, credits run out), after 30 minutes, when one worker tries; each try that meets the limit again doubles the wait, up to 8 hours. Once you've raised the limit, `radar resume <connection>` starts work on it again at once;
-- sooner, for Claude Code: while it's held for a usage limit, Radar sends it a one-word request on its cheapest model every five minutes, and lifts the hold as soon as one goes through (a limit you reset or bought more of doesn't wait);
-- for a usage limit on other connections, one worker tries each hour in case the limit lifted early;
-- for workers dying at start, after 10 minutes;
-- when you say so: `radar resume claude/subscription` for one connection (its models' holds included), `radar resume grok/cursor/grok-4.7` for one model, `radar resume` for all.
+Some plans set a limit per model. Sometimes the tool says one model's usage is gone, and to switch to another. Grok Build on a Cursor plan, for example, says "Switch to Auto or Composer". Radar then holds only that model on that connection. So `grok/cursor/grok-4.7` is held, but a role whose list goes on to `grok/cursor/composer-2.5` keeps working on the same plan.
 
-After a hold, one worker goes first on what was held; more follow once it has lasted past the first 20 seconds. Only a run that started after the agent went down counts: one that began before it and finishes well afterwards says nothing about whether the limit is gone, so it neither ends the hold nor stands in for that first worker. A run cut short because its agent was down costs its task no attempt.
+### When a hold ends
 
-Radar itself follows its own list: when its connection is held mid-conversation it moves to its next configuration, carrying what you'd said, and goes back once a check shows the limit gone and its tab is quiet ([Talk to Radar](/docs/using-radar/talk-to-radar)).
+- **A limit with a reset time** ends at that reset, if the message gave one.
+- **A limit with no reset time**, such as a spend cap or credits running out, holds for 30 minutes. Then one worker tries. Each try that meets the limit again doubles the wait, up to 8 hours. Once you've raised the limit, `radar resume <connection>` starts work on it again at once.
+- **Claude Code can end sooner.** While it's held for a usage limit, Radar sends it a one-word request on its cheapest model every five minutes. It lifts the hold as soon as one goes through. So a limit you reset, or bought more of, doesn't wait.
+- **A usage limit on other connections** gets one worker trying each hour, in case the limit lifted early.
+- **Workers dying at start** hold for 10 minutes.
+- **A lost login** holds for 10 minutes. Then one worker tries again, and each try that's still logged out doubles the wait, up to 2 hours. Only you can log in again.
+- **You can end any hold.** `radar resume claude/subscription` lifts one connection's hold, including its models' holds. `radar resume grok/cursor/grok-4.7` lifts one model's. `radar resume` lifts them all.
+
+### What happens after a hold
+
+After a hold, one worker goes first on what was held. More follow once it has run past the first 20 seconds.
+
+Only a run that started after the agent went down counts. A run that began before the agent went down, and finishes well afterwards, says nothing about whether the limit is gone. So it doesn't end the hold, and it doesn't count as that first worker. A run cut short because its agent was down doesn't cost its task an attempt.
+
+Radar itself follows its own list. When its connection is held in the middle of a conversation, it moves to its next configuration and takes what you'd said with it. It goes back once a check shows the limit is gone and its tab is quiet. [Talk to Radar](/docs/using-radar/talk-to-radar) has more.
 
 ## What differs between harnesses
 
@@ -100,11 +127,11 @@ Radar itself follows its own list: when its connection is held mid-conversation 
 | Checks a usage limit every five minutes | yes | no | no | no |
 | MCP servers you connect | yes | yes (one you sign in to mid-session, from its next session) | yes | no |
 
-The web UI's **Models** page lists each harness's caveats beside its switch. Codex's hooks are a guardrail rather than a complete boundary: read-only roles also run in Codex's read-only sandbox.
+The web UI's **Models** page lists each harness's caveats beside its switch. Codex's hooks are a guardrail, not a complete boundary. So read-only roles on Codex also run in Codex's read-only sandbox.
 
 ## Holds and caps belong to a connection
 
-A limit on `claude/subscription` doesn't stop `claude/api`, and a spending cap on `pi/openrouter` doesn't touch `pi/anthropic`. So two connections on one harness (your subscription, and an API key behind it) are a fallback too:
+A limit on `claude/subscription` doesn't stop `claude/api`. A spending cap on `pi/openrouter` doesn't touch `pi/anthropic`. So two connections on one harness work as a fallback too, such as your subscription with an API key behind it:
 
 ```sh
 radar secret set ANTHROPIC_API_KEY
@@ -116,6 +143,6 @@ radar models budget claude/api --month 40 --hold
 
 <Cards>
   <Card title="Hosted models" href="/docs/integrations/hosted-models">Keys, spending caps, and the privacy switch.</Card>
-  <Card title="Models" href="/docs/concepts/models">The four layers, who decides what may be used, and how Radar picks.</Card>
+  <Card title="Models" href="/docs/concepts/models">The four layers, who decides what can be used, and how Radar picks.</Card>
   <Card title="Usage and cost" href="/docs/insights/usage">Which configuration each role actually ran on, and what it spent.</Card>
 </Cards>
