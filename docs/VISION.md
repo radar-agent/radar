@@ -1,18 +1,16 @@
 # Vision
 
-Radar is a place to organize what you're working on, and a team of AI agents that moves it forward. You set the direction (your projects, the workstreams inside them, what matters most) and put checkpoints where a person should decide; agents drive the work everywhere else. As it goes, Radar builds a knowledge base of the world you work in (your code, your decisions, your team, your customers, your tools) so its agents make informed decisions, and it records every step so you can see what it did and where your data went. Under the hood it's a configurable metaharness: it runs agents wherever they run and on whatever models they use, and you build agent roles for every kind of task you do, then hone them until they work the way you want.
-
-Coding is one of those tasks. Research, writing, triage, meetings, planning and review are others. Radar is the hub for all of it: the work, the agents doing it, the machines they run on and the models they use.
+Describe the type of work you want Radar to do. Radar builds a custom workflow for you. Each step is configured for how you like to get things done, giving you control where you want it and automating the rest.
 
 What's built is in the [README](../README.md) and [Architecture](ARCHITECTURE.md); what's next is in the [Roadmap](ROADMAP.md). This document is the why.
 
 ## What Radar is for
 
-1. **The work that matters most, first.** You set direction: what matters, in what order, and what "done" means. Radar keeps the work graph (tickets, blockers, priorities, workstreams), starts what's ready, and brings you only the decisions that are yours. Its job is rigour: getting there with solid execution, and telling you, with evidence, when the path you've picked won't get you there.
+1. **Your process, run the same way every time.** You describe the work once, and Radar builds the workflow. Agents take the steps that need judgement, scripts and rules take the rest, and the run stops only where you said it should. Radar's job is rigour: solid execution, and telling you, with evidence, when the path you've picked won't get you there.
 2. **Any agent, any model, any machine.** An agent is a harness (Claude Code, pi, Codex, and more to come) on a connection (a subscription, an API key, a model you run) with a model and an effort. Radar runs them on this machine or your others, with the same guardrails on each, and moves work to the next configuration when one hits a limit or a spending cap. You switch on what may be used, at every level.
 3. **It learns how you work.** How you like software built, how you write, what you've ruled on, which streams of work you care about this month. It learns from what you actually do (your edits, your overrides, your decisions), not from every passing remark, and nothing it infers becomes a rule until you accept it.
-4. **Roles you build and hone.** A role is a small file: a prompt, its tools and skills, what context it gets, and the configurations it runs on. Radar ships coders, researchers, writers, reviewers and more; you write your own for the tasks you do. Every run leaves evidence (review findings, rounds, proposals accepted or declined, your edits), and that evidence is how a role gets better.
-5. **A hub you can see.** Every process runs in a named tab, every change is an event, and the web UI shows the work, the inbox, memory, rules, machines, models and what each run cost. Close the tabs and nothing of Radar is running.
+4. **Steps you can tune.** A step's agent runs as a role: a small file with a prompt, its tools and skills, what context it gets, and the configurations it runs on. Radar ships coders, researchers, writers, reviewers and more; you write your own. Every run leaves evidence (review findings, rounds, proposals accepted or declined, your edits), and that evidence is how a role, and the workflow around it, gets better.
+5. **A hub you can see.** Every workflow is a graph on the Flow page, every process runs in a named tab, every change is an event, and the web UI shows the work, the inbox, memory, rules, machines, models and what each run cost. Close the tabs and nothing of Radar is running.
 
 ## Principles
 

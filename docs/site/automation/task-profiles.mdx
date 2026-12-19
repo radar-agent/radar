@@ -1,33 +1,40 @@
 ---
 title: Task profiles, what each model can do, and choosing by it
-description: Give every task a kind, a difficulty and a size, see how each task's work turned out, see what each model can do, and let Radar choose each task's model by it.
+description: Rate each task's difficulty and size, and let Radar pick the right model for it.
 ---
 
-Radar works on many kinds of task with many AI models, and some tasks are much harder than others. To send each task to a model that can do it, Radar first needs to know two things: how hard and how big each task is, and how each task's work actually went. A **task profile** records the first, and a **graded outcome** records the second. From the two together, Radar learns what each model can do: the hardest and the biggest work it gets right 4 times in 5, for each kind of work, starting from public benchmarks and corrected by your own tasks. Then, once you turn it on, Radar chooses each task's model by those numbers.
+Some tasks are much harder than others, and some AI models are much better than others. To send each task to a model that can do it, Radar needs to know two things:
 
-Say Radar (the agent you talk to) files a task to add retries to an API client in `my-app`. It's code, it touches two parts of the client, the approach is mostly decided, and an engineer would take about 45 minutes. Radar files it with that profile. The task's pull request merges after one round of fixes, and two weeks later nothing has reverted it. Radar grades the work a pass. A month on, `radar fit report` shows that code tasks scored above 60 failed far more often than those below 40, and how well the scores separated the two.
+- How hard and how big each task is. A **task profile** records this.
+- How each task's work actually went. A **graded outcome** records this.
 
-**Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else: Radar profiles the tasks it files, grades work as it ends, and learns each model's abilities once a day. Choosing by them starts in shadow: Radar records what it would have chosen and changes nothing until you turn it on.
+From the two together, Radar learns what each model can do. For each kind of work, it finds the hardest and the biggest work a model gets right 4 times in 5. It starts from public benchmarks, and corrects them with your own tasks. Once you turn it on, Radar chooses each task's model by those numbers.
+
+Here's an example. Radar, the agent you talk to, files a task to add retries to an API client in `my-app`. It's code, and it touches two parts of the client. The approach is mostly decided, and an engineer would take about 45 minutes. Radar files the task with that profile. Its pull request merges after one round of fixes, and two weeks later nothing has reverted it. Radar grades the work a pass. A month on, `radar fit report` shows that code tasks scored above 60 failed far more often than those below 40. It also shows how well the scores separated the two.
+
+Before you start, read the [quickstart](/docs/quickstart). There's nothing to set up. Radar profiles the tasks it files, grades work as it ends, and learns each model's abilities once a day. Choosing by those numbers starts in shadow. Radar records what it would have chosen, and changes nothing until you turn it on.
 
 ## What a profile says
 
-A profile has three parts, each on its own scale, so a long, easy job and a short, subtle one don't blur into one number:
+A profile has three parts, each on its own scale. That way a long, easy job and a short, subtle one don't blur into one number.
 
-- **Kind**: what ability the work draws on. `code`, `research`, `writing`, `review` or `planning`.
-- **Difficulty**, 1 to 100: how much understanding and judgement the work needs. It's worked out from five **facets**, each scored 0 to 5, never guessed as one number.
-- **Size**, 1 to 100: how much work there is, from an expert's time. Every 10 points doubles the time: 15 minutes is 39, an hour 59, 4 hours 79, 16 hours 99.
+- **Kind** is the ability the work draws on: `code`, `research`, `writing`, `review` or `planning`.
+- **Difficulty**, from 1 to 100, is how much understanding and judgement the work needs. Radar works it out from five **facets**, each scored 0 to 5. It's never guessed as one number.
+- **Size**, from 1 to 100, is how much work there is, measured by an expert's time. Every 10 points doubles the time. 15 minutes is 39, an hour is 59, 4 hours is 79, and 16 hours is 99.
 
 | Facet | Asks | 0 | 5 |
 |---|---|---|---|
 | `coupling` | How many parts interact, and how scattered the change is | one place | across the system |
 | `openness` | How much is still to decide | a spec | only a goal |
 | `novelty` | Whether there's a pattern to copy | copy one | must be worked out |
-| `checkability` | Whether a test or check says it's done (high makes work **easier**) | judgement only | a test proves it |
-| `movement` | Whether the target moves while working (other systems, flaky setups, other PRs) | still | moving |
+| `checkability` | Whether a test or check says it's done. A high score makes work **easier**. | judgement only | a test proves it |
+| `movement` | Whether the target moves during the work, such as other systems, flaky setups or other PRs | still | moving |
 
-A facet you don't give counts as its usual: coupling 1, openness 1, novelty 1, checkability 3, movement 0. How risky a task is stays separate, in its risk (`--risk full`): a risky one-line change isn't harder, it needs more care.
+A facet you don't give counts as its usual score. The usual scores are coupling 1, openness 1, novelty 1, checkability 3 and movement 0.
 
-`radar fit kinds` prints each kind with **anchors**, examples of work at 10, 30, 50, 70 and 90:
+How risky a task is stays separate, in its risk setting (`--risk full`). A risky one-line change isn't harder. It needs more care.
+
+`radar fit kinds` prints each kind with **anchors**. These are examples of work at 10, 30, 50, 70 and 90:
 
 ```text
 Kinds of work (--kind), each with work at points of the difficulty scale:
@@ -46,7 +53,7 @@ radar patch ticket rd-a1b2c3 --size 2h
 radar fit show rd-a1b2c3
 ```
 
-`--kind`, `--facets` and `--size` work on `radar new`, on `radar patch ticket` and in the web API, and `radar fit score` changes them with a reason. A task needs a kind before it can have facets or a size. Facets you give are added to the ones it has; `--kind` and `--size` replace. Every scoring is kept, with who made it and why:
+`--kind`, `--facets` and `--size` work on `radar new`, on `radar patch ticket` and in the web API. `radar fit score` changes them and records a reason. A task needs a kind before it can have facets or a size. Facets you give are added to the ones it already has. `--kind` and `--size` replace what was there. Every scoring is kept, with who made it and why:
 
 ```text
 rd-a1b2c3: code · difficulty 42 · size 55 (45m)
@@ -56,13 +63,15 @@ rd-a1b2c3: code · difficulty 42 · size 55 (45m)
     2026-12-16 09:12:00  code · difficulty 42 · size 55 (45m)  by agent:lead (rescored, rubric-1)
 ```
 
-Radar profiles every task it files: its instructions ask it to. **A plan lowers difficulty.** When a planning task for another task finishes, Radar sets that task's openness to 0, and its checkability to 4 when the plan names a test, once per plan.
+Radar profiles every task it files, because its instructions ask it to.
 
-**The numbers.** Difficulty is 10 plus 80 times the facets' total demand over the most they could add up to (25 with five facets), rounded and kept between 1 and 100. A facet's demand is its score, or 5 minus it for checkability. So every facet at its easiest is 10, every facet at its hardest is 90, and all usual is 26. Size is 10 × log₂(minutes). The formula's version (`rubric-1`) is kept on every profile.
+**A plan lowers difficulty.** When a planning task for another task finishes, Radar sets that task's openness to 0. If the plan names a test, it also sets the task's checkability to 4. This happens once per plan.
+
+**The numbers.** Each facet has a demand. A facet's demand is its score, except for checkability, where it's 5 minus the score. Difficulty is 10 plus 80 times the facets' total demand, divided by the most they could add up to. With five facets, that most is 25. The result is rounded and kept between 1 and 100. So every facet at its easiest gives 10, every facet at its hardest gives 90, and all usual scores give 26. Size is 10 × log₂(minutes). Every profile keeps the formula's version, `rubric-1`.
 
 ## How work is graded
 
-Once a task ends (done or cancelled) after an agent worked on it, Radar grades its work from what it already recorded. Each part is kept on its own:
+When a task ends, done or cancelled, after an agent worked on it, Radar grades the work. It grades from what it already recorded. Each part of the grade is kept on its own:
 
 | Part | Holds when | Counts against when | Weight |
 |---|---|---|---|
@@ -70,9 +79,13 @@ Once a task ends (done or cancelled) after an agent worked on it, Radar grades i
 | Gate | the review gate passed it the first time it judged it | the gate sent it back | 0.2 |
 | Rounds | its pull request needed at most one round it could act on | more than one | 0.15 |
 | Step-backs | none was filed | any | 0.1 |
-| Held up | 14 days after it merged or landed, nothing reverted it | a pull request titled `Revert "…"` with its title or number, a bug task filed as found from it, or a failed build of its merge, within 14 days | 0.15 |
+| Held up | 14 days after it merged or landed, nothing reverted it | within 14 days, a pull request titled `Revert "…"` with its title or number, a bug task filed as found from it, or a failed build of its merge | 0.15 |
 
-A part that doesn't apply (no pull request, so no rounds) is left out, and the grade is the share of the remaining weight that held, 0 to 1. A grade of 0.8 or more is a **pass**. Rounds that you or Radar queued by hand don't count, and neither does waiting on a person's review: a pull request that's waiting gets no rounds. Until 14 days have passed, held up is **pending**: the grade counts it as held, says so, and Radar grades it again every 5 minutes until it's known. The grading rules have a version (`outcome-1`), kept on every grade, so new rules grade history again rather than changing it silently.
+A part that doesn't apply is left out. For example, with no pull request there are no rounds. The grade is the share of the remaining weight that held, from 0 to 1. A grade of 0.8 or more is a **pass**.
+
+Rounds that you or Radar queued by hand don't count. Neither does waiting on a person's review, so a pull request that's waiting gets no rounds.
+
+Until 14 days have passed, held up is **pending**. The grade counts it as held, and says so. Radar grades it again every 5 minutes until it's known. Every grade keeps the grading rules' version, `outcome-1`. So new rules grade history again, rather than changing it silently.
 
 ## See how well the scores did
 
@@ -96,16 +109,16 @@ How well difficulty predicts the outcome: AUC 1.00 over 6 final outcomes (2 fail
 Configurations got different work by role and habit, so these numbers describe the work, not who's best at it.
 ```
 
-The **AUC** is the chance that a task that failed was scored harder than one that passed: 0.5 is a coin toss, 1 is perfect. Studies that predict from a task's description alone reach 0.72 to 0.79, so a number near that means the profiles are doing their job. Pending outcomes are left out of it.
+The **AUC** is the chance that a task that failed was scored harder than one that passed. 0.5 is a coin toss, and 1 is perfect. Studies that predict from a task's description alone reach 0.72 to 0.79. So a number near that means the profiles are doing their job. Pending outcomes are left out of it.
 
 ## What each model can do
 
-Once a day Radar works out, for every configuration (which AI model a task runs on, through which tool, and how it's paid for) and every kind of work, two numbers on the same scales as the tasks:
+A **configuration** is which AI model a task runs on, through which tool, and how it's paid for. Once a day, Radar works out two numbers for every configuration and every kind of work. They're on the same scales as the tasks:
 
-- **Ceiling**: the difficulty it gets right 80% of the time.
-- **Horizon**: the size it gets right 80% of the time.
+- **Ceiling** is the difficulty it gets right 80% of the time.
+- **Horizon** is the size it gets right 80% of the time.
 
-Each comes with how sure Radar is (±, one standard deviation) and a cautious value, **p20**: there's a 4 in 5 chance the real number is at least that. Thin evidence shows as a wide ±, so a model earns harder work by doing it well, not by being new.
+Each number comes with how sure Radar is, as ± one standard deviation. Each also has a cautious value, **p20**. There's a 4 in 5 chance the real number is at least that. Thin evidence shows as a wide ±. So a model earns harder work by doing it well, not by being new.
 
 ```sh
 radar fit abilities                  # every kind
@@ -124,14 +137,21 @@ code
   pi/llama/qwen3-coder:30b                   ceiling  36 ±32 (p20   9)   horizon  46 ±22 (p20 28, 24m)   no prior; 0 runs here
 ```
 
-The list covers every configuration that has run profiled work and every one in a role's list (`radar models route`), even before it runs. The last column says where the numbers came from: a public prior, and how many of this configuration's own tasks of that kind were graded (and its model's on any configuration, when there are more).
+The list covers every configuration that has run profiled work. It also covers every one in a role's list (`radar models route`), even before it runs. The last column says where the numbers came from. It names a public prior, and how many of this configuration's own tasks of that kind were graded. When its model has more graded tasks on any configuration, it shows that count too.
 
-**Starting points from public benchmarks.** A model Radar hasn't run yet starts from what public benchmarks say about it, worth a few tasks' evidence, never more than 5:
+**Starting points from public benchmarks.** A model Radar hasn't run yet starts from what public benchmarks say about it. That's worth a few tasks' evidence, and never more than 5. Radar reads two sources:
 
-- [Epoch AI](https://epoch.ai/benchmarks)'s benchmark data: its Capabilities Index for every kind of work, Terminal-Bench and SWE-bench Verified for code, DeepResearch Bench for research, GDPval for writing, and METR's time horizons for horizon. Epoch publishes it under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): "Epoch AI, 'Capabilities & benchmarking', epoch.ai/benchmarks".
-- Facts about each model, not scores: context window, what it reads and writes (text, images), whether it calls tools, and price, from [OpenRouter](https://openrouter.ai/api/v1/models)'s models list and [models.dev](https://models.dev). None of them needs a key.
+- [Epoch AI](https://epoch.ai/benchmarks)'s benchmark data. Radar uses its Capabilities Index for every kind of work, Terminal-Bench and SWE-bench Verified for code, DeepResearch Bench for research, and GDPval for writing. METR's time horizons give the horizon. Epoch publishes this data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as "Epoch AI, 'Capabilities & benchmarking', epoch.ai/benchmarks".
+- Facts about each model, not scores, from [OpenRouter](https://openrouter.ai/api/v1/models)'s models list and [models.dev](https://models.dev). These are its context window, what it reads and writes (text, images), whether it calls tools, and its price. Neither source needs a key.
 
-A result counts half when the model's maker reported it, when it was scored with one particular agent tool, on a benchmark the best models have all but maxed out (SWE-bench Verified), or when it's more than six months old. Sources spell model names differently, so Radar matches them on one canonical name (`Claude Opus 4.6`, `anthropic/claude-opus-4.6` and `claude-opus-4-6` are the same model), and a tool's short name such as `opus` means the newest model of that family. A model no source names gets no starting point, never a guess: it starts wide and learns from its own tasks.
+A benchmark result counts half in any of these cases:
+
+- The model's maker reported it.
+- It was scored with one particular agent tool.
+- It's on a benchmark the best models have all but maxed out, such as SWE-bench Verified.
+- It's more than six months old.
+
+Sources spell model names differently, so Radar matches them on one canonical name. `Claude Opus 4.6`, `anthropic/claude-opus-4.6` and `claude-opus-4-6` are the same model. A tool's short name, such as `opus`, means the newest model of that family. A model no source names gets no starting point, never a guess. It starts wide, and learns from its own tasks.
 
 ```sh
 radar fit priors                         # each source, when it was read, and how many models it named
@@ -139,9 +159,9 @@ radar fit priors --model opus            # what the sources say about one model
 radar fit priors refresh                 # read the sources now, and learn again
 ```
 
-The conductor reads the sources once a day, and learns again once a day or after a read. Your own tasks win: once two models each have 10 or more graded tasks of a kind, Radar measures how far the public numbers sit from what it saw and shifts every starting point by that much. Until then, starting points count half and the first line of `radar fit abilities` says so.
+The conductor reads the sources once a day. Radar learns again once a day, or after a read. Your own tasks win over the benchmarks. Once two models each have 10 or more graded tasks of a kind, Radar measures how far the public numbers sit from what it saw. Then it shifts every starting point by that much. Until then, starting points count half, and the first line of `radar fit abilities` says so.
 
-**Would choosing by these numbers pay?** `radar fit compare` estimates how choosing by them would have done on the choices Radar already made, using how likely each logged choice was:
+**Would choosing by these numbers pay?** `radar fit compare` estimates how choosing by them would have done, on the choices Radar already made. It uses how likely each logged choice was:
 
 ```sh
 radar fit compare                                   # choose the configuration the numbers rate likeliest to pass
@@ -149,17 +169,35 @@ radar fit compare --prefer claude/subscription/sonnet@medium
 radar fit compare --since 30d --json
 ```
 
-It prints the pass rate of the choices as made, the estimated pass rate of the other way of choosing, and the **effective sample size**, how many choices the estimate really rests on. Most choices are fixed lists today, and a fixed list's choices only count where the other way would have chosen the same, so expect a small sample until [experiments](/docs/automation/improving) give some choices a chance below 1.
+It prints three numbers:
 
-**When a ceiling moves.** When a configuration that has run work of a kind moves its ceiling by 10 points or more between one day's numbers and the next, Radar (the agent you talk to) hears it, so it can suggest a cheaper configuration for a role or stop routing hard work to one that slipped.
+- the pass rate of the choices as they were made
+- the estimated pass rate of the other way of choosing
+- the **effective sample size**, which is how many choices the estimate really rests on
 
-**The numbers.** Ability is the difficulty at which a configuration succeeds half the time, and ceiling is ability minus 14 (σ(1.4) ≈ 0.8). The chance of a pass is σ((ability − difficulty)/10) × σ((horizon's midpoint − size)/10), and a task with no size leaves out the second factor. Ability is built in layers, so one task teaches more than its own configuration: the model's ability at the kind, plus how much its tool (the harness) adds across models, plus a small term for this tool with this model, plus a term for the effort level, plus one for the connection, each held near 0 until the evidence says otherwise. Horizon is kept per model and tool, not per kind. The fit is the most likely values given the outcomes and the starting points (Gaussian priors, Fisher scoring), and the ± comes from the curvature at that point (a Laplace approximation). The same outcomes always give the same numbers. Outcomes still pending count as they're graded so far.
+Most choices come from fixed lists today. A fixed list's choices only count where the other way would have chosen the same. So expect a small sample until [experiments](/docs/automation/improving) give some choices a chance below 1.
+
+**When a ceiling moves.** Sometimes a configuration's ceiling for a kind of work moves by 10 points or more from one day to the next. If that configuration has run work of that kind, Radar hears about it. It can then suggest a cheaper configuration for a role, or stop sending hard work to one that slipped.
+
+**The numbers.** Ability is the difficulty at which a configuration succeeds half the time. Ceiling is ability minus 14, since σ(1.4) ≈ 0.8. The chance of a pass is σ((ability − difficulty)/10) × σ((horizon's midpoint − size)/10). For a task with no size, the second factor is left out.
+
+Ability is built in layers, so one task teaches Radar about more than its own configuration. It adds up:
+
+- the model's ability at the kind of work
+- how much its tool, the harness, adds across models
+- a small term for this tool with this model
+- a term for the effort level
+- a term for the connection
+
+Each term is held near 0 until the evidence says otherwise. Horizon is kept per model and tool, not per kind. The fit is the most likely set of values, given the outcomes and the starting points. It uses Gaussian priors and Fisher scoring. The ± comes from the curvature at that point, which is a Laplace approximation. The same outcomes always give the same numbers. Outcomes still pending count as they're graded so far.
 
 ## Let Radar choose the model
 
-Each role has a list of configurations it may run on, best first, and without this the first one that can run takes every task. With the profiles and abilities above, Radar can do better: send a rename to a cheap model that gets renames right, and a tricky cross-system change to the strongest one, from the same list. It starts in **shadow**: every task still runs as its role's list says, and Radar records what it would have chosen, so you can check its judgement against what happened before you let it choose.
+Each role has a list of configurations it can run on, best first. Without this feature, the first one that can run takes every task. With the profiles and abilities above, Radar can do better. It can send a rename to a cheap model that gets renames right. And it can send a tricky cross-system change to the strongest model on the same list.
 
-Say the coder role lists `claude/subscription/opus` and then `claude/subscription/sonnet`. A task to rename a setting, with a test, is difficulty 10; another that moves sessions across services is 58. In shadow, both run on Opus, and `radar fit why` says Sonnet would have done the rename for a fifth of the cost. A few weeks on, `radar fit compare` estimates that Radar's own choices would have passed as often as what ran. You turn it on, and renames start going to Sonnet while the session work stays on Opus.
+It starts in **shadow**. Every task still runs as its role's list says, and Radar records what it would have chosen. So you can check its judgement against what happened, before you let it choose.
+
+Say the coder role lists `claude/subscription/opus` and then `claude/subscription/sonnet`. A task to rename a setting, with a test, is difficulty 10. Another task, which moves sessions across services, is 58. In shadow, both run on Opus. `radar fit why` says Sonnet would have done the rename for a fifth of the cost. A few weeks on, `radar fit compare` estimates that Radar's own choices would have passed as often as what ran. You turn it on. Renames start going to Sonnet, while the session work stays on Opus.
 
 ```sh
 radar fit routing             # whether it's on, in shadow or off, and the floors
@@ -167,15 +205,15 @@ radar fit routing on          # let Radar choose (you only: agents are refused)
 radar fit why rd-a1b2c3       # why a task's runs started on their configurations
 ```
 
-**How Radar chooses**, for a task with a profile, among the configurations its role lists that can run now:
+**How Radar chooses.** For a task with a profile, Radar looks at the configurations its role lists that can run now:
 
-1. **What the work needs.** A configuration whose model can't take the work at all is left out: code, research, review and planning need a model that calls tools. A fact nobody published counts as fine, never as missing.
-2. **The floor.** A configuration takes the work only if its chance of success at its cautious end (p20, from its ceiling and horizon above) reaches the floor for the task's stakes and check. A model Radar knows little about has a wide ±, so it earns harder work by doing easier work well.
-3. **The cheapest expected run.** Of what's left, the one with the lowest cost of a run plus the chance of a miss times what a miss costs. A cheap model with a 65% chance loses to a dearer one with 95% when misses are costly, and wins when they're cheap. Cost only steers the choice; it never changes what Radar learns about a model's ability.
+1. **What the work needs.** Radar leaves out a configuration whose model can't take the work at all. Code, research, review and planning need a model that calls tools. A fact nobody published counts as fine, never as missing.
+2. **The floor.** A configuration takes the work only if its chance of success reaches the floor for the task's stakes and check. Radar uses the chance at its cautious end, p20, from its ceiling and horizon above. A model Radar knows little about has a wide ±. So it earns harder work by doing easier work well.
+3. **The cheapest expected run.** Of what's left, Radar takes the one with the lowest expected cost. That's the cost of a run, plus the chance of a miss times what a miss costs. A cheap model with a 65% chance loses to a dearer one with 95% when misses are costly. It wins when misses are cheap. Cost only steers the choice. It never changes what Radar learns about a model's ability.
 
-Radar doesn't always take the top one: it draws each configuration's chance from what it knows (so an unsure one sometimes wins the draw), and every configuration that cleared the floor keeps at least a 5% share. That keeps learning about each one, and it's what lets `radar fit compare` judge another way of choosing from the record.
+Radar doesn't always take the top one. It draws each configuration's chance from what it knows, so an unsure one sometimes wins the draw. Every configuration that cleared the floor keeps at least a 5% share. That way Radar keeps learning about each one. It's also what lets `radar fit compare` judge another way of choosing from the record.
 
-**The floors** are yours. A task's **stakes** are its risk (`--risk full`, or a repo marked full risk). Its **check** is strong when its checkability facet is 3 or more (a test or a typed answer proves the work), and weak otherwise: a miss there passes silently, so the floor is higher.
+**The floors** are yours to set. A task's **stakes** are its risk: `--risk full`, or a repo marked full risk. Its **check** is strong when its checkability facet is 3 or more, meaning a test or a typed answer proves the work. Otherwise its check is weak. A miss there passes silently, so the floor is higher.
 
 | | Strong check | Weak check |
 |---|---|---|
@@ -186,11 +224,19 @@ Radar doesn't always take the top one: it draws each configuration's chance from
 radar fit floor full weak 0.95        # stakes (standard|full), check (strong|weak), a chance from 0.5 to 0.99
 ```
 
-**When nothing clears the floor**, the task doesn't start on a worker. Radar breaks it down first: see [When no model can do the task](#when-no-model-can-do-the-task).
+**When nothing clears the floor**, the task doesn't start on a worker. Radar breaks it down first, as [When no model can do the task](#when-no-model-can-do-the-task) explains.
 
-**Effort is part of the choice.** A configuration in a role's list that leaves its effort open (`claude/subscription/opus`, not `…@high`) can run at any effort level Radar has learned numbers for, so medium effort gets the work it does as well as high, for less. A role that must always think at one level says so in its file (`effort: high` in its front matter): every run of it uses that level, whatever the list, the task's risk or Radar's choice says. In shadow and off, a task's effort comes from its risk as before.
+**Effort is part of the choice.** Some configurations in a role's list leave their effort open, such as `claude/subscription/opus` rather than `…@high`. Those can run at any effort level Radar has learned numbers for. So medium effort gets the work it does as well as high, for less. A role that must always think at one level says so in its file, with `effort: high` in its front matter. Every run of that role uses that level, whatever the list, the task's risk or Radar's choice says. In shadow and off, a task's effort comes from its risk, as before.
 
-**`radar fit why <task>`** prints, for each of a task's runs, every configuration Radar weighed: its chance of success and its cautious p20, whether it cleared the floor, what a run costs (from your own runs, else the model's price times typical tokens), the expected cost, and its share of the choice. Then the pick, the runner-up, the chance the pick had, and what the other setting would have run:
+**`radar fit why <task>`** shows how each of a task's runs was chosen. For every configuration Radar weighed, it prints:
+
+- its chance of success, and its cautious p20
+- whether it cleared the floor
+- what a run costs, from your own runs, or else the model's price times typical tokens
+- the expected cost
+- its share of the choice
+
+Then it prints the pick, the runner-up, the chance the pick had, and what the other setting would have run:
 
 ```text
 Run 1, 2026-12-16 09:00:05: claude/subscription/sonnet (its chance of being chosen: 0.95).
@@ -203,39 +249,53 @@ Run 1, 2026-12-16 09:00:05: claude/subscription/sonnet (its chance of being chos
   In shadow, claude/subscription/opus would have run: the first of the role's list that could start.
 ```
 
-**Before you turn it on**, `radar fit compare` adds a line for Radar's own choices: on the decisions it recorded in shadow, how often what ran passed, the estimated pass rate had Radar chosen, and how many times it would have run something else. A small effective sample means wait for more.
+**Before you turn it on**, `radar fit compare` adds a line for Radar's own choices. It covers the decisions Radar recorded in shadow. It shows how often what ran passed, and the estimated pass rate had Radar chosen. It also shows how many times Radar would have run something else. If the effective sample is small, wait for more.
 
-**The numbers.** A configuration's chance at work of difficulty d and size s is σ((ability − d)/10) × σ((horizon's midpoint − s)/10), with the size factor left out when the task has no size; p20 uses ability and horizon each 0.84 standard deviations lower. A run's cost is the mean of this configuration's own runs in the last 90 days once it has 3, else its model's price for the mean tokens of a run on its tool (cache reads at a tenth), else the middle of the other candidates'. What a miss costs is the mean of everything spent on tasks of the same kind that failed, once there are 5 of them, else three runs of the dearest candidate. The choice draws 400 times from each configuration's posterior; each one that cleared gets 5%, the rest of the choice is shared in proportion to how often each came out cheapest, and the pick is drawn from those shares. Its share is the chance recorded on the run.
+**The numbers.** A configuration's chance at work of difficulty d and size s is σ((ability − d)/10) × σ((horizon's midpoint − s)/10). When the task has no size, the size factor is left out. p20 uses ability and horizon each 0.84 standard deviations lower.
+
+A run's cost is worked out in this order:
+
+1. Once the configuration has 3 runs in the last 90 days, the mean of those runs.
+2. Otherwise, its model's price for the mean tokens of a run on its tool, with cache reads at a tenth.
+3. Otherwise, the middle of the other candidates' costs.
+
+What a miss costs is the mean of everything spent on failed tasks of the same kind, once there are 5 of them. Until then, it's three runs of the dearest candidate.
+
+The choice draws 400 times from each configuration's posterior. Each configuration that cleared the floor gets 5%. The rest of the choice is shared in proportion to how often each came out cheapest, and the pick is drawn from those shares. The pick's share is the chance recorded on the run.
 
 ## When no model can do the task
 
-Some tasks are beyond every model a role may use: too hard for any of them, or too long for any of them to finish in one go. Sending one to a worker anyway mostly buys a failed run and a cleanup. With choosing on, Radar breaks the task down until each piece is something a model can do, and asks you when it can't.
+Some tasks are beyond every model a role can use. They're too hard for any of them, or too long for any of them to finish in one go. Sending one to a worker anyway mostly buys a failed run and a cleanup. With choosing on, Radar breaks the task down until each piece is something a model can do. When it can't, it asks you.
 
-Say Sam files "Move sessions across services" in `my-app`: much of it is still undecided, nothing proves it works, and it scores difficulty 61, above every model's ceiling. Radar doesn't start it. It files a research task to settle what's open, then a plan on the strongest model with the files to change, what changes, the test that proves it and what's out of scope, and the session task waits on both. When the plan lands, Radar scores the task again: nothing is open and a test checks it, so it's difficulty 36, and Opus clears that. It runs there. A two-day rename across the code is a different case. Each step is easy, but it's past every model's horizon, so Radar asks the strongest model to split it into parts with separate files. Two parts touch different files and run side by side; a third shares a file with the first and waits for it. When all three are done, one more check runs the whole task's tests and reads the combined change, and only then is the rename done.
+Say Sam files "Move sessions across services" in `my-app`. Much of it is still undecided, and nothing proves it works. It scores difficulty 61, above every model's ceiling. Radar doesn't start it. First it files a research task to settle what's open. Then it files a plan on the strongest model. The plan names the files to change, what changes, the test that proves it, and what's out of scope. The session task waits on both. When the plan is done, Radar scores the task again. Nothing is open and a test checks it, so it's now difficulty 36. Opus clears that, so the task runs there.
+
+A two-day rename across the code is a different case. Each step is easy, but the whole is past every model's horizon. So Radar asks the strongest model to split it into parts with separate files. Two parts touch different files and run side by side. A third shares a file with the first, and waits for it. When all three are done, one more check runs the whole task's tests and reads the combined change. Only then is the rename done.
 
 **How Radar decides**, for a task nothing clears:
 
-1. **Why nothing fits.** Too difficult: above every configuration's cautious ceiling (p20) for its kind. Too big: some configuration clears its difficulty, but its size is past the horizon of each one that does. Both: reduce first, then split what the plan describes.
-2. **Too difficult: reduce it.** When much is still open (openness 3 or more), a research task first. Then a plan task on the strongest configuration, which must write `Files:`, the change, a `Test:` (the acceptance test) and what's out of scope. The task waits on them. When the plan lands, Radar scores the task again from it (openness 0, and checkability 4 when the plan names a test) and chooses again.
-3. **Too big: split it.** A split task, on the strongest configuration, proposes the parts as JSON: each part's title, files, size and test. Each part becomes a task of its own, with its own profile. Parts whose files don't overlap run side by side; one that shares a file with an earlier part waits for it. When every part is done, an **integration check** (a read-only reviewer) runs the whole task's tests and reads the combined change, and the whole task is done only if it passes.
-4. **What a part learns goes up.** A part that hands back lines starting `Found:` adds them to the whole task's notes and to the instructions of the parts that haven't started.
+1. **Why nothing fits.** A task is too difficult when it's above every configuration's cautious ceiling (p20) for its kind. It's too big when some configuration clears its difficulty, but its size is past the horizon of each one that does. When it's both, Radar reduces it first, then splits what the plan describes.
+2. **Too difficult: reduce it.** When much is still open (openness 3 or more), Radar files a research task first. Then it files a plan task on the strongest configuration. The plan must write `Files:`, the change, a `Test:` with the acceptance test, and what's out of scope. The task waits on them. When the plan is done, Radar scores the task again from it, with openness 0, and checkability 4 if the plan names a test. Then it chooses again.
+3. **Too big: split it.** A split task, on the strongest configuration, proposes the parts as JSON. Each part has a title, files, size and test. Each part becomes a task of its own, with its own profile. Parts whose files don't overlap run side by side. A part that shares a file with an earlier part waits for it. When every part is done, an **integration check** runs. It's a read-only reviewer that runs the whole task's tests and reads the combined change. The whole task is done only if it passes.
+4. **What a part learns goes up.** A part can hand back lines starting `Found:`. Radar adds them to the whole task's notes, and to the instructions of the parts that haven't started.
 5. **Then it's chosen for again.** The pieces are scored and routed like any task, so each runs on a configuration that clears it.
 
-**The stop rules** end the breaking down, in code, so it can't run away:
+**The stop rules** end the breaking down. They're written in code, so it can't run away:
 
 | Rule | When | Who's asked |
 |---|---|---|
 | depth | the task is already as many levels down as the limit (default 2, at most 3) | Radar |
 | progress | a plan left the task no easier, or a part is no smaller than the whole | Radar |
 | budget | the whole tree has filed its tickets (default 12) or spent its tokens (default 20 million) | Radar |
-| untestable | the plan named no acceptance test twice (the first time, research runs again instead of a split) | you |
+| untestable | the plan named no acceptance test twice. The first time, research runs again instead of a split. | you |
 | beyond | still above every ceiling after research and a plan | you |
 | escalated | the task already moved to a stronger configuration after failing twice, and nothing stronger clears it | you |
 | unsplit | the split proposed fewer than two parts, or none Radar could read | you |
 | chunk | a part was cancelled | you |
 | check | the integration check didn't pass | you |
 
-A part that fails twice on its configuration moves to a stronger one before anything is split further. When a rule stops it, the task waits in the backlog with a question in the inbox: its profile, what was tried, and two choices, run it as it is on the likeliest configuration, or cancel it (and what was filed for it). Nothing else Radar filed for it starts while the question waits.
+A part that fails twice on its configuration moves to a stronger one, before anything is split further.
+
+When a rule stops the breaking down, the task waits in the backlog, with a question in the inbox. The question shows the task's profile and what was tried. It offers two choices. Run the task as it is, on the likeliest configuration. Or cancel it, along with what was filed for it. Nothing else Radar filed for the task starts while the question waits.
 
 ```sh
 radar fit tree rd-a1b2c3                        # what a task was broken into, what it spent, why it stopped
@@ -244,9 +304,9 @@ radar fit limits                                # the depth and budget
 radar fit limits --depth 3 --tickets 20 --tokens 50000000   # you only: agents are refused
 ```
 
-In **shadow**, Radar only tells Radar (the agent you talk to) what it would have done ("would reduce", "would split"), and the task runs as its role's list says.
+In **shadow**, the fit module only tells Radar, the agent you talk to, what it would have done, such as "would reduce" or "would split". The task runs as its role's list says.
 
-**Why it isn't a workflow.** A [workflow](/docs/automation/flows) fixes its nodes when it's saved. Breaking a task down needs a number of parts known only once the split lands, and an order that follows which files they share, so the fit module files the tasks and their blockers itself.
+**Why it isn't a workflow.** A [workflow](/docs/automation/flows) fixes its steps when it's saved. Breaking a task down needs a number of parts that's only known once the split is done. It also needs an order that follows which files the parts share. So the fit module files the tasks, and what blocks each one, itself.
 
 ## The reference set
 
@@ -258,13 +318,37 @@ radar fit reference                   # the set: kind, difficulty, grade, the ac
 radar fit reference rescore           # score them again with the current formula
 ```
 
-`freeze` takes tasks whose outcome is final, in turn from each kind and 20-point difficulty band (newest first within one), and keeps each one's title, instructions, accepted change (its pull request, else branch and commit) and outcome. It refuses while a set exists; `--replace` freezes a new one. `rescore` scores the frozen facets with the current formula and reports the mean shift and the rank correlation. A shift of more than 5 points, or a correlation under 0.8, is **drift**: it says so and exits 1.
+`freeze` takes tasks whose outcome is final. It takes them in turn from each kind and each 20-point difficulty band, newest first within a band. For each task, it keeps:
+
+- the title
+- the instructions
+- the accepted change: its pull request, or else its branch and commit
+- the outcome
+
+`freeze` refuses while a set exists. `--replace` freezes a new one. `rescore` scores the frozen facets with the current formula, and reports the mean shift and the rank correlation. A shift of more than 5 points, or a correlation under 0.8, is **drift**. Then `rescore` says so, and exits 1.
 
 ## What gets recorded
 
-Every scoring is a `ticket_profiled` event, and every task the conductor (the part of Radar that starts tasks) starts records how its model was chosen in a `route_chosen` event: every model it considered, in order, why any was passed over, the one it picked, and the chance that pick had (1 for a fixed list; less when Radar's choosing or an [experiment](/docs/automation/improving) drew it). Radar's choice is on it too, in shadow or on: every configuration weighed with its numbers, the floor, the pick and its runner-up. Breaking a task down records `fit_reduced`, `fit_split`, `fit_chunks`, `fit_found`, `fit_checked` and `fit_stopped`, and running one as it is records `fit_run_anyway` with who chose it and why. `radar eval invariants` checks that no task starts without one (`route-logged`), and, while choosing is on, that no task started below its floor unless nothing cleared it or an experiment chose it (`fit-floor`), and that nothing no configuration cleared started on a worker unless the stop rules asked and you or Radar chose to run it (`fit-no-fit-held`).
+Every scoring is a `ticket_profiled` event.
 
-**What it doesn't do yet.** It doesn't yet score a task from the code itself or check your scores against the repository, and observed size is the agents' time, not the lines changed. The [scorecard](/docs/insights/usage#which-model-does-each-kind-of-work-best) still groups work by its own task types. These come in the next steps of [the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/matching.md).
+The conductor is the part of Radar that starts tasks. Every task it starts records how its model was chosen, in a `route_chosen` event. The event holds:
+
+- every model the conductor considered, in order
+- why any was passed over
+- the one it picked
+- the chance that pick had. That's 1 for a fixed list, and less when Radar's choosing or an [experiment](/docs/automation/improving) drew it.
+
+Radar's choice is on the event too, in shadow or on. That's every configuration it weighed with its numbers, the floor, the pick and its runner-up.
+
+Breaking a task down records `fit_reduced`, `fit_split`, `fit_chunks`, `fit_found`, `fit_checked` and `fit_stopped`. Running a task as it is records `fit_run_anyway`, with who chose it and why.
+
+`radar eval invariants` checks three things:
+
+- No task starts without a `route_chosen` event (`route-logged`).
+- While choosing is on, no task started below its floor, unless nothing cleared it or an experiment chose it (`fit-floor`).
+- Nothing that no configuration cleared started on a worker, unless the stop rules asked and you or Radar chose to run it (`fit-no-fit-held`).
+
+**What it doesn't do yet.** It doesn't score a task from the code itself, or check your scores against the repository. Observed size is the agents' time, not the lines changed. The [scorecard](/docs/insights/usage#which-model-does-each-kind-of-work-best) still groups work by its own task types. These come in the next steps of [the plan](https://github.com/radar-agent/radar/blob/main/docs/plans/matching.md).
 
 Each day's numbers are kept for 90 days, with where they came from, so a change can be traced back. Profiles, grading, abilities and choosing by them are the **fit** module ([A core, and modules you can take out](/docs/concepts/how-radar-works#a-core-and-modules-you-can-take-out)). Without it, tasks have no profile, nothing is graded or learned, and every role runs its list as written.
 

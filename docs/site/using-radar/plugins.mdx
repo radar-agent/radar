@@ -1,27 +1,29 @@
 ---
 title: Plugins and skills
-description: Teach Radar new skills, roles, workflow steps and pages by adding a plugin in Claude Code's format, and see before any work starts whether each one can run on this machine.
+description: Teach Radar new skills and steps by adding a plugin.
 ---
 
-A plugin teaches Radar something new: how to make a demo video, a new kind of agent, a new step for your workflows, a page in the web UI or a job on a schedule. It's one of several things that plug into Radar around a small core; pick one below to see what's there today.
+A plugin teaches Radar something new. That might be how to make a demo video, a new kind of agent, or a new step for your workflows. It can also add a page in the web UI or a job on a schedule. Plugins are one of several things that plug into Radar around a small core. Pick one below to see what's there today.
 
 <PlugBoard />
 
-A plugin is a package of know-how for agents: instructions for a job (a skill), sometimes a kind of agent to do it (a role), and the scripts, programs and tools the job uses. Radar reads the plugins people already write for Claude Code, so one you or your team made for Claude Code works in Radar unchanged, on any AI coding tool Radar runs. Radar also checks what each one needs before an agent starts, so a job doesn't fail halfway because a program is missing.
+A plugin is a package of know-how for agents. It holds instructions for a job, called a **skill**. Sometimes it has a kind of agent to do the job, called a **role**. And it has the scripts, programs and tools the job uses.
+
+Radar reads the plugins people already write for Claude Code. So a plugin you or your team made for Claude Code works in Radar unchanged, on any AI coding tool Radar runs. Radar also checks what each plugin needs before an agent starts. That way a job doesn't fail halfway because a program is missing.
 
 **Assumes** the [quickstart](/docs/quickstart) and [roles](/docs/using-radar/roles).
 
-Say Sam's team has a plugin that turns a screen recording into a narrated demo video. It needs ffmpeg, Python and Node, a browser for recording, and a paid voice only when someone approves it. Sam puts the plugin's folder in `~/.radar/plugins/` and runs `radar plugin check demo-video`. Radar says ffmpeg is missing and gives the one command that installs it and everything else: `radar plugin install demo-video --programs`. Sam runs it, gives the writer role the plugin, and from then on Radar can hand "make a demo video of the new export screen" to a writer.
+Say Sam's team has a plugin that turns a screen recording into a narrated demo video. It needs ffmpeg, Python, Node, and a browser for recording. It uses a paid voice only when someone approves it. Sam puts the plugin's folder in `~/.radar/plugins/` and runs `radar plugin check demo-video`. Radar says ffmpeg is missing. It gives the one command that installs ffmpeg and everything else: `radar plugin install demo-video --programs`. Sam runs it and gives the writer role the plugin. From then on, Radar can hand "make a demo video of the new export screen" to a writer.
 
 ## Set one up, start to finish
 
-1. Add it: `radar plugin add <folder | git URL | marketplace> [<plugin>]`, or put its folder in `~/.radar/plugins/`.
-2. Run `radar plugin check <name>`. It ends with **What to do**: each line is a command, and says whether it's yours or Radar can run it.
-3. Run what it says. Usually that's `radar plugin install <name>`, with `--programs` when the plugin needs a program for the whole machine (such as `brew install ffmpeg`), and `radar plugin config <name> <key>` for a key it needs. When it uses your services, `install` shows which and asks you to [approve](#approve-what-it-may-use) them.
+1. Add it with `radar plugin add <folder | git URL | marketplace> [<plugin>]`, or put its folder in `~/.radar/plugins/`.
+2. Run `radar plugin check <name>`. It ends with **What to do**. Each line there is a command, and says whether it's yours to run or Radar can run it.
+3. Run what it says. Usually that's `radar plugin install <name>`. Add `--programs` when the plugin needs a program for the whole machine, such as `brew install ffmpeg`. Run `radar plugin config <name> <key>` for a key it needs. When the plugin uses your services, `install` shows which ones and asks you to [approve](#approve-what-it-can-use) them.
 4. Give a role the plugin: `radar role set writer --plugins <name>`.
 5. Run `radar plugin check <name>` again until it says `ready`.
 
-You never have to work out why a plugin doesn't run: every place that can find a problem (`radar plugin check`, `radar plugin run`, `radar doctor`, and Radar itself) names what's missing and the command that fixes it.
+You never have to work out why a plugin doesn't run. Every place that can find a problem names what's missing and the command that fixes it. That's `radar plugin check`, `radar plugin run`, `radar doctor`, and Radar itself.
 
 ## What a plugin is
 
@@ -37,13 +39,13 @@ demo-video/
   package.json, pyproject.toml Node and Python packages its scripts use
 ```
 
-Radar reads Codex's layout too (`.codex-plugin/plugin.json`). A **skill on its own** (a folder with only a `SKILL.md`) also works: Radar treats it as a plugin of one.
+Radar reads Codex's layout too (`.codex-plugin/plugin.json`). A **skill on its own** also works. That's a folder with only a `SKILL.md`, and Radar treats it as a plugin of one.
 
-Each piece gets a name that says which plugin it came from, so two plugins never clash: the demo-video plugin's skill is `demo-video:demo-video` and its role is `demo-video:narrator`. A skill on its own keeps its own name.
+Each piece gets a name that says which plugin it came from, so two plugins never clash. The demo-video plugin's skill is `demo-video:demo-video`, and its role is `demo-video:narrator`. A skill on its own keeps its own name.
 
 ## Add one
 
-`radar plugin add` copies a plugin into `~/.radar/plugins/<name>/` from a folder, a git repository or a marketplace. Adding runs nothing: Radar lists what the plugin would run as you, and what to do to make it ready.
+`radar plugin add` copies a plugin into `~/.radar/plugins/<name>/`. It can copy from a folder, a git repository or a marketplace. Adding runs nothing. Radar lists what the plugin would run as you, and what to do to make it ready.
 
 ```bash
 radar plugin add ~/code/demo-video                        # a folder
@@ -69,11 +71,11 @@ What to do:
 Give a role its skills: radar role set <role> --plugins demo-video
 ```
 
-A plugin's scripts run as you, so adding, updating and removing plugins are yours alone: Radar's agents are refused these commands, and Radar asks you when it wants one.
+A plugin's scripts run as you. So only you can add, update and remove plugins. Radar's agents are refused these commands, and Radar asks you when it wants one.
 
-- **A git source** is pinned to the commit it was added at (`radar plugin add …#<branch|tag|commit>` picks one). `github:org/repo` is short for `https://github.com/org/repo.git`. `--path <subdir>` takes a plugin from a folder inside the repository.
-- **A marketplace** is a repository that lists plugins: Claude Code's (`.claude-plugin/marketplace.json`) or Codex's (`.agents/plugins/marketplace.json`). Name the plugin you want; without one, Radar lists what the marketplace has. An entry can be a folder in the marketplace, or another git repository; an npm package isn't fetched.
-- **By hand:** put the plugin's folder in `~/.radar/plugins/`. Radar reads it from then on, but has nothing to update it from.
+- **A git source** is pinned to the commit it was added at. `radar plugin add …#<branch|tag|commit>` picks one. `github:org/repo` is short for `https://github.com/org/repo.git`. `--path <subdir>` takes a plugin from a folder inside the repository.
+- **A marketplace** is a repository that lists plugins. Radar reads Claude Code's (`.claude-plugin/marketplace.json`) and Codex's (`.agents/plugins/marketplace.json`). Name the plugin you want. Without a name, Radar lists what the marketplace has. An entry can be a folder in the marketplace, or another git repository. Radar doesn't fetch an npm package.
+- **By hand**, put the plugin's folder in `~/.radar/plugins/`. Radar reads it from then on, but has nothing to update it from.
 
 Nothing needs a restart. `radar plugin list` shows every plugin, and where it came from:
 
@@ -84,33 +86,37 @@ Nothing needs a restart. `radar plugin list` shows every plugin, and where it ca
 radar plugin check <name> says what each needs and how to get it.
 ```
 
-Each plugin is **ready** (`✓`: it can run here now), **installable** (`+`: what's missing, Radar can install) or **unavailable** (`✗`: something only you can fix, such as connecting a service or setting a key).
+Each plugin is in one of three states:
+
+- **ready** (`✓`): it can run here now.
+- **installable** (`+`): something is missing, and Radar can install it.
+- **unavailable** (`✗`): something only you can fix, such as connecting a service or setting a key.
 
 ## Built-in, added, or made by Radar
 
-Every plugin, skill and role says where it came from, in `radar plugin list`, `radar skill list`, `radar role list` and on the **Roles** page:
+Every plugin, skill and role says where it came from. You see it in `radar plugin list`, `radar skill list`, `radar role list` and on the **Roles** page:
 
 | Tag | What it means |
 |---|---|
 | `built-in` | It comes with Radar and updates when Radar does |
-| `added` | You added it (`radar plugin add`, or by putting its folder in `~/.radar/plugins/`) |
+| `added` | You added it, with `radar plugin add` or by putting its folder in `~/.radar/plugins/` |
 | `yours` | You wrote it (`radar skill new`, `radar role new`) |
 | `made by Radar` | Radar wrote it for you |
 
-**Built-in plugins** are for jobs any Radar user has. They live with Radar, not in `~/.radar/`, and anything one installs goes in its data folder, `~/.radar/plugins-data/<name>/`, like any plugin's. You can't update or remove a built-in plugin by hand, but you can replace one: add your own plugin with its name, and Radar uses yours instead (`radar plugin list` marks it `added*`). Remove yours and the built-in one is back.
+**Built-in plugins** are for jobs any Radar user has. They live with Radar, not in `~/.radar/`. Anything one installs goes in its data folder, `~/.radar/plugins-data/<name>/`, like any plugin's. You can't update or remove a built-in plugin by hand, but you can replace one. Add your own plugin with its name, and Radar uses yours instead. `radar plugin list` marks it `added*`. Remove yours, and the built-in one is back.
 
-Plugins for your own team, data and accounts (a report on your own services, a chart from your team's tools) are never built in: they're `added` or `made by Radar`, and live in `~/.radar/plugins/`.
+Plugins for your own team, data and accounts are never built in. That includes a report on your own services, or a chart from your team's tools. They're `added` or `made by Radar`, and live in `~/.radar/plugins/`.
 
 ## Plugins Radar makes
 
-When you ask for something you'll want again (a chart, a report, something to track), or ask a second time for something Radar made before, Radar offers to make it a plugin, so it runs the same way every time. It says what the plugin would do and what it would need from you. It makes one only if you say yes:
+Sometimes you ask for something you'll want again, like a chart, a report or something to track. Or you ask a second time for something Radar made before. Radar then offers to make it a plugin, so it runs the same way every time. It says what the plugin would do, and what it would need from you. It makes one only if you say yes:
 
-1. A worker drafts it in `~/.radar/plugins-drafts/<name>/`, a git repository of its own: the skill, its scripts, and what it needs (programs, keys, a schedule). It tests the scripts on sample data, and `radar plugin check <name> --draft` must show nothing that stops it.
-2. Radar reads the draft and releases it: `radar plugin release <name>` puts the draft's last commit in use. Only what's committed goes in, never what a test installed.
-3. Radar installs what goes in the plugin's data folder, and asks you for the rest with the exact command: a program for the whole machine, or a key (`radar plugin config <name> <key>`).
+1. A worker drafts it in `~/.radar/plugins-drafts/<name>/`, a git repository of its own. The draft has the skill, its scripts, and what it needs: programs, keys, a schedule. The worker tests the scripts on sample data. `radar plugin check <name> --draft` must show nothing that stops it.
+2. Radar reads the draft and releases it. `radar plugin release <name>` puts the draft's last commit in use. Only what's committed goes in, never what a test installed.
+3. Radar installs what goes in the plugin's data folder. It asks you for the rest with the exact command. That's a program for the whole machine, or a key (`radar plugin config <name> <key>`).
 4. It does one real run before it tells you the plugin is ready.
 
-To change it later, Radar edits the draft. `radar plugin release <name>` then shows what changed, and `--yes` puts the new version in place. The old one goes to Radar's trash.
+To change the plugin later, Radar edits the draft. `radar plugin release <name>` then shows what changed, and `--yes` puts the new version in place. The old one goes to Radar's trash.
 
 ```bash
 radar plugin draft uptime-chart --description "A weekly chart of a site's uptime and response times"
@@ -119,11 +125,17 @@ radar plugin release uptime-chart          # the first time: in use, tagged made
 radar plugin release uptime-chart --yes    # later: after seeing what changed
 ```
 
-Radar may release and update only its own drafts. Adding a plugin from anywhere else, programs for the whole machine, and keys stay yours. Workers write drafts and never release them. The built-in `plugin-maker` plugin holds the steps Radar's workers follow: `plugin-maker:make` for a new plugin, and `plugin-maker:package` for turning an existing skill into one.
+Radar can release and update only its own drafts. These stay yours:
+
+- adding a plugin from anywhere else
+- programs for the whole machine
+- keys
+
+Workers write drafts and never release them. The built-in `plugin-maker` plugin holds the steps Radar's workers follow. `plugin-maker:make` is for a new plugin, and `plugin-maker:package` turns an existing skill into one.
 
 ## Update or remove one
 
-`radar plugin update <name>` fetches it again from where it was added (its marketplace, if it came from one) and shows what changed. Nothing moves until you add `--yes`:
+`radar plugin update <name>` fetches a plugin again from where it was added, or from its marketplace if it came from one. It shows what changed. Nothing moves until you add `--yes`:
 
 ```
 demo-video: 1.2.0 → 1.2.1 (1c9c66aec0d4)
@@ -133,30 +145,39 @@ What runs code (read these before you apply it):
 Nothing changed yet. Apply it: radar plugin update demo-video --yes
 ```
 
-`--ref <branch|tag|commit>` moves a git plugin to another commit, back as well as forward. An update keeps the plugin's data folder; if its packages changed, `radar plugin check` lists installing them again.
+`--ref <branch|tag|commit>` moves a git plugin to another commit, back as well as forward. An update keeps the plugin's data folder. If its packages changed, `radar plugin check` lists installing them again.
 
-`radar plugin remove <name>` moves the plugin and its data folder to Radar's trash, and forgets its settings and the secrets among them. `radar trash empty` frees the space.
+`radar plugin remove <name>` moves the plugin and its data folder to Radar's trash. It also forgets the plugin's settings, and the secrets among them. `radar trash empty` frees the space.
 
 ## Switch one off
 
-Switch a plugin off to stop using it without removing it: when it misbehaves, or while you try another. An off plugin stays where it is with its settings and data, but none of it is used: agents don't get its skills, roles, MCP servers or commands, its jobs don't run, and its pages don't show.
+Switch a plugin off to stop using it without removing it. You might do this when it misbehaves, or while you try another. An off plugin stays where it is, with its settings and data, but none of it is used. Agents don't get its skills, roles, MCP servers or commands. Its jobs don't run, and its pages don't show.
 
 ```bash
 radar plugin off queue-chart
 radar plugin on queue-chart
 ```
 
-`radar plugin list` marks it `off`. Radar may switch a plugin off when one breaks its work, and tells you why; only you switch one back on. A built-in plugin can be switched off too.
+`radar plugin list` marks it `off`. Radar can switch a plugin off when it breaks Radar's work, and it tells you why. Only you can switch one back on. You can switch off a built-in plugin too.
 
 ## The Plugins page
 
-Open **Plugins** in the web UI to see every plugin as a card: its icon, name and what it does, whether it's on, and whether it's ready here. A plugin that isn't ready shows the first thing to do about it. Its own pages are linked at the top.
+Open **Plugins** in the web UI to see every plugin as a card. Each card shows its icon, name and what it does, whether it's on, and whether it's ready here. A plugin that isn't ready shows the first thing to do about it. Its own pages are linked at the top.
 
-Open a card for the rest: what it's for and what to ask Radar, its README, what makes it ready and who does each step, its settings (a key typed here goes straight into Radar's vault), the skills, roles and jobs it adds, which roles use it, and what it runs and where it came from. The switch at the top turns it on and off.
+Open a card for the rest:
+
+- what it's for, and what to ask Radar
+- its README
+- what makes it ready, and who does each step
+- its settings. A key typed here goes straight into Radar's vault.
+- the skills, roles and jobs it adds, and which roles use it
+- what it runs, and where it came from
+
+The switch at the top turns it on and off.
 
 ## Check what it needs
 
-`radar plugin check <name>` reads the plugin's manifest and each skill, then checks every requirement on this machine:
+`radar plugin check <name>` reads the plugin's manifest and each skill. Then it checks every requirement on this machine:
 
 ```
 demo-video 1.2.0 (a plugin): installable
@@ -188,13 +209,13 @@ radar plugin install runs, in order:
   python3 ~/.radar/plugins/demo-video/skills/demo-video/scripts/fetch_brand.py   (in ~/.radar/plugins-data/demo-video)
 ```
 
-It also checks each `SKILL.md` against the [Agent Skills](https://agentskills.io) format. A missing `name` is common: Radar uses the folder's name and says so. A missing `description` stops the skill, because the description is how an agent knows when to use it.
+It also checks each `SKILL.md` against the [Agent Skills](https://agentskills.io) format. A missing `name` is common. Radar uses the folder's name instead, and says so. A missing `description` stops the skill, because the description is how an agent knows when to use it.
 
 `--harness <name>` checks against one AI coding tool instead of every one installed (`radar plugin check demo-video --harness pi`). `--json` prints the result for a script.
 
 ## Install what it needs
 
-`radar plugin install <name>` runs the steps `check` lists, in order, and stops at the first one that fails, showing what it printed:
+`radar plugin install <name>` runs the steps `check` lists, in order. It stops at the first one that fails, and shows what that step printed:
 
 ```
 ✓ install its Node packages   (4s)
@@ -208,22 +229,30 @@ Still to do:
   you: radar plugin install demo-video --programs   (runs brew install ffmpeg, for the whole machine)
 ```
 
-- **Into its data folder** (`~/.radar/plugins-data/<name>/`): Node packages from its `package.json` and lockfile (`npm ci --ignore-scripts`, or pnpm's with a `pnpm-lock.yaml`), Python packages from its `pyproject.toml` with [uv](https://docs.astral.sh/uv/) (`uv sync`, into `.venv`), then its `setup` steps. You or Radar can run these. Each is done once: Radar notes what it installed from, and installs again only when that changes.
-- **For the whole machine** (`brew install`, `apt-get install`): only with `--programs`, and only you. Radar's agents are refused `brew install` and its like, and `radar plugin install --programs`.
-- **Python packages need uv.** Without it, `check` lists `brew install uv` as a program to install first.
+**Into its data folder** (`~/.radar/plugins-data/<name>/`) go three things, in this order. You or Radar can run these.
 
-## Approve what it may use
+- Node packages from its `package.json` and lockfile. Radar runs `npm ci --ignore-scripts`, or pnpm's equivalent when there's a `pnpm-lock.yaml`.
+- Python packages from its `pyproject.toml`, with [uv](https://docs.astral.sh/uv/) (`uv sync`, into `.venv`).
+- Its `setup` steps.
 
-A plugin that reads your Linear issues or posts to Slack asks first, the way an app asks for permissions when you install it. You approve once, and its commands can then use those services for whichever agent runs them, including a worker that couldn't reach them on its own. If an update asks for more, it stops until you approve again.
+Each is done once. Radar notes what it installed from, and installs again only when that changes.
 
-For example, a dev digest plugin asks to read Linear and Intercom and to post to Slack. `radar plugin install dev-digest` shows that list and asks before it installs anything. Once you say yes, the weekday job that writes the digest can read the day's issues, though the worker that runs it has no Linear access of its own. The post still waits for your OK in the inbox.
+**For the whole machine** (`brew install`, `apt-get install`), Radar installs only with `--programs`, and only you can run that. Radar's agents are refused `brew install` and the like, and `radar plugin install --programs`.
+
+**Python packages need uv.** Without it, `check` lists `brew install uv` as a program to install first.
+
+## Approve what it can use
+
+Some plugins read your Linear issues or post to Slack. A plugin like that asks first, the way an app asks for permissions when you install it. You approve once. Its commands can then use those services for whichever agent runs them, even a worker that couldn't reach them on its own. If an update asks for more, the plugin stops until you approve again.
+
+For example, a dev digest plugin asks to read Linear and Intercom, and to post to Slack. `radar plugin install dev-digest` shows that list and asks before it installs anything. Once you say yes, the weekday job that writes the digest can read the day's issues. That works even though the worker that runs it has no Linear access of its own. The post still waits for your OK in the inbox.
 
 How it works:
 
-- **What it asks for** is the `services` its manifest names, its own and its skills', each `read` or `write`. `radar plugin check <name>` lists them on its `Access` line, and the plugin's page in the web UI shows them in an **Access** panel with an **Approve** button.
-- **Until you approve**, the plugin isn't ready: `radar plugin check` lists `you: radar plugin approve <name>`, its jobs don't run, and its commands get none of your services.
-- **Once you approve**, a command started by `radar plugin run` may use exactly those services, at that access, whichever role runs it (`radar <service> <verb>`, `radar mcp call`). It can use no other service, even when the role running it could. A message it sends follows your grants for that service (`radar services`), as Radar's own do.
-- **When it asks for more** (a new service, or `write` where you approved `read`), its commands get none of your services until you approve again. Asking for less needs nothing.
+- **What it asks for** is the `services` its manifest names, for itself and its skills. Each one is `read` or `write`. `radar plugin check <name>` lists them on its `Access` line. The plugin's page in the web UI shows them in an **Access** panel, with an **Approve** button.
+- **Until you approve**, the plugin isn't ready. `radar plugin check` lists `you: radar plugin approve <name>`. Its jobs don't run, and its commands get none of your services.
+- **Once you approve**, a command started by `radar plugin run` can use exactly those services, at that access. That holds whichever role runs it (`radar <service> <verb>`, `radar mcp call`). It can use no other service, even when the role running it could. A message it sends follows your grants for that service (`radar services`), the same as Radar's own messages.
+- **When it asks for more**, its commands get none of your services until you approve again. Asking for more means a new service, or `write` where you approved `read`. Asking for less needs nothing.
 
 The commands:
 
@@ -231,20 +260,26 @@ The commands:
 |---|---|
 | `radar plugin approve <name>` | Shows what it asks for, and what's new since you last approved |
 | `radar plugin approve <name> --yes` | Approves all of it |
-| `radar plugin revoke <name>` | Takes it back. Radar can do this too, when a plugin misbehaves |
+| `radar plugin revoke <name>` | Takes it back. Radar can do this too, when a plugin misbehaves. |
 
-Only you approve. Radar's agents are refused `radar plugin approve`, and so is Radar when it relays what you said in chat. An agent can't pass itself off as a plugin either: a command that sets `RADAR_PLUGIN` or `RADAR_PLUGIN_SERVICES` is refused. Approval holds a plugin to what it says it does. It isn't a sandbox: a plugin's code runs as whoever runs it, so add only plugins you trust.
+Only you approve. Radar's agents are refused `radar plugin approve`. So is Radar when it passes on what you said in chat. An agent can't pass itself off as a plugin either. A command that sets `RADAR_PLUGIN` or `RADAR_PLUGIN_SERVICES` is refused.
+
+Approval holds a plugin to what it says it does. It isn't a sandbox. A plugin's code runs as whoever runs it, so add only plugins you trust.
 
 ## Its settings
 
-A plugin's settings are its `userConfig`. `radar plugin config <name>` lists them and whether each is set:
+A plugin's settings are its `userConfig`. `radar plugin config <name>` lists them, and whether each one is set:
 
 ```
 - openai_api_key (sensitive, in Radar's vault): OpenAI API key (not set)
     Only for paid narration (gpt-4o-mini-tts), with the requester's approval
 ```
 
-Set a plain one with `radar plugin config demo-video quality=high`. A sensitive one (a key or token) is never typed on the command line, where it would land in your shell history: run `radar plugin config demo-video openai_api_key`, then type it at the hidden prompt, or pipe it in. Radar keeps it in its vault, and gives it only to the plugin's own processes, as `${user_config.openai_api_key}` in its manifest and `CLAUDE_PLUGIN_OPTION_OPENAI_API_KEY`. `--clear` unsets one. Setting a plugin's settings is yours alone.
+Set a plain one with `radar plugin config demo-video quality=high`.
+
+Never type a sensitive one, like a key or token, on the command line. It would end up in your shell history. Run `radar plugin config demo-video openai_api_key` instead, then type it at the hidden prompt, or pipe it in. Radar keeps it in its vault. It gives it only to the plugin's own processes, as `${user_config.openai_api_key}` in its manifest and as `CLAUDE_PLUGIN_OPTION_OPENAI_API_KEY`.
+
+`--clear` unsets one. Only you can change a plugin's settings.
 
 ## Run its commands
 
@@ -254,9 +289,27 @@ Agents run a plugin's commands with `radar plugin run <name> <command> [args…]
 radar plugin run demo-video record --url http://localhost:3000
 ```
 
-The command is, first match: a file in its `bin/`; a file in the plugin by its path (`skills/demo-video/scripts/fetch_brand.py`, run with the plugin's Python or Node); a program its packages installed; a subcommand of its main command (`bin/demo-video record`). It runs with the plugin's Python and Node packages first on `PATH`, then the `radar` of the Radar that ran it (with `RADAR_HOME` set), so a script's own `radar …` calls reach the same Radar, `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` set (as Claude Code sets them), its `env`, and its settings. Its Node packages are in its data folder, not beside its scripts: `require` finds them through `NODE_PATH`, and Radar adds a small hook (`NODE_OPTIONS=--import …`) so an ES module's `import` finds them too. A `bin/` command runs as it is, so it needs a shebang; Node won't strip types from a file with no extension, so a command written in TypeScript is a one-line shell script (`exec node "$(dirname "$0")/../src/main.ts" "$@"`). To run one of the plugin's files by hand with all of this set, name it by its path: `radar plugin run <name> src/main.ts`. A command that makes something people read gets the style it should wear: `RADAR_STYLE`, `RADAR_STYLE_CSS`, `RADAR_STYLE_GUIDE` and `RADAR_STYLE_KIT` ([the look of what Radar makes](/docs/using-radar/writing#the-look-of-what-radar-makes)).
+Radar looks for the command in this order, and takes the first match:
 
-Before it starts, Radar checks the plugin. When something is missing, it stops and says what, and how to fix it, instead of letting the script fail half way:
+1. a file in the plugin's `bin/`
+2. a file in the plugin, by its path, like `skills/demo-video/scripts/fetch_brand.py`. It runs with the plugin's Python or Node.
+3. a program the plugin's packages installed
+4. a subcommand of the plugin's main command, like `bin/demo-video record`
+
+The command runs with this set up:
+
+- the plugin's Python and Node packages first on `PATH`
+- then the `radar` of the Radar that ran it, with `RADAR_HOME` set, so a script's own `radar …` calls reach the same Radar
+- `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA`, set as Claude Code sets them
+- the plugin's `env`, and its settings
+
+The plugin's Node packages are in its data folder, not beside its scripts. `require` finds them through `NODE_PATH`. Radar also adds a small hook (`NODE_OPTIONS=--import …`), so an ES module's `import` finds them too.
+
+A `bin/` command runs as it is, so it needs a shebang. Node won't strip types from a file with no extension. So a command written in TypeScript is a one-line shell script: `exec node "$(dirname "$0")/../src/main.ts" "$@"`. To run one of the plugin's files by hand with all of this set, name it by its path: `radar plugin run <name> src/main.ts`.
+
+A command that makes something people read gets the style it should use: `RADAR_STYLE`, `RADAR_STYLE_CSS`, `RADAR_STYLE_GUIDE` and `RADAR_STYLE_KIT` ([the look of what Radar makes](/docs/using-radar/writing#the-look-of-what-radar-makes)).
+
+Before the command starts, Radar checks the plugin. If something is missing, it stops and says what, and how to fix it. The script never gets to fail halfway:
 
 ```
 demo-video can't run here yet:
@@ -266,29 +319,33 @@ To fix it:
 (radar plugin check demo-video shows everything it needs; radar plugin run --anyway demo-video … runs it regardless)
 ```
 
-A plugin's `bin/` commands are also on every agent's `PATH`, after its own programs, so a skill written for Claude Code that calls `demo-video record` directly works too: each is a small script in `~/.radar/plugins-bin/` that runs `radar plugin run`. A worker can run a plugin's commands only when its role uses the plugin, or when its task names one of the plugin's skills (as the tasks a plugin's jobs file do). Every plugin's commands share one folder, so two plugins can't both have a command named `build`: the first Radar reads has it, and `radar plugin check` on the other says so. Name your command after your plugin (`bin/pr-queue`, run as `pr-queue build`) and it never clashes; `radar plugin run pr-queue build` finds the subcommand the same way.
+A plugin's `bin/` commands are also on every agent's `PATH`, after the agent's own programs. So a skill written for Claude Code that calls `demo-video record` directly works too. Each command is a small script in `~/.radar/plugins-bin/` that runs `radar plugin run`.
 
-A plugin's MCP servers (its `.mcp.json`) go to every role that uses the plugin, on every AI coding tool that takes MCP servers, named `plugin_<plugin>_<server>`. Radar starts a local one itself, with the plugin's settings in that server's environment only, never in the AI coding tool's config.
+A worker can run a plugin's commands only in two cases. Its role uses the plugin, or its task names one of the plugin's skills. The tasks a plugin's jobs file do name one.
+
+Every plugin's commands share one folder. So two plugins can't both have a command named `build`. The first plugin Radar reads gets it, and `radar plugin check` on the other says so. Name your command after your plugin, like `bin/pr-queue` run as `pr-queue build`, and it never clashes. `radar plugin run pr-queue build` finds the subcommand the same way.
+
+A plugin's MCP servers, from its `.mcp.json`, go to every role that uses the plugin. They work on every AI coding tool that takes MCP servers, named `plugin_<plugin>_<server>`. Radar starts a local server itself. The plugin's settings go only into that server's environment, never into the AI coding tool's config.
 
 ## When a plugin doesn't work
 
-Start with `radar plugin check <name>`. Its **What to do** list is complete: do each line, then check again. What each message means:
+Start with `radar plugin check <name>`. Its **What to do** list is complete. Do each line, then check again. What each message means:
 
 | You see | What it means | What to do |
 |---|---|---|
 | `+ ffmpeg isn't on PATH: brew install ffmpeg (with your OK)` | A program it needs is missing, and Radar knows how to install it here | `radar plugin install <name> --programs` |
 | `✗ ffmpeg isn't on PATH: brew: ffmpeg, apt: ffmpeg` | A program is missing, and no package manager it names is on this machine | Install it yourself, then check again |
 | `ffmpeg is 6.1, it needs >=7: brew upgrade ffmpeg (with your OK)` | The program is there but too old | `radar plugin install <name> --programs` (it upgrades it), or upgrade it yourself |
-| `ffmpeg needs libx264` | The program is there but fails the plugin's own check | The plugin says what's wrong; often a build with an extra feature |
+| `ffmpeg needs libx264` | The program is there but fails the plugin's own check | The plugin says what's wrong. Often you need a build with an extra feature. |
 | `+ its Node packages …` / `+ its Python packages …` | Not installed yet, or its lockfile changed | `radar plugin install <name>` |
 | `its Python packages need uv` | uv isn't installed | `radar plugin install <name> --programs` (installs uv), or install uv yourself |
 | `OpenAI API key isn't set` | A required setting has no value | `radar plugin config <name> <key>` |
 | `linear isn't connected` | A service its skills use isn't connected | `radar connect linear` |
 | `needs artifacts, which Claude Code can't give` | No AI coding tool here can do what it needs, the way Radar runs it | Switch workers to interactive, or let Radar's own session do it |
 | `runs on darwin, linux, not win32` | It doesn't run on this system | Run it on a machine it supports |
-| A step `failed:` with its output | An install step broke | Read its output; fix that, then `radar plugin install <name>` again |
+| A step `failed:` with its output | An install step broke | Read its output and fix that. Then run `radar plugin install <name>` again. |
 
-`radar doctor` lists each plugin a role or a recurring job uses that isn't ready, with its first fix, and how much disk plugins take. Radar sees the same list under **Needs fixing**, and a line on every plugin in its briefing: it runs what it can (`radar plugin install`) and asks you, in your inbox, for the rest, with the exact command.
+`radar doctor` lists each plugin that a role or a recurring job uses and that isn't ready, with its first fix. It also shows how much disk plugins take. Radar sees the same list under **Needs fixing**, and a line on every plugin in its briefing. It runs what it can (`radar plugin install`). For the rest, it asks you in your inbox, with the exact command.
 
 ## Give a role a plugin
 
@@ -299,30 +356,32 @@ radar role set writer --plugins demo-video
 radar role show writer
 ```
 
-A role can also name one skill of a plugin, as it names any skill: `radar role set writer --skills handoff,demo-video:demo-video`. `radar role show` ends with whether each plugin and plugin skill the role uses is ready, and if not, why:
+A role can also name one skill of a plugin, the way it names any skill: `radar role set writer --skills handoff,demo-video:demo-video`. `radar role show` ends with whether each plugin and plugin skill the role uses is ready. If one isn't, it says why:
 
 ```
   From plugins: demo-video installable (radar plugin check demo-video)
 ```
 
-Adding a plugin to a role widens what it can do, like adding an MCP server: when Radar asks for it, the change waits for your yes in the inbox.
+Adding a plugin to a role widens what the role can do, like adding an MCP server. So when Radar asks for it, the change waits for your yes in the inbox.
 
-A plugin's own roles (`agents/*.md`) are roles like any other: `radar role list` shows them as `[from a plugin you added]` (or `[from a built-in plugin]`), and a ticket can name one (`--role demo-video:narrator`). Radar reads Claude Code's tool names (`Read, Glob, WebFetch`) as its own (`read, find, web`) and passes over any it doesn't give (`Task`); a plugin role that lists no tools gets the read-only research tools. A plugin's role uses its own plugin's skills. Change one and you get your own copy, in Radar's format, as for a built-in role; `radar role remove` puts the plugin's back.
+A plugin's own roles (`agents/*.md`) are roles like any other. `radar role list` shows them as `[from a plugin you added]` or `[from a built-in plugin]`. A ticket can name one (`--role demo-video:narrator`).
+
+Radar reads Claude Code's tool names as its own. `Read, Glob, WebFetch` become `read, find, web`. It passes over any tool it doesn't give, like `Task`. A plugin role that lists no tools gets the read-only research tools. A plugin's role uses its own plugin's skills. Change one, and you get your own copy in Radar's format, as for a built-in role. `radar role remove` puts the plugin's back.
 
 ## Work that needs a skill
 
-A task can name the skills it needs, on top of its role's: `radar new "Weekly dependency report" --skills reports:dep-report`. Each becomes a `skill:<name>` label. The agent on that task gets those skills in its prompt, and Radar starts the task where they can run:
+A task can name the skills it needs, on top of its role's: `radar new "Weekly dependency report" --skills reports:dep-report`. Each becomes a `skill:<name>` label. The agent on that task gets those skills in its prompt. Radar also starts the task where they can run:
 
-- **Which AI coding tool.** When a skill needs an ability (`artifacts`, `web`…), Radar tries the role's configurations whose tool has it first, and the rest after.
-- **Which machine.** Work that uses a plugin with something installed (packages, setup, programs, commands, a local MCP server) runs on this machine, where it's set up, not on a worker machine.
-- **What the agent is told.** Under its skills, the agent reads which of them can't run here and what to do: a worker hands back with the fix instead of working around it, and Radar runs what it can and asks you for the rest. A skill marked `attended` isn't used on a run without you there.
+- **Which AI coding tool.** A skill can need an ability, like `artifacts` or `web`. Radar then tries the role's configurations whose tool has that ability first, and the rest after.
+- **Which machine.** Some plugins have something installed: packages, setup, programs, commands, or a local MCP server. Work that uses one runs on this machine, where it's set up, not on a worker machine.
+- **What the agent is told.** Under its skills, the agent reads which ones can't run here and what to do about it. A worker hands back with the fix instead of working around it. Radar runs what it can, and asks you for the rest. A skill marked `attended` isn't used on a run without you there.
 
 ## Recurring jobs
 
 A plugin can ask for work on a schedule, in `metadata.radar.jobs`. A job does one of two things:
 
-- **A task for an agent** (`skill` and `brief`): when it's due, Radar files a task labelled with the skill, and the task runs like any other. Use it when the work needs judgement: writing a summary, deciding what matters.
-- **A command, with no agent** (`run`): when it's due, Radar runs one of the plugin's commands in the background, as `radar plugin run` would, and records how it ended. Use it when a script does the whole job, such as fetching numbers and building a page. It costs no model time.
+- **A task for an agent** (`skill` and `brief`). When it's due, Radar files a task labelled with the skill, and the task runs like any other. Use it when the work needs judgement, like writing a summary or deciding what matters.
+- **A command, with no agent** (`run`). When it's due, Radar runs one of the plugin's commands in the background, as `radar plugin run` would. It records how the command ended. Use it when a script does the whole job, such as fetching numbers and building a page. It costs no model time.
 
 ```json
 "jobs": [
@@ -335,20 +394,22 @@ A plugin can ask for work on a schedule, in `metadata.radar.jobs`. A job does on
 | Field | What it says |
 |---|---|
 | `name` | The job |
-| `skill`, `brief` | For a task: the skill it uses (one of the plugin's, or any skill by its full name) and what the task asks for |
+| `skill`, `brief` | For a task: the skill it uses, and what the task asks for. The skill can be one of the plugin's, or any skill by its full name. |
 | `run` | For a command: the words after `radar plugin run <plugin>`, as one string or a list (`["build", "--weeks", "12"]`) |
 | `every` | A duration (`6h`, `7d`), or `day`, `weekday`, `week`, or a day's name (`friday`) |
-| `at` | `HH:MM`, in Radar's time zone (`timeZone`, else your computer's); 09:00 when a day is named without one |
+| `at` | `HH:MM`, in Radar's time zone (`timeZone`, or else your computer's). 09:00 when a day is named without a time. |
 | `cron` | Instead of `every` and `at`: five fields, minute hour day month weekday (`10 17 * * 1-5`) |
-| `title`, `role`, `repo`, `priority` | The task's, when you want other than the defaults |
+| `title`, `role`, `repo`, `priority` | The task's, when you want something other than the defaults |
 
-`radar plugin jobs` lists each job, its schedule, when it's next due, and the task it last filed or the run it last started. A job's schedule starts counting when Radar first reads it, so adding a plugin never files a backlog of past runs. When a job falls due while its last task is still open or its last run is still going, or while it can't run here, Radar skips that run, records why, and lists the plugin under **Needs fixing** with its fix.
+`radar plugin jobs` lists each job, its schedule, and when it's next due. It also shows the task the job last filed, or the run it last started. A job's schedule starts counting when Radar first reads it. So adding a plugin never files a backlog of past runs.
 
-A command Radar runs on its own runs with Radar's permissions: it may use the services you [approved](#approve-what-it-may-use) for the plugin, and a message it sends to people waits for your OK, as Radar's own would. `radar plugin runs [<name>]` lists the recent background runs and how each ended; `radar plugin runs --log <run>` shows one's output. Each run's output is kept in the plugin's data folder, under `.runs/`.
+Sometimes a job falls due while its last task is still open, or its last run is still going. Or it can't run here. Radar then skips that run and records why. It lists the plugin under **Needs fixing**, with its fix.
+
+A command Radar runs on its own runs with Radar's permissions. It can use the services you [approved](#approve-what-it-can-use) for the plugin. A message it sends to people waits for your OK, the same as Radar's own. `radar plugin runs [<name>]` lists the recent background runs and how each ended. `radar plugin runs --log <run>` shows one run's output. Each run's output is kept in the plugin's data folder, under `.runs/`.
 
 ## Pages of its own
 
-A plugin can show pages in Radar's web UI: a dashboard it builds, a report, a chart. Each is an HTML file in the plugin's folder or its data folder, served with everything beside it (styles, scripts, pictures, other pages it links to):
+A plugin can show pages in Radar's web UI, like a dashboard it builds, a report or a chart. Each page is an HTML file in the plugin's folder or its data folder. Radar serves it with everything beside it: styles, scripts, pictures, and other pages it links to.
 
 ```json
 "metadata": {
@@ -360,16 +421,17 @@ A plugin can show pages in Radar's web UI: a dashboard it builds, a report, a ch
 }
 ```
 
-`refresh` names the plugin command that builds the page again. **Refresh** on the page, or `radar plugin refresh queue-chart queue`, runs it in the background; the page reloads when it's done, and the plugin's card lists the run under **Recent runs**. Until the file is there, the Plugins page says the page isn't built yet and how to build it. To keep a page up to date on its own, add a job that runs the same command.
+`refresh` names the plugin command that builds the page again. **Refresh** on the page, or `radar plugin refresh queue-chart queue`, runs it in the background. The page reloads when it's done, and the plugin's card lists the run under **Recent runs**. Until the file is there, the Plugins page says the page isn't built yet, and how to build it. To keep a page up to date on its own, add a job that runs the same command.
 
-A page opens inside Radar, under **Plugins**, or in a tab of its own. It runs its own scripts and may load others from the web, but it runs sandboxed: it can't use your Radar session, so it can't read Radar's records or change anything. What it shows is what the plugin wrote into its files.
+A page opens inside Radar, under **Plugins**, or in a tab of its own. It runs its own scripts, and can load others from the web. But it runs sandboxed. It can't use your Radar session, so it can't read Radar's records or change anything. What it shows is what the plugin wrote into its files.
 
 ## Nodes for workflows
 
-A plugin can add steps that [workflows](/docs/automation/flows) use, so the lead can build a support or reporting workflow out of what your plugin does. Each goes in `metadata.radar.nodes` and becomes the node type `<plugin>/<name>@<version>`. A node is one of two kinds:
+A plugin can add steps for [workflows](/docs/automation/flows) to use. Then Radar can build a support or reporting workflow out of what your plugin does. Each step goes in `metadata.radar.nodes`, and becomes the node type `<plugin>/<name>@<version>`. A node is one of two kinds.
 
-- **A command** (`run`): one of the plugin's commands, found as `radar plugin run` finds it, run outside Radar with the plugin's environment and settings. It reads one line of JSON on stdin, `{"params": …, "inputs": …, "run": {"id", "workflow", "title"}, "node": …}`, and ends by the outcome its last line of output names: `{"outcome": "found", "outputs": {"total": 42}}`. With no such line, exit 0 means `done`. Anything else ends it by `failed`.
-- **A role** (`role`): one of the plugin's roles (`agents/*.md`), run as an agent's task. It takes the same params as a `core/agent` node, and its role is fixed.
+**A command** (`run`) is one of the plugin's commands. Radar finds it the same way `radar plugin run` does, and runs it outside Radar with the plugin's environment and settings. The command reads one line of JSON on stdin: `{"params": …, "inputs": …, "run": {"id", "workflow", "title"}, "node": …}`. Its last line of output names the outcome, like `{"outcome": "found", "outputs": {"total": 42}}`. With no such line, exit 0 means `done`, and anything else means `failed`.
+
+**A role** (`role`) is one of the plugin's roles (`agents/*.md`), run as an agent's task. It takes the same params as a `core/agent` node, and its role is fixed.
 
 ```json
 "metadata": {
@@ -393,40 +455,60 @@ A plugin can add steps that [workflows](/docs/automation/flows) use, so the lead
 }
 ```
 
-`params` is a JSON Schema of an object, and Radar checks a node's params against it when a workflow is saved. `effects` says what running it may do (`reads`, `writes`, `external`, `spends`; `external` if it doesn't say), and `examples` gives complete nodes to copy. A command's `timeout` is 30 minutes if it doesn't say. `version` is the major version (1 if it doesn't say): give a new one when you change a node so old workflows would break. The workflow author passes values, never a command line, so a node runs only what your plugin ships. A plugin's nodes are offered only while it's switched on, and `radar plugin check` names a node entry that's wrong.
+The other fields:
+
+- `params` is a JSON Schema of an object. Radar checks a node's params against it when a workflow is saved.
+- `effects` says what running the node can do: `reads`, `writes`, `external` or `spends`. It's `external` if the node doesn't say.
+- `examples` gives complete nodes to copy.
+- `timeout` for a command is 30 minutes if it doesn't say.
+- `version` is the major version, 1 if it doesn't say. Give a new one when a change to the node would break old workflows.
+
+Whoever writes the workflow passes values, never a command line. So a node runs only what your plugin ships. A plugin's nodes are offered only while the plugin is switched on. `radar plugin check` names a node entry that's wrong.
 
 ## What a plugin can say it needs
 
-Radar uses the fields Claude Code's `plugin.json` already has, with their meaning: `userConfig` (settings, `sensitive` ones kept in Radar's vault), `dependencies` (other plugins), `engines` (`"radar": ">=0.5.0"` beside `"claude-code"`), `network.hosts` and `version`. What none of the formats covers goes in `metadata.radar`, which Claude Code ignores:
+Radar uses the fields Claude Code's `plugin.json` already has, with the same meaning:
+
+- `userConfig`: settings. Radar keeps the `sensitive` ones in its vault.
+- `dependencies`: other plugins
+- `engines`: like `"radar": ">=0.5.0"` beside `"claude-code"`
+- `network.hosts`
+- `version`
+
+What none of the formats covers goes in `metadata.radar`, which Claude Code ignores:
 
 | `metadata.radar` | What it says | Example |
 |---|---|---|
 | `compatibility.platforms` | The systems it runs on | `["darwin", "linux"]` |
 | `compatibility.runtimes` | Python and Node versions | `{ "python": ">=3.9", "node": ">=18" }` |
-| `programs` | Programs on `PATH`: a version range, how to read the version, an extra check, how to install per package manager | `{ "name": "ffmpeg", "version": ">=7", "versionFrom": ["ffmpeg", "-version"], "install": { "brew": "ffmpeg", "apt": "ffmpeg" } }` |
+| `programs` | Programs on `PATH`: a version range, how to read the version, an extra check, and how to install it with each package manager | `{ "name": "ffmpeg", "version": ">=7", "versionFrom": ["ffmpeg", "-version"], "install": { "brew": "ffmpeg", "apt": "ffmpeg" } }` |
 | `setup` | Steps run once into its data folder, each with a file that says it's done | `{ "run": ["npx", "playwright", "install", "chromium"], "done": "ms-playwright" }` |
 | `env` | Variables its scripts read, from Radar's paths and its settings | `{ "DEMO_VIDEO_CACHE": "${CLAUDE_PLUGIN_DATA}" }` |
 | `harness` | What the AI coding tool must be able to do: `artifacts`, `mcp`, `subagents`, `web`, `images` | `["artifacts"]` |
-| `services` | Services and MCP servers Radar connects to, and the access needed. You [approve](#approve-what-it-may-use) these; its commands may then use only these (`radar mcp call`, `radar <service> <verb>`), and only to read unless it says `write` | `{ "linear": "read", "intercom": "read" }` |
-| `attended` | It needs you there; unattended runs skip it | `true` |
+| `services` | Services and MCP servers Radar connects to, and the access needed. You [approve](#approve-what-it-can-use) these. Its commands can then use only these (`radar mcp call`, `radar <service> <verb>`), and only to read unless it says `write`. | `{ "linear": "read", "intercom": "read" }` |
+| `attended` | It needs you there. Runs without you skip it. | `true` |
 | `outputs` | What it makes, best first | `["artifact", "file"]` |
-| `skills.<name>` | Any of the above for one skill only | `{ "demo-video": { "programs": [ … ] } }` |
+| `skills.<name>` | Any of the above, for one skill only | `{ "demo-video": { "programs": [ … ] } }` |
 | `jobs` | Work on a schedule ([above](#recurring-jobs)) | `[{ "name": "dep-report", "skill": "dep-report", "every": "friday", "at": "15:00", "brief": "…" }]` |
 | `nodes` | Steps for workflows ([above](#nodes-for-workflows)) | `[{ "name": "look-up", "run": "look-up", "title": "…", "summary": "…", "use": "…" }]` |
 
-A `harness` ability is checked against what each AI coding tool can do, as Radar's adapter for it says. Today `artifacts` (claude.ai artifacts) is Claude Code's, and only in its own window (the lead's tab, or workers set to interactive); no tool Radar runs gives its agents subagents.
+Radar checks a `harness` ability against what each AI coding tool can do, as Radar's adapter for that tool says. Today `artifacts` (claude.ai artifacts) is Claude Code's alone. It works only in Claude Code's own window: the lead's tab, or workers set to interactive. No tool Radar runs gives its agents subagents.
 
 Version ranges read like npm's and Python's: `>=7`, `>=3.9,<4.0`, `^1.2`, `~1.2.3`, `~=3.9`, `7.x`.
 
 ## How it shows on the Plugins page
 
-The Plugins page and `radar plugin check` read a plugin's listing from Claude Code's own fields (`description`, `version`, `author`, `homepage`, `repository`, `license`, `keywords`), then from Codex's `interface` block, then from these, under `metadata.radar`:
+The Plugins page and `radar plugin check` read a plugin's listing from three places, in order:
+
+1. Claude Code's own fields: `description`, `version`, `author`, `homepage`, `repository`, `license`, `keywords`
+2. Codex's `interface` block
+3. these fields, under `metadata.radar`:
 
 | `metadata.radar` | What it says | Example |
 |---|---|---|
 | `displayName` | Its name as people read it | `"PR Queue Chart"` |
 | `tagline` | One line for its card | `"Your open pull requests, week by week."` |
-| `icon` | A picture in the plugin (SVG, PNG, JPEG, WebP or GIF); `icon.svg` or `icon.png` at its root is found without saying | `"assets/icon.svg"` |
+| `icon` | A picture in the plugin (SVG, PNG, JPEG, WebP or GIF). Radar finds `icon.svg` or `icon.png` at its root without being told. | `"assets/icon.svg"` |
 | `color` | Its accent colour | `"#21cc76"` |
 | `category` | One of `reports`, `dashboards`, `writing`, `integrations`, `development`, `operations`, `other` | `"dashboards"` |
 | `useFor` | What it's for, a line each | `["Seeing whether the review queue is shrinking"]` |
@@ -436,7 +518,7 @@ The Plugins page and `radar plugin check` read a plugin's listing from Claude Co
 | `privacy` | What it reads and what it sends where | `"Reads pull requests with gh. Sends nothing."` |
 | `pages` | Its pages in the web UI ([above](#pages-of-its-own)) | |
 
-Its README is the "How to use it" section. A plugin without an icon gets one drawn from its category and colour. `radar plugin check` warns about an icon or screenshot that isn't in the plugin, and a category not in the list.
+Its README becomes the "How to use it" section. A plugin without an icon gets one drawn from its category and colour. `radar plugin check` warns about an icon or screenshot that isn't in the plugin, and about a category that isn't in the list.
 
 ## Where things go
 
@@ -447,7 +529,7 @@ Its README is the "How to use it" section. A plugin without an icon gets one dra
 | `~/.radar/plugins-bin/` | One small script per `bin/` command, on every agent's `PATH` |
 | `~/.radar/plugins/.off.json` | Which plugins are switched off |
 
-Radar never installs a plugin's hooks: every action an agent takes already goes through Radar's own check, and a plugin's hook would run beside it.
+Radar never installs a plugin's hooks. Every action an agent takes already goes through Radar's own check, and a plugin's hook would run beside it.
 
 ## Next
 

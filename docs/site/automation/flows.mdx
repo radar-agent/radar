@@ -1,39 +1,39 @@
 ---
 title: Workflows
-description: Draw how work moves (who looks first, what happens on each answer, where you decide) as a graph Radar runs, measures and improves for you.
+description: Describe the work you want done, and Radar builds a workflow and runs it.
 ---
 
-A workflow is how a piece of work gets done, written down so Radar can run it: what starts it, each step, what happens after each way a step can turn out, and where a person decides. Agents do the steps that need judgement, scripts and rules do the ones that don't, and you answer the questions you kept. It needs no code: a workflow can answer customers, review the week, prepare a release, or reach anything you've connected. If a tool can reach it, a workflow can run it.
+Describe the kind of work you want Radar to do, and Radar builds a workflow for it. A workflow is a graph of steps. It says what starts the work, who does each step, what happens after each result, and where you decide. AI agents take the steps that need judgement. Scripts and rules take the rest, and you answer the questions you kept for yourself.
 
-Radar runs it the same way every time, keeps every version, and counts how each step does, so you (or Radar, as far as you allow) can tell whether a change made it better. Here is one run of a workflow, recorded from Radar's engine for a fictional shop:
+A workflow doesn't need any code. It can answer customers, review the week, prepare a release, or use anything you've connected. Radar runs it the same way every time and keeps every version. It also measures how each step does, so you can tell whether a change made it better. Here's one real run of a workflow, recorded for a made-up shop:
 
 <Replay />
 
 Say Sam's support reports all went straight to a coding agent, and most of them weren't bugs. Sam writes a workflow called `report-to-fix`. A cheap research task reads each report first and says what it is and how bad. A bug goes to a fix in `acme/app`, titled with its severity. A question goes to an answer. Noise is closed. Every task labelled `report` starts a run by itself, and Sam gives the workflow a goal: 80% of reports end fixed or answered. A month later, the **Flow** page shows how close it gets, and which step costs the most.
 
-**Assumes** [tasks](/docs/concepts/how-radar-works), [roles](/docs/using-radar/roles) and [stage rules](/docs/automation/workflows). **Needs** the conductor (the part of Radar that starts tasks when they're ready) running: it moves each run on and fires triggers.
+**Assumes** [tasks](/docs/concepts/how-radar-works), [roles](/docs/using-radar/roles) and [stage rules](/docs/automation/workflows). **Needs** the conductor (the part of Radar that starts tasks when they're ready) running. It moves each run along and fires triggers.
 
 ## How a workflow moves
 
-A workflow is a graph of **nodes**. Each node has a **type** that says what it does, and ends by exactly one **outcome**. The nodes that wait for that outcome go next.
+A workflow is a graph of **nodes**, and each node is one step. A node's **type** says what it does. Each node ends by exactly one **outcome**, and the nodes waiting for that outcome go next.
 
 | Type | What it does | Ends by |
 |---|---|---|
-| `core/agent` | Files a task for an agent: a title, a brief, and optionally a role, a stage and a repo | `done`, `cancelled`, a result its agent names (`bug`, `noise`), `no-output` |
-| `core/script` | Runs shell commands with no model, each checked like the role's own commands | the outcome its exit code names (`0` is `done`), or `failed` |
-| `core/command` | Runs one of Radar's own commands (add a note, file a task, read a pull request) with no model | `done`, `failed` |
-| `core/ask` | Asks you (or Radar) a question in the Inbox | the option chosen, `answered` (in words), `withdrawn` |
-| `core/switch` | Chooses by a rule written as an expression, no model | the first case that holds, or `otherwise` |
+| `core/agent` | Files a task for an agent, with a title, a brief, and optionally a role, a stage and a repo | `done`, `cancelled`, a result its agent names (`bug`, `noise`), `no-output` |
+| `core/script` | Runs shell commands with no model. Each is checked like the role's own commands | the outcome its exit code names (`0` is `done`), or `failed` |
+| `core/command` | Runs one of Radar's own commands with no model, such as adding a note, filing a task or reading a pull request | `done`, `failed` |
+| `core/ask` | Asks you, or Radar, a question in the Inbox | the option chosen, `answered` (in words), `withdrawn` |
+| `core/switch` | Chooses a path by a rule written as an expression, with no model | the first case that holds, or `otherwise` |
 | `core/wait` | Waits a while, or until an event happens | `done`, `arrived` |
 | `core/emit` | Records a signal another workflow can start or wait on | `done` |
-| `core/compute` | Works out values from what came before (a count, a yes-or-no, items picked from a list), each of a type you name | `done`, `failed` |
+| `core/compute` | Works out values from what came before, such as a count, a yes-or-no, or items picked from a list. Each value has a type you name | `done`, `failed` |
 | `core/text` | Writes text from a template, for later nodes to use | `done` |
 | `core/group` | Runs a graph of its own inside one node, side by side | the first of its exits reached |
-| `core/race` | Starts branches together: the first to reach an exit wins, the rest are cancelled, and `winner` names it | the exit the winner reached |
+| `core/race` | Starts branches together. The first to reach an exit wins, the rest are cancelled, and `winner` names it | the exit the winner reached |
 | `core/map` | Runs a graph once for each item of a list, a few at a time | `done`, or `failed` once more items failed than it allows |
-| `core/loop` | Runs a graph again and again, at most `max` times | its exits; `limit` past its max |
+| `core/loop` | Runs a graph again and again, at most `max` times | its exits, or `limit` past its max |
 | `core/workflow` | Runs another workflow | the end that run reached, `stuck`, `stopped` |
-| `core/start`, `core/schedule`, `core/event`, `core/webhook` | Start runs: by hand, on a schedule, when something happens in Radar or a service, or when another system calls the workflow's own address | `fired` |
+| `core/start`, `core/schedule`, `core/event`, `core/webhook` | Start runs by hand, on a schedule, when something happens in Radar or a service, or when another system calls the workflow's own address | `fired` |
 | `mcp/<server>/<tool>` | Calls one tool of an MCP server you connected, with no agent | `done`, `failed` |
 | `<plugin>/<name>` | A step a [plugin](/docs/using-radar/plugins) adds, such as a script it ships | what the plugin declares |
 
@@ -41,15 +41,18 @@ A workflow is a graph of **nodes**. Each node has a **type** that says what it d
 
 A run follows a few rules:
 
-- **A node starts after an outcome** it names in `after` (`"after": ["triage.bug"]`). Paths not taken are skipped, so nothing waits on them.
-- **Several `after`s** start a node on the first one (`"join": "any"`, the default), once all of them have resolved, taken or not (`"join": "all"`), or on the nth to arrive (`"join": {"n": 2}` starts it when any two of its `after`s are taken, and skips it once too few are left).
-- **`ends`** names how a run finishes, and which outcomes reach each end. A run ends at the first end reached, and anything still running is closed.
-- **An outcome nothing follows stops the run as stuck.** Radar (the agent you talk to) hears about it, and saving warns you of every such outcome first.
+- **A node starts after an outcome** it names in `after`, such as `"after": ["triage.bug"]`. Paths not taken are skipped, so nothing waits on them.
+- **A node with several `after`s** starts when its `join` says:
+  - `"join": "any"`, the default, starts it on the first one.
+  - `"join": "all"` starts it once all of them have resolved, taken or not.
+  - `"join": {"n": 2}` starts it when any two of its `after`s are taken, and skips it once too few are left.
+- **`ends`** names how a run can finish, and which outcomes reach each end. A run ends at the first end it reaches, and anything still running is closed.
+- **An outcome nothing follows stops the run as stuck.** Radar (the agent you talk to) hears about it. Saving warns you about every such outcome first.
 - **No cycles.** Work that repeats goes in a `core/loop`, so every run has a limit.
 
 ## Start from a starter
 
-The quickest way in is a starter: a small workflow that works as it is and shows a few parts of the language. None names a repository, a role or a person, so it fits any setup: its tasks run on the stage's roles, and its repository comes from the run.
+The quickest way in is a starter. It's a small workflow that works as it is, and shows a few parts of the language. No starter names a repository, a role or a person, so each fits any setup. Its tasks run on the stage's roles, and its repository comes from the run.
 
 ```sh
 radar flow starters                                   # each one, what it does and what it shows
@@ -64,7 +67,7 @@ radar flow set report-triage --from triage --why "start from the starter" --draf
 | `second-opinion` | Three research agents argue a decision side by side (for, against, how others decided). A fourth weighs them and recommends, and you choose. Start it with `--input question="…"`. | an input, agents side by side, a join that waits for all, `coalesce` for a side that didn't finish |
 | `release` | Release notes and a last check run side by side. When both are ready you're asked to release, and a `released` signal goes out for other workflows to start on. Start it with `--input version=1.4.0`. | an input, a rule that combines outcomes, an approval, a signal |
 
-A starter with a trigger (`triage`, `weekly-review`) starts runs by itself once it's live, so save it with `--draft` first and dry-run it (`radar flow dry-run report-triage`) to see the path a run takes. On the Flow page, **New workflow** offers the same starters under **Start from**. Once saved, a starter is a workflow like any other: change it with `radar flow edit`, and its versions start from the one you saved.
+A starter with a trigger, such as `triage` or `weekly-review`, starts runs by itself once it's live. So save it with `--draft` first. Then dry-run it with `radar flow dry-run report-triage` to see the path a run takes. On the Flow page, **New workflow** offers the same starters under **Start from**. Once saved, a starter is a workflow like any other. Change it with `radar flow edit`, and its versions start from the one you saved.
 
 ## Write a workflow
 
@@ -119,15 +122,15 @@ radar flow set report-to-fix --file report-to-fix.json --why "most reports weren
 warning: nodes.fix: when fix ends by timed-out, nothing follows: the run stops as stuck (fix: follow it (fix.timed-out) in a node's after, or list it in ends)
 ```
 
-An error (a node that reads a value from a node that may not have run, a misspelled outcome, a cycle) refuses the save. A warning doesn't. `radar flow guide` is the whole language on one page.
+An error refuses the save. Errors include a node that reads a value from a node that doesn't come before it, a misspelled outcome, or a cycle. A warning doesn't refuse the save. `radar flow guide` is the whole language on one page.
 
-- **Node ids** are lowercase letters, digits and dashes. Keep an id once it's chosen: a node's numbers follow its id from version to version. Change its `title` instead.
-- **A type is pinned to a version**: `core/agent@1`. A type's next version never changes a workflow that names the old one.
-- **`core/agent` settings**: `title` and `brief` are templates. `repo: null` makes a research task with no repo, and without `repo` the task uses the run's. `role` and `stage` are optional: without a role, the stage's rules choose one. `labels` adds labels beside `flow:<name>`. `on` lists task or pull request states that end it early (`handed-back`, `conflict`): `radar workflow states` lists them.
-- **When an agent's work is done**: a task with a repo is done when its pull request merges, as usual. A research task is done once its agent hands back, and Radar marks it done.
-- **`outcomes`** on an agent node names the results its agent may report: its brief asks for a last line `Result: <name>`.
-- **`policy`** on any node: `timeout` (`30m`, `4h`, `2d`, `1w`) adds the outcome `timed-out`, and `retry` (`max` 1 to 5) runs the node again, with fresh work, when it ends by one of the outcomes in `on`. An agent node times out after 7 days unless it says otherwise; Radar only warns about `timed-out` when you set the timeout yourself.
-- **`limits.steps`** (default 50, at most 500) caps the nodes a run may start, its loops and the workflows it runs included.
+- **Node ids** are lowercase letters, digits and dashes. Keep an id once you've chosen it, because a node's numbers follow its id from version to version. Change its `title` instead.
+- **A type is pinned to a version**, such as `core/agent@1`. A type's next version never changes a workflow that names the old one.
+- **`core/agent` settings.** `title` and `brief` are templates. `repo: null` makes a research task with no repo. Without `repo`, the task uses the run's. `role` and `stage` are optional, and without a role, the stage's rules choose one. `labels` adds labels beside `flow:<name>`. `on` lists task or pull request states that end the node early, such as `handed-back` or `conflict`. `radar workflow states` lists them.
+- **When an agent's work is done.** A task with a repo is done when its pull request merges, as usual. A research task is done once its agent hands back, and Radar marks it done.
+- **`outcomes`** on an agent node names the results its agent can report. Its brief asks for a last line `Result: <name>`.
+- **`policy`** works on any node. `timeout` (`30m`, `4h`, `2d`, `1w`) adds the outcome `timed-out`. `retry` runs the node again with fresh work when it ends by one of the outcomes in `on`, at most `max` times (1 to 5). An agent node times out after 7 days unless it says otherwise. Radar only warns about `timed-out` when you set the timeout yourself.
+- **`limits.steps`** caps how many nodes a run can start, counting its loops and the workflows it runs. The default is 50, and the most is 500.
 
 ### Pass values between nodes
 
@@ -145,9 +148,9 @@ A node can read what came before it. Titles, briefs and questions are **template
 
 An agent node's `outputs` name values its agent must hand back, each with a type (`text`, `number`, `bool`, `list`, …). Its brief asks for them as one JSON block. If they're missing, the node ends by `no-output`.
 
-Expressions are small on purpose: `and`, `or`, `not`, comparisons, `in`, arithmetic, and a short list of functions (`length`, `contains`, `matches`, `coalesce`, `if`, `join`, `sum`, `days` and the rest: `radar flow guide` lists them). They can't call anything outside the workflow. A value's type is `text`, `number`, `bool`, `json`, or a list of one, written `list<number>`.
+Expressions are small on purpose. They have `and`, `or`, `not`, comparisons, `in` and arithmetic. They also have a short list of functions, such as `length`, `contains`, `matches`, `coalesce`, `if`, `join`, `sum` and `days`. `radar flow guide` lists them all. Expressions can't call anything outside the workflow. A value's type is `text`, `number`, `bool`, `json`, or a list of one, written `list<number>`.
 
-Radar refuses to save a workflow that reads a node that doesn't come before the reader on every path. A read that may be missing is a warning, and `coalesce(…)` gives it a fallback. If a value is still missing when a node starts, the run stops as stuck and says which one. Radar never files a task with a blank in its title.
+Radar refuses to save a workflow where a node reads one that doesn't come before it on any path. If the node it reads comes before it on some paths but not all, the value may be missing. That's a warning, and `coalesce(…)` gives it a fallback. If a value is still missing when a node starts, the run stops as stuck and says which one. Radar never files a task with a blank in its title.
 
 ### Inputs
 
@@ -159,7 +162,7 @@ Radar refuses to save a workflow that reads a node that doesn't come before the 
 }
 ```
 
-An input without a `default` must be given: `radar flow start <name> --input customer=Acme`, the start form on the Flow page, or a `core/workflow` node's `inputs`. A **sensitive** input (customer data, anything from outside your team) is forgotten 30 days after the run ends, or after the workflow's `limits.retention`. Node records keep where a value came from, never the value itself.
+An input without a `default` must be given. Give it with `radar flow start <name> --input customer=Acme`, on the start form on the Flow page, or in a `core/workflow` node's `inputs`. A **sensitive** input, such as customer data or anything from outside your team, is forgotten 30 days after the run ends. The workflow's `limits.retention` changes how long. Node records keep where a value came from, never the value itself.
 
 ### Side by side, and choosing by a rule
 
@@ -181,7 +184,7 @@ An input without a `default` must be given: `radar flow start <name> --input cus
 }
 ```
 
-Nodes inside a group with nothing in `after` start together when the group starts. The group ends by the first exit reached, and closes what's still running inside it: a task not yet started is cancelled, and a running one is stopped.
+Nodes inside a group with nothing in `after` start together when the group starts. The group ends by the first exit it reaches, then closes what's still running inside it. A task not yet started is cancelled, and a running one is stopped.
 
 ### Repeat with a loop
 
@@ -213,7 +216,7 @@ Reaching the `again` exit runs the loop's graph again. Past `max` (1 to 20), the
 }
 ```
 
-The question goes to your Inbox. Each option may carry a `cost` and a `risk`. `"for": "lead"` asks Radar instead. An ask waits 3 days unless its `policy.timeout` says otherwise. When a run moves on without the answer, the question is withdrawn.
+The question goes to your Inbox. Each option can have a `cost` and a `risk`. `"for": "lead"` asks Radar instead. An ask waits 3 days unless its `policy.timeout` says otherwise. When a run moves on without the answer, the question is withdrawn.
 
 ### Run commands without a model
 
@@ -248,16 +251,23 @@ If `count-flaky` (a command on the path) ends by printing `{"outcome": "flaky", 
 "on-done": { "type": "core/event@1", "params": { "event": "radar.ticket.done", "where": "'customer' in event.data.labels", "title": "Tell the customer: {event.data.title}" } }
 ```
 
-- **A schedule** is `every` (`6h`, `7d`, `day`, `weekday`, `week` or a day's name), optionally `at` a time of day, or a five-field `cron` line, in your time zone. A run missed while Radar was off fires once. A schedule waits while its last run is still going.
-- **An event** is one of the typed events `radar flow events` lists: a task filed, moved or done (`radar.ticket.created`, `radar.ticket.status`, `radar.ticket.done`), a pull request opened or closed (`radar.pr.opened`, `radar.pr.closed`), a question answered, another workflow's signal or end (`radar.flow.signal`, `radar.flow.ended`), a message that came in through Slack or Intercom (`service.inbound`), or a webhook from a git host you set one up for (`forge.hook`: the host, the event such as `push`, and the repo; never its contents). `where` is an expression over `event`: its `id`, `source`, `type`, `subject`, `time`, and its `data`, whose fields `radar flow events <type>` lists. Radar checks every field a filter or title reads when you save, so a typo is caught then rather than matching nothing. Each event starts at most one run, and events of tasks a workflow filed never start one, so a workflow can't set itself off.
-- A name with no dot (`created`, `handoff`) is a kind straight from Radar's event log (`radar events` shows them), its fields flat (`event.labels`) and unchecked. Use it for a kind no typed event covers.
-- `max` (default 10, at most 200) caps the runs a trigger starts in a day. Past it, the trigger waits for tomorrow, and Radar hears about it once.
-- A trigger starts nothing for what happened before it was saved, and its runs are started as whoever saved the live version, so its tasks follow that person's or agent's autonomy.
-
-- **A webhook** (`core/webhook`) gives the workflow its own address for a system outside Radar to call: a form, a monitoring alert, a deploy. Its `where` and `title` read the delivery as `event`, whose `data` is the JSON body.
+- **A schedule** is `every` or `cron`, in your time zone. `every` takes `6h`, `7d`, `day`, `weekday`, `week` or a day's name, and optionally `at` a time of day. `cron` takes a five-field cron line. A run missed while Radar was off fires once. A schedule waits while its last run is still going.
+- **An event** is one of the typed events `radar flow events` lists. They include:
+  - a task filed, moved or done (`radar.ticket.created`, `radar.ticket.status`, `radar.ticket.done`)
+  - a pull request opened or closed (`radar.pr.opened`, `radar.pr.closed`)
+  - a question answered
+  - another workflow's signal or end (`radar.flow.signal`, `radar.flow.ended`)
+  - a message that came in through Slack or Intercom (`service.inbound`)
+  - a webhook from a git host you set one up for (`forge.hook`). It carries the host, the event such as `push`, and the repo, never its contents.
+- **`where`** is an expression over `event`. It can read the event's `id`, `source`, `type`, `subject`, `time` and `data`. `radar flow events <type>` lists the fields of `data`. Radar checks every field a filter or title reads when you save. So a typo is caught then, rather than matching nothing.
+- **Each event starts at most one run.** Events of tasks a workflow filed never start one, so a workflow can't set itself off.
+- **A name with no dot**, such as `created` or `handoff`, is a kind straight from Radar's event log (`radar events` shows them). Its fields are flat (`event.labels`) and unchecked. Use it for a kind no typed event covers.
+- **`max`** caps how many runs a trigger starts in 24 hours. The default is 10, and the most is 200. Past it, the trigger starts no more until that count drops, and Radar hears about it once.
+- **A trigger starts nothing for what happened before it was saved.** Its runs are started as whoever saved the live version. So its tasks follow that person's or agent's autonomy.
+- **A webhook** (`core/webhook`) gives the workflow its own address, for a system outside Radar to call. That might be a form, a monitoring alert or a deploy. Its `where` and `title` read the delivery as `event`, whose `data` is the JSON body.
 
 ```sh
-radar flow triggers                      # every trigger, and how many runs it started today
+radar flow triggers                      # every trigger, and how many runs it started in the last 24 hours
 radar flow events                        # the events a trigger or a wait can name
 radar flow events radar.ticket.created   # one event's fields, and the latest that came
 ```
@@ -275,9 +285,9 @@ A `core/wait` with an `event` waits until one arrives that meets its `where`, wh
 }
 ```
 
-A wait reads every event since its run started, so a reply that came before the wait was reached still counts. One event wakes only one wait in a run, so two waits in a row need two replies. Radar keeps each event for 7 days, so a wait never reads further back than that, and `policy.timeout` ends a wait that's waited long enough by `timed-out`.
+A wait reads every event since its run started. So a reply that came before the wait was reached still counts. One event wakes only one wait in a run, so two waits in a row need two replies. Radar keeps each event for 7 days, so a wait never reads further back than that. `policy.timeout` ends a wait that has waited long enough, by `timed-out`.
 
-A customer's message is someone else's words, so `service.inbound` is sensitive: a run that reads one forgets it after its retention (30 days unless `limits.retention` says otherwise), and only you see its text in `radar flow events`.
+A customer's message is someone else's words, so `service.inbound` is sensitive. A run that reads one forgets it after its retention, which is 30 days unless `limits.retention` says otherwise. Only you see its text in `radar flow events`.
 
 ### Run one of Radar's commands
 
@@ -290,14 +300,14 @@ A customer's message is someone else's words, so `service.inbound` is sensitive:
 }
 ```
 
-- **Which commands:** those agents have as typed tools, such as `note`, `new`, `ask`, `done`, `pr show`, `search` and Radar's `flow` commands. `command` names one as you'd type it (`pr show`) or as its tool (`pr_show`).
-- **Its arguments** are the tool's, in `args`, checked when you save. Each argument can also come from the run, as an input of the same name (`text` above), or several at once as a JSON object on `args`.
-- **Who it runs as:** the run's author. A workflow you saved runs the command as you, as your terminal would. One Radar saved runs it as Radar, judged first by the same checks as Radar's own shell command, and a refused command ends the node by `failed` without running.
+- **Which commands:** the ones agents have as typed tools, such as `note`, `new`, `ask`, `done`, `pr show`, `search` and Radar's `flow` commands. `command` names one as you'd type it (`pr show`) or as its tool (`pr_show`).
+- **Its arguments** are the tool's, in `args`, checked when you save. Each argument can also come from the run, as an input of the same name (`text` above). Or pass several at once, as a JSON object on `args`.
+- **Who it runs as:** the run's author. A workflow you saved runs the command as you, as your terminal would. A workflow Radar saved runs it as Radar. The same checks as Radar's own shell commands judge it first. A refused command ends the node by `failed` without running.
 - It hands on what the command printed, as `text`.
 
 ### Call an MCP server's tools
 
-Each tool of an MCP server you connected (`radar mcp list`) is a node type of its own, named for the server and the tool: `list_issues` on a server named `linear` is `mcp/linear/list-issues@1`. It calls the tool without an agent, so it costs nothing but the call.
+Each tool of an MCP server you connected is a node type of its own (`radar mcp list` shows the servers). The type is named for the server and the tool. For example, `list_issues` on a server named `linear` is `mcp/linear/list-issues@1`. It calls the tool without an agent, so it costs nothing but the call.
 
 ```json
 "open": {
@@ -308,11 +318,11 @@ Each tool of an MCP server you connected (`radar mcp list`) is a node type of it
 }
 ```
 
-- **Its settings are the tool's arguments**, checked against the tool's own description of them when you save. An argument can also come from the run: each top-level argument is an input of the same name, or pass several at once as a JSON object on `args`. What the run gives is laid over the settings, and the whole is checked again when the node starts.
-- **What it hands on:** `result` (what the tool returned, as data), `text`, and one output for each field the tool says it returns, typed (`open.count`, `open.titles`).
-- **Who it calls as:** the run's author, exactly as `radar mcp call` would for them. A workflow you saved calls as you. One Radar saved calls only servers Radar's role is given, and changes things only where **agents may** allows it ([who may call what](/docs/integrations/mcp-servers#use-a-server-from-a-script)). A tool that changes something is recorded like an agent's call.
-- **Where the list comes from:** Radar keeps each server's tools when it lists them (`radar mcp tools <server>`), and the conductor lists each connected server's again once a day. A server you remove offers no nodes. A server that signs in through the AI coding tool itself can't be called from a workflow, so it offers none.
-- A tool whose name can't be a type id (letters other than a to z, say) offers no node, and two tools whose names make the same id offer neither.
+- **Its settings are the tool's arguments.** They're checked against the tool's own description of them when you save. An argument can also come from the run. Each top-level argument is an input of the same name, or pass several at once as a JSON object on `args`. What the run gives is laid over the settings, and the whole is checked again when the node starts.
+- **What it hands on:** `result`, which is what the tool returned, as data. It also hands on `text`, and one typed output for each field the tool says it returns (`open.count`, `open.titles`).
+- **Who it calls as:** the run's author, exactly as `radar mcp call` would for them. A workflow you saved calls as you. A workflow Radar saved calls only servers Radar's role is given. It changes things only where **agents may** allows it ([who can call what](/docs/integrations/mcp-servers#use-a-server-from-a-script)). A tool that changes something is recorded like an agent's call.
+- **Where the list comes from.** Radar keeps each server's tools when it lists them (`radar mcp tools <server>`). The conductor lists each connected server's tools again once a day. A server you remove offers no nodes. A server that signs in through the AI coding tool itself can't be called from a workflow, so it offers none.
+- **Some tools offer no node.** A tool whose name can't be a type id offers none, such as a name with letters other than a to z. If two tools' names make the same id, neither offers one.
 
 ### Let another system start runs
 
@@ -329,20 +339,20 @@ radar flow webhook alerts alert
 It prints a URL (`http://<this machine>:7422/hooks/flow/alerts/alert`) and a secret. Paste both into the sender's webhook settings. Each delivery must be signed with the secret, as GitHub and Gitea sign theirs: `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the body>` or `X-Gitea-Signature: <hex>`. An unsigned delivery is refused.
 
 - **Only you can set the secret**, because it's a credential. Radar can add a webhook node, but nothing reaches it until you run `radar flow webhook`. Running it again makes a new secret, and the old one stops working.
-- **A delivery is kept once by its id** (a CloudEvents `ce-id`, `X-GitHub-Delivery` or `X-Request-Id`; otherwise a hash of the body), so a sender that retries starts one run.
+- **A delivery is kept once by its id**, so a sender that retries starts one run. The id is a CloudEvents `ce-id`, `X-GitHub-Delivery` or `X-Request-Id`. Without one, it's a hash of the body.
 - **A CloudEvent** (sent as `application/cloudevents+json`, or with `ce-` headers) keeps its own id, type, subject and time, and its `data` is `event.data`. Any other JSON body is `event.data` as it came.
-- **What a webhook carries is someone else's**, so it's sensitive unless the node says `"sensitive": false`: a run forgets it after the workflow's retention. Radar's log records that a delivery came, never what it said.
-- The listener is the one git host webhooks use: port 7422 on every network interface (`hookPort`; 0 turns webhooks off). It starts within a minute of the first secret you set. It speaks plain HTTP, so put it behind your own TLS proxy if the sender is on the internet. The body is at most 1 MB.
+- **What a webhook sends is someone else's data**, so it's sensitive unless the node says `"sensitive": false`. A run forgets it after the workflow's retention. Radar's log records that a delivery came, never what it said.
+- **The listener** is the same one git host webhooks use. It's port 7422 on every network interface, set by `hookPort`, and 0 turns webhooks off. It starts within a minute of the first secret you set. It speaks plain HTTP, so put it behind your own TLS proxy if the sender is on the internet. The body is at most 1 MB.
 
 ## Nodes from plugins
 
-A plugin can add node types of its own, listed in `radar flow types` while it's switched on. One runs a command the plugin ships, outside Radar; another runs one of the plugin's roles as an agent's task. The [plugins page](/docs/using-radar/plugins#nodes-for-workflows) says how to write one. A node's type is `<plugin>/<name>@<version>`:
+A plugin can add node types of its own. They're listed in `radar flow types` while the plugin is switched on. One kind runs a command the plugin ships, outside Radar. Another runs one of the plugin's roles as an agent's task. The [plugins page](/docs/using-radar/plugins#nodes-for-workflows) says how to write one. A node's type is `<plugin>/<name>@<version>`:
 
 ```json
 "look-up": { "type": "orders/look-up@1", "params": { "region": "eu" }, "inputs": { "order": { "from": "input.order" } }, "after": ["start.fired"] }
 ```
 
-Its params are checked against the plugin's own schema when you save. If the plugin is switched off or removed, the workflow keeps every node as written, but it won't start, and `radar flow check` says which plugin it needs.
+Its params are checked against the plugin's own schema when you save. If the plugin is switched off or removed, the workflow keeps every node as written. But it won't start, and `radar flow check` says which plugin it needs.
 
 ## Run it
 
@@ -355,21 +365,28 @@ radar flow stop wr-k2x9qa --why "a duplicate of another report"
 
 Or open the workflow on the Flow page and choose **Start a run**.
 
-Each agent node's task gets a brief with the node's own words, what the run is for, and the handoffs of the work before it, so the fix starts from what triage found. A run keeps the version it started with, and the versions of the workflows it runs. Changing a workflow never moves a run that's under way.
+Each agent node's task gets a brief. It has the node's own words, what the run is for, and the handoffs of the work before it. So the fix starts from what triage found. A run keeps the version it started with, and the versions of the workflows it runs. Changing a workflow never moves a run that's under way.
 
 ## When a run can't go on
 
-A run stops as **stuck**, and Radar hears about it, when a node ends by an outcome nothing follows, a value it reads isn't there, it would start more nodes than `limits.steps`, or a node can't start (a type that isn't installed, workflows nested more than 10 deep). `radar flow run <id>` says why and where. Once the cause is fixed:
+A run that can't go on stops as **stuck**, and Radar hears about it. That happens when:
+
+- a node ends by an outcome nothing follows
+- a value a node reads isn't there
+- the run would start more nodes than `limits.steps`
+- a node can't start, such as a type that isn't installed, or workflows nested more than 10 deep
+
+`radar flow run <id>` says why and where. Once you've fixed the cause:
 
 ```sh
 radar flow resume wr-k2x9qa --why "routed cancelled to dropped" --latest
 ```
 
-The node it stuck at runs again (or `--at <node>`), unless the fix now follows the outcome it ended by: then the run goes on from there. `--latest` moves the run to the live version, so a fix you just saved applies. Stopping a run also stops the runs under it, and leaves their tasks as they are: cancel any that shouldn't go on.
+The node it got stuck at runs again, or the one you name with `--at <node>`. If the fix now follows the outcome that node ended by, the run goes on from there instead. `--latest` moves the run to the live version, so a fix you just saved applies. Stopping a run also stops the runs under it, and leaves their tasks as they are. Cancel any that shouldn't go on.
 
 ## Change a workflow, and undo a change
 
-Every save is a new **version**, with who made it, why, and optionally what it should change (`--hypothesis`). One version is **live**: new runs take it.
+Every save is a new **version**, with who made it, why, and optionally what it should change (`--hypothesis`). One version is **live**, and new runs take it.
 
 ```sh
 radar flow edit report-to-fix --ops '[{"op":"set","path":"triage.params.role","value":"triager"}]' --why "a narrower role" --hypothesis "cheaper triage, same accuracy"
@@ -378,36 +395,43 @@ radar flow rollback report-to-fix --why "triage got worse"
 radar flow restore report-to-fix 3 --why "back to the three-way triage"
 ```
 
-- **Operations** change one thing at a time: `add`, `remove`, `set`, `connect`, `disconnect`, `end`, `unend`, `insert` (between two nodes), `replace` (another type, same id) and `wrap` (nodes into a group or loop). A batch applies whole or not at all.
-- **A whole document** (`radar flow set`, or **Edit** on the Flow page) is checked the same way, and Radar refuses one that drops a node the live version has unless you name it: `--removes answer`. A change that overwrites someone else's newer version is refused too (`--base <version>` says which one you started from).
+- **Operations** change one thing at a time: `add`, `remove`, `set`, `connect`, `disconnect`, `end` and `unend`. `insert` puts a node between two others. `replace` gives a node another type and keeps its id. `wrap` puts nodes into a group or loop. A batch of operations applies whole, or not at all.
+- **A whole document** (`radar flow set`, or **Edit** on the Flow page) is checked the same way. Radar refuses one that drops a node the live version has, unless you name it: `--removes answer`. A change that overwrites someone else's newer version is refused too. `--base <version>` says which version you started from.
 - `--draft` saves a version without making it live. `radar flow promote <name> <version>` makes it live.
 
-## Who may change what
+## Who can change what
 
-Radar and you start, stop and resume runs. Other agents can't. What Radar may change depends on how much you let it decide ([autonomy](/docs/automation/autonomy)), read from the ceiling you set for General (the most autonomy any workstream may have, `radar stream set general --autonomy-max N`), not from its level:
+You and Radar can start, stop and resume runs. Other agents can't. What Radar can change depends on how much you let it decide ([autonomy](/docs/automation/autonomy)). Radar reads that from the ceiling you set for General, not from General's level. The ceiling is the most autonomy any workstream can have, and you set it with `radar stream set general --autonomy-max N`.
 
-- **Autonomy 3**: Radar changes a workflow's settings and roles (a node's `params`, its policy, titles).
-- **Autonomy 4**: Radar changes the structure too: adding, removing and rewiring nodes, ends and triggers.
-- **Below that**, Radar can save its change as a draft, which runs nothing, and asks you to promote it. Making a draft live, or trying it on some runs, is held to the same levels.
+- **Autonomy 3**: Radar can change a workflow's settings and roles, such as a node's `params`, its policy and titles.
+- **Autonomy 4**: Radar can change the structure too, by adding, removing and rewiring nodes, ends and triggers.
+- **Below that**, Radar can save its change as a draft, which runs nothing, and ask you to promote it. Making a draft live, or trying it on some runs, needs the same levels.
 
 Radar's changes are recorded as Radar's (`agent:lead` in `radar flow history`), even when it runs the command in a session you're watching.
 
-**Lock** a workflow (on the Flow page, or `radar flow lock <name>`) and only you change it. Radar can still start runs of it. Only you lock and unlock.
+**Lock** a workflow on the Flow page, or with `radar flow lock <name>`, and only you can change it. Radar can still start runs of it. Only you can lock and unlock.
 
 ## How well it works
 
-Each workflow counts its runs: how they ended, how long they took, what they cost, and each node's outcomes, time and cost. A `goal.metric` turns that into one number with a target. It's either the share of runs that reach some ends, or the median `cost` or `minutes` of a run. `guardrails` are metrics that mustn't get worse.
+Each workflow counts its runs. It records how they ended, how long they took and what they cost. It also records each node's outcomes, time and cost. A `goal.metric` turns that into one number, with a target. The number is either the fraction of runs that reach certain ends, or the median `cost` or `minutes` of a run. `guardrails` are metrics that mustn't get worse.
 
 ```sh
 radar flow numbers report-to-fix            # the last 30 days; --version 4 for one version's runs
 radar flow show report-to-fix               # each node with its numbers beside it
 ```
 
-`radar flow numbers` also lists each **edge**: how often an outcome led where it goes. A loop's `again` counts the rounds after the first, so a fix loop that goes round again half the time stands out as rework.
+`radar flow numbers` also lists each **edge**, which is how often an outcome led to the node it points to. A loop's `again` counts the rounds after the first. So a fix loop that goes round again half the time stands out as rework.
 
 ### Find out why a run went wrong
 
-`radar flow why <run>` lists what the run did, then where to look, most certain first: a node whose `contract` failed, then an error or a timeout, then the node it stuck at, then the node that took most of its cost, its time, or its retries and extra rounds. Everything comes from the run's records. No model is asked, so it costs nothing and says the same thing each time.
+`radar flow why <run>` lists what the run did. Then it lists where to look, most certain first:
+
+1. a node whose `contract` failed
+2. an error or a timeout
+3. the node the run got stuck at
+4. the node that took most of its cost, its time, or its retries and extra rounds
+
+Everything comes from the run's records. No model is asked, so it costs nothing and says the same thing each time.
 
 ```sh
 radar flow why wr-4kq2x9
@@ -415,46 +439,59 @@ radar flow why wr-4kq2x9
 
 ### Try a change before it goes live
 
-`radar flow dry-run` runs a version without anything reaching outside Radar: no task is filed, no question asked, no command run and no message sent. Nodes that only decide (a switch, a group, a loop) run for real. Every other node ends at once:
+`radar flow dry-run` runs a version without anything reaching outside Radar. No task is filed, no question asked, no command run and no message sent. Nodes that only decide, such as a switch, a group or a loop, run for real. Every other node ends at once:
 
-- with `--replay <run>`, by what it ended by in that run, with the outputs it had then;
-- with `--assume <node>=<outcome>`, by the outcome you give;
-- otherwise by its first declared result, or its first outcome that isn't an error ("guessed").
+- with `--replay <run>`, by what it ended by in that run, with the outputs it had then
+- with `--assume <node>=<outcome>`, by the outcome you give
+- otherwise by its first declared result, or its first outcome that isn't an error ("guessed")
 
-It runs the newest version, a draft included, unless you give `--version`. Save a change with `--draft`, dry-run it on a run that went wrong, and promote it if it takes the path you meant:
+It runs the newest version, a draft included, unless you give `--version`. Save a change with `--draft`, and dry-run it on a run that went wrong. If it takes the path you meant, promote it:
 
 ```sh
 radar flow dry-run report-to-fix --replay wr-4kq2x9
 radar flow dry-run report-to-fix --replay wr-4kq2x9 --assume triage=bug
 ```
 
-A dry run takes no time: a wait ends at once, so it shows the path, never how long it would take.
+A dry run takes no time. A wait ends at once, so it shows the path, never how long it would take.
 
 ### When a change makes things worse
 
-Once a new version has 5 finished runs, Radar compares its guardrails with the version it was made from. If it missed one that version kept, and Radar made the change, Radar puts the old version back live and tells you why. If you made it, or the workflow is locked, it stays live and Radar tells you what broke. Each version is judged once.
+Once a new version has 5 finished runs, Radar compares its guardrails with the version it was made from. Say it missed a guardrail the older version kept. If Radar made the change, Radar puts the old version back live and tells you why. If you made it, or the workflow is locked, it stays live, and Radar tells you what broke. Each version is judged once.
 
 ### Try a version on some runs first
 
-A try sends a share of new runs to a candidate version, while the rest keep running on the live one. Sam suspects a stricter triage would catch more bugs, but doesn't want every report to go through it yet:
+A try sends some new runs to a candidate version, while the rest keep running on the live one. Sam suspects a stricter triage would catch more bugs, but doesn't want every report to go through it yet:
 
 ```sh
 radar flow try triage --version 4 --share 20 --why "a stricter triage finds more bugs"
 ```
 
-From then on, about one new run in five takes version 4. Radar chooses by the run's id, so a run stays on the version it started on. `radar flow try triage` compares the two over the try's runs: how many finished, the goal, each guardrail, the median minutes and the cost per run. It waits for 5 finished runs on each side before it judges anything.
+From then on, about one new run in five takes version 4. Radar chooses by the run's id, so a run stays on the version it started on. `radar flow try triage` compares the two over the try's runs. It shows how many finished, the goal, each guardrail, the median minutes and the cost per run. It waits for 5 finished runs on each side before it judges anything.
 
 - **To keep the candidate**, promote it (`radar flow promote triage 4 --why "…"`). The try ends as promoted.
 - **To drop it**, run `radar flow try triage --stop --why "…"`. Runs already on it finish on it.
-- **If the candidate breaks a guardrail** the live version keeps, over the try's runs, Radar stops the try when Radar started it. A try you started (or one on a locked workflow) goes on, and Radar tells you what broke.
+- **If the candidate breaks a guardrail** that the live version keeps, over the try's runs, Radar stops the try if Radar started it. A try you started, or one on a locked workflow, goes on, and Radar tells you what broke.
 
-The share is 1 to 50 percent: past half, promote the candidate. A workflow has one try at a time, and starting another ends the first. Anything that changes the live version (a promote, a rollback or a new live save) ends the try, because the version it was compared with is no longer the one running. Who may start a try is who may make the candidate live.
+`--share` is 1 to 50 percent. Past half, promote the candidate instead. A workflow has one try at a time, and starting another ends the first. Anything that changes the live version ends the try: a promote, a rollback or a new live save. That's because the version it was compared with is no longer the one running. Whoever can make the candidate live can start a try.
 
 ## On the Flow page
 
-Below the stage rules, the **Flow** page draws each workflow: its nodes as cards (type, what it does, and how often it ran and ended which way), each group or loop as a box around its own nodes with its exits inside, an arrow for each outcome with the share of the node's runs that took it, and the ends. A node with a problem has a red or amber border, with the problem in its tooltip. Pick a run to see the nodes it's at and the outcomes it took. Above the graph are the workflow's goal and numbers, its triggers and its problems. Under it are its runs.
+Below the stage rules, the **Flow** page draws each workflow as a graph:
 
-From the page you can start a run (with its inputs), change a workflow on the graph or as JSON, see its versions and make one live or roll back, lock it, stop a run, and resume a stuck one.
+- each node as a card, with its type, what it does, and how often it ran and ended which way
+- each group or loop as a box around its own nodes, with its exits inside
+- an arrow for each outcome, with the percent of the node's runs that took it
+- the ends
+
+A node with a problem has a red or amber border, with the problem in its tooltip. Pick a run to see the nodes it's at and the outcomes it took. Above the graph are the workflow's goal and numbers, its triggers and its problems. Under it are its runs.
+
+From the page you can:
+
+- start a run, with its inputs
+- change a workflow on the graph or as JSON
+- see its versions, make one live, or roll back
+- lock it
+- stop a run, or resume a stuck one
 
 <Screenshot src="flows.webp" alt="The report-to-fix workflow on the Flow page: start and an event trigger lead to Triage, whose outcomes bug, question and noise lead to Fix, Answer and the end closed; above it the goal fixed or answered at 0% of a target of 80%; below, three runs." />
 
@@ -463,11 +500,11 @@ From the page you can start a run (with its inputs), change a workflow on the gr
 **Edit** opens the workflow on a canvas you change by hand:
 
 - **Add a node**: pick its type in the row above the canvas. It goes into the group or loop you've picked, if you've picked one.
-- **Connect**: drag from an outcome (the dots on a node's right side) to the node it should start, or to an end. Drag from an output (the blue dots along the bottom) to an input (along the top); the canvas only lets you drop it where the value's type fits. A script, a signal or a sub-workflow takes any input: drop on its `+` dot, and the input is named after the output.
+- **Connect**: drag from an outcome (the dots on a node's right side) to the node it should start, or to an end. Drag from an output (the blue dots along the bottom) to an input (along the top). The canvas only lets you drop it where the value's type fits. A script, a signal or a sub-workflow takes any input. Drop on its `+` dot, and the input is named after the output.
 - **Change a node**: pick it. The panel on the right has a field for each of its settings, its results, its timeout, what it starts after, and **Remove**.
 - **Remove a connection**: pick its arrow, then **Remove this edge**.
 
-Each change is one of the operations `radar flow edit` takes, applied and checked by Radar as you make it, so the canvas, its handles and its problems are what saving would keep. A change that can't apply is refused on the spot, and the arrow under **Changes** undoes the last one. **Save** keeps them all as one new version, with why. If someone saved a newer version while you were editing, the save is refused; open it again to start from theirs. On a phone the page shows the workflow as text, and **JSON** edits it.
+Each change is one of the operations `radar flow edit` takes. Radar applies and checks it as you make it. So what the canvas shows, its handles and problems included, is what saving would keep. A change that can't apply is refused on the spot, and the arrow under **Changes** undoes the last one. **Save** keeps them all as one new version, with why. If someone saved a newer version while you were editing, the save is refused. Open the workflow again to start from theirs. On a phone, the page shows the workflow as text, and **JSON** edits it.
 
 <Screenshot src="flows-edit.webp" alt="Editing report-to-fix on the Flow page: a row of node types to add, the graph with dots for each node's outcomes and data, and Triage picked, its title, brief and role in the panel beside it." />
 
@@ -475,9 +512,13 @@ Each change is one of the operations `radar flow edit` takes, applied and checke
 
 ## Radar's own development loop, in shadow
 
-Every task Radar builds goes through the same loop: an agent builds it, Radar's checks run, the review gate reads it, then it lands or a pull request follows through rounds until it merges. Some limits in that loop decide what happens next: how many failed checks before the work moves to a stronger model, how many blocked reviews before Radar steps back, how many rounds on a pull request before it stops and asks why it isn't converging.
+Every task Radar builds goes through the same loop. An agent builds it, and Radar's checks run. The review gate reads it. Then the work goes onto its base locally, or a pull request follows it through rounds until it merges. Some limits in that loop decide what happens next:
 
-Radar ships that loop as a workflow named `development`, with those limits as its nodes' settings. Radar's code still runs the loop. The workflow runs beside it in **shadow**: each time the code makes one of those decisions, the workflow's matching node decides too, with its own settings, and Radar keeps both answers. Change a limit in the workflow and `radar flow shadow` shows what it would have decided on real work, before anything acts on it.
+- how many failed checks before the work moves to a stronger model
+- how many blocked reviews before Radar steps back
+- how many rounds on a pull request before Radar stops and asks why it isn't making progress
+
+Radar ships that loop as a workflow named `development`, with those limits as its nodes' settings. Radar's code still runs the loop. The workflow runs beside it in **shadow**. Each time the code makes one of those decisions, the workflow's matching node decides too, with its own settings. Radar keeps both answers. Change a limit in the workflow, and `radar flow shadow` shows what it would have decided on real work, before anything acts on it.
 
 ```sh
 radar flow show development
@@ -487,37 +528,37 @@ radar flow shadow --days 14
 
 | Node | Setting | The loop's value | What it decides |
 |---|---|---|---|
-| `checks` (`core/checks`) | `tries` | 2 | failed checks (and blocked reviews) before work that moves up goes to a stronger model |
+| `checks` (`core/checks`) | `tries` | 2 | failed checks, and blocked reviews, before work that can move up goes to a stronger model |
 | `review` (`core/gate-review`) | `rounds` | 2 | blocked reviews before the next one steps back instead |
 | `review` (`core/gate-review`) | `scope` | your [`gateScope`](/docs/reference/config#gatescope) (`branch`) | what a review after the first reads: the whole change, or only what changed since the last review |
-| `decide` (`core/step-back`) | `findingBack`, `checkFailing`, `rounds` | 1, 2, 3 | on a pull request: rounds on a review finding before its coming back steps back, rounds on a failing check, rounds in all |
+| `decide` (`core/step-back`) | `findingBack`, `checkFailing`, `rounds` | 1, 2, 3 | pull request rounds before a step-back: on one review finding that keeps coming back, on a failing check, and in all |
 | `decide` (`core/step-back`) | `skip` | your [`stepBackSkip`](/docs/reference/config#stepbackskip) (none) | pull request labels that hold the step-back while one is on |
-| `land` (`core/land`) | `rounds` | 2 | rebase rounds for work that doesn't apply when it lands |
+| `land` (`core/land`) | `rounds` | 2 | rebase rounds for local work that doesn't apply cleanly to its base |
 
-A decision is recorded when the code asks its rule, once for each new set of facts (a pull request read again with nothing new isn't a new decision):
+A decision is recorded when the code asks its rule, once for each new set of facts. A pull request read again with nothing new isn't a new decision. Decisions come from:
 
 - **Radar's checks**: each time a change fails them.
 - **The review gate**: each time a review blocks. A review that passes decides nothing, so it isn't counted.
 - **A pull request**: each time Radar reads it after a round, whether to run another round or step back.
 - **Landing**: each time work doesn't apply cleanly, whether to run a rebase round.
 
-`radar flow shadow --json` lists every decision: the task, the node, the facts, what the code chose and what the workflow chose. `radar flow numbers development` counts them per node and per outcome, marked as shadow. To see the path a changed limit would take, dry-run it with the outcome you want to test: `radar flow dry-run development --assume checks=move-up`.
+`radar flow shadow --json` lists every decision. Each has the task, the node, the facts, what the code chose and what the workflow chose. `radar flow numbers development` counts them per node and per outcome, marked as shadow. To see the path a changed limit would take, dry-run it with the outcome you want to test: `radar flow dry-run development --assume checks=move-up`.
 
-`scope` and `skip` are settings today ([Review only what changed since the last review](/docs/automation/review-gate#review-only-what-changed-since-the-last-review), [Hold step-backs while a pull request waits on something else](/docs/automation/pull-requests#hold-step-backs-while-a-pull-request-waits-on-something-else)). The shipped workflow leaves them unset, so its decisions follow your settings; set one on its node to see in the shadow what a different value would do.
+`scope` and `skip` are already settings of their own. See [Review only what changed since the last review](/docs/automation/review-gate#review-only-what-changed-since-the-last-review) and [Hold step-backs while a pull request waits on something else](/docs/automation/pull-requests#hold-step-backs-while-a-pull-request-waits-on-something-else). The shipped workflow leaves them unset, so its decisions follow your settings. Set one on its node to see in the shadow what a different value would do.
 
-On a pull request, only rounds a model ran count toward the round budget. A round run by a script role (a rebase, say) and a round you or Radar queued by hand don't.
+On a pull request, only rounds a model ran count toward the round limit. A round run by a script role, such as a rebase, doesn't count. Nor does a round you or Radar queued by hand.
 
-The development workflow never starts a run, and its node types can't be used in another workflow. Radar saves it once, the first time the conductor runs; a workflow of yours already named `development` is left alone, and then nothing is compared.
+The development workflow never starts a run, and its node types can't be used in another workflow. Radar saves it once, the first time the conductor runs. If you already have a workflow named `development`, Radar leaves it alone, and then nothing is compared.
 
 ## Workflows in the old step format
 
-Workflows saved in the older step format become workflows the first time the conductor runs after the update: each step becomes a node, exits become `after`s and `ends`, and parallel steps become groups. Runs of the old format still under way are stopped, and Radar hears which. A flow that loops back to an earlier step can't be converted (loops are `core/loop` now). Radar is told so, and its old version stays until it's rewritten.
+Workflows saved in the older step format are converted the first time the conductor runs after the update. Each step becomes a node, exits become `after`s and `ends`, and parallel steps become groups. Runs of the old format still under way are stopped, and Radar hears which. A flow that loops back to an earlier step can't be converted, because loops are `core/loop` now. Radar is told so, and the old version stays until it's rewritten.
 
 ## What workflows don't do yet
 
-- Radar's own development loop runs from its code, with the `development` workflow beside it in shadow: changing that workflow changes what `radar flow shadow` reports, not what Radar does. Stage rules still choose the loop's roles.
-- Slack and Intercom messages arrive when Radar next reads the service (each service's schedule is on the **Services** page), not by their own webhooks.
-- The canvas lays itself out: you can't move nodes by hand, and positions aren't saved.
+- Radar's own development loop runs from its code, with the `development` workflow beside it in shadow. Changing that workflow changes what `radar flow shadow` reports, not what Radar does. Stage rules still choose the loop's roles.
+- Slack and Intercom messages arrive when Radar next reads the service, not through their own webhooks. Each service's schedule is on the **Services** page.
+- The canvas lays itself out. You can't move nodes by hand, and positions aren't saved.
 
 <Cards>
   <Card title="Stage rules" href="/docs/automation/workflows" />

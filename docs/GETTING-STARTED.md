@@ -1,6 +1,6 @@
 # Getting started
 
-About ten minutes from nothing to an agent fixing a bug in front of you, then pointing Radar at your own code.
+This guide takes about ten minutes. You install Radar, watch an agent fix a bug, then point Radar at your own code.
 
 - [1. Install what Radar needs](#1-install-what-radar-needs)
 - [2. Install Radar](#2-install-radar)
@@ -10,7 +10,7 @@ About ten minutes from nothing to an agent fixing a bug in front of you, then po
 - [6. Choose your models](#6-choose-your-models)
 - [7. Steer the work](#7-steer-the-work)
 - [8. Add a worker machine](#8-add-a-worker-machine)
-- [Make Radar yours](#make-radar-yours)
+- [Change Radar's character](#change-radars-character)
 - [Write in your voice](#write-in-your-voice)
 - [Documents and decks in your style](#documents-and-decks-in-your-style)
 - [Troubleshooting](#troubleshooting)
@@ -24,13 +24,13 @@ About ten minutes from nothing to an agent fixing a bug in front of you, then po
 | **Herdr** | The terminal workspace: one tab per agent, plus the conductor and logs | [herdr.dev](https://herdr.dev) |
 | **An agent harness** (one is enough) | What actually runs the model | see below |
 
-**Which harness?**
+**Which harness?** A harness is the AI coding tool an agent runs in. One is enough:
 - **Claude Code** uses your Claude subscription (or an Anthropic API key). Install it from [claude.com/claude-code](https://claude.com/claude-code) and sign in once by running `claude`.
-- **pi** runs any model provider (Anthropic, OpenAI, Google, local models…): `npm i -g @earendil-works/pi-coding-agent`, then `pi auth login`.
-- **Codex** uses your ChatGPT plan (or an OpenAI or OpenRouter key): `npm i -g @openai/codex`, then `codex login`.
-- **Grok Build** uses your Cursor plan (Grok, Claude, GPT and Gemini models) or a Grok subscription: `curl -fsSL https://x.ai/cli/install.sh | bash`, then `grok login --device-auth` (choose to sign in with Cursor).
+- **pi** runs models from any provider, such as Anthropic, OpenAI, Google or a model on your own computer. Install it with `npm i -g @earendil-works/pi-coding-agent`, then run `pi auth login`.
+- **Codex** uses your ChatGPT plan, or an OpenAI or OpenRouter key. Install it with `npm i -g @openai/codex`, then run `codex login`.
+- **Grok Build** uses your Cursor plan, which covers Grok, Claude, GPT and Gemini models, or a Grok subscription. Install it with `curl -fsSL https://x.ai/cli/install.sh | bash`, then run `grok login --device-auth` and choose to sign in with Cursor.
 
-With more than one installed, Radar prefers pi, then Claude Code, then Codex, then Grok Build. Choose one with `radar init --harness claude` (or `pi`, `codex`, `grok`).
+If you have more than one, Radar prefers pi, then Claude Code, then Codex, then Grok Build. To choose one yourself, run `radar init --harness claude`, or `pi`, `codex` or `grok`.
 
 ## 2. Install Radar
 
@@ -39,9 +39,9 @@ npm install -g radar-agent
 radar init
 ```
 
-The npm package is called `radar-agent` (`radar` was taken); everything else, including the command, is Radar.
+The npm package is called `radar-agent`, because `radar` was taken. The command is `radar`.
 
-From source instead (before the first release, or to hack on it). If you've never installed anything globally with pnpm, run `pnpm setup` once and open a new terminal, so pnpm's global folder is on your PATH:
+To run Radar from source instead, for example to work on Radar itself, clone it and link it. If you've never installed anything globally with pnpm, run `pnpm setup` once and open a new terminal first. That puts pnpm's global folder on your PATH.
 
 ```sh
 git clone https://github.com/radar-agent/radar && cd radar
@@ -50,9 +50,9 @@ pnpm add -g link:$PWD # a global `radar` that runs this checkout: your edits tak
 radar init
 ```
 
-(`radar` runs `dist/` instead of `src/` once there is one: `pnpm build` makes it. Delete `dist/` to run your edits again.)
+Once a `dist/` folder exists, `radar` runs it instead of `src/`. `pnpm build` makes `dist/`. Delete it to run your edits again.
 
-`radar init` creates `~/.radar`, where your config, memory and work live (Radar never writes into its own folder). It then checks everything in step 1, with a fix for anything missing:
+`radar init` creates `~/.radar`. Your config, memory and work live there, and Radar never writes into its own app folder. Then it checks everything from step 1, and tells you how to fix anything that's missing:
 
 ```text
 Radar's home is /Users/you/.radar (your config, memory and work live here; nothing goes in the app).
@@ -69,7 +69,9 @@ Ready. Next:  radar meet   (get to know each other, ~5 min)
 Radar works best when it knows you. Talk for about five minutes now? [Y/n/demo]
 ```
 
-**The get-to-know-you.** Say yes and you're talking with Radar. It asks what you're working on, what you want help with first, how you like to work and what you never want done. It decides what to ask; you can stop at any point, or say "just get me going" and it sets up the demo. What you tell it becomes a short profile (`radar get note me`) that every agent starts with, and any standing rules you confirm ("never add AI attribution to commits") apply from the first ticket on. Run `radar meet` again whenever you like: it remembers what it knows and only asks about what's new. Skip it with `radar init --no-meet`.
+**The get-to-know-you.** Say yes, and you're talking with Radar. It asks what you're working on, what you want help with first, how you like to work, and what you never want done. Radar decides what to ask. You can stop at any point, or say "just get me going" and it sets up the demo.
+
+What you tell it becomes a short profile that every agent starts with (`radar get note me`). Any standing rules you confirm, such as "never add AI attribution to commits", apply from the first task on. Run `radar meet` again whenever you like. It remembers what it knows and only asks about what's new. To skip it, run `radar init --no-meet`.
 
 ## 3. Your first run: the demo
 
@@ -78,15 +80,17 @@ radar demo
 radar
 ```
 
-`radar demo` makes a tiny project in `~/.radar/demo` with a bug (`sum` subtracts) and a failing test. It files two tickets: **Fix the failing test**, and **Document the fix**, which is blocked until the first is done.
+`radar demo` makes a tiny project in `~/.radar/demo`. It has a bug, where `sum` subtracts instead of adding, and a failing test. Radar files two tickets, its word for tasks: **Fix the failing test**, and **Document the fix**. The second is blocked until the first is done.
 
-`radar` opens Radar's Herdr workspace. In it:
-- the **radar** tab is where you talk to Radar: ask it to plan work, file tickets, research something or explain what it knows;
-- the **conductor** tab picks up the ready ticket, leases a checkout and opens a new tab for it;
-- the **ticket's tab** shows the agent working, one line per step (`▸ Bash npm test`, `▸ Edit sum.js`), then its summary. It ends with `radar done`, which hands the work back for your review;
-- the **inbox** tab lists what waits on you, the **ui** tab opens the web UI, and the **logs** tab shows everything every Radar process does.
+`radar` opens Radar's workspace in Herdr. It has these tabs:
+- The **radar** tab is where you talk to Radar. Ask it to plan work, file tickets, research something or explain what it knows.
+- The **conductor** tab is the part of Radar that starts tickets. It picks up the ready ticket, leases a checkout (a working copy of the code) and opens a new tab for it.
+- The **ticket's tab** shows the agent working, one line per step (`▸ Bash npm test`, `▸ Edit sum.js`), then its summary. It ends with `radar done`, which hands the work back for your review.
+- The **inbox** tab lists what's waiting on you.
+- The **ui** tab opens the web UI.
+- The **logs** tab shows everything every Radar process does.
 
-Then:
+When the agent is done, look at what it did:
 
 ```sh
 radar show rd-xxxx           # what it did, its handoff note, its branch
@@ -98,11 +102,16 @@ radar usage                  # what it cost
 
 ### Stopping Radar
 
-Ctrl-C stops only the tab you're in. To stop everything Radar started, run `radar stop` from any terminal (or the radar tab). The conductor stops first, so nothing new starts; then the workers. Any ticket that was in progress goes back to todo, its uncommitted work saved as a WIP commit on its branch and its checkout returned to the pool. Then Radar's own tabs close. Tabs you opened yourself in the workspace stay open. `radar stop --server` also stops Herdr, which closes every workspace. `radar` brings everything back.
+Ctrl-C stops only the tab you're in. To stop everything Radar started, run `radar stop` from any terminal, or from the radar tab. It stops things in this order:
+1. The conductor stops first, so nothing new starts.
+2. Then the workers stop. A ticket that was in progress goes back to todo. Its uncommitted work is saved as a WIP commit on its branch, and its checkout goes back to the pool.
+3. Then Radar's own tabs close. Tabs you opened yourself in the workspace stay open.
+
+`radar stop --server` also stops Herdr, which closes every workspace. Run `radar` to bring everything back.
 
 ### Secrets
 
-Radar keeps credentials (API keys and tokens for the services it uses, private package registries) in a vault: your keychain on macOS, or `~/.radar/vault.env` (readable only by you) elsewhere. Agents never get them. Radar reads a value only when it acts for them, and its guardrails refuse every command that would print one.
+Radar keeps credentials in a vault. These are the API keys and tokens for the services it uses, and for private package registries. On macOS the vault is your keychain. Elsewhere it's `~/.radar/vault.env`, which only you can read. Agents never get these values. Radar reads one only when it acts for an agent, and its guardrails refuse any command that would print one.
 
 ```sh
 radar secret set LINEAR_API_KEY          # type it at a hidden prompt (never on the command line: shell history)
@@ -112,11 +121,11 @@ radar secret import ~/old-project/.env   # move a .env's keys in (prints names o
 radar secret list                        # names, where each lives, the last four characters, when last used
 ```
 
-Agents also start without your shell's environment. They get paths, locale and toolchains, but not the tokens your `.zshrc` exports. `radar doctor` lists what they don't get. A variable a tool genuinely needs can be passed by name: `radar patch config config --agentEnvPass MY_TOOL_HOME`. If a stored secret ever shows up in an agent's output, Radar says so in `radar now` and asks you to replace it.
+Agents also start without your shell's environment. They get paths, locale and toolchains, but not the tokens your `.zshrc` exports. `radar doctor` lists what they don't get. If a tool really needs a variable, pass it by name: `radar patch config config --agentEnvPass MY_TOOL_HOME`. If a stored secret ever shows up in an agent's output, Radar tells you in `radar now` and asks you to replace it.
 
 ### Tools from other services (MCP)
 
-The lead can use any service that has an MCP server: Linear is built in (`radar secret set LINEAR_API_KEY`), and you connect anything else yourself, without waiting for a Radar update:
+Radar, the agent you talk to, can use any service that has an MCP server. Linear is built in (`radar secret set LINEAR_API_KEY`). You can connect anything else yourself, without waiting for a Radar update:
 
 ```sh
 radar mcp add notion                     # Notion's hosted server (OAuth)
@@ -128,7 +137,13 @@ radar mcp                                # each one, who it's for, and whether i
 radar services set notion --access read  # only its reading tools (the policy refuses the rest); off to drop it
 ```
 
-A secret is read from the vault each time the agent connects, never written into a config or the agent's environment. Each server goes to the lead unless you name other roles (`--roles lead,coder`). Everything an agent changes through it is recorded (`radar events`). Claude Code, Codex and pi get every server (Codex and pi reach a hosted one through `radar mcp-proxy`, which adds the secret to each request; pi needs `radar mcp login` for an OAuth server). Grok Build gets none of them yet.
+Radar reads a server's secret from the vault each time the agent connects. It never writes the secret into a config or the agent's environment. Each server goes to the lead, Radar itself, unless you name other roles (`--roles lead,coder`). Everything an agent changes through a server is recorded (`radar events`).
+
+Not every harness gets your servers yet:
+- Claude Code, Codex and pi get every server.
+- Codex and pi reach a hosted server through `radar mcp-proxy`, which adds the secret to each request.
+- pi needs `radar mcp login` for a server that signs in with OAuth.
+- Grok Build gets none of them yet.
 
 ## 4. Your own repo
 
@@ -138,7 +153,9 @@ radar repo add ~/code/my-app --pool 3 --install "pnpm install --frozen-lockfile 
 
 - `--pool 3` means at most three agents work on this repo at once. Radar creates checkouts as they're needed, up to three, and reuses them from then on.
 - `--install` runs in a checkout only when your lockfile changes. Your `node_modules`, build caches and `target/` stay between tickets.
-- If the repo is on GitHub and the GitHub CLI is logged in (`gh auth login`), Radar pushes a ticket's branch and opens its pull request once the review passes. To keep a repo's work on local branches instead: `radar repo set my-app --land local`. To also push branches when work is handed back: `radar repo set my-app --push-remote origin --push-on review`.
+- If the repo is on GitHub and you've logged in the GitHub CLI (`gh auth login`), Radar opens pull requests. Once a ticket passes review, Radar pushes its branch and opens its pull request.
+- To keep a repo's work on local branches instead, run `radar repo set my-app --land local`.
+- To also push branches when work is handed back, run `radar repo set my-app --push-remote origin --push-on review`.
 
 File work and let it run:
 
@@ -150,13 +167,13 @@ radar ready     # what can start now, best first
 radar           # the conductor starts what's ready, up to your limits
 ```
 
-Not code? Give the ticket a role: `--role researcher` (answers with sources, changes nothing), `--role writer` or `--role analyst`.
+For work that isn't code, give the ticket a role. `--role researcher` answers with sources and changes nothing. You can also use `--role writer` or `--role analyst`.
 
 ## 5. Teach it how you work
 
-Radar treats what you say according to how you mean it:
-- **A ruling** is a standing rule ("from now on, always run the linter before committing"). Radar asks you to confirm what it covers, then records it, and every agent working in that scope follows it.
-- **A suggestion** ("maybe use zod here?") is weighed on its merits. Radar says if it would do otherwise, and why.
+Radar tells apart two kinds of things you say:
+- **A ruling** is a standing rule, like "from now on, always run the linter before committing". Radar asks you to confirm what it covers, then records it. Every agent working in that scope follows it.
+- **A suggestion**, like "maybe use zod here?", is weighed on its merits. If Radar would do otherwise, it says so and why.
 
 You can also record a ruling directly:
 
@@ -165,19 +182,33 @@ radar create journal --type ruling --title "Linting" \
   --rule_statement "Run the linter before every commit" --rule_domain code --rule_scope repo:my-app
 ```
 
-It learns from your edits too. Every time you change what an agent produced (a draft, or code on its branch before you close the ticket), the difference is recorded. `radar sleep` turns those edits into **candidate** rules, and `radar digest` shows you the ones with enough evidence to propose. Nothing becomes a rule until you accept it: `radar patch rule ru-xxxx --status accepted`.
+Radar also learns from your edits. When you change what an agent produced, Radar records the difference. That can be a draft, or code on its branch before you close the ticket. `radar sleep` turns those edits into **candidate** rules. `radar digest` shows you the ones with enough evidence behind them. Nothing becomes a rule until you accept it: `radar patch rule ru-xxxx --status accepted`.
 
 `radar search "<words>"` finds anything Radar knows. `radar get rules --status accepted` shows what every agent is told.
 
 ## 6. Choose your models
 
-Every agent runs on a **configuration**: a harness (Claude Code, pi, Codex or Grok Build), a connection (your Claude subscription, an API key, a server you run), a model, and an effort. Open the **Models** page in the UI, or use `radar models` in the terminal.
+Every agent runs on a **configuration**, which has four parts:
+- The **harness** is the AI coding tool the agent runs in (step 1).
+- The **connection** is how the harness reaches models and who pays, such as your Claude subscription, an API key or a server you run.
+- The **model** is the AI model itself.
+- The **effort** is how hard the model thinks.
 
-1. **Switch on what Radar may use** ("What Radar may use"). Claude Code and your own servers are on. Hosted catalogs (OpenRouter's hundreds of models) start off: search and switch on the few you want. Turn off any effort level a model shouldn't use, such as `max` on Opus. Give a connection a spending cap per day, week or month: it warns, or holds the connection when reached. Your provider's own limits still apply, and Radar holds a connection when it reports one.
+Choose them on the **Models** page in the web UI, or with `radar models` in the terminal.
 
-   Each model is marked by whether its provider may train on what it's sent: **not trained on**, **your setting** (a Claude or ChatGPT plan, where your account's privacy setting decides), **may train**, or **terms unknown**. Turn on **Never use models that may train on my code** and only the safe ones run; on OpenRouter, Radar then asks for providers that don't train on every request (through pi). Once you've turned training off in an account, mark its connection "I've checked" (`radar models privacy` shows where each stands).
-2. **Choose who runs what** ("Who runs what"). Give the default (every role) a list, best first. A second and third entry on another connection mean a usage limit never stops the work: when one is held, roles fall through to the next. Set roles that need something else, such as a cheaper model for research or reviews.
-3. **Test** a configuration with the flask button (`radar models test <configuration>`). It runs one small task that needs a tool call, which is what tends to break on local models.
+1. **Switch on what Radar can use**, in the "What Radar may use" section. Claude Code and your own servers start switched on. Hosted catalogs, like OpenRouter's hundreds of models, start off. Search for the few you want and switch them on. Turn off any effort level a model shouldn't use, such as `max` on Opus.
+
+   You can give a connection a spending cap per day, week or month. When the cap is reached, Radar either warns you or holds the connection, which means it stops starting agents on it. Your provider's own limits still apply, and Radar holds a connection when the provider reports one.
+
+   Each model is marked by whether its provider can train on what it's sent:
+   - **not trained on**
+   - **your setting**, for a Claude or ChatGPT plan, where your account's privacy setting decides
+   - **may train**
+   - **terms unknown**
+
+   Turn on **Never use models that may train on my code**, and only the safe ones run. On OpenRouter, Radar then asks for providers that don't train, on every request (through pi). Once you've turned training off in an account, mark its connection "I've checked". `radar models privacy` shows where each one stands.
+2. **Choose who runs what**, in the "Who runs what" section. Give the default, which covers every role, a list of configurations, best first. Put a second and third entry on other connections. Then a usage limit never stops the work: when one connection is held, roles fall through to the next. Give a role its own list when it needs something else, such as a cheaper model for research or reviews.
+3. **Test** a configuration with the flask button, or `radar models test <configuration>`. It runs one small task that needs a tool call. Tool calls are what tend to break on local models.
 
 ```sh
 radar models                     # what's switched on, who runs what, what's held
@@ -189,21 +220,21 @@ radar models budget pi/openrouter --month 50
 radar models server add ollama --url http://127.0.0.1:11434/v1 --model qwen3-coder:30b:65536
 ```
 
-The lead reads the same list, with what each configuration has cost and how its code has fared at review here, and chooses among what you've switched on. It can't switch anything on. If its own connection hits a limit mid- conversation, it carries on on its next configuration and tells you. [Models](MODELS.md) has the details.
+Radar reads the same list when it picks models for tasks. It also sees what each configuration has cost and how its code has done at review here. It chooses only among what you've switched on, and it can't switch anything on itself. If its own connection hits a limit mid-conversation, it carries on with its next configuration and tells you. [Models](MODELS.md) has the details.
 
 ## 7. Steer the work
 
-- **Talk to a running worker.** `radar tell <ticket> "…"`, or the box on a running ticket's page, reaches the worker after its next step without stopping it. `radar peek <ticket>` (or the same page) shows what it's doing.
-- **Follow-ups are proposals.** What a worker finds and files waits in the backlog for the lead, labelled `proposed`. Only the lead and you put work on the queue.
-- **Keep work local.** `--land local` on a ticket (or an epic, a lane, or the whole repo) means it's never pushed and opens no PR. It waits in review, and `radar trunk land <ticket>` puts its commits on its trunk. When it's all in, `radar trunk push-fast-forward <trunk>` and `radar trunk open-pr <trunk>` send it out as one PR.
-- **Other git hosts.** Connect a Forgejo or Gitea server (`radar forge add`, or the **Git hosts** page) and its PRs are followed like GitHub's; `radar forge hook` makes Radar react to them at once.
-- **Services for tests.** `radar repo services <repo> compose` (or `radar repo step`) starts a repo's services for each checkout, and the agent waits for its health check.
-- **Choose which PRs get worked on.** The **Pull requests** page lists every PR Radar follows, with a switch for each and for all. One that's off is still followed but costs nothing (`radar pr shepherd off <pr>…`).
+- **Talk to a running worker.** `radar tell <ticket> "…"` reaches the worker after its next step, without stopping it. So does the box on a running ticket's page. `radar peek <ticket>`, or the same page, shows what it's doing.
+- **Follow-ups are proposals.** When a worker finds more work and files it, the new ticket waits in the backlog for the lead, labelled `proposed`. Only the lead and you put work on the queue.
+- **Keep work local.** Set `--land local` on a ticket, an epic, a lane or the whole repo. Its work is never pushed and opens no PR. It waits in review, and `radar trunk land <ticket>` puts its commits on its trunk. When it's all in, `radar trunk push-fast-forward <trunk>` and `radar trunk open-pr <trunk>` send it out as one PR.
+- **Other git hosts.** Connect a Forgejo or Gitea server with `radar forge add`, or on the **Git hosts** page. Radar follows its PRs the same way as GitHub's. `radar forge hook` makes Radar react to them at once.
+- **Services for tests.** `radar repo services <repo> compose`, or `radar repo step`, starts a repo's services for each checkout. The agent waits for their health check.
+- **Choose which PRs get worked on.** The **Pull requests** page lists every PR Radar follows, with a switch for each and one for all. Radar still follows a PR that's switched off, but spends nothing on it (`radar pr shepherd off <pr>…`).
 - **Machines.** The **Machines** page shows each machine: what it has, what's running on it, and its own worker cap and labels. A ticket labelled `needs:gpu` runs only on a machine labelled `gpu`.
 
 ## 8. Add a worker machine
 
-Another computer on your network (or reachable by Tailscale) can run workers: its own checkouts, test services and model logins, while this machine keeps the queue, the lead, the UI, your credentials and the forge. Proxmox isn't needed: any machine that runs Node, git and an agent CLI will do.
+Another computer on your network, or one you reach by Tailscale, can run workers too. It uses its own checkouts, test services and model logins. This machine keeps the queue, the lead, the UI, your credentials and the forge (your git host). You don't need Proxmox. Any machine that runs Node, git and an agent CLI will do.
 
 **On this machine (the hub):**
 
@@ -212,27 +243,32 @@ radar machine add box       # prints a join code, good for 10 minutes
 radar hub                   # if Radar isn't running; `radar` opens it in a tab once a machine is added
 ```
 
-The code carries this machine's address and its certificate's fingerprint. If the other computer reaches this one by another name (a Tailscale name, say), set it first: `radar patch config config --hubUrl https://<name>:7421`. The hub listens on port 7421 (`hubPort`); allow it through your firewall.
+The code carries this machine's address and its certificate's fingerprint. If the other computer reaches this one by another name, such as a Tailscale name, set that first: `radar patch config config --hubUrl https://<name>:7421`. The hub listens on port 7421 (`hubPort`). Allow it through your firewall.
 
-**On the worker machine:** install Radar (step 2), git, and the agents you want it to run, logged in (Claude Code, pi with its keys, Codex, Grok Build). Then:
+**On the worker machine:** install Radar (step 2), git, and the harnesses you want it to run (step 1). Log each one in, and give pi its keys. Then:
 
 ```sh
 radar node join radar1.…    # the code from the hub
 radar node run              # keep it running (a terminal tab, tmux, Herdr)
 ```
 
-`radar machine list` on the hub shows it connected, with the agents it has. From then on the conductor hands it work when this machine is full or switched off for work (`radar patch machine local --enabled false` sends everything there), or when a ticket needs a label only it has. You watch and steer its workers as usual: `radar peek`, `radar tell` and the ticket page show its steps and output.
+`radar machine list` on the hub shows it connected, with the agents it has. From then on, the conductor hands it work in two cases:
+- This machine is full, or switched off for work. `radar patch machine local --enabled false` sends everything to other machines.
+- A ticket needs a label only that machine has.
+
+You watch and steer its workers as usual. `radar peek`, `radar tell` and the ticket page show its steps and output.
 
 What runs where:
-- **On the worker machine:** the checkout (a clone of this machine's repo, fetched over the hub), the agent, Radar's guardrails on every tool call, and its logins.
-- **On the hub:** the queue, the review gate and the PR, your vault and the forge. A connection that needs a key from the vault (an API key) gets it per run; nothing else of the vault leaves this machine.
-- The worker's branch comes back to this machine when it hands back, so landing, stacking and PRs work as for any ticket. A worker machine that goes quiet loses its claims when their leases run out (5 minutes), and the work comes back to the queue.
+- **On the worker machine:** the checkout, the agent, Radar's guardrails on every tool call, and its logins. The checkout is a clone of this machine's repo, fetched through the hub.
+- **On the hub:** the queue, the review gate and the PR, your vault and the forge. A connection that needs a key from the vault, such as an API key, gets it for each run. Nothing else from the vault leaves this machine.
+- The worker's branch comes back to this machine when the worker hands back. So landing, stacking and PRs work as for any ticket.
+- A worker machine that goes quiet loses its claims when their leases run out, after 5 minutes. The work goes back on the queue.
 
 `radar machine remove box` revokes it.
 
-## Make Radar yours
+## Change Radar's character
 
-Radar's identity is three small files and a voice, all in `~/.radar` (each overrides the app's default of the same name):
+Radar's identity is three small files and a voice, all in `~/.radar`. Each file overrides the app's default of the same name:
 
 | File | What it is | Who gets it |
 |---|---|---|
@@ -241,11 +277,11 @@ Radar's identity is three small files and a voice, all in `~/.radar` (each overr
 | `stance.md` | How it disagrees | every agent |
 | the `radar` voice | How it sounds, once you make one (`radar voice describe radar "…"`, then `radar voice show radar`) | only when it talks as itself |
 
-Workers don't get the persona or the voice: they get their task, which keeps them lean. `radar context --role lead` shows exactly what Radar starts a conversation with, and how many tokens each part costs.
+Workers don't get the persona or the voice. They get their task, which keeps their starting context small. `radar context --role lead` shows exactly what Radar starts a conversation with, and how many tokens each part costs.
 
 ## Write in your voice
 
-A voice is a named writing profile: you, your company, a character. Make one in any of three ways:
+A voice is a named writing profile, for you, your company or a character. You can make one in three ways:
 
 ```sh
 radar voice learn me ~/exports/my-messages.txt   # from things you've written (.txt, .md, or .jsonl of {"text": …})
@@ -253,7 +289,7 @@ radar voice describe brand "Plain, warm, confident. Short sentences. Never hypes
 radar patch voice me --card '{"do": ["lead with the point"], "dont": ["exclamation marks"]}'   # by hand
 ```
 
-Then write, edit, and teach:
+Then write with it, edit the result, and teach the voice from your edits:
 
 ```sh
 radar write "Tell the team the new release is out; ask for feedback by Friday" --voice me
@@ -272,7 +308,7 @@ radar render plan.md --style mine                 # a document
 radar render plan.md --style mine --as slides     # the same markdown as a deck: slides split on ---
 ```
 
-Output goes to `~/.radar/documents/`. Each file is a single self-contained HTML page: open it in a browser, or print it to PDF.
+Output goes to `~/.radar/documents/`. Each file is a single self-contained HTML page. Open it in a browser, or print it to PDF.
 
 ## Troubleshooting
 
@@ -280,13 +316,13 @@ Run `radar doctor` first. It checks your tools, disk budget, checkouts and lease
 
 | Symptom | Fix |
 |---|---|
-| `radar: command not found` | Installed with npm: the folder `npm prefix -g` names has a `bin` that isn't on your PATH; add it and open a new terminal. From source, in Radar's folder: `pnpm add -g link:$PWD`. If pnpm says its global bin directory isn't in PATH, run `pnpm setup` and open a new terminal (or `source ~/.zshrc`). Or run `node bin/radar.js` directly. |
+| `radar: command not found` | Installed with npm: the `bin` folder inside `npm prefix -g` isn't on your PATH. Add it and open a new terminal. From source: run `pnpm add -g link:$PWD` in Radar's folder. If pnpm says its global bin directory isn't in PATH, run `pnpm setup` and open a new terminal, or run `source ~/.zshrc`. Or run `node bin/radar.js` directly. |
 | `pnpm link --global`: unexpected argument | pnpm 10+ dropped that form. Use `pnpm add -g link:$PWD`. |
 | `ReferenceError: Temporal is not defined`, or `radar init` says Node is too old | Install Node 26 (step 1) and check `node --version`. |
-| `no agent harness found` | Install Claude Code, pi, Codex or Grok Build (step 1). |
-| A ticket never starts | `radar show <id>`: it may be blocked, deferred after a failure, or parked in backlog after three failures (the error is shown). `radar status <id> todo` re-queues it. |
-| "all N slots are busy" | The repo is at its pool size; the ticket starts when a checkout frees up. Raise the size: `radar repo set my-app --pool 4`. |
-| A slot is `broken` | `radar doctor --fix` repairs clean ones. For one with uncommitted changes, look at it first; `radar pool` shows the path. |
+| `no agent harness found` | Install a harness (step 1). |
+| A ticket never starts | Run `radar show <id>`. The ticket may be blocked, deferred after a failure, or parked in backlog after three failures, with the error shown. `radar status <id> todo` puts it back on the queue. |
+| "all N slots are busy" | The repo is at its pool size. The ticket starts when a checkout frees up. To raise the size, run `radar repo set my-app --pool 4`. |
+| A slot is `broken` | `radar doctor --fix` repairs clean ones. If one has uncommitted changes, look at it first. `radar pool` shows its path. |
 | An agent was blocked from doing something | `radar logs --level warn` shows every denial and why. The rules are in [SECURITY.md](../SECURITY.md). |
 | Disk budget refused a checkout | Free some space, or lower `budget.minFreeGiB` in `radar patch config config --budget …`. |
 

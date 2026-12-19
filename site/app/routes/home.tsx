@@ -13,7 +13,7 @@ import type { Route } from "./+types/home";
 export function meta(_: Route.MetaArgs) {
   const title = `${appName}: ${tagline}`;
   const description =
-    "Describe a piece of work once, as steps and the decisions between them. Radar gives each step to an AI agent, a script or a person, follows it through, and brings you the calls you choose to keep. Open source, on your own computer, on Claude Code, Codex, pi or Grok Build.";
+    "Describe the type of work you want done, and Radar builds the workflow to carry it out. Open source, on your own computer.";
   return [
     { title },
     { name: "description", content: description },
@@ -55,42 +55,42 @@ const SHOTS = [
     tab: "Home",
     src: "home.webp",
     title: "Everything that needs you, on one screen",
-    body: "What's waiting on you, each workstream's progress, every agent at work, and Radar to talk to on the side.",
+    body: "What's waiting on you, how each project is going, every agent at work, and Radar to talk to.",
     alt: "Radar's Home page: things waiting on you, workstreams with progress bars, running workers, and a conversation with Radar",
   },
   {
     tab: "Workflows",
     src: "flows.webp",
     title: "Your processes, drawn and measured",
-    body: "Each workflow as a graph: how often every step ran, how it turned out, and how close the whole thing gets to the goal you gave it.",
+    body: "Each workflow drawn as its steps. See how often each step ran, how it turned out, and how close the whole thing gets to its goal.",
     alt: "The Flow page: workflows drawn as graphs of steps, each with how often it ran and its outcomes, and each workflow's goal",
   },
   {
     tab: "Inbox",
     src: "inbox.webp",
-    title: "The calls you kept, with a recommendation",
-    body: "A question with its options, costs and Radar's pick; work to sign off; a message to send. Answer in a keystroke.",
+    title: "Only the decisions that are yours, with a recommendation",
+    body: "Each question comes with its options, what they cost and Radar's pick. Answer with one key.",
     alt: "The inbox: a decision with two options and Radar's pick, plus reviews, a parked task and a proposed rule",
   },
   {
     tab: "Agents",
     src: "fleet.webp",
     title: "Who's doing what, live",
-    body: "Every agent with its task, model, tokens and steps, and a timeline of who handed what to whom.",
+    body: "Every agent with its task, model and progress, and a timeline of who handed what to whom.",
     alt: "The agents view: worker cards with their models and progress, and lanes showing Radar handing tasks to workers over a day",
   },
   {
     tab: "Plugins",
     src: "plugins.webp",
-    title: "New skills, roles and steps, ready or not at a glance",
-    body: "Every plugin, whether it's on and ready here, and the first thing to do when it isn't.",
+    title: "New skills and steps, ready or not",
+    body: "Every plugin, whether it's ready to use here, and what to do when it isn't.",
     alt: "The Plugins page: plugins as cards, each with whether it's on and ready, and what it adds",
   },
   {
     tab: "Insights",
     src: "insights.webp",
     title: "Where every token and minute goes",
-    body: "Runs, tokens, cache hits, cost and time, by day, role, model and workstream, from a record on your computer of every request and tool call.",
+    body: "Runs, cost and time by day, model and project, from a record kept on your computer.",
     alt: "The Insights page: totals for runs, tokens, cost and cache hits, an activity heatmap and tokens by day",
   },
 ] as const;
@@ -160,41 +160,41 @@ function Showcase() {
 const GALLERY: { title: string; body: string; steps: string[]; from?: string; href: string }[] = [
   {
     title: "Fix a customer's records",
-    body: "A customer writes in; an agent finds the wrong records, another writes a correction and a third checks it; you run it; if the customer saw the mistake, a reply is drafted in your voice for you, or Radar, to send.",
+    body: "A customer writes in. Agents find the wrong records, write a correction and check it. You run it. If the customer saw the mistake, a reply in your voice waits to be sent.",
     steps: ["message", "agents", "you", "rule", "agent", "you"],
     href: "#replay",
   },
   {
     title: "Triage what comes in",
-    body: "Every report is read first by a cheap agent: a real bug goes to a fix, a question to an answer, noise is closed.",
+    body: "A quick, cheap agent reads every report first. A real bug goes to a fix, a question gets an answer, and noise is closed.",
     steps: ["new task", "agent", "fix or answer"],
     from: "triage",
     href: "/docs/automation/flows#start-from-a-starter",
   },
   {
     title: "The Monday review",
-    body: "At nine on Monday an agent looks back at the week and names what's next; the tasks are filed when you say so.",
+    body: "At nine on Monday, an agent looks back at the week and suggests what's next. The tasks are filed when you say so.",
     steps: ["schedule", "agent", "you", "Radar's command"],
     from: "weekly-review",
     href: "/docs/automation/flows#start-from-a-starter",
   },
   {
     title: "A second opinion",
-    body: "Three agents argue for, against, and how others decided, side by side; a fourth weighs them, and you choose.",
+    body: "Three agents make the case for, the case against, and how others decided. A fourth weighs them up, and you choose.",
     steps: ["question", "3 agents", "agent", "you"],
     from: "second-opinion",
     href: "/docs/automation/flows#start-from-a-starter",
   },
   {
     title: "A release, with your go-ahead",
-    body: "Release notes and a last check run together; when both are ready you're asked, and a signal starts whatever comes next.",
+    body: "Release notes and a final check run side by side. When both are ready, you're asked. Your yes starts whatever comes next.",
     steps: ["version", "2 agents", "rule", "you", "signal"],
     from: "release",
     href: "/docs/automation/flows#start-from-a-starter",
   },
   {
     title: "A bug report becomes a merged fix",
-    body: "Radar's own development loop: an agent fixes it, two reviewers on different models check it, and the pull request is followed through checks and comments.",
+    body: "Radar's own way of building software. An agent fixes the bug, two reviewers on different models check it, and Radar follows the pull request until you merge it.",
     steps: ["task", "agent", "review", "pull request"],
     href: "/docs/concepts/how-radar-works",
   },
@@ -203,31 +203,31 @@ const GALLERY: { title: string; body: string; steps: string[]; from?: string; hr
 const UNDER: { title: string; body: string; link?: { href: string; text: string } }[] = [
   {
     title: "Plain code where judgement isn't needed",
-    body: "The queue, git, scheduling, retrieval and the guardrail are code, not a model. Agents start with about a thousand tokens of context built for their job, and spend the rest on the work.",
+    body: "The queue, the schedule, git and the guardrail are ordinary code, not AI. Each agent starts with about a thousand tokens of context built for its job, and spends the rest on the work.",
   },
   {
     title: "A guardrail on every action",
-    body: "Every command and file change an agent makes is checked by plain code before it runs, the same on every tool. Agents can't push, read your keys or change Radar's settings.",
+    body: "Plain code checks every command and file change an agent makes, before it runs. Agents can't push code, read your keys or change Radar's settings.",
     link: { href: "/docs/concepts/security", text: "Security" },
   },
   {
     title: "Reviewed before you see it",
-    body: "Reviewer agents read each change with fresh eyes, on up to two different models, and a verifier checks every problem they report against the code.",
+    body: "Reviewer agents read each change with fresh eyes, on up to two different models. Another agent checks every problem they report against the code.",
     link: { href: "/docs/automation/review-gate", text: "The review gate" },
   },
   {
     title: "It knows your world",
-    body: "Notes and decisions with their evidence, rules learned from how you edit its work (accepted only by you), and what your meetings, Slack and customers say.",
+    body: "Notes and decisions with their evidence, and what your meetings, Slack and customers say. It learns rules from how you edit its work, and only you accept them.",
     link: { href: "/docs/using-radar/memory", text: "What Radar remembers" },
   },
   {
     title: "Every step on the record",
-    body: "An event log of every change and a ledger of every model request and tool call, on your computer: what any task cost, what an agent was refused, what left your machine.",
+    body: "Every change and every model request is recorded on your computer. See what any task cost, what an agent was refused, and what left your machine.",
     link: { href: "/docs/insights", text: "Insights" },
   },
   {
     title: "A small core, everything else removable",
-    body: "Ten modules (workflows, plugins, services, self-improvement and more) plug into named extension points. Take any one out and Radar still builds and runs.",
+    body: "Ten features, such as workflows, plugins and self-improvement, are modules. Take any one out, and Radar still builds and runs.",
     link: { href: `${githubUrl}/blob/main/docs/ARCHITECTURE.md`, text: "The architecture" },
   },
 ];
@@ -282,12 +282,12 @@ export default function Home() {
                 {tagline}
               </h1>
               <p className="max-w-xl text-lg leading-relaxed text-[#d5ddd8]">
-                Describe a piece of work once: its steps, and the decisions between them. Radar gives each step to an AI agent, a script or
-                a person, follows it through, and brings you the calls you choose to keep.
+                Describe the type of work you want Radar to do. Radar builds a custom workflow for you. Each step is configured for how you
+                like to get things done, giving you control where you want it and automating the rest.
               </p>
               <p className="max-w-xl text-sm leading-relaxed text-radar-mist/80">
-                On the right, a recorded run of one workflow. Switch who answers the reply and play it again: same work, less of it waiting
-                for you.
+                On the right is a real recorded run. Change who answers the customer, and play it again. Same work, less of it waiting for
+                you.
               </p>
               <CopyCommand />
               <div className="flex flex-wrap gap-3">
@@ -335,7 +335,7 @@ export default function Home() {
         <Section
           kicker="Not a chatbot"
           title="Most AI tools answer a question. Radar runs a process."
-          lede="A workflow is the shape of how a piece of work gets done: who does each step, what happens when one goes wrong, and where a person says yes. Agents do the steps that need judgement, scripts and rules do the ones that don't, and you sit at the forks you choose. If a tool can reach it, a workflow can run it."
+          lede="Radar follows your process from start to finish. Agents handle the steps that need judgement, simple rules handle the rest, and you step in wherever you choose."
         >
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {GALLERY.map((g) => (
@@ -372,9 +372,9 @@ export default function Home() {
 
         <div className="border-t border-fd-border bg-fd-card/30">
           <Section
-            kicker="You set the shape"
-            title="A workflow is a picture of how you want the work done"
-            lede="Draw it on the Flow page or describe it to Radar. Change a step and every future run follows it. Every version is kept with who made it and why, and any one can be put back. Begin from a starter, or from a blank page."
+            kicker="You describe the work, Radar builds the workflow"
+            title="Every workflow is a graph you can see and change"
+            lede="Each box is a step, and each arrow is what happens next. Ask Radar to change it, or edit it yourself on the Flow page. Every run follows the latest version, and Radar keeps every past version, with who changed it and why."
           >
             <figure className="overflow-hidden rounded-xl border border-fd-border bg-fd-card shadow-xl shadow-black/20">
               <img
@@ -388,31 +388,31 @@ export default function Home() {
         </div>
 
         <Section
-          kicker="As much or as little as you want"
+          kicker="You decide what needs your OK"
           title="Same work. You choose how much of it waits for you."
-          lede="Turn it up and Radar runs whole processes end to end. Turn it down and it drafts, and you decide. Either way it stops at the line you drew."
+          lede="Let Radar run a whole process by itself, or have it draft things for you to approve. It can never give itself more freedom than you allowed."
         >
           <Checkpoints />
         </Section>
 
         <div className="border-t border-fd-border bg-fd-card/30">
           <Section
-            kicker="It reaches what you connect"
-            title="Everything around the core plugs in"
-            lede="AI coding tools, models, where your code lives, the services your team uses, any MCP server, plugins with new skills and steps, more computers. Each connects once, in Radar, and every workflow can use it."
+            kicker="It works with the tools you already use"
+            title="Connect a tool once, and every workflow can use it"
+            lede="Your AI coding tools, AI models, GitHub, the apps your team already uses, and even more computers to share the work."
           >
             <PlugBoard />
           </Section>
         </div>
 
         <Section
-          kicker="It gets better on evidence"
-          title="Shadow it before you ship it"
-          lede="Every step of every workflow has numbers. Replay last week's runs through a new version before it acts, or send it a share of new runs beside the live one; a change Radar made goes back by itself if it breaks a guardrail the old version kept. Radar tunes its own roles the same way: one change at a time, tested on real work, kept only if it does better, and reported to you with the numbers."
+          kicker="It gets better, and shows you the proof"
+          title="Try a change on real work before you trust it"
+          lede="Radar measures how every step goes. Before a new version of a workflow goes live, replay last week's work through it, or run it on a few new jobs next to the current one. If a change Radar made turns out worse, Radar switches back by itself. It improves its own agents the same way, one change at a time, and shows you the numbers."
         >
           <ShadowCompare />
           <p className="mt-4 text-sm text-fd-muted-foreground">
-            Recorded from Radar's development workflow deciding beside its code, then the same decisions replayed against two other limits.{" "}
+            Recorded from Radar's own development workflow running beside its code, then the same decisions replayed with two other limits.{" "}
             <Link to="/docs/automation/improving" className="text-fd-primary underline underline-offset-4">
               Radar improving itself
             </Link>

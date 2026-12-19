@@ -1,13 +1,13 @@
 ---
 title: Roles
-description: Each kind of agent Radar runs (a coder, a researcher, a writer) is a role with its own instructions, skills, tools and models. Change one, or add your own for work the built-in roles don't fit.
+description: Each kind of agent has its own instructions, tools and models. Change them, or add your own.
 ---
 
-Radar runs different kinds of agent for different kinds of work, the way a team has people with different jobs. A coder changes code; a researcher answers a question with sources and changes nothing; a writer drafts a customer reply in your voice. Each kind is a **role**: what the agent is told, which how-to guides it can read, which tools it may use, and which AI models it runs on. Radar picks the role for each task, so you only get involved when you want a kind of agent it doesn't have yet.
+Each step a workflow gives to an AI agent runs as a **role**. A coder changes code. A researcher answers a question with sources and changes nothing. A writer drafts a customer reply in your voice. A role sets what the agent is told and which how-to guides it can read. It also sets which tools it can use, and which AI models it runs on. Radar picks the role for each task, so you only get involved when you want a kind of agent it doesn't have yet.
 
 **Assumes** the [quickstart](/docs/quickstart). **Needs** nothing else.
 
-Say bug reports keep arriving that need a first read (reproduce it, label it, say who should take it) before anyone writes code. None of the built-in roles fits: a coder would start fixing, and a researcher would write an essay. You make a `bug-triage` role, read-only and on a cheaper model, and from then on Radar gives bug reports to it.
+Say bug reports keep arriving that need a first read before anyone writes code. Someone has to reproduce the bug, label it, and say who should take it. None of the built-in roles fits. A coder would start fixing, and a researcher would write an essay. So you make a `bug-triage` role, read-only and on a cheaper model. From then on, Radar gives bug reports to it.
 
 ## The roles there are
 
@@ -27,32 +27,32 @@ writer          Writes prose for people in a voice, for a channel and an audienc
 
 </Output>
 
-These are the roles Radar can give a **ticket** (a task). With none named, a ticket with a repo gets `coder` and one without gets `researcher`.
+These are the roles Radar can give a **ticket**, Radar's word for a task. If no role is named, a ticket with a repo gets `coder`, and one without gets `researcher`.
 
-Each line is the role's **description**: the work it's for, what it's best at and its limits. It's what Radar reads when it picks a ticket's role, so it answers "should this ticket go here?", not how the role works inside.
+Each line is the role's **description**. It says what work the role is for, what it's best at, and its limits. Radar reads it when it picks a ticket's role. So it should answer "should this ticket go here?", not explain how the role works inside.
 
 ### Radar's own roles
 
-`radar role list --all` adds the roles Radar runs itself, which tickets don't name:
+`radar role list --all` adds the roles Radar runs itself. Tickets don't name these:
 
 | Role | What Radar runs it for |
 |---|---|
-| `lead` | Radar itself: talks with you, plans the work, files tickets and chooses their roles |
+| `lead` | Radar itself. It talks with you, plans the work, files tickets and chooses their roles. |
 | `interviewer` | The get-to-know-you conversation in `radar meet` |
 | `assistant` | Quick answers in Radar's voice, with no tools, and the stance evals |
-| `planner` | Plans a change in full before a small model, or a model the work was too hard for, carries it out; or splits work too big for one run into parts |
-| `stream-planner` | Picks a workstream's next batch when it has run dry, at autonomy 3 or above ([plan passes](/docs/automation/autonomy#when-a-stream-runs-dry-plan-passes)) |
+| `planner` | Plans a change in full before a small model does it, or a model the work was too hard for. It also splits work too big for one run into parts. |
+| `stream-planner` | Picks a workstream's next batch when it has run out of work, at autonomy 3 or above ([plan passes](/docs/automation/autonomy#when-a-stream-runs-dry-plan-passes)) |
 | `code-reviewer` | One of the [review gate](/docs/automation/review-gate)'s two independent reviewers |
 | `verifier` | Checks each problem the reviewers report against the code |
-| `stepback` | A fresh look at work whose rounds of fixes aren't converging, recommending what to do instead |
+| `stepback` | Takes a fresh look when rounds of fixes aren't getting anywhere, and recommends what to do instead |
 | `shepherd` | Takes one of Radar's own pull requests through a round of fixes |
 | `pr-reviewer` | Writes the review for a pull request you were asked to review |
 | `ingester` | Reads meeting notes or a transcript into commitments, decisions and what was learned |
 | `triager` | Reads messages that came in through Slack, Intercom and the like, and picks out what to act on |
-| `consolidator` | The sleep pass's judgement step: turns your edits into candidate rules |
+| `consolidator` | The sleep pass's judgement step. It turns your edits into candidate rules. |
 | `voice-analyst` | Describes a writing voice from samples or a description (`radar voice`) |
 
-Their models are set like any role's (`radar models route code-reviewer …`), and `radar role show <name>` shows each in full.
+You set their models like any role's (`radar models route code-reviewer …`). `radar role show <name>` shows each one in full.
 
 ### Read one in full
 
@@ -79,18 +79,18 @@ What each part means:
 
 | Part | What it is |
 |---|---|
-| **Tools** | What the agent may use: read files, search, run commands, edit, the web. **Read-only** means it may run only commands that change nothing: it writes only to temp folders, and of git it runs only reads (`log`, `diff`, `show`, `status`, `merge-base`, `fetch`, `stash list`), never one that changes its files, the index or a branch. **Commits** says whether it keeps what it changes (a reviewer doesn't); a role that doesn't commit never moves its branch (no commits, merges, rebases, resets, stashes, switches or new branches). |
-| **MCP servers** | The connected tools it may call beyond the code: a [service](/docs/integrations/tools-and-services)'s, or a server you added with `radar mcp add`. |
-| **Services** | The services whose read commands it may run (`radar <service> <verb>`). |
-| **Tier** | `frontier` or `small`: the size of model the role needs, used when it has no models of its own. |
-| **Effort** | Set in the role's file only (`effort: high` in its front matter): every run of the role thinks at that level, whatever its models' list, the task's risk or [Radar's choice](/docs/automation/task-profiles#let-radar-choose-the-model) says. Left out, those decide. |
-| **Budget** | How many tokens of starting context Radar may hand it: its instructions, your rules, its task and what memory has on it ([what an agent starts with](/docs/using-radar/memory#what-an-agent-starts-with)). |
+| **Tools** | What the agent can use: read files, search, run commands, edit, the web. **Read-only** means it can run only commands that change nothing. It writes only to temp folders. Of git, it runs only reads (`log`, `diff`, `show`, `status`, `merge-base`, `fetch`, `stash list`), never one that changes its files, the index or a branch. **Commits** says whether it keeps what it changes. A reviewer doesn't. A role that doesn't commit never moves its branch: no commits, merges, rebases, resets, stashes, switches or new branches. |
+| **MCP servers** | The connected tools it can call beyond the code. That's a [service](/docs/integrations/tools-and-services)'s tools, or a server you added with `radar mcp add`. |
+| **Services** | The services whose read commands it can run (`radar <service> <verb>`). |
+| **Tier** | `frontier` or `small`. It's the size of model the role needs, used when the role has no models of its own. |
+| **Effort** | Set only in the role's file, as `effort: high` in its front matter. Every run of the role then thinks at that level. That overrides its models' list, the task's risk and [Radar's choice](/docs/automation/task-profiles#let-radar-choose-the-model). Leave it out, and those decide. |
+| **Budget** | How many tokens of starting context Radar can hand the agent. That covers its instructions, your rules, its task, and what memory has on it ([what an agent starts with](/docs/using-radar/memory#what-an-agent-starts-with)). |
 | **Skills** | The how-to guides it can load ([below](#skills)). |
-| **Rule domains** | Which of your [rules](/docs/using-radar/memory#rules) reach it: a coder gets `code` and `process` rules, a writer `comms` and `docs`. |
+| **Rule domains** | Which of your [rules](/docs/using-radar/memory#rules) reach it. A coder gets `code` and `process` rules, and a writer gets `comms` and `docs`. |
 | **Models** | What it runs on, best first ([models](/docs/concepts/models)). |
 | **Prompt** | Its instructions, after the header. |
 
-The web UI's **Roles** page shows the same, and edits everything in one form.
+The web UI's **Roles** page shows the same, and edits all of it in one form.
 
 ## Change one
 
@@ -99,15 +99,15 @@ radar role set researcher --tier small --skills handoff,research
 radar role set writer --prompt "$(cat my-writer-prompt.md)"
 ```
 
-A change to a built-in role writes your copy to `~/.radar/roles/<name>.md`, which is used from then on. Radar's updates to the built-in role don't reach your copy; `radar role remove <name>` drops your copy and puts Radar's back.
+When you change a built-in role, Radar writes your copy to `~/.radar/roles/<name>.md` and uses it from then on. Radar's updates to the built-in role don't reach your copy. `radar role remove <name>` drops your copy and puts Radar's back.
 
-A role's models are set on the **Models** page or with:
+Set a role's models on the **Models** page, or with:
 
 ```sh
 radar models route researcher claude/subscription/sonnet@medium pi/openrouter/qwen/qwen3-coder
 ```
 
-The first that can run takes the work; the rest are fallbacks ([models](/docs/concepts/models)).
+The first one that can run takes the work. The rest are fallbacks ([models](/docs/concepts/models)).
 
 ## Skills
 
@@ -118,37 +118,42 @@ A **skill** is a folder of how-to instructions: a `SKILL.md`, plus any pages it 
 | `handoff` | Leaving work the next agent can pick up |
 | `research` | Answering with sources |
 | `writing` | Writing for a reader, with a guide for each channel and audience ([writing](/docs/using-radar/writing)) |
-| `planning`, `workstreams`, `roles`, `models`, `workers`, `landing`, `pull-requests`, `settings`, `memory` | Radar's own job: how to plan work, drive a workstream, design a role, choose models, oversee workers, land work, handle pull requests, change settings and keep memory |
-| `flows`, `workflow-rules`, `plugins`, `services`, `trackers`, `fit`, `improving` | Radar's own job in the parts you can take out: building workflows, choosing which role runs each stage, plugins, connected services, issue trackers, profiling work, and testing changes to itself. Each ships with its part, and goes if that part is removed |
+| `planning`, `workstreams`, `roles`, `models`, `workers`, `landing`, `pull-requests`, `settings`, `memory` | Radar's own job. How to plan work, drive a workstream, design a role, choose models, oversee workers, land work, handle pull requests, change settings and keep memory. |
+| `flows`, `workflow-rules`, `plugins`, `services`, `trackers`, `fit`, `improving` | Radar's own job in the parts you can take out. Building workflows, choosing which role runs each stage, plugins, connected services, issue trackers, profiling work, and testing changes to itself. Each ships with its part, and goes if that part is removed. |
 
-Your own go in `~/.radar/skills/<name>/SKILL.md`; one with the same name as Radar's replaces it. Write one from the command line, or ask Radar to:
+Your own skills go in `~/.radar/skills/<name>/SKILL.md`. One with the same name as Radar's replaces it. Write one from the command line, or ask Radar to:
 
 ```sh
 radar skill new triage-bugs --description "Sorting a bug report: when one comes in and needs a label and an owner." --body "$(cat triage.md)"
 radar skill set triage-bugs --append-body "Label anything from the support inbox 'customer'."
 ```
 
-You and Radar write skills; workers don't, since every role that lists a skill follows it.
+You and Radar write skills. Workers don't, because every role that lists a skill follows it.
 
-Skills also come in [plugins](/docs/using-radar/plugins), named after the plugin they came from (`demo-video:demo-video`). A role takes every skill of a plugin by naming the plugin: `radar role set writer --plugins demo-video`.
+Skills also come in [plugins](/docs/using-radar/plugins). They're named after the plugin they came from (`demo-video:demo-video`). A role takes every skill of a plugin by naming the plugin: `radar role set writer --plugins demo-video`.
 
-Skills are defined once and given to roles by name, so one skill can serve several roles and a role can have none:
+You define a skill once and give it to roles by name. So one skill can serve several roles, and a role can have none:
 
 ```sh
 radar role set researcher --skills research,writing   # one skill, several roles
 radar role set analyst --skills ""                    # none: a smaller prompt
 ```
 
-On the **Roles** page, each role has a checkbox per skill. An agent starts with the skills its role names, and with any built-in or own skill that names the role in its front matter (`roles: [lead]`), so a skill can join a role without the role listing it. When a role's skills are short enough together (about 1,500 tokens), each `SKILL.md` goes into the agent's prompt whole. Past that, the agent gets a list of them, each with when to use it, and loads one with `radar skill <name>` when the work calls for it. The other pages in a skill's folder are always read on demand.
+On the **Roles** page, each role has a checkbox for each skill.
 
-Radar's own role works this way: its operating guide is a short map, one line per part of the job with its main commands and the skill that has the rest, and it loads that skill before doing that part.
+An agent starts with the skills its role names. It also gets any built-in or own skill that names the role in its front matter (`roles: [lead]`). So a skill can join a role without the role listing it.
+
+When a role's skills are short enough together, about 1,500 tokens, each `SKILL.md` goes into the agent's prompt whole. Past that, the agent gets a list of them, each with when to use it. It loads one with `radar skill <name>` when the work calls for it. The other pages in a skill's folder are always read only when needed.
+
+Radar's own role works this way. Its operating guide is a short map, with one line for each part of the job. Each line names the main commands and the skill that has the rest. Radar loads that skill before doing that part.
 
 ### Finding what isn't in the prompt
 
-An agent isn't handed every command and skill up front, because a long prompt makes it worse at the task in front of it. It finds the rest when it needs it:
+An agent isn't handed every command and skill up front, because a long prompt makes it worse at the task in front of it. It finds the rest when it needs it.
 
-- **`radar find "<what you want to do>"`** lists the commands, skills, settings, workflow node types and starter workflows for a job, best first, in the words people use ("stop a running worker" finds `radar status <id> todo`). Every agent that can run commands is told about it.
-- **Skills that fit the task.** When a worker starts on a ticket, Radar compares the ticket's title with the skills its role doesn't have. Up to two whose description says they're for that kind of work are named at the top of its task, each with how to load it. A skill marked for other roles (`roles: [lead]`) is never suggested to a worker.
+**`radar find "<what you want to do>"`** lists what fits a job, best first: commands, skills, settings, workflow node types and starter workflows. It understands the words people use, so "stop a running worker" finds `radar status <id> todo`. Every agent that can run commands is told about it.
+
+**Skills that fit the task** are suggested to a worker. When a worker starts on a ticket, Radar compares the ticket's title with the skills the worker's role doesn't have. It names up to two at the top of the task, picking ones whose description says they're for that kind of work. Each comes with how to load it. A skill marked for other roles (`roles: [lead]`) is never suggested to a worker.
 
 ```sh
 radar find "what order should these PRs merge in"
@@ -157,9 +162,11 @@ radar find "wait for a webhook in a workflow" --all
 
 ### Is a skill being used?
 
-Every `radar skill <name>` is recorded, on every harness. `radar skill stats` shows, for each skill, how often it was loaded and by which roles, against how often each role started (`lead 3/12`: loaded in 3 of its 12 sessions). A skill that's never loaded is either not needed or not described well enough to be found: its `description` is what an agent decides by, so say there when to use it, ending with a "Use when…" sentence.
+Every `radar skill <name>` is recorded, on every harness. `radar skill stats` shows how often each skill was loaded, and by which roles. It compares that with how often each role started: `lead 3/12` means it was loaded in 3 of the lead's 12 sessions.
 
-Every `radar find` is recorded too. Under the skills, `radar skill stats` lists what agents looked for and found nothing for: each is a skill to write, or a command whose help should say what it's for in plainer words.
+A skill that's never loaded is either not needed, or not described well enough to be found. An agent decides by its `description`. So say there when to use it, and end with a "Use when…" sentence.
+
+Every `radar find` is recorded too. Under the skills, `radar skill stats` lists what agents looked for and found nothing for. Each one is a skill to write, or a command whose help should say what it's for in plainer words.
 
 ```sh
 radar skill list              # every skill, where it came from (built-in, yours, made by Radar), and when to load it
@@ -186,13 +193,13 @@ Its models: radar models route bug-triage … (until then, the * list)
 
 </Output>
 
-A new role starts read-only, with the research tools (read, search, the web, commands that change nothing), a short prompt and the `handoff` skill. To start from a role that's close instead, copy it:
+A new role starts read-only, with a short prompt and the `handoff` skill. It gets the research tools: read, search, the web, and commands that change nothing. To start from a role that's close instead, copy it:
 
 ```sh
 radar role new docs-writer --from writer --description "Writes pages for our docs site, in its voice. Not code or release notes."
 ```
 
-A copy takes the role's prompt and tools, but never what makes a role Radar itself (talking as Radar, changing settings).
+A copy takes the role's prompt and tools. It never takes what makes a role Radar itself, like talking as Radar or changing settings.
 
 </Step>
 <Step>
@@ -229,14 +236,14 @@ bug-triage (worker, yours)
 
 </Output>
 
-`radar role list` now includes it, and Radar's briefing lists it with its description, so Radar can give it tickets (`radar new "…" --role bug-triage`).
+`radar role list` now includes it. Radar's briefing lists it with its description, so Radar can give it tickets (`radar new "…" --role bug-triage`).
 
 </Step>
 </Steps>
 
 ## A script instead of an agent
 
-Some jobs are the same few commands every time: regenerate a file, rerun a formatter, commit, push. An agent can do them, but it reads the task, works out the commands and spends a whole run of tokens on it. A **script role** runs the commands itself, with no model. Its runs cost nothing in tokens.
+Some jobs are the same few commands every time: regenerate a file, rerun a formatter, commit, push. An agent can do them, but it has to read the task and work out the commands, and that spends a whole run of tokens. A **script role** runs the commands itself, with no model. Its runs cost nothing in tokens.
 
 Write the commands where a prompt would go, one per line:
 
@@ -259,33 +266,35 @@ Created codegen-fixer: a script of 5 commands, with read, grep, find, bash, web 
 
 How a script runs:
 
-- **In the task's working copy, like an agent.** Its commands see the same environment an agent does (`$RADAR_TICKET` and the rest), and run in order. The first that fails, or that Radar refuses, ends the run.
-- **Under the same rules.** Radar checks each command before it runs, as it checks an agent's. A script role starts read-only like any new role, so one that commits needs `--read-only false`, and that waits for your yes when Radar asks for it. `git push` is refused, as it is for agents; push with `radar pr push-fast-forward`.
-- **It hands back like an agent.** End with your own `radar done` to say where the task goes. Without one, Radar adds `radar done "$RADAR_TICKET"`, which sends work in a repo to review and other work to done. A script that commits work that isn't on a pull request yet goes through the review gate even with `--status done`, and its PR opens from the draft the script writes to `$RADAR_PR_DRAFT` (first line `# <title>`, then the body).
-- **A failure costs nothing.** The task goes back to the queue without losing an attempt, with what the script printed. A script that ran on a task isn't chosen again until an agent has run on it or the work has moved (a push, a new commit on its pull request), so the next run is the role that would run without it: the next rule in its [workflow](/docs/automation/workflows), or the stage's own role.
-- **It can pass the work on by design.** A script that checks something first and leaves the rest to an agent can say so with an exit code: `exits: 2=handed-on` in its frontmatter (`radar role set <name> --exits 2=handed-on`) makes exit 2 hand the task to the next role in line, with what it printed, and nothing is reported as failed. Any other exit that isn't 0 is still a failure. `handed-on` is the only outcome a script names today.
+- **In the task's working copy, like an agent.** Its commands see the same environment an agent does, like `$RADAR_TICKET`. They run in order. The first one that fails, or that Radar refuses, ends the run.
+- **Under the same rules.** Radar checks each command before it runs, the same as an agent's. A script role starts read-only like any new role. So one that commits needs `--read-only false`, and that waits for your yes when Radar asks for it. `git push` is refused, as it is for agents. Push with `radar pr push-fast-forward` instead.
+- **It hands back like an agent.** End with your own `radar done` to say where the task goes. Without one, Radar adds `radar done "$RADAR_TICKET"`. That sends work in a repo to review, and other work to done. A script that commits work not yet on a pull request goes through the review gate, even with `--status done`. Its PR opens from the draft the script writes to `$RADAR_PR_DRAFT`, with `# <title>` on the first line and then the body.
+- **A failure costs nothing.** The task goes back to the queue with what the script printed, and loses no attempt. Radar won't choose the script again for that task until an agent has run on it. A push or a new commit on its pull request also clears the way. So the next run goes to the role that would run without the script. That's the next rule in its [workflow](/docs/automation/workflows), or the stage's own role.
+- **It can pass the work on by design.** A script can check something first and leave the rest to an agent. It says so with an exit code. `exits: 2=handed-on` in its frontmatter (`radar role set <name> --exits 2=handed-on`) makes exit 2 hand the task to the next role in line, with what it printed. Nothing is reported as failed. Any other exit that isn't 0 is still a failure. `handed-on` is the only outcome a script can name today.
 
-In a role's file, a script role has `script: true` in its frontmatter and its commands in the body (in a fenced block, if you want prose around them). A line ending in `\` carries on to the next; a line starting with `#` is a comment. `radar role show` says it's a script, in place of its models.
+In a role's file, a script role has `script: true` in its frontmatter and its commands in the body. Put them in a fenced block if you want prose around them. A line ending in `\` continues on the next line. A line starting with `#` is a comment. `radar role show` says the role is a script, where it would show models.
 
 ## Through Radar
 
-Ask Radar: "make a role for triaging bug reports that can label issues in Linear" or "have researchers use a small model". It creates and changes roles when you ask (description, prompt, skills, tier, models, and new skills when none fits), and suggests a new one when work keeps not fitting the roles there are.
+You can just ask Radar: "make a role for triaging bug reports that can label issues in Linear", or "have researchers use a small model". Radar creates and changes roles when you ask. It can set the description, prompt, skills, tier and models, and write new skills when none fits. It also suggests a new role when work keeps not fitting the roles there are.
 
-**What a role may do is yours.** When Radar sets up a role that needs more than it has (more tools, read-only off, committing its work, an MCP server or a service), that part comes to your inbox as one question, such as "Let the triage role use write; change files (read-only off); use linear's tools (MCP)?", and applies the moment you say yes. Until then the role keeps what it has. Taking something away doesn't wait for you. From your terminal or the Roles page, it applies at once:
+**You decide what a role can do.** Sometimes Radar sets up a role that needs more than it has. That means more tools, turning read-only off, committing its work, or an MCP server or service. That part comes to your inbox as one question, like "Let the triage role use write; change files (read-only off); use linear's tools (MCP)?". It applies the moment you say yes. Until then, the role keeps what it has.
+
+Taking something away doesn't wait for you. From your terminal or the Roles page, a change applies at once:
 
 ```sh
 radar role set bug-triage --tools read,grep,find,bash,web,edit,write --read-only false --mcp linear
 ```
 
-Radar can't answer that question for you, and can't undo your change to what a role may do.
+Radar can't answer that question for you, and can't undo your change to what a role can do.
 
-To let Radar grant these itself, raise General's autonomy ceiling to drive, which only you can do:
+To let Radar grant these itself, raise General's autonomy ceiling to drive. Only you can do that:
 
 ```sh
 radar stream set general --autonomy-max 4
 ```
 
-Radar then sets up a role whole, without the question, and tells you what it gave the role and why. Each such change is in `radar role history`, recorded as granted under your ceiling. Lower the ceiling again and the questions come back.
+Radar then sets up a role in full, without asking. It tells you what it gave the role and why. Each such change is in `radar role history`, recorded as granted under your ceiling. Lower the ceiling again, and the questions come back.
 
 ## Take a change back
 
@@ -308,7 +317,7 @@ radar role history bug-triage
 radar role restore 2
 ```
 
-`restore` puts back what that change replaced, and is itself a change you can undo. Undoing a role's creation removes it. A role of yours that open tickets name can't be removed. The Roles page has the same list, with an Undo button on each change.
+`restore` puts back what that change replaced. The restore is itself a change you can undo. Undoing a role's creation removes the role. You can't remove a role of yours that open tickets name. The Roles page has the same list, with an Undo button on each change.
 
 ## Next
 

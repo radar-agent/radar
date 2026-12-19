@@ -231,12 +231,12 @@ function internals() {
     architecture: {
       file: "docs/ARCHITECTURE.md",
       title: "Architecture",
-      description: "How Radar is built, and the invariants each part keeps. Written for contributors and their agents.",
+      description: "How Radar is built, and the rules each part keeps. For contributors and their agents.",
     },
     models: {
       file: "docs/MODELS.md",
       title: "Models: the internals",
-      description: "How a configuration becomes a process: the four layers, availability, discovery, and how the lead chooses.",
+      description: "How Radar turns a model choice into a running agent, for contributors.",
     },
     roadmap: { file: "docs/ROADMAP.md", title: "Roadmap", description: "What we're building next." },
   };
