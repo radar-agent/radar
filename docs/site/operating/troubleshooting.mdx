@@ -344,7 +344,7 @@ Someone set that repo's trunk pushes to be yours alone. By default, Radar fast-f
 
 ### A push was "stopped by the repo's pre-push hook"
 
-The repo's own pre-push hook refused, usually its type-checks or tests. Radar ran it in a checkout of what was being pushed, the same way it runs from your own clone, with no `GIT_DIR` set. Everything it printed is kept under `~/.radar/logs/push/`. When a hook refuses a worker's push, the output goes back to the worker. That happens twice before the push comes to you.
+The repo's own pre-push hook refused, usually its type-checks or tests. Radar ran it in a checkout of what was being pushed, the same way it runs from your own clone, with no `GIT_DIR` set. It runs before Radar connects to your git host, so a hook that takes many minutes doesn't leave the connection idle until the host closes it. Everything it printed is kept under `~/.radar/logs/push/`. When a hook refuses a worker's push, the output goes back to the worker. That happens twice before the push comes to you.
 
 ## Worker machines
 

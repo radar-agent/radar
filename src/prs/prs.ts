@@ -9,7 +9,7 @@
 //     or kept as a draft for the person to post from their inbox (config postReviews).
 // Workers act on GitHub only through `radar pr …`, which checks in code that the PR is their ticket's own.
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type Actor, type Db, event, openDb } from "../data/db.ts";
@@ -1118,6 +1118,57 @@ function repoEnv(db: Db, repo: string, cwd: string, slotVars: Record<string, str
   return resolveEnv(env, cwd, stepEnv(cwd, slotVars, pass), consoleLogger("push", "warn"));
 }
 
+/** A push described the way git describes it to its pre-push hook, worked out from this clone alone: the hook's
+ *  arguments (the remote and its push URL), its stdin (`<local ref> <local sha> <remote ref> <remote sha>` per ref, the
+ *  remote's side being a lease's own sha, else what this clone last fetched of it, else zeros for a new ref), and the
+ *  push itself with each local side pinned to the commit the hook checked. Null for a push this can't describe (no
+ *  refspec, a pattern, a delete, a short destination, or a flag that pushes more refs, like --tags or --all). */
+function describePush(cwd: string, args: string[]): { argv: string[]; stdin: string; push: string[] } | null {
+  const git = (...a: string[]) => run("git", ["-C", cwd, ...a]);
+  const flags = args.filter((a) => a.startsWith("-"));
+  const [remote, ...specs] = args.filter((a) => !a.startsWith("-"));
+  if (!remote || !specs.length) return null;
+  if (!flags.every((f) => /^(-f|--force|-q|--quiet|--atomic|--porcelain|--force-with-lease(=.*)?)$/.test(f))) return null;
+  const leases = new Map(
+    flags
+      .map((f) => /^--force-with-lease=([^:]+):([0-9a-f]+)$/.exec(f))
+      .filter((m) => m !== null)
+      .map((m) => [m[1]?.startsWith("refs/") ? m[1] : `refs/heads/${m[1]}`, m[2] as string]),
+  );
+  const named = git("remote", "get-url", "--push", remote);
+  const url = named.ok ? named.stdout.trim() : remote;
+  const lines: string[] = [];
+  const push: string[] = [];
+  for (const spec of specs) {
+    const force = spec.startsWith("+") ? "+" : "";
+    const [src, dst, ...rest] = spec.slice(force.length).split(":");
+    if (!src || !dst || rest.length || !dst.startsWith("refs/") || /\*/.test(spec)) return null;
+    const sha = git("rev-parse", "--verify", "--quiet", src).stdout.trim();
+    if (!sha) return null;
+    const name =
+      src === "HEAD" || src.startsWith("refs/") || /^[0-9a-f]{40,64}$/.test(src)
+        ? src
+        : git("rev-parse", "--symbolic-full-name", src).stdout.trim() || src;
+    const tracked =
+      named.ok && dst.startsWith("refs/heads/")
+        ? git("rev-parse", "--verify", "--quiet", `refs/remotes/${remote}/${dst.slice("refs/heads/".length)}`).stdout.trim()
+        : "";
+    const theirs = leases.get(dst) ?? (tracked || "0".repeat(sha.length));
+    lines.push(`${name} ${sha} ${dst} ${theirs}\n`);
+    push.push(`${force}${sha}:${dst}`);
+  }
+  return { argv: [remote, url], stdin: lines.join(""), push: [...flags, "--no-verify", remote, ...push] };
+}
+
+const executable = (path: string) => {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export function forgePush(
   c: { db: Db; home?: Home; cfg?: { agentEnvPass?: string[] } },
   cwd: string,
@@ -1134,7 +1185,9 @@ export function forgePush(
   const fromRepo = slot ? repoEnv(c.db, slot.repo, cwd, fromSlot, c.cfg?.agentEnvPass) : {};
   const hookEnv = agentEnv("custom", { ...fromRepo, ...fromSlot, GIT_TERMINAL_PROMPT: "0" }, { pass: c.cfg?.agentEnvPass });
   if (existsSync(bin)) hookEnv.PATH = `${bin}${delimiter}${hookEnv.PATH ?? ""}`;
-  const hookPath = prePushHook(cwd) ?? "";
+  const found = prePushHook(cwd);
+  // Git skips a hook that isn't executable, and so does Radar.
+  const hookPath = found && !args.includes("--no-verify") && executable(found) ? found : null;
   // Nothing internal goes out: a new branch named with one of Radar's ids, or new commits that mention one
   // (src/forge/outbound.ts). Checked before the repo's hook runs, so a refusal costs nothing.
   const [remote, ...specs] = args.filter((a) => !a.startsWith("-"));
@@ -1150,7 +1203,33 @@ export function forgePush(
     throw new PrError(
       `push of ${what} refused: Radar's internal ids in ${leaks.join("; ")}. Radar's ids stay inside Radar: rewrite those commit messages to refer to the issue or say what the change is (git commit --amend for the last one; for several, git reset --soft <the last commit without one> and commit again), then push again`,
     );
-  const hooked = hookPath && existsSync(hookPath) ? hookWithoutGitDir(hookPath, hookEnv) : null;
+  // The hook runs before git opens a connection to the remote: run inside git push, a long hook (type-checks, tests)
+  // leaves the connection idle until the host closes it. It runs as git would run it, in the checkout's top folder
+  // with the remote's name and URL and the refs on stdin, and without GIT_DIR, so hook managers (husky, lefthook,
+  // pre-commit) find the repo from where they run; then the push skips it. A push describePush can't describe has git
+  // run the hook itself (hookWithoutGitDir), connection open.
+  const plan = hookPath ? describePush(cwd, args) : null;
+  if (hookPath && plan) {
+    const top = run("git", ["-C", cwd, "rev-parse", "--show-toplevel"]).stdout.trim() || cwd;
+    // Git sends a hook's stdout to its stderr: one stream, in the order the hook printed.
+    const hook = run("/bin/sh", ["-c", 'exec "$0" "$@" 2>&1', hookPath, ...plan.argv], {
+      cwd: top,
+      env: hookEnv,
+      input: plan.stdin,
+      timeoutMs: PUSH_TIMEOUT_MS,
+    });
+    const said = `${hook.stdout}${hook.stderr}`;
+    if (!hook.ok)
+      pushFailed(c, cwd, what, `${hookPath} (pre-push, before git push ${args.join(" ")})`, said, {
+        by: hook.status === null ? `timed out after ${PUSH_TIMEOUT_MS / 60_000} minutes` : "stopped by the repo's pre-push hook",
+      });
+    // The hook's time counts against the push's: the push gets what's left, and at least two minutes.
+    const r = run("git", ["-C", cwd, "push", ...plan.push], { env, timeoutMs: Math.max(PUSH_TIMEOUT_MS - hook.ms, 2 * 60_000) });
+    const out = { ...r, stderr: `${said}${r.stderr}`, ms: hook.ms + r.ms };
+    if (r.ok) return out;
+    pushFailed(c, cwd, what, `git push ${plan.push.join(" ")}`, `${out.stdout}\n${out.stderr}`, { timedOut: r.status === null });
+  }
+  const hooked = hookPath ? hookWithoutGitDir(hookPath, hookEnv) : null;
   let r: RunResult;
   try {
     r = run("git", ["-C", cwd, "-c", `core.hooksPath=${hooked ?? "/dev/null"}`, "push", ...args], { env, timeoutMs: PUSH_TIMEOUT_MS });
@@ -1158,22 +1237,35 @@ export function forgePush(
     if (hooked) rmSync(hooked, { recursive: true, force: true });
   }
   if (r.ok) return r;
-  const all = redact(`${r.stdout}\n${r.stderr}`.replace(ANSI, "")).trim();
-  const byRemote = /\[(remote )?rejected\]|remote: /.test(all);
-  const timedOut = r.status === null;
-  const by = timedOut
-    ? `timed out after ${PUSH_TIMEOUT_MS / 60_000} minutes`
-    : byRemote
-      ? "refused by the remote"
-      : hookPath && existsSync(hookPath)
-        ? "stopped by the repo's pre-push hook"
-        : "failed";
+  pushFailed(c, cwd, what, `git push ${args.join(" ")}`, `${r.stdout}\n${r.stderr}`, { timedOut: r.status === null, hooked: !!hookPath });
+}
+
+/** Throws the PrError for a push that failed: why (`by`, else read from what it printed), the end of the output, and
+ *  all of it kept under logs/push. "stopped by the repo's pre-push hook" is what hookRound looks for. */
+function pushFailed(
+  c: { home?: Home },
+  cwd: string,
+  what: string,
+  ran: string,
+  printed: string,
+  o: { by?: string; timedOut?: boolean; hooked?: boolean },
+): never {
+  const all = redact(printed.replace(ANSI, "")).trim();
+  const by =
+    o.by ??
+    (o.timedOut
+      ? `timed out after ${PUSH_TIMEOUT_MS / 60_000} minutes`
+      : /\[(remote )?rejected\]|remote: /.test(all)
+        ? "refused by the remote"
+        : o.hooked
+          ? "stopped by the repo's pre-push hook"
+          : "failed");
   let file = "";
   if (c.home) {
     const dir = join(c.home.logs, "push");
     mkdirSync(dir, { recursive: true });
     file = join(dir, `${what.replace(/[^\w.-]+/g, "-")}-${nowMs()}.log`);
-    writeFileSync(file, `git push ${args.join(" ")}\n(in ${cwd})\n\n${all}\n`);
+    writeFileSync(file, `${ran}\n(in ${cwd})\n\n${all}\n`);
   }
   const tail = all
     .split("\n")
