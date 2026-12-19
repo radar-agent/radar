@@ -182,12 +182,30 @@ export function checksOf(contexts: Node[]): Check[] {
     const had = newest.get(name(n));
     if (!had || started(n) >= started(had)) newest.set(name(n), n);
   }
-  return [...newest.values()].map((n) => ({
-    name: name(n),
-    state: checkState(n),
-    url: n.detailsUrl ?? n.targetUrl ?? null,
-    ...(typeof n.isRequired === "boolean" ? { required: n.isRequired } : {}),
-  }));
+  return [...newest.values()].map((n) => {
+    const state = checkState(n);
+    const infra = state === "fail" ? infraOf(n) : null;
+    return {
+      name: name(n),
+      state,
+      url: n.detailsUrl ?? n.targetUrl ?? null,
+      ...(typeof n.isRequired === "boolean" ? { required: n.isRequired } : {}),
+      ...(infra ? { infra } : {}),
+    };
+  });
+}
+
+/** Steps of an Actions job that check the code out or set the runner up: a failure there (a clone that exits 128, a
+ *  toolchain download that times out) is the runner's, not the code's. */
+const SETUP_STEP = /^(set up job|initialize containers|run actions\/checkout|checkout|run actions\/setup-|set up )/i;
+
+/** Why a failed check run is the runner's, from what GitHub says of it: it never started, or its first failed step
+ *  checks the code out or sets the runner up. Null for any other failure, and when the read has no steps. */
+function infraOf(n: Node): string | null {
+  if (n.__typename !== "CheckRun") return null;
+  if (n.conclusion === "STARTUP_FAILURE") return "the run never started (a startup failure)";
+  const failed = (n.steps?.nodes ?? []).find((s: Node) => s?.conclusion === "FAILURE");
+  return failed && SETUP_STEP.test(String(failed.name ?? "")) ? `it failed at "${failed.name}", before any of the code ran` : null;
 }
 
 /** How many checks are in each state, and how many threads are open, as one string: what the fingerprint compares. */
@@ -460,7 +478,7 @@ export class GhCli implements Forge {
   mergeBuild(pr: PrRef): MergeBuild | null {
     const d = this.graphql(
       `query($o: String!, $n: String!) { repository(owner: $o, name: $n) { pullRequest(number: ${Math.trunc(pr.number)}) { merged mergeCommit { oid statusCheckRollup { contexts(first: 50) { nodes {
-    __typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt } } } } } } } }`,
+    __typename ... on CheckRun { name conclusion status startedAt detailsUrl steps(first: 30) { nodes { name conclusion } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } }`,
       { o: pr.owner, n: pr.name },
     );
     const p = d.repository?.pullRequest;

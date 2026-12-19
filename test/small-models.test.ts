@@ -251,3 +251,24 @@ test("a spec the lead writes into the brief is the plan: no planning run for a c
   assert.deepEqual(await sim.tick(), [t.id], "it starts on the small model at once");
   assert.equal(blockersOf(sim.db, t.id).length, 0);
 });
+
+test("an accepted proposal outranks the plan it argued against, until a plan or brief is written after it", async () => {
+  sim = new Sim({ start: "2026-12-18T09:00:00Z", routes: { "*": ["claude/subscription/opus"] }, catalog });
+  const t = sim.ticket("Auth: route sign-ins to the tested provider");
+  patchTicket(sim.db, "human:lead", t.id, { brief: "Route sign-ins through the provider.\n\nFiles: src/auth/route.ts\nLines: 20" });
+  assert.equal(specOf(sim.db, t.id)?.superseded, undefined);
+  assert.deepEqual(await sim.tick(), [t.id]);
+  sim.end(t.id, { propose: "The change needs the admin copy and integration tests too: 31 files outside the plan." });
+  sim.advance("5m");
+  sim.accept(t.id, "the wider scope is right");
+  const spec = specOf(sim.db, t.id);
+  assert.equal(spec?.superseded, true, "the worker's accepted case outranks the plan's files");
+  const r = repo();
+  writeFileSync(join(r.dir, "parser.ts"), "export const p = 2;\n");
+  r.git("commit", "-qam", "outside the plan");
+  assert.deepEqual(checkChange(r.dir, ticket, r.base, { ...(spec as NonNullable<typeof spec>), files: ["search.ts"] }), []);
+  // The lead writes the plan again: it holds once more.
+  sim.advance("1m");
+  patchTicket(sim.db, "agent:lead", t.id, { brief: "Route sign-ins, with the admin copy.\n\nFiles: src/auth/\nLines: 200" });
+  assert.equal(specOf(sim.db, t.id)?.superseded, undefined);
+});

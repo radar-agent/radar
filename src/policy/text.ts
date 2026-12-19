@@ -2,23 +2,9 @@
 // `cat`. The policy (src/policy/policy.ts) judges a command with its text blanked, so a command or a path written in a
 // message is never read as one. What the shell itself runs inside text stays: `$(…)` and backticks outside single
 // quotes, and a heredoc whose delimiter is unquoted and expands.
+import { PROSE_FLAGS } from "../lib/argv.ts";
 import { segments, WRAPPERS } from "./shell.ts";
 
-/** Flags whose value is prose in any program: a commit's message, a PR's body, a note's, a reason. */
-const PROSE_FLAGS = new Set([
-  "body",
-  "brief",
-  "title",
-  "why",
-  "message",
-  "text",
-  "note",
-  "description",
-  "summary",
-  "handoff",
-  "question",
-  "answer",
-]);
 /** Programs that take a heredoc as text to store: its body is data. */
 const TEXT_READERS = new Set(["cat", "tee"]);
 /** Programs that read a heredoc as code in a language other than the shell's. */
@@ -297,7 +283,8 @@ function textMarks(argv: Word[], radar: boolean): Map<Word, "whole" | "value"> {
     const eq = /^--([\w-]+)=/.exec(a.text);
     if (eq && PROSE_FLAGS.has(eq[1] as string)) marks.set(a, "value");
     const next = argv[k + 1];
-    if (prose(a.text) && next && !next.text.startsWith("--")) marks.set(next, "whole");
+    // A prose flag takes the next word as its value whatever it looks like (src/lib/argv.ts), as the program reads it.
+    if (prose(a.text) && next && next.text !== "--") marks.set(next, "whole");
   });
   if (radar)
     radarText(argv.map((a) => a.text)).forEach((t, k) => {

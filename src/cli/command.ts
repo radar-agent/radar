@@ -2,7 +2,7 @@
 // `run`. One per file under src/cli/commands/, at the path its name spells (`radar pr list` is commands/pr/list.ts; a
 // noun on its own, `radar pr`, is commands/pr.ts); commands/index.ts lists them all.
 import type { TObject } from "typebox";
-import { isFlag } from "../lib/argv.ts";
+import { valueNext } from "../lib/argv.ts";
 import type { Level } from "../lib/log.ts";
 import { point } from "../lib/modules.ts";
 import type { Args } from "./args.ts";
@@ -106,26 +106,34 @@ export const MODULE_COMMANDS = point<Command>("commands");
  *  `parse` and `resolve` read them: for the policy (src/policy/text.ts). */
 export function textWords(commands: readonly Command[], argv: string[]): boolean[] {
   const text = argv.map(() => false);
-  const pos: number[] = [];
-  const values: { flag: string; at: number }[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i] as string;
-    if (a === "--") {
-      for (let j = i + 1; j < argv.length; j++) pos.push(j);
-      break;
+  const scan = (declared?: ReadonlySet<string>) => {
+    const pos: number[] = [];
+    const values: { flag: string; at: number }[] = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i] as string;
+      if (a === "--") {
+        for (let j = i + 1; j < argv.length; j++) pos.push(j);
+        break;
+      }
+      const v = valueNext(argv, i, declared);
+      if (v) {
+        if (a.includes("=")) values.push({ flag: v.flag, at: i });
+        else if (v.next) values.push({ flag: v.flag, at: ++i });
+      } else if (a === "-p" && argv[i + 1]) i++;
+      else if (a !== "-f") pos.push(i);
     }
-    if (isFlag(a)) {
-      const flag = a.slice(2).split("=")[0] as string;
-      const next = argv[i + 1];
-      if (a.includes("=")) values.push({ flag, at: i });
-      else if (next !== undefined && !isFlag(next) && next !== "--") values.push({ flag, at: ++i });
-    } else if (a === "-p" && argv[i + 1]) i++;
-    else if (a !== "-f") pos.push(i);
-  }
-  const r = resolve(
-    commands,
-    pos.map((i) => argv[i] as string),
-  );
+    return {
+      pos,
+      values,
+      r: resolve(
+        commands,
+        pos.map((i) => argv[i] as string),
+      ),
+    };
+  };
+  // Read again with the flags the command declares as text, which take their next word whatever it looks like.
+  const first = scan();
+  const { pos, values, r } = first.r?.command.text?.flags?.length ? scan(new Set(first.r.command.text.flags)) : first;
   const decl = r?.command.text;
   if (!r || !decl) return text;
   if (decl.pos !== undefined) for (const i of pos.slice(pos.length - r.pos.length + decl.pos)) text[i] = true;

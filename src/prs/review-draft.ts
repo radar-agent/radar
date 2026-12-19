@@ -41,12 +41,15 @@ export function stageReview(r: ReviewDraft, base: string, dir: string): ReviewDr
   return { ...r, body: stageMedia(r.body, base, dir), comments: r.comments.map((c) => ({ ...c, body: stageMedia(c.body, base, dir) })) };
 }
 
-/** Posts the stored draft (when the person picks "Post it as written" on its ask). */
-export function postDraft(c: { db: Db; gh: Forge }, actor: Actor, key: string): string {
+/** Posts the stored draft (when the person picks "Post it as written" on its ask): the one drafted at `head`, the head
+ *  its ask was about, else the newest. */
+export function postDraft(c: { db: Db; gh: Forge }, actor: Actor, key: string, head?: string): string {
   const row = prs.get(c.db, key);
   if (!row) throw new PrError(`no PR ${key}`);
-  const d = prItems.find(c.db, { pr: key, disposition: "draft" }, { order: [["at", "desc"]] });
-  if (!d) throw new PrError(`no draft review for ${key}`);
+  const d = head
+    ? prItems.find(c.db, { pr: key, item: `draft:${head}`, disposition: "draft" })
+    : prItems.find(c.db, { pr: key, disposition: "draft" }, { order: [["at", "desc"]] });
+  if (!d) throw new PrError(`no draft review for ${key}${head ? ` at ${head.slice(0, 10)}` : ""}`);
   // A stored draft's media links are absolute (stageReview), so where this runs doesn't matter.
   const r = reviewWithMedia(c.gh, row, JSON.parse(d.note as string) as ReviewDraft, "/");
   const url = c.gh.review(row.node_id as string, r);

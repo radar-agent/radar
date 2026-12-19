@@ -40,8 +40,17 @@ export async function dispatch(argv: string[]): Promise<number> {
         throw new UsageError(`radar ${cmd} isn't available on a worker machine: hand back, and say in your handoff what's needed`);
     }
     if (cmd === undefined && bool(a, "version")) return out(RADAR_VERSION);
-    const found = cmd === undefined ? { command: ROOT, pos: [] } : resolve(commands(), a.pos);
+    let found = cmd === undefined ? { command: ROOT, pos: [] } : resolve(commands(), a.pos);
     if (!found) throw new UsageError(`unknown command ${cmd}`);
+    // Flags the command declares as text take their next word whatever it looks like: read the line again with them.
+    const declared = found.command.text?.flags;
+    if (declared?.length) {
+      const again = parse(argv, { values: new Set(declared) });
+      again.flags.delete("profile");
+      a.pos = again.pos;
+      a.flags = again.flags;
+      found = resolve(commands(), a.pos) ?? found;
+    }
     const { command } = found;
     // `radar <command> --help` shows what it does instead of doing it.
     if (bool(a, "help")) return out(helpFor(commands(), command.name));

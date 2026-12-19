@@ -47,6 +47,8 @@ export type BaseBuild = {
   failing: string[];
   since: number;
   at: number;
+  /** The run again of checks that failed on the runner, not the code (`Check.infra`): once per merge commit. */
+  rerun?: { sha: string; checks: string[]; at: number };
 };
 export const baseBuildOf = (row: Pick<PrRow, "base_build">): BaseBuild | null =>
   row.base_build ? (JSON.parse(row.base_build) as BaseBuild) : null;
@@ -152,7 +154,9 @@ export function closeOutAll(db: Db, actor: Actor): string[] {
 /** Reads the base build of every merged PR that waits on one (one light request each) and settles its own ticket:
  *  green, done; red, to the lead in the backlog, naming the failing checks and the merge commit (a ticket is filed
  *  for the lead when the PR has none open); nothing passed or failed within BASE_BUILD_WAIT_MS, done with a note. A
- *  read that fails is logged and tried on the next read. Returns the PRs whose build settled. */
+ *  build whose every failure is the runner's (`Check.infra`) is run again once for its commit, where the forge can,
+ *  and waited on again; failing so a second time is red. A read that fails is logged and tried on the next read.
+ *  Returns the PRs whose build settled. */
 export function followBaseBuilds(c: { db: Db; gh: Forge; log: Logger }, actor: Actor, now = nowMs()): string[] {
   const settled: string[] = [];
   for (const { key } of awaitingBaseBuild(c.db)) {
@@ -160,8 +164,10 @@ export function followBaseBuilds(c: { db: Db; gh: Forge; log: Logger }, actor: A
     const before = row && baseBuildOf(row);
     if (!row || !before || before.result !== "waiting") continue;
     let read: MergeBuild | null;
+    const forge = c.gh.forRepo?.(row.owner, row.name) ?? c.gh;
+    const pr = { owner: row.owner, name: row.name, number: row.number };
     try {
-      read = (c.gh.forRepo?.(row.owner, row.name) ?? c.gh).mergeBuild({ owner: row.owner, name: row.name, number: row.number });
+      read = forge.mergeBuild(pr);
     } catch (e) {
       c.log.warn("pr.base_build_failed", `couldn't read the base build of ${key}'s merge: ${(e as Error).message}`);
       continue;
@@ -170,7 +176,25 @@ export function followBaseBuilds(c: { db: Db; gh: Forge; log: Logger }, actor: A
     const checks = (read?.checks ?? []).map((x) =>
       repo && x.state === "fail" && ignoresCheck(repo, x.name) ? { ...x, ignored: true } : x,
     );
-    const failing = checks.filter(fails).map((x) => x.name);
+    const failed = checks.filter(fails);
+    const failing = failed.map((x) => x.name);
+    const sha = read?.sha ?? before.sha;
+    if (failed.length && failed.every((x) => x.infra) && sha && before.rerun?.sha !== sha && forge.caps.rerunFailed) {
+      try {
+        forge.rerunFailed(pr, failed);
+        const rerun = { sha, checks: failing, at: now };
+        prs.patch(c.db, key, { base_build: JSON.stringify({ ...before, sha, failing, at: now, rerun } satisfies BaseBuild) });
+        event(c.db, actor, "pr_base_build_rerun", row.ticket, {
+          pr: key,
+          sha,
+          checks: failing,
+          why: failed.map((x) => `${x.name}: ${x.infra}`).join("; "),
+        });
+        continue;
+      } catch (e) {
+        c.log.warn("pr.base_build_rerun_failed", `couldn't run ${key}'s base build again: ${(e as Error).message}`);
+      }
+    }
     const passed = checks.length > 0 && checks.every((x) => x.state === "pass" || x.state === "skipped" || x.ignored);
     const result: BaseBuild["result"] = failing.length
       ? "red"
@@ -179,7 +203,7 @@ export function followBaseBuilds(c: { db: Db; gh: Forge; log: Logger }, actor: A
         : now - before.since >= BASE_BUILD_WAIT_MS
           ? "unsettled"
           : "waiting";
-    const build: BaseBuild = { ...before, result, sha: read?.sha ?? before.sha, failing, at: now };
+    const build: BaseBuild = { ...before, result, sha, failing, at: now };
     prs.patch(c.db, key, { base_build: JSON.stringify(build) });
     if (result === "waiting") continue;
     settleBaseBuild(c.db, actor, row, build);
@@ -197,7 +221,9 @@ function settleBaseBuild(db: Db, actor: Actor, row: PrRow, b: BaseBuild): void {
   let ticket: string | null = open?.id ?? null;
   if (b.result === "red") {
     const seen = sameFailures(db, row, b.failing);
-    const why = `the build of ${commit} on ${base} (${row.key}'s merge) failed: ${b.failing.join(", ")}.${seen ? ` ${seen}` : ""} Yours to decide: file a fix onto ${base}, or revert ${row.key} (rounds never run on a merged PR)`;
+    const again =
+      b.rerun && b.rerun.sha === b.sha ? ` It failed on the runner first (${b.rerun.checks.join(", ")}) and was run again once.` : "";
+    const why = `the build of ${commit} on ${base} (${row.key}'s merge) failed: ${b.failing.join(", ")}.${again}${seen ? ` ${seen}` : ""} Yours to decide: file a fix onto ${base}, or revert ${row.key} (rounds never run on a merged PR)`;
     if (open) {
       tickets.patch(db, open.id, { assignee: "lead" });
       if (open.status !== "backlog") setStatus(db, actor, open.id, "backlog", { reason: why, toLead: true });

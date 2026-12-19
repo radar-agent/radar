@@ -131,7 +131,7 @@ test("a review the forge refuses leaves its ask open, to post again", () => {
   gh.asked = [snap(9, { author: "sam", headRef: "sam/thing" })];
   syncPrs(c);
   submitReview(c, "agent:worker-x", getPr(w.db, "acme/app#9") as never, REVIEW);
-  const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.includes("review-draft:acme/app#9"));
+  const ask = listAsks(w.db, { status: "open" }).find((a) => a.context.some((r) => r.startsWith("review-draft:acme/app#9|")));
   assert.ok(ask);
   const posted = gh.review.bind(gh);
   gh.review = () => {

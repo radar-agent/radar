@@ -208,13 +208,13 @@ export function timeDueAnnounced(db: Db, ref: string, phase: string, at: number)
 
 // ------------------------------------------------------------------------------------------------- plans (small models)
 
-export type PlanRow = { id: string; handoff: string | null };
+export type PlanRow = { id: string; handoff: string | null; updated_at: number };
 
 /** The newest done planner ticket labelled `label` (`ticket:<id>`). */
 export function latestPlan(db: Db, label: string): PlanRow | undefined {
   return stmt(
     db,
-    "SELECT id, handoff FROM tickets WHERE status = 'done' AND stage = 'plan' AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?) ORDER BY updated_at DESC LIMIT 1",
+    "SELECT id, handoff, updated_at FROM tickets WHERE status = 'done' AND stage = 'plan' AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?) ORDER BY updated_at DESC LIMIT 1",
   ).get(label) as PlanRow | undefined;
 }
 
@@ -222,7 +222,7 @@ export function latestPlan(db: Db, label: string): PlanRow | undefined {
 export function refusedPlan(db: Db, label: string): PlanRow | undefined {
   return stmt(
     db,
-    "SELECT id, handoff FROM tickets WHERE stage = 'plan' AND outcome = 'propose' AND status IN ('done','review','backlog') AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?) ORDER BY updated_at DESC LIMIT 1",
+    "SELECT id, handoff, updated_at FROM tickets WHERE stage = 'plan' AND outcome = 'propose' AND status IN ('done','review','backlog') AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?) ORDER BY updated_at DESC LIMIT 1",
   ).get(label) as PlanRow | undefined;
 }
 

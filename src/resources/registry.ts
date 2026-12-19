@@ -604,7 +604,11 @@ const repo: Resource = {
   fields: {
     name: { type: "string", access: "create", doc: "short id (defaults to the folder name); can't change" },
     path: { type: "string", access: "rw", required: true, doc: "your clone; changeable only while the repo has no slots" },
-    pool_size: { type: "int", access: "rw", doc: "most checkouts at once, 1-32; lowering it trashes free slots above it" },
+    pool_size: {
+      type: "int",
+      access: "rw",
+      doc: "most checkouts at once, 1-32; a new slot is made when a ticket starts and every slot is busy (not ahead); lowering it trashes free slots above it",
+    },
     base: { type: "string", access: "rw", doc: "branch new work starts from" },
     install: { type: "argv", access: "rw", nullable: true, doc: "dependency install, run when the lockfile changes" },
     lockfiles: { type: "list", access: "rw", doc: "files that make the dependency fingerprint" },

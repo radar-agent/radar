@@ -52,7 +52,7 @@ import { slotAt, slotEnv } from "../pool/pool.ts";
 import { findRepo, ignoresCheck, landing, listRepos, type Repo } from "../pool/repos.ts";
 import { resolveEnv, stepEnv } from "../pool/steps.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
-import { STAGE } from "../tasks/stages.ts";
+import { STAGE, stageOf } from "../tasks/stages.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { createTicket, getTicket, patchTicket, pushableBranch, setStatus } from "../tasks/tickets.ts";
 import { closeOutAll, closeOutPr, closeUnfollowedHandBack, followBaseBuilds } from "./closeout.ts";
@@ -368,16 +368,18 @@ export function syncPrs(c: PrCtx): SyncReport {
   const poll = c.gh.poll({ repos: repos.map((x) => x.slug), tracked: open.map(ref) });
   report.rate = { remaining: poll.rate.remaining, limit: poll.rate.limit, resetAt: poll.rate.resetAt };
 
-  // Which PRs are Radar's to look after, and what kind.
+  // Which PRs are Radar's to look after, and what kind. A PR Radar already has keeps its kind (adopting one makes it
+  // Radar's to work on, dropping it makes it one to review): GitHub's lists decide only a PR Radar hasn't seen.
   const seen = new Map<string, { snap: PrSnap & { rollup?: string | null; moreChecks?: boolean }; kind: "ours" | "review"; repo: Repo }>();
+  const kindOf = (p: PrSnap, fresh: "ours" | "review") => getPr(c.db, prKey(p))?.kind ?? fresh;
   for (const p of poll.ours) {
     const repo = bySlug.get(`${p.owner}/${p.name}`.toLowerCase());
     if (repo && p.headRef.startsWith(repo.branch_prefix) && (!p.headOwner || p.headOwner === p.owner))
-      seen.set(prKey(p), { snap: p, kind: "ours", repo });
+      seen.set(prKey(p), { snap: p, kind: kindOf(p, "ours"), repo });
   }
   for (const p of poll.reviewRequests) {
     const repo = bySlug.get(`${p.owner}/${p.name}`.toLowerCase());
-    if (repo && p.author !== poll.viewer && !seen.has(prKey(p))) seen.set(prKey(p), { snap: p, kind: "review", repo });
+    if (repo && p.author !== poll.viewer && !seen.has(prKey(p))) seen.set(prKey(p), { snap: p, kind: kindOf(p, "review"), repo });
   }
   for (const [key, p] of poll.tracked) {
     const row = getPr(c.db, key);
@@ -405,6 +407,7 @@ export function syncPrs(c: PrCtx): SyncReport {
   report.detailed = full.length;
 
   for (const [key, s] of seen) {
+    untieOtherKind(c.db, actor, key);
     const row = getPr(c.db, key) as PrRow;
     if (s.snap.state !== "OPEN") {
       const r = closeOutPr(c.db, actor, row);
@@ -467,6 +470,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
     return;
   }
   if (snap.changedFiles === 0) return emptyPr(c, actor, row, snap, a.all);
+  withdrawCleared(c.db, actor, row.key, a.all);
   const t0 = row.ticket ? getTicket(c.db, row.ticket) : null;
   // Waiting on a decision: the person's on closing it (superseded, or nothing beyond its base), or the lead's on its
   // last round's case (already-done, propose). No round, step-back or escalation until it's made; new findings wait
@@ -601,6 +605,18 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
 
 /** Findings that survived two rounds, set aside and put to the lead in one ask: "try once more" (any guidance goes to
  *  the worker) gives every one of them one more round. Unanswered within askLeadMs, it goes on to the person. */
+/** Withdraws the PR's open escalation asks none of whose findings is in its latest read (`items`): fixed, or the head
+ *  moved on. A finding that survives two rounds again gets an ask of its own. */
+function withdrawCleared(db: Db, actor: Actor, key: string, items: Item[]) {
+  const now = new Set(items.map((i) => i.key));
+  const prefix = `pr-escalation:${key}|`;
+  for (const a of listAsks(db, { status: "open" })) {
+    const asked = a.context.filter((r) => r.startsWith(prefix)).map((r) => r.slice(prefix.length));
+    if (asked.length && !asked.some((k) => now.has(k)))
+      withdrawAsk(db, actor, a.id, "the finding it asked about is gone from the PR (fixed, or a new head)");
+  }
+}
+
 function escalate(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, over: Item[], report: SyncReport) {
   for (const i of over) prItems.patch(c.db, { pr: row.key, item: i.key }, { disposition: "escalated", at: nowMs() });
   const what =
@@ -736,6 +752,21 @@ function supersede(db: Db, actor: Actor, row: PrRow, repo: Repo): { id: string; 
     if (h.status === "todo") setStatus(db, actor, h.id, "backlog", { reason: `superseded by ${row.key}'s own ticket` }); // one in review stays in the inbox, with the note
   }
   return hits.map((h) => ({ id: h.id, branch: h.branch }));
+}
+
+/** Lets go of a PR's ticket that does the other kind of work (a review of a PR Radar works on, a round on one it
+ *  reviews), so the next decision files one that fits. The ticket itself is left as it is, for whoever is deciding on
+ *  it; one still queued goes back to the backlog. */
+function untieOtherKind(db: Db, actor: Actor, key: string) {
+  const row = getPr(db, key);
+  const t = row?.ticket ? getTicket(db, row.ticket) : null;
+  if (!row || !t || (stageOf(t) === STAGE.prReview) === (row.kind === "review")) return;
+  prs.patch(db, key, { ticket: null });
+  if (t.status === "todo")
+    setStatus(db, actor, t.id, "backlog", {
+      reason: `${key} is ${row.kind === "review" ? "one Radar reviews" : "one Radar works on"} now`,
+    });
+  event(db, actor, "pr_ticket_untied", t.id, { pr: key, kind: row.kind, stage: stageOf(t) });
 }
 
 /** An open ticket already about this PR (filed by hand, or imported), so Radar doesn't file a second one. */
@@ -1397,7 +1428,10 @@ export function submitReview(
   given: ReviewDraft,
   base = process.cwd(),
 ): string {
-  if (row.kind !== "review") throw new PrError(`${row.key} isn't a PR you were asked to review`);
+  if (row.kind !== "review")
+    throw new PrError(
+      `${row.key} isn't a PR Radar reviews: Radar works on it (${row.adopted_by ? "adopted" : "its own"}), and doesn't review its own work.${row.adopted_by ? ` To have it reviewed like any PR asking for the person's review, hand it back: radar pr drop ${row.key}` : ""}`,
+    );
   const sha = row.head_sha ?? "";
   // An approval is always the person's to give: Radar can recommend one, as a draft they post themselves.
   if (c.cfg.postReviews && given.event !== "APPROVE") {
@@ -1417,7 +1451,9 @@ export function submitReview(
       { choice: "Don't post it", cost: "none", risk: "the author keeps waiting on your review" },
     ],
     recommend: 0,
-    context: [row.url, `review-draft:${row.key}`],
+    // One draft ask per PR: a draft of a newer head replaces the older one's ask.
+    context: [row.url, `review-draft:${row.key}|${sha}`],
+    supersedes: `review-draft:${row.key}`,
     ticket: row.ticket ?? undefined,
   });
   event(c.db, actor, "pr_review_drafted", row.ticket, { pr: row.key, ask: ask.id });

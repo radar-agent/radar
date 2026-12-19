@@ -10,7 +10,39 @@ export type Args = { pos: string[]; flags: Map<string, string[]> };
  *  word starting with `--` (`--why "--input now arrives typed"`) is a value, so prose after a flag is never read as one. */
 export const isFlag = (w: string): boolean => /^--[A-Za-z0-9][\w-]*(=|$)/.test(w);
 
-export function parse(argv: string[]): Args {
+/** Flags whose value is prose in any program: a commit's message, a PR's body, a note's, a reason. Such a flag takes
+ *  the next word as its value whatever it looks like (`--why "--force"`), as does a flag a command declares as text. */
+export const PROSE_FLAGS: ReadonlySet<string> = new Set([
+  "body",
+  "brief",
+  "title",
+  "why",
+  "message",
+  "text",
+  "note",
+  "description",
+  "summary",
+  "handoff",
+  "question",
+  "answer",
+]);
+
+/** Whether `--k` takes the next word as its value, whatever it looks like: a prose flag, or one of `values`. */
+export const takesValue = (k: string, values?: ReadonlySet<string>): boolean => PROSE_FLAGS.has(k) || Boolean(values?.has(k));
+
+/** The flag a word names, and whether its value is the next word: `--k` (the next word, if any, unless it's a flag
+ *  and `--k` takes no value whatever it looks like), never `--k=v`, `--` or a word that isn't a flag. */
+export function valueNext(argv: readonly string[], i: number, values?: ReadonlySet<string>): { flag: string; next: boolean } | null {
+  const a = argv[i] as string;
+  if (!isFlag(a)) return null;
+  const flag = a.slice(2).split("=")[0] as string;
+  const next = argv[i + 1];
+  if (a.includes("=") || next === undefined || next === "--") return { flag, next: false };
+  return { flag, next: takesValue(flag, values) || !isFlag(next) };
+}
+
+/** `values`: flags of the command being parsed that take the next word as their value whatever it looks like. */
+export function parse(argv: string[], o: { values?: ReadonlySet<string> } = {}): Args {
   const pos: string[] = [];
   const flags = new Map<string, string[]>();
   for (let i = 0; i < argv.length; i++) {
@@ -21,14 +53,8 @@ export function parse(argv: string[]): Args {
     }
     if (isFlag(a)) {
       const [k, inline] = a.slice(2).split(/=(.*)/s, 2) as [string, string | undefined];
-      const next = argv[i + 1];
       let v = inline;
-      if (v === undefined) {
-        if (next !== undefined && !isFlag(next) && next !== "--") {
-          i++;
-          v = next;
-        } else v = "true";
-      }
+      if (v === undefined) v = valueNext(argv, i, o.values)?.next ? (argv[++i] as string) : "true";
       flags.set(k, [...(flags.get(k) ?? []), v]);
     } else if (a === "-f") flags.set("follow", ["true"]);
     else if (a === "-p" && argv[i + 1]) flags.set("profile", [argv[++i] as string]);

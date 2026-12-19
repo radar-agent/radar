@@ -3,6 +3,7 @@
 // failure except the agent being down). A round is also when the PR's round guidance is used (src/prs/guidance.ts).
 import { type Actor, type Db, event } from "../data/db.ts";
 import { lastRoundQueuedBy, roundsRun as roundsRunQuery } from "../data/queries/prs.ts";
+import { pushedTo } from "../data/queries/tasks.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as workers from "../data/tables/workers.ts";
@@ -19,7 +20,7 @@ export const roundsRun = (db: Db, pr: string): number => roundsRunQuery(db, pr);
  *  findings. A model's run that handed its work on (`handedOver`: to review or done, not back to the queue) used the
  *  PR's round guidance; one that failed or went back to the queue leaves it for the next. A script role's run leaves the
  *  guidance waiting; when the PR is open, returns why the round goes back on the queue at once, for the next role in
- *  line (a script never runs twice in a row on a ticket). */
+ *  line (a script doesn't run again until the work moves: src/tasks/stage-roles.ts scriptSpent). */
 export function roundRan(
   db: Db,
   actor: Actor,
@@ -33,14 +34,18 @@ export function roundRan(
   // A round the lead or the person queued by hand (`radar pr round`) is their call: it counts neither toward stepping
   // back nor as a round on the findings.
   const hand = Boolean(lastRoundQueuedBy(db, ticket));
-  prItems.endRound(db, pr, now, !hand);
   const run = o.epoch !== undefined ? workers.find(db, { ticket, epoch: o.epoch }) : workers.latest(db, ticket);
-  // A script's round (a rebase, say) ran no model on the findings: it isn't counted toward stepping back.
+  // A script's round (a rebase, say) ran no model on the findings: it isn't a round of fixes on them, toward stepping
+  // back or toward handing them to the lead.
   const script = Boolean(run && isScriptRoute(run.route));
+  prItems.endRound(db, pr, now, !hand && !script);
   event(db, actor, "pr_round", ticket, {
     pr,
     round: roundsRun(db, pr) + 1,
     items,
+    // The head the run left: whether a script's round moved the work (src/tasks/stage-roles.ts scriptSpent).
+    ...(run ? { epoch: run.epoch } : {}),
+    head: (run ? pushedTo(db, ticket, run.started_at) : null) ?? prs.get(db, pr)?.head_sha ?? null,
     ...(hand ? { hand: true } : {}),
     ...(script ? { script: true } : {}),
   });

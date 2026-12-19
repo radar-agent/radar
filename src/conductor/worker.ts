@@ -307,8 +307,8 @@ export function finishRun(
     if (!after) endWorker(c.db, id, epoch, "done");
     return;
   }
-  // A script that failed or was refused: back to the queue for the next role its stage would run (a script never runs
-  // twice in a row, src/tasks/stage-roles.ts), with what it printed. Not the ticket's fault, so no attempt is spent.
+  // A script that failed or was refused: back to the queue for the next role its stage would run (a script doesn't run
+  // again until the work moves, src/tasks/stage-roles.ts), with what it printed. Not the ticket's fault, so no attempt is spent.
   if (e.script && !e.stopped && e.code !== 0) {
     const role = scriptRole;
     event(c.db, `agent:worker-${id}`, "script_failed", id, {

@@ -27,6 +27,8 @@ export function askToClose(db: Db, actor: Actor, row: PrRow, head: string | null
     ],
     recommend: 0,
     context: [row.url, ref],
+    // One close ask per PR: the ask about a newer head replaces the older one's.
+    supersedes: `pr-close:${row.key}`,
     ticket: row.ticket ?? undefined,
   });
   return true;

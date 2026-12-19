@@ -37,6 +37,16 @@ export const openAskWithRefPrefix = (db: Db, prefix: string): string | null =>
     ).get(prefix) as { id: string } | undefined
   )?.id ?? null;
 
+/** Open asks about `subject`: those whose context has the ref `subject`, or one starting `subject|` (the same subject
+ *  at some state, such as a PR at a head). */
+export const openAsksAbout = (db: Db, subject: string): string[] =>
+  (
+    stmt(
+      db,
+      "SELECT id FROM asks WHERE status = 'open' AND EXISTS (SELECT 1 FROM json_each(asks.context) WHERE value = ?1 OR substr(value, 1, length(?1) + 1) = ?1 || '|') ORDER BY created_at",
+    ).all(subject) as { id: string }[]
+  ).map((r) => r.id);
+
 /** Asks answered with option `choice` whose context has a ref starting `prefix`: the ask and that ref. */
 export const answeredWithRefPrefix = (db: Db, prefix: string, choice: number): { id: string; ref: string }[] =>
   stmt(

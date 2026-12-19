@@ -914,7 +914,7 @@ export const SETTINGS: Setting[] = [
     max: 32,
     summary: "The most agents working in this repo at once: each needs a checkout of its own.",
     detail:
-      "Each checkout is a full copy with its own dependencies, so more costs disk. Lowering it removes free checkouts above the new size. Workstreams may reserve some of these.",
+      "Each checkout is a full copy with its own dependencies, so more costs disk. Raising it takes effect at once, but a new checkout is made only when an agent starts and every existing one is busy: with the worker limit reached, none is needed yet. Lowering it removes free checkouts above the new size. Workstreams may reserve some of these.",
     asks: ["more agents in this repo", "this repo is blocked", "use less disk"],
   },
   {

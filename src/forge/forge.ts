@@ -16,6 +16,9 @@ export type Check = {
   url: string | null;
   ignored?: boolean;
   required?: boolean;
+  /** Why the forge says a failure is its runner's, not the code's (it never started, or failed checking the code out or
+   *  setting up), when it says so: a run again may pass where a fix has nothing to fix. Absent for any other result. */
+  infra?: string;
 };
 /** Whether a check fails and counts: failed, and not one the person leaves red. */
 export const fails = (c: Check): boolean => c.state === "fail" && !c.ignored;
