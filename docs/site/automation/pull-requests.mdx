@@ -57,7 +57,7 @@ From each read, Radar sorts every pull request into one of five stages, checked 
 | Stage | Tab | What it means |
 |---|---|---|
 | `ready` | Ready to merge | Approved, every required check passed, no conflict, and nothing open. It can go into the merge queue. |
-| `approved_blocked` | Approved, blocked | Approved, but something blocks it. A required check is failing, it conflicts, it's behind a base it must be up to date with, or a branch rule blocks it. |
+| `approved_blocked` | Approved, blocked | Approved, but something blocks it. A required check is failing, it conflicts, it's behind a base it must be up to date with, the merge queue took it out and nothing was pushed since, or a branch rule blocks it. |
 | `feedback` | Feedback | Changes requested, or an unresolved review thread that its reviewer hasn't signed off. A bot's thread counts too. |
 | `needs_review` | Needs review | Required checks passed, no conflict, nothing open, and no approval yet. It needs a reviewer. |
 | `other` | Everything else | Failing or conflicting with no approval, drafts, and pull requests whose checks are still running. |
@@ -86,6 +86,7 @@ On each read, Radar works out what on a pull request needs a worker:
 - **A conflict with the base.** The worker rebases onto the base, and never merges it in. Being behind a base that must be up to date to merge, with no conflict, is a finding of its own (below).
 - **An unresolved review thread.** It doesn't count if it's outdated, or if its latest comment is from your account. Radar's replies go out under your account, so the thread then waits for the reviewer. A bot's reply after yours, such as CodeRabbit re-running its analysis, doesn't bring the thread back. A person's reply does.
 - **Changes requested** in a review.
+- **The merge queue took it out.** The queue tests a pull request merged onto the base, together with any pull requests ahead of it. When a check fails there, or it doesn't merge, the queue takes the pull request out ([below](#in-the-merge-queue)).
 
 Findings come in four kinds:
 
@@ -183,6 +184,10 @@ Sometimes your git host refuses, for example because the reviewer has left the r
 
 A pull request in its base branch's merge queue on GitHub waits on the queue. Radar starts no round on it, whatever it reads, because a push would take it out of the queue. `radar pr show` and the **Pull requests** page say "in the merge queue". Forgejo and Gitea have no merge queue.
 
+Sometimes the queue takes a pull request out without merging it. A check can fail on the merge group, such as a lockfile check that only fails once the pull request is merged onto the latest base. Or the pull request doesn't merge with the ones ahead of it. Then the removal is a finding, even when the pull request's own checks are green and it's approved. It isn't `ready` any more: it shows as `approved_blocked`, in the `dequeued` state. Radar queues a round whose brief names the merge group's failing checks, with a link to each and what its output says. A removal because of a failing check is a **checks** finding. One because it didn't merge is a **conflicts** finding. A removal by hand isn't a finding.
+
+The finding clears once the round pushes, because the queue hasn't tested the new head yet. Putting the pull request back in the queue is still yours, or your git host's auto-merge. If the queue takes it out again, for the same reason and the same failing checks, that's the finding coming back. Rounds on it count across the waits in the queue, so after two rounds on the same removal Radar [steps back](#a-step-back) instead of trying again.
+
 ## When rounds don't converge
 
 Radar stops spending rounds on the same thing in six ways, each described below.
@@ -227,11 +232,12 @@ Radar files a step-back when the rounds as a whole aren't converging. That happe
 
 - A review finding comes back after a round on it. The same thread has a new comment, or the same reviewer requests changes again.
 - The same check still fails after two rounds on it.
+- The merge queue takes it out again, for the same reason and failing checks, after two rounds on it.
 - Three rounds have run.
 
 A step-back is a read-only look at the pull request, in a fresh context. It reads the brief, every finding and what became of it, and the handoffs. It says what was tried and why it isn't converging. It gives two or three ways forward, with their cost, and a recommendation. It comes back as a proposal for Radar to decide. No more rounds go to the pull request until it's decided. Then the count starts again.
 
-The count also starts again each time the pull request waits only on people, for a re-review, or on the merge queue. Waiting on a person isn't failing. So rounds from before the wait never count toward a step-back, and a conflict after it is one round of fresh work.
+The count also starts again each time the pull request waits only on people, for a re-review, or on the merge queue. Waiting on a person isn't failing. The merge queue's own removals are the exception: they can only come back after a wait in the queue, so the rounds on them count across it. So rounds from before the wait never count toward a step-back, and a conflict after it is one round of fresh work.
 
 Accepting the step-back with a new brief (`radar proposal accept <id> --why "…" --brief "…"`) queues the next round on that brief. Accepting or rejecting it without one lets the rounds go on as before.
 

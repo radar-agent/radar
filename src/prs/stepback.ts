@@ -5,7 +5,8 @@
 // Triggers, counted since the last step-back on the PR:
 //   - a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer
 //     requests changes again);
-//   - the same CI check is still failing after two rounds on it;
+//   - the same CI check is still failing after two rounds on it, or the merge queue takes it out again for the same
+//     reason and failing jobs after two;
 //   - the round budget is used up (3 rounds without converging).
 // A round is a worker's run of the PR's ticket (src/prs/rounds.ts), never the follower queuing or refreshing one.
 import { type Actor, type Db, event } from "../data/db.ts";
@@ -48,6 +49,9 @@ function stepBackRule(
 ): { chose: string; why: string | null } {
   // Counted from the last step-back, the decision on it, or its cancelling: after that the PR starts afresh.
   const since = stepBackSince(db, pr);
+  // The merge queue's removals come back only after the PR went back in (a wait on the queue): rounds on them count
+  // across those waits.
+  const queueSince = stepBackSince(db, pr, { queue: false });
   // Only findings a worker has run a round on (rounds counts runs, not queuings), and not the item itself.
   const prior = (fp: string, key: string) => prItems.priorRounds(db, pr, fp, key, since);
   const p = { ...LOOP_DEFAULTS["step-back"], ...(o.graph?.params ?? {}) } as (typeof LOOP_DEFAULTS)["step-back"];
@@ -64,6 +68,10 @@ function stepBackRule(
     } else if (i.kind === "check") {
       checkRounds = Math.max(checkRounds, n);
       if (n >= p.checkFailing) first ??= `${i.fp.slice("check:".length)} is still failing after ${roundsWords(n)} on it`;
+    } else if (i.kind === "queue") {
+      const q = prItems.priorRounds(db, pr, i.fp, i.key, queueSince);
+      checkRounds = Math.max(checkRounds, q);
+      if (q >= p.checkFailing) first ??= `the merge queue took it out again after ${roundsWords(q)} on it (${i.fp})`;
     }
   }
   // Rounds the follower ran; a round queued by hand (`hand`) is the lead's or the person's own call.

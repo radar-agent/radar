@@ -1,0 +1,3 @@
+### Fixed
+
+- A pull request the merge queue takes out is no longer shown as ready. When a check fails on the merge group (a lockfile out of date, a check that only fails once merged onto the latest base) or the pull request doesn't merge with what's ahead of it, the removal is a finding: the pull request shows as approved but blocked, and Radar queues a round whose brief names the merge group's failing checks, with a link to each and what its output says. The finding clears once the round pushes; if the queue takes it out again for the same reason, it comes back, and after two rounds on it Radar steps back. GitHub only: Forgejo and Gitea have no merge queue.

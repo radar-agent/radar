@@ -73,6 +73,7 @@ function whyBlocked(row: PrRow, p: PrSnap): string {
     s.has("draft") && "a draft",
     s.has("conflict") && `conflicts with ${p.baseRef}`,
     s.has("behind") && `behind ${p.baseRef}`,
+    s.has("dequeued") && "the merge queue took it out",
     s.has("failing") &&
       `failing ${failing.slice(0, 3).join(", ") || "a check"}${failing.length > 3 ? ` and ${failing.length - 3} more` : ""}`,
     (p.reviewDecision === "CHANGES_REQUESTED" || s.has("changes-requested")) && "changes requested",

@@ -20,6 +20,7 @@ import {
   type PrRef,
   type PrSnap,
   prKey,
+  type QueueRemoval,
   type RateLimit,
 } from "../forge.ts";
 import { MEDIA_BRANCH, MEDIA_COMMIT } from "../media.ts";
@@ -114,17 +115,59 @@ export const trackedQuery = (prs: PrRef[]) => `query {\n  ${alias(prs, "L")}\n}\
  *  to have the field). */
 export const mergeQuery = (prs: PrRef[], queue = true) =>
   `query {\n  ${alias(prs, "M")}\n}\nfragment M on PullRequest { mergeable mergeStateStatus${queue ? " isInMergeQueue" : ""} }`;
-/** A server without merge queues refuses the field by name. */
-const NO_QUEUE_FIELD = /isInMergeQueue/;
+/** A server without merge queues refuses their fields and events by name. */
+const NO_QUEUE_FIELD = /MergeQueue|MERGE_QUEUE/;
 
-/** The full read. Whether a check is required depends on the PR it's asked about, so each PR asks with its own number. */
-export const detailQuery = (prs: PrRef[]) => {
+/** The merge queue's latest event on a PR (in or out), and when its head was committed: whether a removal still stands
+ *  on the head it has now. */
+const QUEUE_EVENTS = `queueEvents: timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes {
+    __typename ... on AddedToMergeQueueEvent { createdAt } ... on RemovedFromMergeQueueEvent { createdAt reason } } }
+  commits(last: 1) { nodes { commit { committedDate } } }`;
+
+/** The full read. Whether a check is required depends on the PR it's asked about, so each PR asks with its own number.
+ *  `queue`: off for a server without merge queues. */
+export const detailQuery = (prs: PrRef[], queue = true) => {
   const required = (n: number) =>
     `commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { ... on CheckRun { isRequired(pullRequestNumber: ${n}) } ... on StatusContext { isRequired(pullRequestNumber: ${n}) } } } } } } }`;
   const pr = (t: PrRef, i: number) =>
-    `t${i}: repository(owner: ${str(t.owner)}, name: ${str(t.name)}) { pullRequest(number: ${t.number}) { ...PR ${required(t.number)} } }`;
+    `t${i}: repository(owner: ${str(t.owner)}, name: ${str(t.name)}) { pullRequest(number: ${t.number}) { ...PR ${required(t.number)}${queue ? ` ${QUEUE_EVENTS}` : ""} } }`;
   return `query {\n  ${prs.map(pr).join("\n  ")}\n}\n${PR}`;
 };
+
+/** GitHub's reason for taking a PR out of its merge queue, in Radar's words. */
+export function queueReason(reason: unknown): QueueRemoval["reason"] {
+  const r = String(reason ?? "").toLowerCase();
+  if (/conflict/.test(r)) return "merge_conflict";
+  return /fail|check|ci_|timeout|timed_out/.test(r) ? "failed_checks" : "other";
+}
+
+/** The full read's merge queue removal, when the queue's latest event on the PR took it out and the head wasn't
+ *  committed after that (a later head is new work the queue hasn't seen). Its merge group's checks come apart. */
+export function removalOf(n: Node): Omit<QueueRemoval, "checks"> | null {
+  const e = n.queueEvents?.nodes?.at(-1);
+  if (e?.__typename !== "RemovedFromMergeQueueEvent" || !e.createdAt || !n.headRefOid) return null;
+  const committed = n.commits?.nodes?.[0]?.commit?.committedDate;
+  if (committed && at(committed) > at(e.createdAt)) return null;
+  return { at: e.createdAt, reason: queueReason(e.reason), head: n.headRefOid };
+}
+
+/** A merge group's check runs, as the REST API lists them, as Checks: each failure with what its output says. */
+export function groupChecksOf(runs: Node[]): Check[] {
+  const said = new Map<string, string>();
+  for (const r of runs) {
+    const s = [r.output?.title, r.output?.summary].filter((x) => typeof x === "string" && x.trim()).join(": ");
+    if (s && r.name) said.set(r.name, s);
+  }
+  const nodes = runs.map((r) => ({
+    __typename: "CheckRun",
+    name: r.name,
+    status: String(r.status ?? "").toUpperCase(),
+    conclusion: r.conclusion ? String(r.conclusion).toUpperCase() : null,
+    startedAt: r.started_at ?? null,
+    detailsUrl: r.html_url ?? r.details_url ?? null,
+  }));
+  return checksOf(nodes).map((c) => (c.state === "fail" && said.has(c.name) ? { ...c, summary: said.get(c.name) } : c));
+}
 
 /** GitHub didn't answer in time: its gateway's 502 or 504, a body cut off, or its own "timeout" error. Asking for less
  *  helps. */
@@ -158,6 +201,15 @@ const checkState = (n: Node): Check["state"] => {
   // A cancelled run is no result (checksOf): pending, neither a failure nor a pass.
   if (n.status !== "COMPLETED" || n.conclusion === "CANCELLED") return "pending";
   return ["SUCCESS", "NEUTRAL"].includes(n.conclusion) ? "pass" : n.conclusion === "SKIPPED" ? "skipped" : "fail";
+};
+
+/** A GitHub timestamp in epoch ms (0 when it has none). */
+const at = (s: unknown): number => {
+  try {
+    return Temporal.Instant.from(String(s)).epochMilliseconds;
+  } catch {
+    return 0;
+  }
 };
 
 /** When a run (or a status) started: a run still queued, with no start yet, is the newest of its check. */
@@ -463,7 +515,49 @@ export class GhCli implements Forge {
   }
 
   details(prs: PrRef[]): PrSnap[] {
-    return inBatches(prs, DETAIL_BATCH, (chunk) => this.aliased(detailQuery(chunk), chunk.length).map(toSnap));
+    const read = (chunk: PrRef[]): Node[] => {
+      try {
+        return this.aliased(detailQuery(chunk, this.queues), chunk.length);
+      } catch (e) {
+        if (!this.queues || !(e instanceof GitHubError) || !NO_QUEUE_FIELD.test(e.message)) throw e;
+        this.queues = false;
+        return this.aliased(detailQuery(chunk, false), chunk.length);
+      }
+    };
+    return inBatches(prs, DETAIL_BATCH, read).map((n) => {
+      const snap = toSnap(n);
+      const removed = removalOf(n);
+      if (!removed) return snap;
+      const checks = removed.reason === "failed_checks" ? this.groupChecks(snap, removed.at) : [];
+      return { ...snap, dequeued: { ...removed, checks } };
+    });
+  }
+
+  /** Each removal's merge group checks, by PR and removal: read once. */
+  private readonly groups = new Map<string, Check[]>();
+  /** The checks of the merge group the queue last ran for a PR before taking it out (`removedAt`): its Actions run on
+   *  `gh-readonly-queue/<base>/pr-<n>-…` names the group's commit, whose check runs say what failed. None when that
+   *  can't be read: the removal is still a finding, without its jobs. */
+  private groupChecks(p: PrSnap, removedAt: string): Check[] {
+    const key = `${prKey(p)}@${removedAt}`;
+    const had = this.groups.get(key);
+    if (had) return had;
+    const base = `repos/${p.owner}/${p.name}`;
+    const prefix = `gh-readonly-queue/${p.baseRef}/pr-${p.number}-`;
+    try {
+      const runs = ((this.rest("GET", `${base}/actions/runs?event=merge_group&per_page=100`)?.workflow_runs ?? []) as Node[])
+        .filter((r) => String(r.head_branch ?? "").startsWith(prefix) && r.head_sha && at(r.created_at) <= at(removedAt))
+        .sort((a, b) => at(b.created_at) - at(a.created_at));
+      const sha = runs[0]?.head_sha as string | undefined;
+      if (!sha) return [];
+      const checks = groupChecksOf(
+        (this.rest("GET", `${base}/commits/${sha}/check-runs?filter=latest&per_page=100`)?.check_runs ?? []) as Node[],
+      );
+      this.groups.set(key, checks);
+      return checks;
+    } catch {
+      return [];
+    }
   }
 
   prState(pr: PrRef): PrSnap["state"] | null {

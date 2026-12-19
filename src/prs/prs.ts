@@ -71,6 +71,8 @@ import {
   type Ledger,
   lastCounted,
   openThread,
+  queueFailing,
+  queueRejected,
   type Read,
   signedOff,
   triggerOf,
@@ -170,10 +172,11 @@ const mergeFailing = (p: Read): boolean =>
 const mergeGreen = (p: Read): boolean =>
   p.mergeable === "MERGEABLE" && !conflicts(p) && !mergeFailing(p) && !p.checks.some((c) => c.state === "pending" && holdsMerge(p)(c));
 
-/** Whether the forge would merge it now: approved, no conflict, every required check passed, and no branch rule in the
- *  way. An open review thread doesn't stop it, unless a branch rule says so. */
+/** Whether the forge would merge it now: approved, no conflict, every required check passed, no branch rule in the
+ *  way, and not just taken out of the merge queue on this head (the queue would only take it out again). An open review
+ *  thread doesn't stop it, unless a branch rule says so. */
 export const canMerge = (p: Read): boolean =>
-  !p.isDraft && p.reviewDecision === "APPROVED" && mergeGreen(p) && p.mergeState !== "BLOCKED" && !behind(p);
+  !p.isDraft && p.reviewDecision === "APPROVED" && mergeGreen(p) && p.mergeState !== "BLOCKED" && !behind(p) && !queueRejected(p);
 
 /** Failing checks that don't hold up the merge, by name. */
 export const optionalFailing = (p: PrSnap): string[] => p.checks.filter((c) => fails(c) && !holdsMerge(p)(c)).map((c) => c.name);
@@ -194,6 +197,16 @@ function waitingOn(
   // The queue runs its own checks and merges it: nothing here may touch it.
   if (p.queued) return { settled: true, waiting: "in the merge queue", awaits: { on: "merge-queue" } };
   if (pending) return { settled: false, waiting: "checks still running" };
+  // A removal reaches here only once it's out of rounds, as a failing check does below.
+  const removed = queueRejected(p);
+  if (removed)
+    return {
+      settled: true,
+      waiting:
+        removed.reason === "merge_conflict"
+          ? `the merge queue took it out: it doesn't merge with ${p.baseRef} and what's ahead of it, left to you`
+          : `the merge queue took it out: ${queueFailing(removed).join(", ") || "a check"} failed on the merge group, left to you`,
+    };
   if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha)
     return { settled: true, waiting: before.waiting, ...(before.awaits ? { awaits: before.awaits } : {}) };
   // A conflict reaches here only once it's out of rounds, as a failing check does below.
@@ -236,7 +249,7 @@ function waitingOn(
 /** Where a PR stands on its way to merging, for sorting PRs (the PRs page's tabs), checked in this order:
  *  - ready: the forge would merge it (canMerge), and no open feedback: it can go into the merge queue;
  *  - approved_blocked: approved, but a required check fails, it conflicts, it's behind a base it must be up to date
- *    with, or (nothing else open) the forge blocks it for a rule of its own;
+ *    with, the merge queue took it out on this head, or (nothing else open) the forge blocks it for a rule of its own;
  *  - feedback: changes requested, or an unresolved review thread (a bot's too) from someone with standing in the repo
  *    that its opener hasn't signed off (approved after it was answered);
  *  - needs_review: required checks passed, mergeable, nothing open, and no approval yet: it needs a reviewer;
@@ -246,7 +259,7 @@ export type PrStage = (typeof PR_STAGES)[number];
 /** Each stage in a few words, for the CLI and the lead's briefing. */
 export const STAGE_WORDS: Record<PrStage, string> = {
   ready: "ready to merge",
-  approved_blocked: "approved but blocked (required check, conflict or branch rule)",
+  approved_blocked: "approved but blocked (required check, conflict, merge queue or branch rule)",
   feedback: "waiting on feedback (changes requested or open threads)",
   needs_review: "required checks passed, needing a reviewer",
   other: "not ready for review: failing without approval, a draft, or checks running",
@@ -261,7 +274,7 @@ export function prStage(p: Read): PrStage {
     feedbackThreads(p).length > 0;
   const approved = p.reviewDecision === "APPROVED";
   if (canMerge(p) && !feedback) return "ready";
-  if (approved && (mergeFailing(p) || conflicts(p) || behind(p))) return "approved_blocked";
+  if (approved && (mergeFailing(p) || conflicts(p) || behind(p) || queueRejected(p))) return "approved_blocked";
   if (feedback) return "feedback";
   if (!green) return "other";
   return approved ? "approved_blocked" : "needs_review";
@@ -293,6 +306,7 @@ export function prStates(row: Pick<PrRow, "state" | "status">): string[] {
   if (stage !== "other") out.push(stage.replace("_", "-"));
   if (s.awaits?.on === "rereview") out.push("awaiting-rereview");
   if (s.awaits?.on === "merge-queue" || p.queued) out.push("merge-queue");
+  if (queueRejected(p)) out.push("dequeued");
   if (s.settled) out.push("settled");
   return out;
 }
@@ -587,7 +601,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   const rereview = rerequestAddressed(c, actor, row, snap, a, { act: !items.length && !back });
   // Checks failing upstream wait on a fix there (waitingOn says so); the rest are left to the person.
   const own = unworked.filter((i) => !(i.kind === "check" && a.upstream.has(i.fp?.slice("check:".length) ?? "")));
-  const left = [...new Set(own.map((i) => triggerOf(i.kind)))];
+  const left = [...new Set(own.map((i) => triggerOf(i)))];
   const calm = settled && !items.length && !own.length;
   const status: PrStatus = {
     snap,

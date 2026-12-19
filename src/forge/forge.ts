@@ -19,6 +19,8 @@ export type Check = {
   /** Why the forge says a failure is its runner's, not the code's (it never started, or failed checking the code out or
    *  setting up), when it says so: a run again may pass where a fix has nothing to fix. Absent for any other result. */
   infra?: string;
+  /** What the check says of its result (its output's title or summary), when the forge says. */
+  summary?: string;
 };
 /** Whether a check fails and counts: failed, and not one the person leaves red. */
 export const fails = (c: Check): boolean => c.state === "fail" && !c.ignored;
@@ -34,6 +36,10 @@ export type Thread = {
   isOutdated: boolean;
   comments: ThreadComment[];
 };
+/** The merge queue took the PR out without merging it: when, why (`failed_checks`: a check on the merge group failed;
+ *  `merge_conflict`: it didn't merge with what was ahead of it; `other`: anything else, such as taken out by hand), the
+ *  head it tested, and the merge group's checks that failed, by name. */
+export type QueueRemoval = { at: string; reason: "failed_checks" | "merge_conflict" | "other"; head: string; checks: Check[] };
 export type Review = { id: string; author: string; state: string; body: string; at: string; commit: string | null; trusted?: boolean };
 export type PrSnap = {
   owner: string;
@@ -64,6 +70,9 @@ export type PrSnap = {
   body?: string;
   /** In its base's merge queue (with mergeability). Absent when the forge has no merge queue or doesn't say. */
   queued?: boolean;
+  /** The merge queue's latest word on the PR, from a full read, when that was taking it out (and it hasn't gone back in
+   *  since) on the head it has now. Absent when the forge has no merge queue, or doesn't say. */
+  dequeued?: QueueRemoval;
   /** Its labels' names, from a full read. Absent when the forge doesn't say. */
   labels?: string[];
 };
