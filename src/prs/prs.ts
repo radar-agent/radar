@@ -153,7 +153,10 @@ const holdsMerge = (p: PrSnap) => {
   const requires = p.checks.some((c) => c.required);
   return (c: Check) => !requires || c.required === true;
 };
-const conflicts = (p: PrSnap) => p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY" || p.mergeState === "BEHIND";
+const conflicts = (p: PrSnap) => p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY";
+/** Behind a base that must be up to date to merge (GitHub says BEHIND only where a branch rule requires it): no
+ *  conflict, and no round unless its `behind` trigger is on. */
+const behind = (p: PrSnap) => !conflicts(p) && p.mergeState === "BEHIND";
 /** A check that holds up the merge fails. GitHub's UNSTABLE says none of the required ones does, listed or not. */
 const mergeFailing = (p: Read): boolean =>
   p.checks.some((c) => fails(c) && holdsMerge(p)(c)) ||
@@ -164,7 +167,8 @@ const mergeGreen = (p: Read): boolean =>
 
 /** Whether the forge would merge it now: approved, no conflict, every required check passed, and no branch rule in the
  *  way. An open review thread doesn't stop it, unless a branch rule says so. */
-export const canMerge = (p: Read): boolean => !p.isDraft && p.reviewDecision === "APPROVED" && mergeGreen(p) && p.mergeState !== "BLOCKED";
+export const canMerge = (p: Read): boolean =>
+  !p.isDraft && p.reviewDecision === "APPROVED" && mergeGreen(p) && p.mergeState !== "BLOCKED" && !behind(p);
 
 /** Failing checks that don't hold up the merge, by name. */
 export const optionalFailing = (p: PrSnap): string[] => p.checks.filter((c) => fails(c) && !holdsMerge(p)(c)).map((c) => c.name);
@@ -188,11 +192,9 @@ function waitingOn(
   if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha)
     return { settled: true, waiting: before.waiting, ...(before.awaits ? { awaits: before.awaits } : {}) };
   // A conflict reaches here only once it's out of rounds, as a failing check does below.
-  if (conflicts(p))
-    return {
-      settled: false,
-      waiting: `${p.mergeState === "BEHIND" ? "behind" : "conflicts with"} ${p.baseRef}: needs a rebase, left to you`,
-    };
+  if (conflicts(p)) return { settled: false, waiting: `conflicts with ${p.baseRef}: needs a rebase, left to you` };
+  if (behind(p))
+    return { settled: false, waiting: `behind ${p.baseRef}, which must be up to date to merge: update the branch, left to you` };
   if (p.mergeable !== "MERGEABLE") return { settled: false, waiting: "the git host is still working out mergeability" };
   // A failing check reaches here only once it's out of rounds (skipped, escalated, or of a kind not worked): the PR
   // isn't green, and says what's left.
@@ -247,7 +249,7 @@ export function prStage(p: Read): PrStage {
     p.threads.some((t) => !t.isResolved && !t.isOutdated && !!t.comments[0] && counts(t.comments[0]));
   const approved = p.reviewDecision === "APPROVED";
   if (canMerge(p) && !feedback) return "ready";
-  if (approved && (mergeFailing(p) || conflicts(p))) return "approved_blocked";
+  if (approved && (mergeFailing(p) || conflicts(p) || behind(p))) return "approved_blocked";
   if (feedback) return "feedback";
   if (!green) return "other";
   return approved ? "approved_blocked" : "needs_review";

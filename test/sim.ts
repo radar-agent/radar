@@ -58,6 +58,8 @@ export class Sim {
     schedule?: import("../src/lib/config.ts").Config["schedule"];
     /** General's level, and every stream's without its own (config autonomy). */
     autonomy?: number;
+    /** What starts a round on a PR (config prShepherdOn). */
+    prShepherdOn?: import("../src/lib/config.ts").Config["prShepherdOn"];
   }) {
     setClock(Temporal.Instant.from(o.start).epochMilliseconds);
     setSystemOffset(o.systemOffsetMin === undefined ? null : o.systemOffsetMin);
@@ -72,6 +74,7 @@ export class Sim {
       ...(o.catalog ? { catalog: o.catalog } : {}),
       ...(o.schedule ? { schedule: o.schedule } : {}),
       ...(o.autonomy !== undefined ? { autonomy: o.autonomy } : {}),
+      ...(o.prShepherdOn ? { prShepherdOn: o.prShepherdOn } : {}),
     };
     const log = consoleLogger("sim", "off");
     this.launcher = new HerdrLauncher(this.herdr, cfg.workspace, this.w.home.root, this.w.db);

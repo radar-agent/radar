@@ -100,6 +100,17 @@ test("lead-returns-after-reset: a lead still on its fallback ten minutes after i
       v?.what ?? "",
       /still on grok\/cursor\/grok-build .* ten minutes after claude\/subscription was shown usable again \(limit_lifted/,
     );
+    // The hourly watcher, looking at the last hour only: the stop was long before, the deadline inside it.
+    assert.equal(
+      checkInvariants(sim.db, sim.now() - 3_600_000, ["lead-returns-after-reset"]).length,
+      1,
+      "a stop long before the window still counts by its deadline",
+    );
+    assert.equal(
+      checkInvariants(sim.db, sim.now(), ["lead-returns-after-reset"]).length,
+      0,
+      "a deadline before the window isn't reported again",
+    );
   } finally {
     sim.close();
   }

@@ -2,11 +2,22 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { afterEach, test } from "node:test";
+import { capsLine } from "../src/context/situation.ts";
 import { withNodeServers } from "../src/harness/models-view.ts";
 import { parseRoute } from "../src/harness/routes.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { RADAR_VERSION } from "../src/lib/version.ts";
-import { getMachine, listMachines, needsOf, nodeCanRun, nodeModels, noWork, patchMachine, placeTicket } from "../src/machines/machines.ts";
+import {
+  getMachine,
+  listMachines,
+  needsOf,
+  nodeCanRun,
+  nodeModels,
+  noWork,
+  patchMachine,
+  placeTicket,
+  workerCaps,
+} from "../src/machines/machines.ts";
 import { startHub } from "../src/node/hub.ts";
 import { createTicket, patchTicket } from "../src/tasks/tickets.ts";
 import { Sim } from "./sim.ts";
@@ -253,4 +264,26 @@ test("a hub that starts on a new version refuses a machine whose last poll was a
   } finally {
     hub.close();
   }
+});
+
+test("the briefing names every machine's worker cap: maxWorkers holds this machine, a worker machine's own is on top", () => {
+  sim = new Sim({ start: "2026-12-18T20:00:00Z", maxWorkers: 5 });
+  assert.equal(capsLine(listMachines(sim.db), 5), "up to 5 workers at once");
+  sim.db
+    .prepare(
+      "INSERT INTO machines (name, kind, enabled, max_workers, labels, notes, created_at, updated_at, token_hash, last_seen, offers, version) VALUES ('box', 'node', 1, 1, '[]', '', ?, ?, 'h', ?, '{}', ?)",
+    )
+    .run(sim.now(), sim.now(), sim.now(), RADAR_VERSION);
+  assert.equal(capsLine(listMachines(sim.db), 5), "up to 6 workers at once (5 on this machine, 1 on box)");
+  patchMachine(sim.db, "human:me", "local", { max_workers: 3 });
+  assert.equal(capsLine(listMachines(sim.db), 5), "up to 4 workers at once (3 on this machine, 1 on box)");
+  patchMachine(sim.db, "human:me", "box", { enabled: false });
+  assert.equal(capsLine(listMachines(sim.db), 5), "up to 3 workers at once; box is switched off");
+  assert.deepEqual(
+    workerCaps(listMachines(sim.db), 5).map((x) => [x.name, x.cap]),
+    [
+      ["local", 3],
+      ["box", 0],
+    ],
+  );
 });

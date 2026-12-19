@@ -295,6 +295,22 @@ export function noWork(m: Pick<Machine, "name" | "online" | "enabled" | "refused
   return null;
 }
 
+/** How many workers each machine may run at once, this one first, and why a machine that gets no work gets none (its
+ *  cap is then 0). With no machine recorded for this one, it runs maxWorkers. What the conductor fills and the lead's
+ *  briefing names. */
+export function workerCaps(machines: Machine[], maxWorkers: number): { name: string; local: boolean; cap: number; off: string | null }[] {
+  const here = machines.filter((m) => m.kind !== "node");
+  const rows = (here.length ? here : [null]).map((m) => {
+    const off = m ? noWork(m) : null;
+    return { name: m?.name ?? "local", local: true, cap: off ? 0 : m ? machineCap(m, maxWorkers) : maxWorkers, off };
+  });
+  for (const m of machines.filter((x) => x.kind === "node")) {
+    const off = noWork(m);
+    rows.push({ name: m.name, local: false, cap: off ? 0 : machineCap(m, maxWorkers), off });
+  }
+  return rows;
+}
+
 /** Where a ticket can run now: an enabled machine that's online, with room and every label the ticket needs. The
  *  machine that ran it last first (its checkout, install and services are warm), then this one, then worker machines
  *  (src/node/) in name order. */

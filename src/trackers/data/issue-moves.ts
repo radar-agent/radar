@@ -1,11 +1,12 @@
 // The `issue_moves` table (src/trackers/data/migrations/): changes Radar still has to make in a tracker (an issue to In
-// Review or Done, a parent to close once its children are done, a relation to mirror), tried until they go through.
+// Review or Done, a parent to close once its children are done, a relation to mirror, an issue Radar filed marked a
+// duplicate of the one that replaced it), tried until they go through.
 
 import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../../data/db.ts";
 import { defineTable, type InsertOf, Nullable } from "../../data/table.ts";
 
-export type Action = "review" | "done" | "settle" | "blocks" | "parent";
+export type Action = "review" | "done" | "settle" | "blocks" | "parent" | "duplicate";
 
 export const IssueMoveRow = Type.Object({
   id: Type.Integer(),
@@ -17,6 +18,7 @@ export const IssueMoveRow = Type.Object({
     Type.Literal("settle"),
     Type.Literal("blocks"),
     Type.Literal("parent"),
+    Type.Literal("duplicate"),
   ]),
   other: Nullable(Type.String()),
   why: Type.String(),

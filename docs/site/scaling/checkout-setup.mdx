@@ -136,6 +136,8 @@ Some things outlive the release, so Radar also clears them on its Docker check (
 
 A name counts as a task's when one of its words is a task's id, or the six characters after `rd-`, and that task exists in Radar. Projects started from your own clone or anywhere outside the pool, containers and images that name no task, and named volumes of any other project are never touched. A `docker_leftovers` event records what each sweep removed.
 
+Programs an agent started and left running stop when its run ends: a dev server, a file watcher, a test browser. Radar finds them by the task and run it gave the agent's environment (`RADAR_TICKET` and `RADAR_EPOCH`), which everything the agent starts inherits, wherever it runs and whatever its parent became. The worker stops them as its agent exits, before the work is handed back, and the conductor and each worker machine look every five minutes for any whose run ended more than two minutes ago, in case the worker itself died. Each gets a polite signal, then a forced one three seconds later. Your own programs never carry a task's environment, so they're never touched. On macOS, the system's own programs (in `/bin` and `/usr/bin`) don't show their environment, so those are missed.
+
 Each step runs in its own process group with the checkout's environment and none of your shell's tokens. At its time limit it's stopped (a polite signal, then a forced one five seconds later), along with everything it started. Images that steps build count against Docker's disk budget, which Radar keeps in check ([Troubleshooting](/docs/operating/troubleshooting#docker-ran-out-of-disk)).
 
 ## On worker machines

@@ -80,7 +80,10 @@ test("services taken out: Radar runs without them, connects to nothing, and poli
     Object.keys(mcpFor(w, "lead")).filter((n) => n !== "radar"),
     [],
   );
-  assert.deepEqual(TOOL_GUARDS.list(), []);
+  assert.deepEqual(
+    TOOL_GUARDS.list().filter((g) => g.by === "services"),
+    [],
+  );
   assert.ok(!denied("radar outbox send ob-1"), "no rule for a command that isn't there");
 
   event(w.db, "service:linear", "service_news", null, { service: "linear", text: "sent the reply" });

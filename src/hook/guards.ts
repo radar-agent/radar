@@ -8,5 +8,10 @@ import type { Call } from "../policy/policy.ts";
 import type { Role } from "../roles/roles.ts";
 
 export type GuardCtx = { db: Db; cfg: Config; role: Role; actor: string; ticket: string | null };
-export type ToolGuard = { check?: (call: Call, c: GuardCtx) => string | null; allowed?: (call: Call, c: GuardCtx) => void };
+/** `by`: the module that adds it. */
+export type ToolGuard = {
+  by: string;
+  check?: (call: Call, c: GuardCtx) => string | null;
+  allowed?: (call: Call, c: GuardCtx) => void;
+};
 export const TOOL_GUARDS = point<ToolGuard>("tool-guards");

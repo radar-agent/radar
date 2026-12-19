@@ -37,7 +37,7 @@ import { styleSection } from "../styles/styles.ts";
 import { contextPath } from "../tasks/context.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { TRANSITIONS } from "../tasks/tickets.ts";
-import { GLANCE, OPERATING } from "./briefing.ts";
+import { GLANCE, OPERATING, TICKET_CONTEXT } from "./briefing.ts";
 import { rank, terms } from "./find.ts";
 import { situation } from "./situation.ts";
 import { listSkills } from "./skills.ts";
@@ -346,6 +346,13 @@ export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: Com
         existsSync(contextPath(c.home, t.id))
           ? `### Context\nLonger context: ${contextPath(c.home, t.id)} (read it when you need it).`
           : "",
+        ...TICKET_CONTEXT.list().map((f) => {
+          try {
+            return f(c.db, t.id) ?? "";
+          } catch {
+            return "";
+          }
+        }),
       ]
         .filter(Boolean)
         .join("\n\n")

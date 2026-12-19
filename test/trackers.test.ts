@@ -17,80 +17,28 @@ import { addRepo } from "../src/pool/pool.ts";
 import { createPr, prOpening, syncPrs } from "../src/prs/prs.ts";
 import { ticketFacts } from "../src/resources/registry.ts";
 import { setSecret } from "../src/secrets/vault.ts";
-import { createTicket, getTicket, listTickets, relate, type Ticket } from "../src/tasks/tickets.ts";
+import { createStream } from "../src/tasks/streams.ts";
+import { createTicket, getTicket, listTickets, relate, setStatus, type Ticket } from "../src/tasks/tickets.ts";
 import * as moves from "../src/trackers/data/issue-moves.ts";
 import { addTracker } from "../src/trackers/index.ts";
-import { exemptIssue, issueOf, linkIssue, setRepoTracker } from "../src/trackers/issues.ts";
+import {
+  commentOn,
+  createIssue,
+  exemptIssue,
+  internalOf,
+  linkedContext,
+  linkIssue,
+  linksOf,
+  setRepoTracker,
+  setStreamTracker,
+  unlinkIssue,
+} from "../src/trackers/issues.ts";
 import { linear } from "../src/trackers/linear/index.ts";
 import { forgetTries, MAX_TRIES, syncTrackers } from "../src/trackers/sync.ts";
-import { type Issue, type IssueState, type Tracker, TrackerError } from "../src/trackers/tracker.ts";
+import type { IssueState } from "../src/trackers/tracker.ts";
+import { FakeTracker } from "./fake-tracker.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
 import { g, type World, world } from "./helpers.ts";
-
-/** A tracker in memory: issues by key, each with a state and a parent; what Radar filed, related and moved. */
-class FakeTracker implements Tracker {
-  name = "fake";
-  label = "Fake";
-  team = "a team's key (ENG)";
-  issues = new Map<string, { title: string; state: IssueState; parent: string | null }>();
-  created: { team: string; project: string | null; milestone: string | null; title: string; description: string }[] = [];
-  related: string[] = [];
-  moved: string[] = [];
-  /** Calls that fail before the next one goes through. */
-  down = 0;
-  next = 200;
-  add(key: string, o: { title?: string; state?: IssueState; parent?: string | null } = {}) {
-    this.issues.set(key, { title: o.title ?? `Issue ${key}`, state: o.state ?? "open", parent: o.parent ?? null });
-  }
-  private call() {
-    if (this.down > 0) {
-      this.down--;
-      throw new TrackerError("the tracker is down");
-    }
-  }
-  parse(ref: string) {
-    const m = /^([A-Za-z]+-\d+)$/.exec(ref.trim()) ?? /\/issue\/([A-Za-z]+-\d+)/.exec(ref);
-    return m ? (m[1] as string).toUpperCase() : null;
-  }
-  async lookup(_c: unknown, key: string): Promise<Issue> {
-    this.call();
-    const i = this.issues.get(key);
-    if (!i) throw new TrackerError(`no issue ${key}`);
-    const children = [...this.issues].filter(([, x]) => x.parent === key);
-    return {
-      key,
-      title: i.title,
-      url: `https://tracker.example/issue/${key}`,
-      state: i.state,
-      parent: i.parent,
-      children: children.map(([k, x]) => ({ key: k, finished: x.state === "done" || x.state === "cancelled" })),
-    };
-  }
-  async create(
-    _c: unknown,
-    place: { team: string; project: string | null; milestone: string | null },
-    o: { title: string; description: string },
-  ) {
-    this.call();
-    this.created.push({ ...place, ...o });
-    const key = `${place.team}-${this.next++}`;
-    this.add(key, { title: o.title });
-    return this.lookup(null, key);
-  }
-  async relate(_c: unknown, a: string, kind: "blocks" | "parent", b: string) {
-    this.call();
-    this.related.push(`${a} ${kind} ${b}`);
-    if (kind === "parent") (this.issues.get(b) as { parent: string | null }).parent = a;
-  }
-  async move(_c: unknown, key: string, to: "review" | "done") {
-    this.call();
-    const i = this.issues.get(key);
-    if (!i) throw new TrackerError(`no issue ${key}`);
-    if (i.state === "done" || i.state === "cancelled") return;
-    this.moved.push(`${key} ${to}`);
-    i.state = to;
-  }
-}
 
 let w: World;
 let fake: FakeTracker;
@@ -133,6 +81,9 @@ const ready = (title: string, branch: string): Ticket => {
   return getTicket(w.db, t.id) as Ticket;
 };
 
+/** The key of the first issue a ticket's work is for. */
+const issueOf = (id: string) => linksOf(w.db, id).find((l) => l.role !== "context")?.key ?? null;
+
 const sync = () => syncTrackers({ db: w.db, home: w.home, log: consoleLogger("t", "off") });
 const ctx = (actor = LEAD): Ctx => ({ db: w.db, home: w.home, cfg: w.cfg, log: consoleLogger("t", "off"), actor });
 
@@ -142,9 +93,9 @@ test("a ticket's PR names its issue in its title and closes it in its body; an i
   fake.add("ENG-123", { title: "Login fails on 502" });
   const t = ready("Retry login on 502", "radar/login-retry");
   await linkIssue({ db: w.db, home: w.home, actor: LEAD }, t.id, "https://tracker.example/issue/eng-123");
-  assert.equal(issueOf(w.db, t.id)?.key, "ENG-123", "a link is read as the issue's key");
+  assert.equal(issueOf(t.id), "ENG-123", "a link is read as the issue's key");
   assert.deepEqual(ticketFacts(w, getTicket(w.db, t.id) as Ticket), [
-    { label: "Issue", text: "ENG-123 Login fails on 502", url: "https://tracker.example/issue/ENG-123" },
+    { label: "Issue", text: "ENG-123 Login fails on 502 (work-item; its work finishes it)", url: "https://tracker.example/issue/ENG-123" },
   ]);
 
   createPr(c, "agent:worker-x", {
@@ -214,6 +165,8 @@ test("a PR carrying several tickets' work (a trunk's) closes each one's issue, a
   assert.throws(() => prOpening({ ...o, tickets: all }), /has none/, "one ticket without an issue stops the trunk's PR too");
   exemptIssue(w.db, LEAD, x.id, "Radar's own setup");
   assert.deepEqual(prOpening({ ...o, tickets: all }), { title: "trunk/q4", body: "Work landed.\n\nCloses ENG-1\nCloses ENG-2" });
+  // Both tickets finish ENG-1 and the PR carries both: it closes ENG-1.
+  unlinkIssue(w.db, LEAD, b.id, "ENG-2");
   await linkIssue(lc, b.id, "ENG-1");
   assert.deepEqual(prOpening({ ...o, tickets: all }), { title: "ENG-1: trunk/q4", body: "Work landed.\n\nCloses ENG-1" });
 });
@@ -262,21 +215,28 @@ test("radar new links an issue, files one where the repo requires it (mirroring 
     return listTickets(w.db).find((t) => !before.has(t.id)) as Ticket;
   };
   const linked = await run(["Keep sessions for a day", "--repo", "clone", "--issue", "eng-5"]);
-  assert.equal(issueOf(w.db, linked.id)?.key, "ENG-5");
+  assert.equal(issueOf(linked.id), "ENG-5");
 
   const filed = await run(["Refresh tokens quietly", "--repo", "clone", "--brief", "Refresh before expiry.", "--blocked-by", linked.id]);
-  assert.equal(issueOf(w.db, filed.id)?.key, "ENG-200");
+  assert.equal(issueOf(filed.id), "ENG-200");
   assert.deepEqual(fake.created, [
-    { team: "ENG", project: "Sign-in", milestone: "Beta", title: "Refresh tokens quietly", description: "Refresh before expiry." },
+    {
+      team: "ENG",
+      project: "Sign-in",
+      milestone: "Beta",
+      labels: [],
+      title: "Refresh tokens quietly",
+      description: "Refresh before expiry.\n\n<details>\n<summary>Agent notes</summary>\n\nRefresh before expiry.\n\n</details>",
+    },
   ]);
   await sync();
   assert.deepEqual(fake.related, ["ENG-5 blocks ENG-200"], "the blocker's issue blocks the new one");
 
   const internal = await run(["Tune Radar's checkout steps", "--repo", "clone", "--internal", "Radar's own setup"]);
-  assert.equal(issueOf(w.db, internal.id)?.exempt, "Radar's own setup");
+  assert.equal(internalOf(w.db, internal.id)?.why, "Radar's own setup");
 
   const proposal = await run(["A worker's idea", "--repo", "clone"], "agent:worker-rd-aaaaaa");
-  assert.equal(issueOf(w.db, proposal.id), null, "a worker's proposal waits for its lead");
+  assert.equal(issueOf(proposal.id), null, "a worker's proposal waits for its lead");
   assert.equal(fake.created.length, 1);
 
   const count = listTickets(w.db).length;
@@ -313,6 +273,154 @@ test("a change that won't go through is tried again, spaced out, then given up a
   assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'issue_sync_failed'").get()?.n, 1);
 });
 
+test("tickets that share an issue: only the last open one's PR closes it; a ticket links several records, each named by its role", async () => {
+  const { repo } = setup();
+  setRepoTracker(w.db, LEAD, "clone", { tracker: "fake" });
+  fake.add("ENG-9", { title: "Export the audit trail" });
+  fake.add("CX-12", { title: "Acme can't export its audit trail" });
+  fake.add("ENG-3", { title: "An earlier export bug" });
+  const lc = { db: w.db, home: w.home, actor: LEAD };
+  const a = createTicket(w.db, LEAD, { title: "Export: the query", repo: "clone" });
+  const b = createTicket(w.db, LEAD, { title: "Export: the page", repo: "clone" });
+  await linkIssue(lc, a.id, "ENG-9");
+  await linkIssue(lc, b.id, "ENG-9");
+  await linkIssue(lc, a.id, "CX-12", { kind: "case", role: "part-of" });
+  await linkIssue(lc, a.id, "ENG-3", { role: "context" });
+  const o = { db: w.db, cfg: w.cfg, repo, head: "radar/export-query", title: "Export the query", body: "How." };
+  assert.deepEqual(
+    prOpening({ ...o, tickets: [getTicket(w.db, a.id) as Ticket] }),
+    { title: "ENG-9: Export the query", body: "How.\n\nPart of ENG-9\nPart of CX-12" },
+    "ENG-9 stays open while the other ticket finishing it is open; the case is named; the context isn't",
+  );
+  setStatus(w.db, LEAD, b.id, "done", { why: "merged" } as never);
+  assert.deepEqual(prOpening({ ...o, tickets: [getTicket(w.db, a.id) as Ticket] }), {
+    title: "ENG-9: Export the query",
+    body: "How.\n\nCloses ENG-9\nPart of CX-12",
+  });
+  assert.deepEqual(
+    ticketFacts(w, getTicket(w.db, a.id) as Ticket).map((f) => `${f.label}: ${f.text}`),
+    [
+      "Issue: ENG-9 Export the audit trail (work-item; its work finishes it)",
+      "Issue: CX-12 Acme can't export its audit trail (case; its work is part of it)",
+      "Linked: ENG-3 An earlier export bug (work-item; context)",
+    ],
+  );
+});
+
+test("a stream's issues go in its own project and milestone with its labels, laid out as a summary, what done looks like and Agent notes", async () => {
+  setup();
+  setRepoTracker(w.db, LEAD, "clone", { tracker: "fake", team: "ENG", project: "Platform", labels: ["radar"] });
+  createStream(w.db, LEAD, 4, "inventory", { match: { titles: ["^Inventory"] } });
+  setStreamTracker(w.db, LEAD, "inventory", { project: "Inventory Ownership", milestone: "Beta", labels: ["ownership"] });
+  const lc = { db: w.db, home: w.home, actor: LEAD };
+  const t = createTicket(w.db, LEAD, {
+    title: "Inventory: owners move with their stock",
+    repo: "clone",
+    brief: "Change Owner moves stock to its new owner.\n\nWhere to look: the work order's apply step.",
+    acceptance: ["Stock moves to the new owner", "Undo moves it back"],
+  });
+  await createIssue(lc, t.id, { summary: "Moving stock to a new owner keeps who owns it right." });
+  const [filed] = fake.created;
+  assert.equal(filed?.project, "Inventory Ownership");
+  assert.equal(filed?.milestone, "Beta");
+  assert.deepEqual(filed?.labels, ["radar", "ownership"]);
+  assert.equal(
+    filed?.description,
+    [
+      "Moving stock to a new owner keeps who owns it right.",
+      "## Done looks like\n\n- [ ] Stock moves to the new owner\n- [ ] Undo moves it back",
+      "<details>\n<summary>Agent notes</summary>\n\nChange Owner moves stock to its new owner.\n\nWhere to look: the work order's apply step.\n\n</details>",
+    ].join("\n\n"),
+  );
+  await assert.rejects(createIssue(lc, t.id), /already has ENG-200/, "no second issue for work that finishes one");
+
+  // A brief that names Radar's ids is left out of the issue; the rest goes.
+  const u = createTicket(w.db, LEAD, { title: "Platform: retry the export", repo: "clone", brief: `Like ${t.id}, for exports.` });
+  await createIssue(lc, u.id, { summary: "Exports retry once when the database is busy." });
+  assert.equal(fake.created[1]?.description, "Exports retry once when the database is busy.");
+  assert.equal(fake.created[1]?.project, "Platform", "outside the stream, the repo's project");
+});
+
+test("an issue Radar filed, replaced by one the lead links, is marked a duplicate of it", async () => {
+  setup();
+  setRepoTracker(w.db, LEAD, "clone", { tracker: "fake", team: "ENG" });
+  await sync();
+  fake.add("ENG-45", { title: "Archived projects in the search results" });
+  const lc = { db: w.db, home: w.home, actor: LEAD };
+  const t = createTicket(w.db, LEAD, { title: "Archived projects in the search results", repo: "clone", brief: "List them." });
+  await createIssue(lc, t.id);
+  await linkIssue(lc, t.id, "ENG-45");
+  assert.deepEqual(
+    linksOf(w.db, t.id).map((l) => l.key),
+    ["ENG-45"],
+  );
+  await sync();
+  assert.deepEqual(fake.duplicates, ["ENG-200 of ENG-45"]);
+  assert.equal(fake.issues.get("ENG-200")?.state, "cancelled");
+});
+
+test("a repo whose tracker moves its own issues: Radar moves none as PRs open and merge", async () => {
+  const { repo, gh, c } = setup();
+  setRepoTracker(w.db, LEAD, "clone", { tracker: "fake", team: "ENG", moves: "tracker" });
+  await sync();
+  fake.add("ENG-7");
+  const t = ready("Retry login on 502", "radar/login-retry");
+  await linkIssue({ db: w.db, home: w.home, actor: LEAD }, t.id, "ENG-7");
+  const r = createPr(c, "agent:worker-x", {
+    ticket: getTicket(w.db, t.id) as Ticket,
+    repo,
+    cwd: w.clone,
+    title: "Retry",
+    body: "Why.",
+    draft: false,
+  });
+  assert.match((gh.created[0] as { body: string }).body, /Closes ENG-7/, "the PR still names it, for the tracker's own integration");
+  await sync();
+  gh.set(snap(Number(r.key.split("#")[1]), { state: "MERGED", headRef: "radar/login-retry" }));
+  syncPrs({ ...c, home: w.home });
+  await sync();
+  assert.deepEqual(fake.moved, []);
+});
+
+test("a parent whose children's workflow records deploys waits for them to be deployed, not done", async () => {
+  setup();
+  setRepoTracker(w.db, LEAD, "clone", { tracker: "fake", team: "ENG" });
+  await sync();
+  fake.deploys = true;
+  fake.add("CX-1", { title: "A customer's request" });
+  fake.add("ENG-1", { parent: "CX-1", state: "done" });
+  fake.add("ENG-2", { parent: "CX-1", state: "deployed" });
+  moves.insert(w.db, { tracker: "fake", key: "CX-1", action: "settle", why: "test", next_at: nowMs(), created_at: nowMs() });
+  await sync();
+  assert.equal(fake.issues.get("CX-1")?.state, "open", "ENG-1 is merged but not deployed");
+  (fake.issues.get("ENG-1") as { state: IssueState }).state = "deployed";
+  setClock(nowMs() + 61 * 60_000);
+  await sync();
+  assert.equal(fake.issues.get("CX-1")?.state, "done");
+});
+
+test("a worker reads its ticket's linked records in its prompt, and comments on them only", async () => {
+  setup();
+  setRepoTracker(w.db, LEAD, "clone", { tracker: "fake" });
+  fake.add("ENG-9", { title: "Export the audit trail", description: "Auditors need the trail as CSV." });
+  fake.add("ENG-10", { title: "Someone else's work" });
+  const lc = { db: w.db, home: w.home, actor: LEAD };
+  const t = createTicket(w.db, LEAD, { title: "Export: the query", repo: "clone" });
+  const other = createTicket(w.db, LEAD, { title: "Other", repo: "clone" });
+  await linkIssue(lc, t.id, "ENG-9");
+  await linkIssue(lc, other.id, "ENG-10");
+  const text = linkedContext(w.db, t.id) ?? "";
+  assert.match(text, /\*\*ENG-9\*\* Export the audit trail \(work-item; its work finishes it\)/);
+  assert.match(text, /> Auditors need the trail as CSV\./);
+
+  const worker = { db: w.db, home: w.home, actor: `agent:worker-${t.id}` };
+  await commentOn(worker, "eng-9", "The query is in; the page is next.", { ownTicket: t.id });
+  assert.deepEqual(fake.commented, ["ENG-9: The query is in; the page is next."]);
+  await assert.rejects(commentOn(worker, "ENG-10", "Hello.", { ownTicket: t.id }), /isn't linked to your ticket/);
+  await assert.rejects(commentOn(worker, "ENG-9", `Same as ${other.id}.`, { ownTicket: t.id }), /Radar's internal ids/);
+  assert.equal(fake.commented.length, 1);
+});
+
 test("Linear: references, filing in a team's project and milestone, and In Review by the team's own state", async () => {
   assert.equal(linear.parse("eng-123"), "ENG-123");
   assert.equal(linear.parse("https://linear.app/acme/issue/ENG-123/login-fails"), "ENG-123");
@@ -330,9 +438,12 @@ test("Linear: references, filing in a team's project and milestone, and In Revie
           identifier: "ENG-7",
           title: "T",
           url: "https://linear.app/acme/issue/ENG-7/t",
+          description: "D",
           state: { name: "Todo", type: "unstarted" },
+          team: { id: "team-1", states: { nodes: [{ name: "Todo" }, { name: "Done" }] } },
           parent: null,
           children: { nodes: [] },
+          comments: { nodes: [] },
         },
       },
     },
@@ -360,7 +471,11 @@ test("Linear: references, filing in a team's project and milestone, and In Revie
     return new Response(JSON.stringify({ data: answers.shift() }), { status: 200 });
   }) as typeof fetch;
   try {
-    const issue = await linear.create(w, { team: "ENG", project: "Sign-in", milestone: "Beta" }, { title: "T", description: "D" });
+    const issue = await linear.create(
+      w,
+      { team: "ENG", project: "Sign-in", milestone: "Beta", labels: [] },
+      { title: "T", description: "D" },
+    );
     assert.equal(issue.key, "ENG-7");
     assert.deepEqual(sent[2]?.variables.input, {
       teamId: "team-1",

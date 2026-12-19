@@ -94,6 +94,7 @@ export default {
         void (await pollServices(sourceCtx({ db: c.db, home: c.home, cfg: c.cfg, log: c.log, actor: "conductor" }), allServices(c.cfg))),
     });
     TOOL_GUARDS.add({
+      by: "services",
       // A service's MCP server set to read-only allows only its reading tools.
       check: (call, c) => {
         const m = mcpCall(call.name);

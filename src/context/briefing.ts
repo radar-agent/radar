@@ -23,3 +23,7 @@ export const OPERATING = point<string>("operating");
 /** A few words a module adds after a ticket where the briefing lists it (the fit module: its kind, difficulty and size),
  *  or null. */
 export const TICKET_NOTES = point<(db: Db, ticket: string) => string | null>("ticket-notes");
+
+/** A section a module adds to the prompt of an agent working on a ticket, after its brief and acceptance (the trackers
+ *  module: the records its work is for, as last read), or null. Read from the database only: no network. */
+export const TICKET_CONTEXT = point<(db: Db, ticket: string) => string | null>("ticket-context");

@@ -104,7 +104,12 @@ export const belief: Resource = {
     note: { type: "ref", ref: "note", access: "create", required: true, doc: "" },
     claim: { type: "text", access: "create", required: true, doc: "one sentence" },
     basis: { type: "enum", access: "create", values: BASES, required: true, doc: "observed, reported, inferred or confirmed" },
-    evidence: { type: "list", access: "create", required: true, doc: "refs (kind:id), at least one" },
+    evidence: {
+      type: "list",
+      access: "create",
+      required: true,
+      doc: "refs (kind:id), comma-separated, at least one: conversation:<date> for what the person told you, url:<link>, ticket:<id>, source:<id>",
+    },
     rests_on: { type: "list", access: "create", doc: "beliefs this depends on (belief:<id>)" },
     valid_from: { type: "timestamp", access: "create", doc: "when it became true (default now)" },
     valid_until: { type: "timestamp", access: "rw", nullable: true, doc: "set it to say the belief no longer holds" },

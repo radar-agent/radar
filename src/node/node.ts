@@ -69,6 +69,7 @@ import { runAgent, type WorkerCtx } from "../conductor/worker.ts";
 import type { Beat, RunEnd, StartInfo, WorkerApi } from "../conductor/worker-api.ts";
 import type { Ledger } from "../harness/harness.ts";
 import { safeGitEnv } from "../lib/run.ts";
+import { sweepRunProcesses } from "../lib/run-processes.ts";
 import { detectLocal } from "../machines/machines.ts";
 import { decodeJoin, TrustError } from "../machines/trust.ts";
 import { sampleVitals, type Vitals } from "../machines/vitals.ts";
@@ -368,6 +369,7 @@ export async function runNode(
   sweepCompose(heldComposeProjects(db), c.log, freeCheckouts(db));
   sweepLeftovers(db, c.log);
   let pruned = nowMs();
+  let procsSwept = nowMs();
   const proxy = await startProxy(conf, c.log);
   const running = new Map<string, { ticket: string; epoch: number; child: ChildProcess }>();
   const offers = (): NodeOffers => nodeOffers(discover());
@@ -422,6 +424,16 @@ export async function runNode(
       await sweepViewers();
       // This machine's Docker, checked while its runs fill it (detached; once in ten minutes: src/pool/docker.ts).
       dockerBudgetSoon({ db, home: c.home, budget: cfg.budget });
+      // What runs that ended here left running (src/lib/run-processes.ts): a run this daemon isn't running is over.
+      if (nowMs() - procsSwept > 5 * 60_000) {
+        procsSwept = nowMs();
+        const live = new Set([...running.values()].map((x) => `${x.ticket}:${x.epoch}`));
+        void sweepRunProcesses((ticket, epoch) => !live.has(`${ticket}:${epoch}`))
+          .then((gone) => {
+            if (gone.length) c.log.info("node.leftovers", `stopped ${gone.length} process(es) that runs which ended left running`);
+          })
+          .catch(() => {});
+      }
       if (nowMs() - pruned > 86_400_000) {
         pruneNodeLogs(c.home, cfg.nodeLogDays);
         pruned = nowMs();

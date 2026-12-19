@@ -1,4 +1,4 @@
-// `radar pr shepherd on|off <o/r#n|url>... | --all [--repo R] [--on reviews,checks,conflicts|default]`: spend workers
+// `radar pr shepherd on|off <o/r#n|url>... | --all [--repo R] [--on reviews,checks,conflicts,behind|default]`: spend workers
 // on PRs' rounds, or only watch them; with --on, what starts a round on them.
 import { parsePrRef, prKey } from "../../../forge/forge.ts";
 import { setShepherd, setShepherdOn } from "../../../prs/prs.ts";
@@ -7,7 +7,7 @@ import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
 import { PR_CONTEXT } from "./shared.ts";
 
-const USAGE = "radar pr shepherd on|off <o/r#n>... | --all [--repo R] [--on reviews,checks,conflicts|default]";
+const USAGE = "radar pr shepherd on|off <o/r#n>... | --all [--repo R] [--on reviews,checks,conflicts,behind|default]";
 
 export default defineCommand({
   name: "pr shepherd",
