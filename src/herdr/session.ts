@@ -12,6 +12,7 @@ import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { point } from "../lib/modules.ts";
+import { restartLoop } from "../lib/restart.ts";
 import { nowMs } from "../lib/time.ts";
 import { releaseSlot } from "../pool/pool.ts";
 import { endWorker } from "../tasks/finish.ts";
@@ -25,14 +26,15 @@ export const JOB_TABS = point<string>("job-tabs");
 
 export type SessionOpts = { home: Home; cfg: Config; log: Logger; radarCmd: string; env: Record<string, string> };
 
-/** The tabs Radar keeps in its workspace, and what each runs. `hub`: worker machines are set up (src/node/), so the
+/** The tabs Radar keeps in its workspace, and what each runs. The conductor, the web UI's server and the hub start again
+ *  when they stop for new code (restartLoop, src/lib/restart.ts). `hub`: worker machines are set up (src/node/), so the
  *  hub they reach runs too. */
 export const SESSION_TABS = (radar: string, o: { hub?: boolean } = {}) => [
   { label: "radar", command: `${radar} lead` },
   { label: "inbox", command: `${radar} inbox --pane` },
-  { label: "conductor", command: `${radar} conductor` },
-  { label: "ui", command: `${radar} ui --open` },
-  ...(o.hub ? [{ label: "hub", command: `${radar} hub` }] : []),
+  { label: "conductor", command: restartLoop(`${radar} conductor`) },
+  { label: "ui", command: restartLoop(`${radar} ui --open`, `${radar} ui`) },
+  ...(o.hub ? [{ label: "hub", command: restartLoop(`${radar} hub`) }] : []),
   { label: "logs", command: `${radar} logs --follow` },
 ];
 

@@ -1,5 +1,6 @@
 // `radar hub [--port N]`: where worker machines reach this one (src/node/hub.ts; docs/plans/machines.md).
 
+import { RESTART_EXIT, watchCode } from "../../lib/restart.ts";
 import { hubAddresses, hubCert, hubUrl } from "../../machines/trust.ts";
 import { startHub } from "../../node/hub.ts";
 import { flag } from "../args.ts";
@@ -25,7 +26,9 @@ export default defineCommand({
         "Add a worker machine: radar machine add <name>",
       ].join("\n"),
     );
-    await new Promise(() => {});
-    return 0;
+    // Until Radar's code changes on disk: then it restarts on the new (src/lib/restart.ts).
+    await new Promise<void>((resolve) => watchCode({ what: "the hub", log: c.log, onNew: resolve }));
+    h.close();
+    return RESTART_EXIT;
   },
 });
