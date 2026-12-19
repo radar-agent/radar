@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { Herdr } from "../../herdr/client.ts";
 import { HerdrWakeIO } from "../../herdr/wake-io.ts";
+import { RESTART_EXIT, watchCode } from "../../lib/restart.ts";
 import { loadTokens } from "../../styles/tokens.ts";
 import { startUi } from "../../ui/server.ts";
 import { bool, flag } from "../args.ts";
@@ -25,12 +26,14 @@ export default defineCommand({
     const style = flag(a, "style");
     loadTokens(c.home, style ?? c.cfg.uiStyle); // fail now, with the style's name, not on the first page load
     // The Radar panel types the person's messages into Radar's tab through Herdr, as the waker does (src/lead/chat.ts).
-    const { url } = await startUi(c, { port, ...(style ? { style } : {}), leadIO: new HerdrWakeIO(new Herdr(), c.cfg.workspace) });
+    const { url, close } = await startUi(c, { port, ...(style ? { style } : {}), leadIO: new HerdrWakeIO(new Herdr(), c.cfg.workspace) });
     // Logged without its token: agents read the logs.
     c.log.info("ui.up", `Radar's UI is at ${url.replace(/\?token=.*$/, "")}`);
     out(`\nOpen: ${url}\n(the link carries a one-time token; it's only reachable from this machine. Ctrl-C stops it.)\n`);
     if (bool(a, "open")) spawnSync(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore" });
-    await new Promise(() => {});
-    return 0;
+    // Until Radar's code changes on disk: then it restarts on the new (src/lib/restart.ts); open pages reconnect.
+    await new Promise<void>((resolve) => watchCode({ what: "the web UI's server", log: c.log, onNew: resolve }));
+    close();
+    return RESTART_EXIT;
   },
 });

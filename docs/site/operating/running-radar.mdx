@@ -24,6 +24,7 @@ radar stop
 radar
 ```
 
+- **The conductor, the web UI's server and the hub move to the new version on their own**, a minute or two after it's installed: each notices the new code, checks that it loads, and its tab starts it again on it (work in progress carries on; open web UI pages reconnect). The `radar` tab, your conversation with Radar, keeps the code it started with until you restart it, which is why `radar stop` and `radar` are still the way to move everything at once. A workspace opened by an older version doesn't restart these by itself: its tabs only log that they run old code, until the next `radar stop` and `radar`.
 - **The database upgrades itself** the first time the new version opens it; there's nothing to run. `radar version` says which version you have, and the [changelog](/docs/changelog) says what changed.
 - **Your settings stay as they are.** A new version's defaults apply only to settings your `config.json` doesn't have, so an upgrade never changes a choice you made. The changelog says when a new default is worth adopting by hand. For example, 0.2.0 made autonomy 3 (`plan`, where a workstream that runs out of work plans its own next batch) the default, but a home set up before then keeps its level until you run `radar stream set general --autonomy plan` ([Autonomy](/docs/automation/autonomy)).
 - **A service may need connecting again** when a version asks it for more access: the changelog names it, and `radar connect <service>` grants it (0.2.0 did this for Google).
@@ -49,6 +50,8 @@ pnpm build:web
 radar stop
 radar
 ```
+
+In a checkout, the conductor, the web UI's server and the hub also move to your edits and pulls on their own, once the code has stayed unchanged for a minute and `radar help` runs on it. New code that fails to load leaves them on what they run, and the logs say so (`code.broken`).
 
 Radar runs its TypeScript directly, with no build step, unless the checkout has a `dist/` folder (made by `pnpm build`, for publishing). When `dist/` exists, `radar` runs it instead of the source, so run `pnpm build` again after each pull, or delete `dist/`.
 

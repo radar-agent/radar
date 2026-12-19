@@ -12,6 +12,7 @@ import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { setKnown } from "../lib/redact.ts";
+import { watchCode } from "../lib/restart.ts";
 import { RADAR_CMD, tabEnv } from "../lib/self.ts";
 import { PrWatcher } from "../prs/prs.ts";
 import { allValues } from "../secrets/vault.ts";
@@ -21,7 +22,9 @@ import { checkLimit } from "./limit-check.ts";
 type Ctx = { db: Db; home: Home; cfg: Config; log: Logger; actor: string };
 
 /** One tick (`once`: returns what it did), or the loop until SIGINT or SIGTERM. */
-export async function startConductor(c: Ctx, once: boolean): Promise<Awaited<ReturnType<typeof tick>> | null> {
+/** Runs the conductor (one tick with `once`). Returns "restart" when it stopped to restart on new code
+ *  (src/lib/restart.ts). */
+export async function startConductor(c: Ctx, once: boolean): Promise<Awaited<ReturnType<typeof tick>> | "restart" | null> {
   setKnown(allValues(c)); // the conductor's logs and events mask the vault's values by name
   const launcher = new HerdrLauncher(new Herdr(), c.cfg.workspace, c.home.root, c.db);
   const herdr = new Herdr();
@@ -45,7 +48,17 @@ export async function startConductor(c: Ctx, once: boolean): Promise<Awaited<Ret
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => ac.abort());
   // Webhooks from your git hosts make the PR follower read at once; modules' own arrive beside them (src/forge/hooks.ts).
   const hooks = keepHooks(c, () => cc.prWatcher.soon());
+  let restart = false;
+  const code = watchCode({
+    what: "the conductor",
+    log: c.log,
+    onNew: () => {
+      restart = true;
+      ac.abort();
+    },
+  });
   await runConductor(cc, ac.signal);
+  code.stop();
   hooks.close();
-  return null;
+  return restart ? "restart" : null;
 }
