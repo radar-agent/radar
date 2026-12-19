@@ -712,7 +712,11 @@ export const INVARIANTS: Invariant[] = [
         ...events(db, ["lead_switched"], 0).map((x) => ({ at: x.at, route: typeof x.p.to === "string" ? x.p.to : null })),
       ].sort((a, b) => a.at - b.at || Number(a.route === null) - Number(b.route === null));
       const ended = jobRuns.list(db, { job: "lead" }).map((r) => r.at);
-      const downs = events(db, ["agent_exit"], since).filter((e) => e.p.lead === true && isAgentDown(String(e.p.why ?? "")));
+      // A stop counts by its deadline, not its own time: a limit can lift days after the stop (a weekly one), so stops
+      // are read from a week before `since`, and only a deadline after `since` is reported.
+      const downs = events(db, ["agent_exit"], Math.max(0, since - 8 * 86_400_000)).filter(
+        (e) => e.p.lead === true && isAgentDown(String(e.p.why ?? "")),
+      );
       return downs.flatMap((e) => {
         const acct = normal(e.p.account);
         // A model's own limit is shown over only on that model; a lift that names another model shows nothing.
@@ -731,7 +735,7 @@ export const INVARIANTS: Invariant[] = [
           );
         if (!proof) return [];
         const deadline = proof.at + 10 * 60_000;
-        if (now < deadline) return [];
+        if (now < deadline || deadline < since) return [];
         // It went back and hit the limit again: that stop is checked on its own.
         if (downs.some((d) => d.seq > e.seq && d.at <= deadline && normal(d.p.account) === acct)) return [];
         const cur = sessions.filter((s) => s.at <= deadline).at(-1);

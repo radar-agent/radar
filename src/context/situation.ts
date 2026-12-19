@@ -23,6 +23,7 @@ import type { Config, HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import { budgetProblem } from "../lib/hygiene.ts";
 import { ago, local, nowMs } from "../lib/time.ts";
+import { listMachines, type Machine, workerCaps } from "../machines/machines.ts";
 import { listCommitments } from "../memory/commitments.ts";
 import { oftenDeparted } from "../memory/departures.ts";
 import { commandVersion, prerequisites } from "../onboarding/onboarding.ts";
@@ -196,6 +197,21 @@ export function setupProblems(db: Db, home: Home, cfg: Config): string[] {
   return out;
 }
 
+/** How many workers can run at once, and where: the top-level cap (maxWorkers) holds only this machine, and each worker
+ *  machine has its own on top, so the briefing names both, and the machines that get no work. */
+export function capsLine(machines: Machine[], maxWorkers: number): string {
+  const caps = workerCaps(machines, maxWorkers);
+  const on = caps.filter((x) => x.cap > 0);
+  const total = on.reduce((n, x) => n + x.cap, 0);
+  const where = on.map((x) => `${x.cap} ${x.local ? "on this machine" : `on ${x.name}`}`);
+  const off = caps.filter((x) => x.off).map((x) => x.off as string);
+  const head =
+    on.length > 1
+      ? `up to ${total} workers at once (${where.join(", ")})`
+      : `up to ${total} workers at once${on[0] && !on[0].local ? ` (${where[0]})` : ""}`;
+  return `${head}${off.length ? `; ${off.join("; ")}` : ""}`;
+}
+
 /** The "right now" briefing. `since`: when the person last talked with Radar, for a "since then" line. */
 export function situation(
   c: { db: Db; home: Home; cfg: Config; available?: (h: HarnessName) => boolean },
@@ -209,7 +225,7 @@ export function situation(
   const cs = conductorState(home, cfg);
   lines.push(
     cs.running
-      ? `- The conductor is running (${cs.since ? `up ${ago(cs.since)}, ` : ""}pid ${cs.pid}). Anything in todo whose blockers are done starts within seconds, up to ${cfg.maxWorkers} workers at once and one per free checkout. Filing into todo is starting work; use --backlog for anything that should wait.`
+      ? `- The conductor is running (${cs.since ? `up ${ago(cs.since)}, ` : ""}pid ${cs.pid}). Anything in todo whose blockers are done starts within seconds, ${capsLine(listMachines(db), cfg.maxWorkers)}, and one per free checkout. Filing into todo is starting work; use --backlog for anything that should wait.`
       : "- The conductor isn't running, so nothing starts on its own: todo is a queue until it's back (its tab in the workspace, or `radar conductor`).",
   );
 

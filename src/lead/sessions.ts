@@ -4,9 +4,10 @@
 //     session ends and a new one opens on the lead's next configuration with what was said (src/lead/fallback.ts);
 //   - while it runs on a configuration that isn't the first it could use, it looks every LEAD_RETURN_POLL_MS for a
 //     better one that's usable again, with proof the limit is gone (a `limit_lifted` since the stop, or a limit check
-//     of its own that goes through: the lead is never the probe). At a quiet moment (its tab idle, the screen still for
-//     LEAD_QUIET_MS, nothing typed in the input box) it goes back, into the conversation it had there, carrying what
-//     happened meanwhile;
+//     of its own that goes through: the lead is never the probe). At rest (its hooks show its last turn ended after the
+//     last message and tool call, LEAD_QUIET_MS ago, and nothing is typed in the input box; before any turn has ended,
+//     its tab idle and still that long) it goes back, into the conversation it had there, carrying what happened
+//     meanwhile. Waiting on that longer than LEAD_RETURN_WAIT_MS is recorded once, with why (`lead_return_waiting`);
 //   - when it stops answering, whatever its harness says or doesn't: a message reached it (src/lead/pulse.ts) and for
 //     LEAD_STALL_MS since it has called no tool, ended no turn, and its tab has sat quiet. Where its harness has a limit
 //     check, one that doesn't go through proves the connection down; one that does means it's only slow, and it stays.
@@ -39,7 +40,7 @@ import { recordContext, usageTags } from "../usage/ledger.ts";
 import { type Attended, type AttendedCtx, AttendedError, attendedCommand, attendedRoute, resumable, transcriptOf } from "./attended.ts";
 import { DeliverState, deliverToLead, type LeadIO, OWN_TAG, tuiOf } from "./deliver.ts";
 import { downIn, newestSession, sessionFile, summarize, type Tail, watchSession } from "./fallback.ts";
-import { leadPulse } from "./pulse.ts";
+import { leadPulse, leadRestingSince } from "./pulse.ts";
 
 /** How often a lead on a fallback looks for its better configuration. */
 export const LEAD_RETURN_POLL_MS = 5 * 60_000;
@@ -48,6 +49,8 @@ export const LEAD_RETURN_POLL_MS = 5 * 60_000;
 export const LEAD_STALL_MS = 5 * 60_000;
 /** How long its tab must sit still before it switches back. */
 export const LEAD_QUIET_MS = 30_000;
+/** How long a way back may wait on a quiet moment before `lead_return_waiting` says what it waits on. */
+export const LEAD_RETURN_WAIT_MS = 10 * 60_000;
 /** How long a session's first message keeps trying to go in. */
 export const LEAD_FIRST_MS = 5 * 60_000;
 /** How often `radar lead` looks at its session. */
@@ -202,6 +205,9 @@ export class LeadSessions {
   private stall: { asked: number; done?: boolean } | null = null;
   private lastPoll = 0;
   private returnTo: Attended | null = null;
+  /** When the way back (returnTo) was found, and whether its wait has been reported. */
+  private returnSince = 0;
+  private waitSaid = false;
   private check: { to: Attended; done?: boolean } | null = null;
   private readonly c: AttendedCtx;
   private readonly deps: LeadDeps;
@@ -287,6 +293,8 @@ export class LeadSessions {
     this.stopping = null;
     this.lastPoll = since;
     this.returnTo = null;
+    this.returnSince = 0;
+    this.waitSaid = false;
     this.check = null;
     this.stall = null;
   }
@@ -483,13 +491,49 @@ export class LeadSessions {
     const still = this.better(live, now);
     if (!to || !still || still.label !== to.label) {
       this.returnTo = null;
+      this.returnSince = 0;
+      this.waitSaid = false;
       return;
     }
-    if (!(await this.quiet(live, now))) return;
+    if (!this.returnSince) this.returnSince = now;
+    const busy = await this.atRest(live, now);
+    if (busy) {
+      // What it waits on, once, so a lead that stays on its fallback says why (the lead-returns-after-reset invariant).
+      if (!this.waitSaid && now - this.returnSince >= LEAD_RETURN_WAIT_MS) {
+        this.waitSaid = true;
+        event(this.c.db, "agent:lead", "lead_return_waiting", null, {
+          from: live.picked.label,
+          to: to.label,
+          since: this.returnSince,
+          why: busy,
+        });
+      }
+      return;
+    }
     event(this.c.db, "agent:lead", "lead_switched", null, { from: live.picked.label, to: to.label, why: RETURN_WHY });
     this.stopping = { kind: "return", to };
     this.returnTo = null;
+    this.returnSince = 0;
+    this.waitSaid = false;
     live.child.kill();
+  }
+
+  /** Why the session isn't at a moment it can be switched at, or null when it is. Its hooks decide, the same on every
+   *  harness: its last turn ended after the last message reached it and after its last tool call, LEAD_QUIET_MS ago.
+   *  Before any turn has ended in this session, the tab does (`quiet`). Either way, never with something typed in its
+   *  input box. */
+  private async atRest(live: Live, now: number): Promise<string | null> {
+    const io = this.deps.io;
+    if (!io) return "no tab to read";
+    const pane = await io.leadPane();
+    if (!pane) return "its tab isn't open";
+    if (tuiOf(live.picked.h.name).input(await io.screen(pane.id))) return "something is typed in its input box";
+    const { asked, alive } = leadPulse(this.c.db);
+    const rest = leadRestingSince(this.c.db, live.since);
+    if (rest === null && Math.max(asked, alive) < live.since)
+      return (await this.quiet(live, now)) ? null : "its tab hasn't been still (its hooks have said nothing in this session)";
+    if (rest === null) return "it's working (a message or tool call since its last turn ended)";
+    return now - rest >= LEAD_QUIET_MS ? null : "its last turn ended moments ago";
   }
 
   /** Why the session has stopped answering, once that's shown: a message reached it LEAD_STALL_MS ago and since then

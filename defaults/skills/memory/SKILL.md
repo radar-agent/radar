@@ -13,7 +13,7 @@ Search before you answer from memory: `radar search "<words>"`, `radar get note 
 
 ## Keep it
 
-- **Facts** as beliefs on notes, with how you know and the evidence: `radar create belief --note <note> --claim "…" --basis observed|reported|inferred --evidence url:…`. Facts about the person go on the `me` note; goals, projects and people get notes of their own.
+- **Facts** as beliefs on notes, with how you know and the evidence: `radar create belief --note <note> --claim "…" --basis observed|reported|inferred|confirmed --evidence url:…`. Evidence is refs (`kind:id`), comma-separated: what the person told you is `conversation:<date>` (`--basis confirmed`), and the words go in the claim. Facts about the person go on the `me` note; goals, projects and people get notes of their own. `radar list beliefs --note <note>` shows them.
 - **Decisions** in the journal: `radar create journal --type decision …`.
 - **Standing rules** only once the person has confirmed what one covers. Accepted rules reach every agent in their scope; candidates learned from edits need the person to accept them.
 - **How Radar is or sounds**: when they want it different, read the change back, then `radar identity set persona --text "…"`.

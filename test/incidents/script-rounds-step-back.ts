@@ -18,7 +18,7 @@ export default {
   incident:
     "2026-12-18: a PR stepped back for '3 rounds without converging' with no finding and no check rounds: its three " +
     "rounds were a rebase script's, each only moving the branch onto a base that had moved again.",
-  start: { start: "2026-12-18T09:00:00Z" },
+  start: { start: "2026-12-18T09:00:00Z", prShepherdOn: ["reviews", "checks", "conflicts", "behind"] },
   async run(sim) {
     mkdirSync(sim.w.home.roles, { recursive: true });
     writeFileSync(

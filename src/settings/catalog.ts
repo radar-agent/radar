@@ -265,7 +265,13 @@ export const SETTINGS: Setting[] = [
     choices: [
       { value: "reviews", label: "Reviews", detail: "Unresolved review threads and requested changes." },
       { value: "checks", label: "Checks", detail: "Failing CI checks." },
-      { value: "conflicts", label: "Conflicts", detail: "Merge conflicts with the base, and being behind a base that must be up to date." },
+      { value: "conflicts", label: "Conflicts", detail: "Merge conflicts with the base." },
+      {
+        value: "behind",
+        label: "Behind",
+        detail:
+          "Behind a base that must be up to date to merge, with no conflict. Off by default: a merge queue tests on top of the base anyway, and the git host can update the branch itself.",
+      },
     ],
     asks: ["don't fix failing checks", "only answer review comments", "stop rebasing my prs", "ignore ci failures"],
   },

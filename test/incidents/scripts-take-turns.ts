@@ -26,7 +26,7 @@ export default {
     "could only label the PR needs-fix, and a triage script (on failing) handed on; the two took turns, each never twice " +
     "in a row, for eight rounds until the person sent conflicts to the fixer. A rule testing labels=needs-fix never " +
     "matched: rules read only the ticket's labels, and the label was on the PR.",
-  start: { start: "2026-12-17T13:00:00Z" },
+  start: { start: "2026-12-17T13:00:00Z", prShepherdOn: ["reviews", "checks", "conflicts", "behind"] },
   async run(sim) {
     mkdirSync(sim.w.home.roles, { recursive: true });
     scriptRole(sim, "rebase", "radar pr label --add needs-fix");

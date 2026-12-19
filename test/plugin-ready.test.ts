@@ -132,7 +132,8 @@ test("a job that runs a command needs no agent: it runs in the background, logs,
   assert.equal(started.length, 1);
   const id = String(started[0]?.p.run);
   let r = recentRuns(w.db, "reports")[0];
-  for (let i = 0; i < 100 && r?.status === "running"; i++) {
+  // A run is a `radar` process of its own: its start alone can take many seconds on a loaded machine.
+  for (let i = 0; i < 600 && r?.status === "running"; i++) {
     await new Promise((d) => setTimeout(d, 100));
     r = recentRuns(w.db, "reports")[0];
   }
@@ -144,7 +145,7 @@ test("a job that runs a command needs no agent: it runs in the background, logs,
 
   const busy = startRun(c, "human:me", findPlugin(w.home, "reports") as Plugin, ["build"]);
   assert.throws(() => startRun(c, "human:me", findPlugin(w.home, "reports") as Plugin, ["build"]), /still running/);
-  for (let i = 0; i < 100 && recentRuns(w.db, "reports")[0]?.status === "running"; i++) await new Promise((d) => setTimeout(d, 100));
+  for (let i = 0; i < 600 && recentRuns(w.db, "reports")[0]?.status === "running"; i++) await new Promise((d) => setTimeout(d, 100));
   assert.equal(recentRuns(w.db, "reports")[0]?.id, busy.id);
 });
 

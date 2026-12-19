@@ -36,8 +36,9 @@ export type McpServerDef = {
 
 export const MCP_NAME = /^[a-z][a-z0-9-]{0,30}$/;
 
-/** What may start a shepherd round on a PR (`prShepherdOn`, and each PR's own list). */
-export const SHEPHERD_TRIGGERS = ["reviews", "checks", "conflicts"] as const;
+/** What may start a shepherd round on a PR (`prShepherdOn`, and each PR's own list). `behind`: a base that must be up to
+ *  date to merge has moved on, with no conflict; off by default, since a merge queue or a host's own update does it. */
+export const SHEPHERD_TRIGGERS = ["reviews", "checks", "conflicts", "behind"] as const;
 export type ShepherdTrigger = (typeof SHEPHERD_TRIGGERS)[number];
 
 /** `v` as a list of shepherd triggers, in SHEPHERD_TRIGGERS' order, or a ConfigError naming `what`: a list (or a

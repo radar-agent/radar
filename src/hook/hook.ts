@@ -9,7 +9,7 @@ import { event } from "../data/db.ts";
 import * as workers from "../data/tables/workers.ts";
 import { mcpFor } from "../harness/mcp.ts";
 import { adapter } from "../harness/registry.ts";
-import { leadAlive, leadAsked } from "../lead/pulse.ts";
+import { leadAlive, leadAsked, leadDone } from "../lead/pulse.ts";
 import { beatListener, leadBriefing, leadNews } from "../lead/wake.ts";
 import { loadConfig } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
@@ -161,7 +161,12 @@ export function handleHook(c: HookCtx, ev: string, harness: string, stdin: strin
     // beat from a harness that polls while idle; it tells the conductor the lead's news is delivered without typing
     // into the tab. Only a turn's own end counts: some harnesses also fire Stop at shutdown (reason "shutdown").
     if (payload.reason !== undefined && payload.reason !== "end_turn") return io.stop("");
-    if (isRadar(c) && !payload.idle) leadAlive(c.db, nowMs()); // a turn ended: its model answered (src/lead/pulse.ts)
+    if (isRadar(c)) {
+      // A turn ended: its model answered, and the session is at rest until the next message (src/lead/pulse.ts).
+      const at = nowMs();
+      if (!payload.idle) leadAlive(c.db, at);
+      leadDone(c.db, at);
+    }
     const held = io.prompt ? "" : takeHeld(c, payload);
     if (!isLead(c)) return io.stop(held);
     if (payload.idle) beatListener(c.db, nowMs());

@@ -187,3 +187,49 @@ test("a silent lead with no other configuration keeps its session: stopping it w
     sim.close();
   }
 });
+
+test("a way back that waits on the session longer than LEAD_RETURN_WAIT_MS says once what it waits on", async () => {
+  const { Sim } = await import("./sim.ts");
+  const { limitChecks } = await import("../src/conductor/limit-check.ts");
+  const { LEAD_RETURN_WAIT_MS } = await import("../src/lead/sessions.ts");
+  const sim = new Sim({
+    start: "2026-12-17T22:30:00Z",
+    routes: { lead: ["claude/subscription/opus@high", "grok/cursor/auto-smart"] },
+    catalog: { models: { "grok/cursor/auto-smart": { enabled: true } } },
+  });
+  let limited = true;
+  const real = limitChecks.run;
+  limitChecks.run = async () =>
+    limited ? { ok: false, why: "You've hit your 5-hour limit · resets 11pm (UTC)" } : { ok: true, why: "OK" };
+  try {
+    const lead = sim.lead();
+    lead.sessions.start();
+    await lead.run("10s");
+    lead.claudeWrites(claudeLimit);
+    await lead.run("10s");
+    assert.equal(lead.sessions.current?.harness, "grok");
+    await lead.run("31m", "30s");
+    // Its tab reads as working, as a harness's can for a long turn (so it isn't taken for stalled).
+    lead.tab.status = "working";
+    const drawn = lead.tab.screen.bind(lead.tab);
+    lead.tab.screen = async () => `${await drawn()}\n  ${new Date(sim.now()).toISOString().slice(11, 19)}`;
+    // The limit is gone, but a message reached the session and its turn hasn't ended since.
+    limited = false;
+    lead.stopsAnswering();
+    await lead.tab.run("p-lead", "[conductor] 2 updates waiting: radar events");
+    await lead.run("20m", "30s");
+    assert.equal(sim.count("lead_switched"), 1, "never switched in the middle of a turn");
+    const waits = sim.db.prepare("SELECT at, payload FROM events WHERE kind = 'lead_return_waiting'").all() as {
+      at: number;
+      payload: string;
+    }[];
+    assert.equal(waits.length, 1, "said once");
+    const w = JSON.parse(waits[0]?.payload ?? "{}") as { to: string; since: number; why: string };
+    assert.equal(w.to, "claude/subscription/opus@high");
+    assert.match(w.why, /working/);
+    assert.ok((waits[0]?.at ?? 0) - w.since >= LEAD_RETURN_WAIT_MS);
+  } finally {
+    limitChecks.run = real;
+    sim.close();
+  }
+});

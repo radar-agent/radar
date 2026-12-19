@@ -51,6 +51,7 @@ import { type Ask, createAsk, type NewAsk } from "../inbox/asks.ts";
 import { type AgentEnvSpec, agentEnv } from "../lib/agent-env.ts";
 import type { Logger } from "../lib/log.ts";
 import { exposed, redact, setKnown } from "../lib/redact.ts";
+import { leftBy, stopProcesses } from "../lib/run-processes.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { markUnhealthy, unhealthy } from "../machines/health.ts";
 import { listMachines } from "../machines/machines.ts";
@@ -924,6 +925,7 @@ export async function runAgent(
           stopped: () => stopped,
         },
       );
+      await stopLeftovers(log, id, epoch);
       await flush();
       Object.assign(end, {
         ms: nowMs() - t0,
@@ -1065,6 +1067,7 @@ export async function runAgent(
         });
       }
     });
+    await stopLeftovers(log, id, epoch);
     await flush();
     end.ms = nowMs() - t0;
     // The run's requests and tool calls, from the harness's transcript (the usage ledger). Never in the way of the run.
@@ -1139,6 +1142,23 @@ export async function runAgent(
     clearInterval(shipper);
     clearInterval(watchdog);
   }
+}
+
+/** What the run started and left running (a dev server, a watcher, a test browser) stops when its agent or script
+ *  does, before the hand-back, so nothing of this run is running while the next one works in the checkout. */
+async function stopLeftovers(log: Logger, ticket: string, epoch: number): Promise<void> {
+  const left = await stopProcesses(leftBy(ticket, epoch));
+  if (left.length)
+    log.info(
+      "worker.leftovers",
+      `stopped ${left.length} process(es) the run left running: ${redact(
+        left
+          .map((p) => p.command.slice(0, 80))
+          .slice(0, 5)
+          .join("; "),
+      )}`,
+      { task: ticket },
+    );
 }
 
 /** A script role's named exits, or none when the role can't be read now. */

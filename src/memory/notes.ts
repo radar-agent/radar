@@ -48,6 +48,14 @@ export type Belief = {
 /** A reference to anything: `<kind>:<id>[#anchor]`, e.g. ticket:rd-4f2a9k, note:pricing#b3, commit:abc123, url:https://… */
 export const isRef = (s: string) => /^[a-z][a-z0-9_-]*:.+/.test(s);
 
+/** Why `refs` (a belief's or a rule's evidence, `what`) aren't all refs, naming each that isn't and what one looks like;
+ *  null when they are. A list flag splits on commas, so prose given as evidence arrives in pieces. */
+export function refsProblem(refs: string[], what: string): string | null {
+  const bad = refs.filter((r) => !isRef(r));
+  if (!bad.length) return null;
+  return `${what} is refs (kind:id), and ${bad.map((b) => `"${b}"`).join(", ")} ${bad.length === 1 ? "isn't one" : "aren't"}. Name where it's shown: conversation:<date> for what the person told you (conversation:2026-12-18), url:<link>, ticket:<id>, source:<id>, or any <kind>:<id>, comma-separated. Put the words themselves in the claim.`;
+}
+
 const reindexNote = (db: Db, n: Note) => index(db, "note", `note:${n.id}`, n.title, `${n.kind}\n${n.body}`);
 const reindexBelief = (db: Db, b: Belief) => index(db, "belief", `belief:${b.id}`, b.claim, `${b.basis} ${b.evidence.join(" ")}`);
 
@@ -176,8 +184,12 @@ export function addBelief(db: Db, actor: Actor, b: NewBelief): Belief {
   if (!getNote(db, b.note)) throw new MemoryError(`no note ${b.note}`);
   if (!b.claim?.trim()) throw new MemoryError("a belief needs a claim");
   if (!BASES.includes(b.basis)) throw new MemoryError(`basis is one of ${BASES.join(", ")}`);
-  if (!Array.isArray(b.evidence) || !b.evidence.length) throw new MemoryError("a belief needs at least one piece of evidence (a ref)");
-  for (const r of [...b.evidence, ...(b.rests_on ?? [])]) if (!isRef(r)) throw new MemoryError(`${r} isn't a ref (kind:id)`);
+  if (!Array.isArray(b.evidence) || !b.evidence.length)
+    throw new MemoryError(
+      "a belief needs at least one piece of evidence: --evidence <kind>:<id>, such as conversation:<date> for what the person told you, url:<link> or ticket:<id>",
+    );
+  const bad = refsProblem(b.evidence, "evidence") ?? refsProblem(b.rests_on ?? [], "rests_on");
+  if (bad) throw new MemoryError(bad);
   return tx(db, () => {
     const n = beliefs.count(db, { note: b.note });
     let id = b.id ?? `${b.note}#b${n + 1}`;

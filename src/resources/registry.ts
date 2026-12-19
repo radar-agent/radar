@@ -254,7 +254,9 @@ export function prepareInput(r: Resource, op: "create" | "patch", input: Record_
     out[k] = coerce(`${r.name}.${k}`, f, v);
   }
   if (op === "create")
-    for (const [k, f] of Object.entries(fields)) if (f.required && !(k in out)) throw new ResourceError(`${r.name}.${k} is required`);
+    for (const [k, f] of Object.entries(fields))
+      if (f.required && !(k in out))
+        throw new ResourceError(`${r.name}.${k} is required${f.doc ? `: --${k.replace(/_/g, "-")}, ${f.doc}` : ""}`);
   return out;
 }
 
@@ -1132,7 +1134,7 @@ const pr: Resource = {
       type: "list",
       access: "rw",
       nullable: true,
-      doc: "what starts a round on it: one or more of reviews, checks, conflicts; empty: the prShepherdOn setting. Findings of other kinds are shown, and nothing is spent on them",
+      doc: "what starts a round on it: one or more of reviews, checks, conflicts, behind; empty: the prShepherdOn setting. Findings of other kinds are shown, and nothing is spent on them",
     },
     kind: {
       type: "enum",
@@ -1224,7 +1226,7 @@ const pr: Resource = {
   },
   patch(c, id, i) {
     if (Object.keys(i).some((k) => k !== "shepherd" && k !== "shepherd_on"))
-      throw new ResourceError("only shepherd (true or false) and shepherd_on (reviews, checks, conflicts) change on a PR");
+      throw new ResourceError("only shepherd (true or false) and shepherd_on (reviews, checks, conflicts, behind) change on a PR");
     try {
       if ("shepherd_on" in i) {
         const on = i.shepherd_on as string[] | null;

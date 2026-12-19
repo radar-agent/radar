@@ -19,7 +19,7 @@ export default {
     "2026-12-15: the lead queued a round with its own brief (radar pr round --brief) on a PR that was also behind; the " +
     "workflow's rebase rule ran a script role instead, which handed back, and the next read rewrote the brief: the lead's " +
     "words never reached a model. Text the lead appended to a round's brief went the same way at the next round.",
-  start: { start: "2026-12-15T09:00:00Z" },
+  start: { start: "2026-12-15T09:00:00Z", prShepherdOn: ["reviews", "checks", "conflicts", "behind"] },
   async run(sim) {
     mkdirSync(sim.w.home.roles, { recursive: true });
     writeFileSync(

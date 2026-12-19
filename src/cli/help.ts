@@ -50,7 +50,7 @@ export const SECTIONS: Section[] = [
   {
     id: "records",
     title: "records: every kind of record supports the same operations (radar schema shows fields and rules)",
-    entries: ["get", "create", "patch", "patch#2", "delete", "schema"],
+    entries: ["get", "list#2", "create", "patch", "patch#2", "delete", "schema"],
   },
   { id: "repos", title: "repos and the checkout pool", entries: ["repo add", "repo list", "repo step", "repo services", "repo env"] },
   { id: "settings", title: "settings (each explained; the web UI's Settings page shows the same)", entries: ["settings"] },

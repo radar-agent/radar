@@ -1,5 +1,6 @@
-// The `tracker_repos` table (src/trackers/data/migrations/): which tracker a repo's team uses, where new issues go, and
-// whether its PRs must name one.
+// The `tracker_repos` table (src/trackers/data/migrations/): which tracker a repo's team uses, where new issues go and
+// the labels they get, whether its PRs must name one, and whether Radar or the tracker itself moves its issues as its
+// PRs open and merge.
 
 import { type Static, Type } from "typebox";
 import type { Db } from "../../data/db.ts";
@@ -12,12 +13,14 @@ export const TrackerRepoRow = Type.Object({
   project: Nullable(Type.String()),
   milestone: Nullable(Type.String()),
   required: Type.Integer(),
+  labels: Type.Array(Type.String()),
+  moves: Type.Union([Type.Literal("radar"), Type.Literal("tracker")]),
   by: Type.String(),
   at: Type.Integer(),
 });
 export type TrackerRepoRow = Static<typeof TrackerRepoRow>;
 
-export const table = defineTable({ name: "tracker_repos", row: TrackerRepoRow, key: ["repo"] });
+export const table = defineTable({ name: "tracker_repos", row: TrackerRepoRow, key: ["repo"], json: ["labels"] });
 
 export const get = (db: Db, repo: string): TrackerRepoRow | undefined => table.get(db, { repo });
 export const list = (db: Db): TrackerRepoRow[] => table.list(db, {}, { order: [["repo", "asc"]] });

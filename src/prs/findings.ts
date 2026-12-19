@@ -16,7 +16,7 @@ export type Ledger = Map<string, { rounds: number; disposition: string | null }>
 
 /** The shepherd trigger (prShepherdOn) a finding's kind belongs to. */
 export const triggerOf = (kind: Item["kind"]): ShepherdTrigger =>
-  kind === "check" ? "checks" : kind === "thread" || kind === "review" ? "reviews" : "conflicts";
+  kind === "check" ? "checks" : kind === "thread" || kind === "review" ? "reviews" : kind === "behind" ? "behind" : "conflicts";
 /** What starts a round on the PR: its own list, or the prShepherdOn setting. */
 export const triggersOf = (row: { shepherd_on: string | null }, cfg: Pick<Config, "prShepherdOn">): ShepherdTrigger[] =>
   row.shepherd_on ? (JSON.parse(row.shepherd_on) as ShepherdTrigger[]) : cfg.prShepherdOn;

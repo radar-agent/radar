@@ -47,18 +47,20 @@ import { remindLead } from "../lead/pending.ts";
 import { type Config, followConfig, type HarnessName } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
+import { redact } from "../lib/redact.ts";
+import { sweepRunProcesses } from "../lib/run-processes.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { unhealthy } from "../machines/health.ts";
 import {
   LOCAL,
   listMachines,
-  machineCap,
   nodeCanRun,
   noteMachineChanges,
   noWork,
   placementRuledOut,
   placeTicket,
   runningOn,
+  workerCaps,
 } from "../machines/machines.ts";
 import { sampleHubSoon } from "../machines/vitals.ts";
 import { assign, withdrawUnpicked } from "../node/assign.ts";
@@ -200,6 +202,8 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   );
   // Docker's disk, checked while runs fill it, not only when one ends (detached; once in ten minutes: src/pool/docker.ts).
   dockerBudgetSoon(pc, now);
+  // What runs that ended left running here (src/lib/run-processes.ts): once in five minutes, in the background.
+  leftoverProcessesSoon(c, now);
   // This machine's vitals for the Machines page (worker machines send theirs with each poll): once in 20 s, in place.
   sampleHubSoon(c.db, c.home.root, c.cfg.budget, now);
 
@@ -384,15 +388,15 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
       });
     }
   // Where each ticket runs (src/machines/machines.ts): an enabled machine with room and the labels it needs. Each
-  // machine has its own workers: this one maxWorkers, each worker machine its own max_workers on top (machineCap).
+  // machine has its own workers: this one maxWorkers (or its own lower cap), each worker machine its own max_workers on
+  // top (workerCaps); a machine that gets no work has none.
   const machines = listMachines(c.db);
   const onMachine = runningOn(c.db);
   const nodes = machines.filter((m) => m.kind === "node");
   const away = new Set(runningAway(c.db));
-  let hubFree = c.cfg.maxWorkers - (running - away.size);
-  let room =
-    Math.max(0, hubFree) +
-    nodes.filter((m) => !noWork(m)).reduce((n, m) => n + Math.max(0, machineCap(m, c.cfg.maxWorkers) - (onMachine.get(m.name) ?? 0)), 0);
+  const caps = workerCaps(machines, c.cfg.maxWorkers);
+  let hubFree = caps.filter((x) => x.local).reduce((n, x) => n + x.cap, 0) - (running - away.size);
+  let room = Math.max(0, hubFree) + caps.filter((x) => !x.local).reduce((n, x) => n + Math.max(0, x.cap - (onMachine.get(x.name) ?? 0)), 0);
   const repoRoom = new Map<string, number>();
   // A PR being opened, or waiting for a checkout to open, goes first: each keeps a checkout it may use from new work.
   const kept = openingsAwaitingCheckout({ db: c.db, home: c.home }, now);
@@ -812,6 +816,33 @@ function startOnNode(
     );
     return false;
   }
+}
+
+const PROCESS_SWEEP_MS = 5 * 60_000;
+/** How long after a run ends its processes are its worker's to stop: after that, the sweep stops them. */
+const PROCESS_GRACE_MS = 2 * 60_000;
+let processesSweptAt = Number.NEGATIVE_INFINITY;
+
+/** Stops the processes of runs on this machine that ended more than PROCESS_GRACE_MS ago, at most once every
+ *  PROCESS_SWEEP_MS: what a worker that died couldn't stop itself. Never waits and never throws. */
+function leftoverProcessesSoon(c: ConductorCtx, now: number): void {
+  if (now - processesSweptAt < PROCESS_SWEEP_MS && now >= processesSweptAt) return;
+  processesSweptAt = now;
+  sweepRunProcesses((ticket, epoch) => {
+    const w = workers.get(c.db, { ticket, epoch });
+    return !!w?.ended_at && now - w.ended_at >= PROCESS_GRACE_MS && (w.machine ?? LOCAL) === LOCAL;
+  })
+    .then((gone) => {
+      if (gone.length)
+        c.log.info(
+          "conductor.leftovers",
+          `stopped ${gone.length} process(es) that runs which ended left running: ${gone
+            .slice(0, 5)
+            .map((p) => `${p.ticket} run ${p.epoch}: ${redact(p.command.slice(0, 60))}`)
+            .join("; ")}`,
+        );
+    })
+    .catch(() => {});
 }
 
 /** Runs `tick` every cfg.tickMs until `signal` aborts. Logs a one-line summary whenever something happened. */

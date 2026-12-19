@@ -219,7 +219,7 @@ A server that signs in with OAuth uses Radar's sign-in on every harness, never o
 A round is a run of an agent on the pull request's own branch, to answer a review, fix a failing check or resolve a conflict. `radar pr show --pr <o/r#n>` (or the **Pull requests** page) says what it waits on. The usual reasons:
 
 - **It isn't shepherded** (Radar only reads and shows it). While **Shepherd new PRs** is off, a banner on Home and the Pull requests page says so, with a button to switch it back on. `radar pr shepherd on <o/r#n>` turns it on for one.
-- **Its finding is of a kind it doesn't act on.** [`prShepherdOn`](/docs/reference/config#prshepherdon) (reviews, checks, conflicts, all three by default), or the PR's own list (`radar pr shepherd on <o/r#n> --on reviews,checks`), says which start a round.
+- **Its finding is of a kind it doesn't act on.** [`prShepherdOn`](/docs/reference/config#prshepherdon) (reviews, checks and conflicts by default; behind, a base that must be up to date has moved on with no conflict, only when you add it), or the PR's own list (`radar pr shepherd on <o/r#n> --on reviews,checks`), says which start a round.
 - **Its stream is held with `--all`.** Its waiting text starts with `held:`, and `radar stream resume <name>` ends it.
 - **Radar is waiting for you to decide**: a round said the work is already done, or the change is already on its base (merged another way, or superseded by another PR). Your inbox asks whether to close it.
 

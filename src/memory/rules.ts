@@ -17,7 +17,7 @@ import * as searchDocs from "../data/tables/search.ts";
 import { isPerson } from "../lib/actor.ts";
 import { newId } from "../lib/ids.ts";
 import { nowMs } from "../lib/time.ts";
-import { isRef, MemoryError } from "./notes.ts";
+import { MemoryError, refsProblem } from "./notes.ts";
 import { index } from "./search.ts";
 
 export const RULE_STATUSES = ["candidate", "proposed", "accepted", "retired"] as const;
@@ -103,7 +103,8 @@ export function createRule(db: Db, actor: Actor, r: NewRule): Rule {
   if (!validScope(scope)) throw new MemoryError(`scope ${scope}: global, project:<x>, repo:<x>, voice:<x> or path:<glob>`);
   if (!RULE_SOURCES.includes(r.source)) throw new MemoryError(`source is one of ${RULE_SOURCES.join(", ")}`);
   if (r.strength && !STRENGTHS.includes(r.strength)) throw new MemoryError(`strength is ${STRENGTHS.join(", ")}`);
-  for (const e of r.evidence ?? []) if (!isRef(e)) throw new MemoryError(`${e} isn't a ref (kind:id)`);
+  const bad = refsProblem(r.evidence ?? [], "evidence");
+  if (bad) throw new MemoryError(bad);
   // What you rule on can start accepted; nothing an agent infers can.
   const status = r.status ?? (r.source === "explicit_ruling" && isHuman(actor) ? "accepted" : "candidate");
   if (status === "accepted" && !isHuman(actor) && r.source !== "imported")
