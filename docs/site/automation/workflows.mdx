@@ -1,6 +1,6 @@
 ---
 title: Stage rules
-description: Choose which agent role does each step of the work for a workstream or a repo, with rules on what's failing, and see what each step costs.
+description: Choose which kind of agent handles each step of the work.
 ---
 
 Work in Radar moves through steps: an agent builds the change, two more review it, another fixes the pull request until it's green, and one steps back when the fixes stop converging. **Stage rules** let you, or Radar, choose which kind of agent does each of those steps for one workstream or repo, so a narrow, cheap agent can do the jobs that don't need a general one. A named set of them is a workflow to the `radar workflow` command. To draw a whole process of your own (what starts it, each step, where you decide), see [Workflows](/docs/automation/flows) instead.

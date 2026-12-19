@@ -1,6 +1,6 @@
 ---
 title: Where your data goes
-description: What stays on your machine, what each AI model provider, git host and connected service receives, what waits for your OK, and how to control each one.
+description: What stays on your computer, what goes where, and how to control it.
 ---
 
 Radar keeps what it knows in one folder on your computer. Data leaves it only to go to places you set up: the AI model your agents run on, the git host your code lives on, and the services you connect, such as Slack or Google Drive. Radar itself sends none of your data to its makers or anyone else: no telemetry, no usage statistics, no update checks. Once a day Radar downloads public lists of AI models and their benchmark scores (from Epoch AI, OpenRouter and models.dev), to learn which model suits which work; those requests carry nothing of yours. The AI coding tools Radar starts report their token usage to Radar over a port on your own computer, which Radar keeps in its folder ([where the numbers come from](/docs/insights/usage#where-the-numbers-come-from)); for those runs, Codex's own usage metrics, which go to OpenAI by default, are turned off.

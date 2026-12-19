@@ -8,28 +8,40 @@
 
 <p align="center"><a href="https://radar-agent.dev"><b>radar-agent.dev</b></a> · <a href="https://radar-agent.dev/docs/quickstart">Quickstart</a> · <a href="https://radar-agent.dev/docs">Docs</a> · <a href="https://radar-agent.dev/docs/changelog">Changelog</a></p>
 
-Describe a piece of work once: its steps, and the decisions between them. Radar gives each step to an AI agent, a script or a person, follows it through, and brings you the calls you choose to keep. It can be the way your team answers a customer, a Monday review, a release, or building software, which Radar does out of the box. If a tool can reach it, a workflow can run it.
+Radar is a team of AI agents that does work for you. You explain how a job should go, the way you'd explain it to a new hire: the steps, and when to come and ask you. Radar hands each step to an agent, checks the result, and only stops to ask you about the decisions you want to make yourself.
+
+Out of the box, it knows how to build software. You can also teach it to answer customers, run your Monday review or prepare a release. If there's a tool for it, Radar can use it.
 
 <p align="center"><img src="assets/docs/gifs/replay.gif" alt="A recorded run of a workflow called Fix a customer's records: a customer writes in about VAT charged twice; a researcher agent finds a tax rule that applied VAT twice on 14 invoices; a coder agent writes a correction; a reviewer agent checks it; the run pauses, amber, until you answer that you ran it; a rule sees the customer was affected; a writer agent drafts a reply in your voice; the run pauses again until you say send it" width="540"></p>
 <p align="center"><sub>A recorded run of one workflow, for a fictional shop: agents do the steps that need judgement, a rule decides whether the customer is told, and the run waits, amber, at the two questions kept for you.</sub></p>
 
-**You set the shape.** A workflow is a picture of how you want the work done: what starts it, each step, what happens when one goes wrong, and where a person decides. Draw it on the Flow page or describe it to Radar; change a step and every future run follows. Radar's own way of building software is one, built in.
+**You decide how the work goes.** Write down how a job should go, once, like a checklist for a new hire. Radar calls it a workflow. Draw it on the Flow page or just describe it to Radar. Change a step, and every run after that follows the new way. Radar's own way of building software is one, built in.
 
-**You choose how much waits for you.** Turn it up and Radar runs whole processes end to end; turn it down and it drafts while you decide. Either way it stops at the line you drew, and it can't move that line itself.
+**You decide what needs your OK.** Let Radar run a whole process by itself, or have it draft things for you to approve. It can never give itself more freedom than you allowed.
 
 <p align="center"><img src="assets/docs/gifs/checkpoints.gif" alt="Six settings, each with its choices and default: work Radar plans for a workstream, a question in a workflow, a message other people will read, finished code, Radar changing its own workflows, Radar improving its roles. The presets Hands on, Radar's defaults and Hands off change how many of the six wait for you" width="720"></p>
 
-**It reaches what you connect.** AI coding tools, models, where your code lives, Slack, Google, Intercom, Linear, any MCP server, plugins with new skills and steps, and more computers. Each connects once, in Radar, and every workflow can use it. Radar itself is a small core and ten modules, any one of which can be taken out.
+**It works with the tools you already use.** AI coding tools, GitHub, Slack, Google, Intercom, Linear and more. Connect each one once, and every workflow can use it.
 
 <p align="center"><img src="assets/docs/gifs/plugs.gif" alt="What plugs into Radar around its core: AI coding tools, models, where your code lives, services and MCP servers, workflow steps, plugins, modules and other computers, each opening to its list" width="720"></p>
 
-**It gets better on evidence.** Every step of every workflow is measured. Replay past runs through a new version or send it a share of new runs before it goes live, and run Radar's own development loop as a workflow in shadow beside its code. Radar tunes its own agents the same way and tells you with the numbers, as far as you allow.
+**It gets better, and shows you the proof.** Radar measures how every step goes. Before it changes how it works, it tries the change on real work first. It keeps only what does better, and shows you the numbers.
 
 <p align="center"><img src="assets/docs/gifs/shadow.gif" alt="Radar's development workflow deciding beside its code on 14 pull request rounds: at the live limit of 3 rounds it agrees on all 14; moved to 2 it agrees on 10, each difference listed; at 4 it agrees on 12" width="720"></p>
 
-As it goes, Radar builds up what it knows about your world (your code, your decisions, how you like things done, what your team and customers say), and it records every step on your machine, so you can see what it did, what it cost and where your data went.
+Along the way, Radar learns how you work: your code, your decisions, how you like things done, and what your team and customers say. And it writes down every step on your machine, so you can always see what it did, what it cost and where your data went.
 
-For developers: Radar drives **Claude Code**, **Codex**, **[pi](https://github.com/earendil-works/pi)** and **Grok Build** on a subscription, an API key or a model you run, on this machine or your others. A scheduler in plain code (no model) starts each task when its blockers are done, in its own working copy from a fixed pool; reviewer agents (up to two, on different models) and a verifier check the work before you see it; pull requests are followed to merge; every action an agent takes passes a guardrail first; and your MCP servers are signed in once, in Radar, not in each tool. It's a small core plus ten modules (services, ingest, self-checks, the self-improvement loop, agent tools, stage rules, workflows, plugins, issue trackers, task matching) that can each be taken out. Apache 2.0, one runtime dependency, no telemetry.
+**For developers.** Radar drives **Claude Code**, **Codex**, **[pi](https://github.com/earendil-works/pi)** and **Grok Build**, on a subscription, an API key or a model you run yourself.
+
+- A scheduler in plain code, with no AI in it, starts each task once the tasks it waits for are done.
+- Each task works in its own copy of your repo, taken from a fixed pool and reused.
+- Up to two reviewer agents, on different models, check the work before you see it. A third checks every problem they report.
+- Radar follows each pull request through its checks and comments until you merge it.
+- Radar is a small core plus ten modules, and you can take any module out.
+- Every action an agent takes passes a guardrail in plain code first.
+- Your MCP servers sign in once, in Radar, not once in every tool.
+
+Apache 2.0, one runtime dependency, no telemetry.
 
 [![CI](https://github.com/radar-agent/radar/actions/workflows/ci.yml/badge.svg)](https://github.com/radar-agent/radar/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) ![Node 26 LTS](https://img.shields.io/badge/node-26%20LTS-brightgreen) ![TypeScript 7](https://img.shields.io/badge/TypeScript-7-blue) ![Runtime dependencies: 1](https://img.shields.io/badge/runtime%20deps-1%20(TypeBox)-brightgreen) ![No telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
 

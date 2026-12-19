@@ -1,6 +1,6 @@
 ---
 title: Worker machines
-description: Let another computer run agents for this one, so more work happens at once, while your logins, keys and the final say stay on this machine.
+description: Let another computer run agents for this one, so more work happens at once.
 ---
 
 When one computer can't run as many agents as you'd like, a worker machine lends another. It takes tasks from the same queue, runs them on its own processor and disk, and sends every result back to your main machine, where it's checked and turned into a pull request as usual. Your git host login and your stored secrets never leave the main machine.
