@@ -8,9 +8,14 @@ import { fails } from "../forge/forge.ts";
 import type { Config, ShepherdTrigger } from "../lib/config.ts";
 
 export type Item = { key: string; kind: "conflict" | "behind" | "check" | "thread" | "review"; text: string; fp?: string };
-/** A read as the follower keeps it: the forge's overall check state (`rollup`) and whether it lists more checks than it
- *  read (`moreChecks`) ride along. */
-export type Read = PrSnap & { rollup?: string | null; moreChecks?: boolean };
+/** A conflict with the base the git host doesn't see, found by a module (PR_CLASHES): the two merge cleanly, but can't
+ *  both go as they are (a migration that now sorts before one the base gained). `key` names it, stable while it stands. */
+export type Clash = { key: string; text: string };
+/** A read as the follower keeps it: the forge's overall check state (`rollup`), whether it lists more checks than it
+ *  read (`moreChecks`), and the conflicts the forge doesn't see (`clashes`) ride along. */
+export type Read = PrSnap & { rollup?: string | null; moreChecks?: boolean; clashes?: Clash[] };
+/** In conflict with its base: by the forge, or by a clash it doesn't see. */
+export const conflicts = (p: Read): boolean => p.mergeable === "CONFLICTING" || p.mergeState === "DIRTY" || !!p.clashes?.length;
 /** What became of each finding handed to rounds, by item key (the `pr_items` table). */
 export type Ledger = Map<string, { rounds: number; disposition: string | null }>;
 
@@ -81,6 +86,29 @@ export function verdicts(p: PrSnap, viewer?: string): Map<string, Review> {
   return out;
 }
 
+/** An open thread someone with standing in the repo opened: feedback until resolved, or signed off. */
+export const openThread = (t: Thread): boolean => !t.isResolved && !t.isOutdated && !!t.comments[0] && counts(t.comments[0]);
+/** An open thread its opener has signed off: someone answered it, and the opener approved the PR after that answer. */
+export function signedOff(p: PrSnap, t: Thread): boolean {
+  const opener = t.comments[0];
+  const last = lastCounted(t);
+  if (!opener || !last || last.author === opener.author) return false;
+  const v = verdicts(p).get(opener.author);
+  const approved = v?.state === "APPROVED" ? instant(v.at) : null;
+  const answered = instant(last.at);
+  return approved !== null && answered !== null && approved > answered;
+}
+/** A forge's timestamp in epoch ms, or null when it has none. */
+const instant = (at: string): number | null => {
+  try {
+    return Temporal.Instant.from(at).epochMilliseconds;
+  } catch {
+    return null;
+  }
+};
+/** The threads that still hold a PR in feedback: open, and not signed off by their opener. */
+export const feedbackThreads = (p: PrSnap): Thread[] => p.threads.filter((t) => openThread(t) && !signedOff(p, t));
+
 /** Everything on a PR that needs a worker, each with a stable key (a new commit or a new comment makes a new key). */
 export function workItems(p: Read, viewer: string): Item[] {
   const items: Item[] = [];
@@ -91,7 +119,14 @@ export function workItems(p: Read, viewer: string): Item[] {
       kind: "conflict",
       text: `Merge conflict with ${p.baseRef}: rebase onto ${p.baseRef} (never merge it in) and resolve.`,
     });
-  else if (p.mergeState === "BEHIND")
+  for (const x of p.clashes ?? [])
+    items.push({
+      key: `clash:${x.key}:${p.headSha}`,
+      fp: `clash:${x.key}`,
+      kind: "conflict",
+      text: `Conflicts with ${p.baseRef} where git sees none: ${x.text} Rebase onto ${p.baseRef} (never merge it in) and fix it.`,
+    });
+  if (p.mergeState === "BEHIND" && !conflicts(p))
     items.push({
       key: `behind:${p.headSha}`,
       fp: "behind",
@@ -113,7 +148,7 @@ export function workItems(p: Read, viewer: string): Item[] {
       text: `A check is failing (one beyond the first 100 listed): ${p.url}/checks`,
     });
   for (const t of p.threads) {
-    if (!threadIsWork(t, viewer)) continue;
+    if (!threadIsWork(t, viewer) || signedOff(p, t)) continue;
     const opener = t.comments[0] as Thread["comments"][number];
     const last = lastCounted(t) as Thread["comments"][number];
     const where = t.path ? `${t.path}${t.line ? `:${t.line}` : ""}` : "the PR";
