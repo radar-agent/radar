@@ -38,7 +38,7 @@ const shadows = (s: Sim) =>
     ...(JSON.parse(r.payload) as { at: string; chose: string; graph: string | null; same: boolean; version: number }),
   }));
 
-test("the development workflow ships once, checks clean, starts from nothing, and its nodes stay in it", () => {
+test("the development workflow ships once, checks clean, starts from nothing, and its nodes go elsewhere with a ticket", () => {
   const s = fresh();
   assert.equal(shipDevelopment(s.db, s.w.home), true);
   assert.equal(shipDevelopment(s.db, s.w.home), false, "once");
@@ -61,11 +61,48 @@ test("the development workflow ships once, checks clean, starts from nothing, an
         },
         { why: "x" },
       ),
-    (e: Error) => e instanceof Error && /belong in the development workflow/.test(e.message),
+    (e: Error) => e instanceof Error && /land: it acts on a ticket/.test(e.message),
+  );
+  // Given a ticket, a PR's nodes are any workflow's: one that watches a ticket's PR and steps back when asked.
+  const watcher = {
+    radar: FORMAT,
+    title: "Watch a ticket's PR",
+    inputs: { ticket: { type: "text", about: "the ticket whose PR to watch" } },
+    nodes: {
+      start: { type: "core/start@1" },
+      watch: { type: "core/pr-watch@1", after: ["start.fired"], inputs: { ticket: { expr: "input.ticket" } } },
+      decide: { type: "core/step-back@1", after: ["watch.findings"], inputs: { ticket: { expr: "input.ticket" } } },
+    },
+    ends: {
+      merged: ["watch.merged"],
+      closed: ["watch.closed", "watch.handed-back"],
+      stepped: ["decide.round", "decide.finding-back", "decide.check-failing", "decide.budget"],
+    },
+  };
+  assert.equal(saveWorkflow(s.db, s.w.home, ME, "pr-watcher", watcher, { why: "x" }).version, 1);
+  // The review gate reads a hand-back: it needs a core/work node before it.
+  assert.throws(
+    () =>
+      saveWorkflow(
+        s.db,
+        s.w.home,
+        ME,
+        "gate-alone",
+        {
+          ...watcher,
+          nodes: {
+            start: { type: "core/start@1" },
+            review: { type: "core/gate-review@1", after: ["start.fired"], inputs: { ticket: { expr: "input.ticket" } } },
+          },
+          ends: { done: ["review.pass", "review.round", "review.step-back", "review.unreviewed", "review.lost"] },
+        },
+        { why: "x" },
+      ),
+    (e: Error) => /put a core\/work node before it/.test(e.message),
   );
 });
 
-test("each decision the code makes is answered by the live development workflow; a changed limit shows where it differs", () => {
+test("each decision the code makes is answered by the live development workflow beside it; a changed limit shows where it differs", () => {
   const s = fresh();
   assert.equal(decide(s.db, "gate", "rd-a", { blockedBefore: 2, back: false }), "step-back");
   assert.equal(shadows(s).length, 0, "no development workflow yet: nothing to compare");
@@ -97,7 +134,8 @@ test("each decision the code makes is answered by the live development workflow;
   assert.deepEqual([r.decisions, r.differ], [6, 2]);
   assert.equal(r.by.find((x) => x.at === "gate")?.differ, 1);
   assert.equal(r.differences[0]?.ticket, "rd-b", "newest first");
-  assert.match(shadowText(r, 14), /6 decisions, 2 where the development workflow would have chosen differently/);
+  assert.equal(r.graph, 0, "the code made all six");
+  assert.match(shadowText(r, 14), /6 decisions \(6 by the code, the development workflow answering beside\), 2 where the two differ/);
   assert.equal(LOOP_DEFAULTS.gate.rounds, 2);
 });
 

@@ -88,6 +88,7 @@ import { loadRole } from "../roles/roles.ts";
 import { startBlock } from "../tasks/autonomy.ts";
 import { driveTick } from "../tasks/drive.ts";
 import { endWorker, handOnUnansweredStops } from "../tasks/finish.ts";
+import { LOOP_RUNNERS } from "../tasks/loop.ts";
 import { chooseRole, type RoleChoice } from "../tasks/stage-roles.ts";
 import { listStreams, StreamRoom } from "../tasks/streams.ts";
 import { claim, readyTickets, release, staleClaims, type Ticket } from "../tasks/tickets.ts";
@@ -181,6 +182,16 @@ const heldNoted = new Map<string, number>();
 const routeNoted = new Map<string, string>();
 const capNoted = new Set<string>();
 
+/** Moves the development loop's runners: what a workflow runs in place of the code (the flows module). */
+function loopPass(c: ConductorCtx): void {
+  for (const r of LOOP_RUNNERS.list())
+    try {
+      r.pass?.(c);
+    } catch (e) {
+      c.log.warn("loop_runner_failed", `${r.id}: ${(e as Error).message}`);
+    }
+}
+
 export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> {
   const actor = c.actor ?? "conductor";
   const pc = { db: c.db, home: c.home, log: c.log, actor, budget: c.cfg.budget };
@@ -200,6 +211,8 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     policy,
     now,
   );
+  // The development loop's runners (a workflow per ticket, the flows module) move first, so what they queue starts now.
+  loopPass(c);
   // Docker's disk, checked while runs fill it, not only when one ends (detached; once in ten minutes: src/pool/docker.ts).
   dockerBudgetSoon(pc, now);
   // What runs that ended left running here (src/lib/run-processes.ts): once in five minutes, in the background.
@@ -565,6 +578,8 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   // 4. News about what isn't happening (src/tasks/drive.ts): streams with nothing going, chains whose blocker
   // isn't moving, planned work parked, holds past their date. Plain code; it wakes the lead only where the level says.
   driveTick(c, now);
+  // Again after claiming, so a ticket claimed in this tick has its loop's run from it.
+  if (report.started.length) loopPass(c);
   return report;
 }
 

@@ -13,3 +13,5 @@ roles: [lead]
 ## Change one
 
 `radar workflow set <name> --stage <stage>=<role> [when state=<a,b> checks=<re> labels=<a,b> title=<re>]… [--streams a] [--repos x] --why "…"`. Rules are tried in order and the first that matches runs. `radar workflow states <stage>` lists the states a rule may test, such as a PR's conflict, behind, failing or threads. `radar workflow history` and `radar workflow restore` undo a change. A locked workflow is the person's.
+
+The same workflow chooses who runs its streams' and repos' development loop for new tickets: `--loop graph` (a run of the development workflow, the default), `code`, or `shadow` (the code, with the workflow answering beside it); `--development <flow>` names a copy of `development` to run instead; `default` unsets either.

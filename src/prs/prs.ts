@@ -51,6 +51,7 @@ import { AI_ATTRIBUTION } from "../policy/policy.ts";
 import { slotAt, slotEnv } from "../pool/pool.ts";
 import { findRepo, ignoresCheck, landing, listRepos, type Repo } from "../pool/repos.ts";
 import { resolveEnv, stepEnv } from "../pool/steps.ts";
+import { LOOP_RUNNERS, limitsFor, loopOwner } from "../tasks/loop.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import { STAGE, stageOf } from "../tasks/stages.ts";
 import type { Ticket } from "../tasks/tickets.ts";
@@ -464,6 +465,13 @@ export function syncPrs(c: PrCtx): SyncReport {
   }
   // Merged PRs waiting on the base build of their merge commit.
   followBaseBuilds(c, actor);
+  // A workflow that runs a PR's ticket's loop reads what was just read now, as the code's rounds are queued in the read.
+  for (const r of LOOP_RUNNERS.list())
+    try {
+      r.pass?.(c);
+    } catch (e) {
+      c.log.warn("loop_runner_failed", `${r.id}: ${(e as Error).message}`);
+    }
   return report;
 }
 
@@ -495,8 +503,13 @@ function leftRed<T extends PrSnap>(snap: T, repo: Repo): T {
 
 function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: string, repo: Repo, report: SyncReport) {
   const done = handled(c.db, row.key);
+  // A workflow that runs the PR's ticket's loop decides its step-backs and queues its rounds (its nodes call stepBack
+  // and queueFollowerRound); its limits say what starts a round and when a finding goes to the lead.
+  const owned = row.shepherd && row.ticket ? loopOwner(c.db, row.ticket) !== null : false;
+  const limits = limitsFor(c.db, row.ticket, "pr", { on: triggersOf(row, c.cfg) });
+  const on = (limits.on.length ? limits.on : triggersOf(row, c.cfg)) as ShepherdTrigger[];
   // Findings of kinds that don't start rounds on this PR are shown, and nothing is spent on them.
-  const a = actionable(snap, viewer, done, triggersOf(row, c.cfg), failingUpstream(c.db, row));
+  const a = actionable(snap, viewer, done, on, failingUpstream(c.db, row));
   const { unworked } = a;
   const worked = a.items;
   const items: Item[] = [];
@@ -546,7 +559,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   const over: Item[] = [];
   const steppingBack = openStepBack(c.db, row.key) !== null;
   for (const i of worked) {
-    if (!steppingBack && (done.get(i.key)?.rounds ?? 0) >= 2) over.push(i);
+    if (!steppingBack && (done.get(i.key)?.rounds ?? 0) >= limits.escalateAfter) over.push(i);
     else items.push(i);
   }
   if (over.length) escalate(c, actor, row, snap, over, report);
@@ -558,7 +571,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   // rounds run meanwhile never count toward a step-back once the label comes off.
   const held = (snap.labels ?? []).filter((l) => c.cfg.stepBackSkip.includes(l));
   noteHeld(c.db, actor, row, snap, held);
-  const back = items.length ? stepBack(c.db, actor, row, snap, items, repo, c.cfg.stepBackSkip) : null;
+  const back = items.length && !owned ? stepBack(c.db, actor, row, snap, items, repo, c.cfg.stepBackSkip) : null;
   // A round the follower queued that no worker has run has nothing left to work on: back to the backlog.
   if (
     !items.length &&
@@ -600,11 +613,33 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
     if (status.awaits) noteWaiting(c.db, actor, row, snap, status.awaits, a);
     return;
   }
-  // Queue a round, unless one is already queued or running (it'll pick up the rest next time), on this ticket or on
-  // any other working the PR's branch.
+  if (owned) return;
+  queueFollowerRound(c.db, actor, row, snap, items, repo, report);
+}
+
+/** Whether a round could be queued on the PR now: nothing works its branch. */
+export function roundCanQueue(db: Db, row: PrRow, snap: PrSnap): boolean {
+  const t = row.ticket ? getTicket(db, row.ticket) : null;
+  if (t && t.status === "in_progress") return false;
+  return !tickets.exists(db, { status: "in_progress", branch: snap.headRef, repo: row.repo ?? "" });
+}
+
+/** Queues the follower's round on `items` (the PR's latest read), unless one is already queued or running (it'll pick
+ *  up the rest next time), on the PR's ticket or on any other working its branch. Returns the round's ticket, or null
+ *  when one runs already. */
+export function queueFollowerRound(
+  db: Db,
+  actor: Actor,
+  row: PrRow,
+  snap: PrSnap,
+  items: Item[],
+  repo: Repo,
+  report?: Pick<SyncReport, "queued">,
+): Ticket | null {
+  const c = { db };
   let t = row.ticket ? getTicket(c.db, row.ticket) : adoptExisting(c.db, row, repo);
-  if (t && t.status === "in_progress") return;
-  if (tickets.exists(c.db, { status: "in_progress", branch: snap.headRef, repo: repo.name })) return;
+  if (t && t.status === "in_progress") return null;
+  if (tickets.exists(c.db, { status: "in_progress", branch: snap.headRef, repo: repo.name })) return null;
   const alreadyQueued = t?.status === "todo";
   const round = roundsRun(c.db, row.key) + 1;
   const text = brief(snap, items, round);
@@ -649,8 +684,9 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   for (const i of items) prItems.markPending(c.db, row.key, i.key, nowMs(), i.fp ?? null);
   if (!alreadyQueued) {
     event(c.db, actor, "pr_round_queued", t.id, { pr: row.key, round, items: items.map((i) => i.key) });
-    report.queued.push(row.key);
+    report?.queued.push(row.key);
   }
+  return getTicket(c.db, t.id);
 }
 
 /** Findings that survived two rounds, set aside and put to the lead in one ask: "try once more" (any guidance goes to

@@ -19,6 +19,14 @@ export type When = Static<typeof When>;
 export const Rule = Type.Object({ role: Type.String(), when: Type.Optional(When) });
 export type Rule = Static<typeof Rule>;
 
+/** Who runs the development loop for the workflow's streams and repos, and which development workflow (a flow) its
+ *  tickets run; unset: the next workflow that says, else the graph and `development`. */
+export const Loop = Type.Object({
+  mode: Type.Optional(Type.Union([Type.Literal("code"), Type.Literal("shadow"), Type.Literal("graph")])),
+  development: Type.Optional(Type.String()),
+});
+export type Loop = Static<typeof Loop>;
+
 export const WorkflowRow = Type.Object({
   name: Type.String(),
   version: Type.Integer(),
@@ -27,6 +35,7 @@ export const WorkflowRow = Type.Object({
   streams: Type.Array(Type.String()),
   repos: Type.Array(Type.String()),
   stages: Type.Record(Type.String(), Type.Array(Rule)),
+  loop: Loop,
   locked: Type.Integer(),
   off: Type.Integer(),
   created_by: Type.String(),
@@ -40,7 +49,7 @@ export type WorkflowInsert = InsertOf<
   "name" | "version" | "title" | "created_by" | "created_at" | "updated_by" | "updated_at"
 >;
 
-export const table = defineTable({ name: "workflows", row: WorkflowRow, key: ["name"], json: ["streams", "repos", "stages"] });
+export const table = defineTable({ name: "workflows", row: WorkflowRow, key: ["name"], json: ["streams", "repos", "stages", "loop"] });
 
 export const get = (db: Db, name: string): WorkflowRow | undefined => table.get(db, { name });
 export const list = (db: Db): WorkflowRow[] => table.list(db, {}, { order: [["name", "asc"]] });

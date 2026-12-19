@@ -8,24 +8,10 @@
 // database (compiling the context, the claim, the review gate, the PR) happens on the hub; the checkout, the agent and
 // the stuck detector run where the code is.
 
-import { forgeRepo } from "../forge/hosts.ts";
 import { MEDIA_BRANCH } from "../forge/media.ts";
-import { forgeAdapter } from "../forge/registry.ts";
-import { forgeFor } from "../forge/router.ts";
-import {
-  type GateResult,
-  gate,
-  passNote,
-  REVIEW_TIMEOUT_MS,
-  type Reviewers,
-  realReviewers,
-  roundBrief,
-  VERIFY_TIMEOUT_MS,
-  workBase,
-} from "../review/gate.ts";
+import { gateReviewers, hookRound, LAND_ROUNDS, landPassed, runGate } from "./steps.ts";
 
-/** Who reviews a worker's change in the gate: the real reviewers; incident replays put their own here. */
-export const gateReviewers = { make: realReviewers };
+export { gateReviewers, hookRound, LAND_ROUNDS, landPassed };
 
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -33,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Actor, Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
-import { eventCount, handedBack as handedBackRun, lastHandback, lastStuckStop } from "../data/queries/conductor.ts";
+import { handedBack as handedBackRun, lastHandback, lastStuckStop } from "../data/queries/conductor.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
@@ -43,7 +29,6 @@ import { QUICK_CRASH_MS, quickAgain } from "../harness/holds.ts";
 import { harnessByName } from "../harness/index.ts";
 import { hookEnv, StreamFold } from "../harness/kit.ts";
 import { mcpFor } from "../harness/mcp.ts";
-import { isSmall } from "../harness/pick.ts";
 import { adapter } from "../harness/registry.ts";
 import { parseRoute } from "../harness/routes.ts";
 import { wrap } from "../harness/transcript.ts";
@@ -56,24 +41,21 @@ import { local, nowMs } from "../lib/time.ts";
 import { markUnhealthy, unhealthy } from "../machines/health.ts";
 import { listMachines } from "../machines/machines.ts";
 import { recentSteps } from "../policy/stuck.ts";
-import { LandError, type Landed, landTicket } from "../pool/land.ts";
-import { ensureDeps, PoolFull, releaseSlot, type Slot, slotEnv, slotOfTicket, withCheckout } from "../pool/pool.ts";
-import { findRepo, landedBy, landing, type Repo } from "../pool/repos.ts";
+import { ensureDeps, releaseSlot, type Slot, slotEnv, slotOfTicket } from "../pool/pool.ts";
+import { findRepo } from "../pool/repos.ts";
 import { prepareCheckout, resolveEnv, SetupFailed, STEP_TIMEOUT, stepEnv } from "../pool/steps.ts";
-import { pushFastForward } from "../pool/trunk.ts";
-import { openTicketPr, PUSH_TIMEOUT_MS } from "../prs/prs.ts";
 import { loadRole } from "../roles/roles.ts";
 import { endWorker, finish, stopRequest, type WorkerCtx } from "../tasks/finish.ts";
-import { decide, LOOP_DEFAULTS } from "../tasks/loop.ts";
+import { type LoopPlace, loopOwner } from "../tasks/loop.ts";
 import { riskOf } from "../tasks/risk.ts";
-import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
+import { getTicket, type Ticket } from "../tasks/tickets.ts";
 import { LiveTracker } from "../usage/live-context.ts";
 import { paneTitle } from "./conductor.ts";
 import { doneInReply, handBackFromReply } from "./handback.ts";
 import { askSetup } from "./person-asks.ts";
 import { runScript } from "./script.ts";
 import { silence } from "./silence.ts";
-import { checkChange, escalate, movesUp, routeOfRun, specOf } from "./small.ts";
+import { escalate, routeOfRun } from "./small.ts";
 import type { Beat, RunEnd, WorkerApi } from "./worker-api.ts";
 
 export type { WorkerCtx };
@@ -201,8 +183,10 @@ export function finishRun(
   }
   // An agent stopped for lingering after it handed back still handed back: its hand-back goes on.
   if (pending && (!e.stopped || e.stopKind === "idle") && e.cwd) {
-    const p = pending as { handoff: string };
-    if (runGate(c, id, epoch, e.cwd, p.handoff, beat, log)) return;
+    const place: LoopPlace = { ticket: id, epoch, cwd: e.cwd, handoff: (pending as { handoff: string }).handoff, beat, log, spent: false };
+    // A workflow that runs the ticket's loop takes its hand-back; otherwise the code's steps run.
+    if (loopOwner(c.db, id)?.handBack?.(c, place)) return;
+    if (runGate(c, place)) return;
   }
   // The machine couldn't ready the checkout (its setup, services or health check): not the agent's fault, so no
   // attempt is spent. Blamed on the ticket's branch, only the ticket waits; blamed on the machine, the machine is ruled
@@ -352,256 +336,8 @@ export function finishRun(
   if (!after) endWorker(c.db, id, epoch, "done");
 }
 
-/** Runs the gate on a worker's code and hands the ticket on: to the person (passed), back as a round (blocking
- * findings), or parked behind a step-back. Returns false when there was nothing to do (the agent never got there). */
-function runGate(c: WorkerCtx, id: string, epoch: number, cwd: string, handoff: string, beat: (ms?: number) => void, log: Logger): boolean {
-  const t = getTicket(c.db, id);
-  const repo = t?.repo ? findRepo(c.db, t.repo) : null;
-  if (!t || !repo || t.status !== "in_progress" || t.claim_epoch !== epoch) return false;
-  // The gate runs synchronously, so the worker's heartbeat timer can't fire while it does: promise the lease past each
-  // step before it starts (the reviewers, then each verification), however many findings there are.
-  const margin = 5 * 60_000;
-  beat(2 * REVIEW_TIMEOUT_MS + margin);
-  const real = gateReviewers.make(c, t);
-  const reviewers: Reviewers = {
-    // the first two models in the code-reviewer's routes that can run
-    review: (o) => {
-      beat(2 * REVIEW_TIMEOUT_MS + margin);
-      return real.review(o);
-    },
-    verify: (o) => {
-      beat(VERIFY_TIMEOUT_MS + margin);
-      return real.verify(o);
-    },
-  };
-  // Code checks first, before any model reads the change (src/conductor/small.ts): the commits are on the ticket's
-  // branch, and a planned change stays inside its plan. A miss goes straight back; a small model's second miss, or
-  // one blocked review below, moves the ticket to a frontier model, as does other work that moves up (MOVE_UP) on its
-  // second failure.
-  const ran = routeOfRun(c.db, id, epoch);
-  const small = ran ? isSmall(c.cfg, ran) : false;
-  const up = ran ? movesUp(c, id, ran) : false;
-  const problems = checkChange(cwd, t, workBase(cwd, repo, t), specOf(c.db, id));
-  if (problems.length) {
-    event(c.db, "radar", "check_failed", id, { epoch, problems });
-    const misses = eventCount(c.db, "check_failed", id);
-    // The rule is asked on every miss, whether or not this ticket can move up, so its observers see each decision.
-    const moveUp = decide(c.db, "checks", id, { misses }) === "move-up";
-    const moved = up && ran && moveUp ? escalate(c.db, id, ran, `its change failed Radar's checks ${misses} times`, { small }) : "";
-    process.stdout.write(
-      `\x1b[33m! the change failed Radar's checks: back to the worker\x1b[0m\n${problems.map((p) => `  - ${p}`).join("\n")}\n`,
-    );
-    finish(c, `agent:worker-${id}`, id, epoch, "todo", {
-      handoff: [
-        handoff,
-        `## Not reviewed: the change failed Radar's checks\n${problems.map((p) => `- ${p}`).join("\n")}\nFix these and hand back; nothing was sent to a reviewer.`,
-        moved,
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-      handedBack: true,
-    });
-    return true;
-  }
-  process.stdout.write("\n\x1b[1mReviewing the change\x1b[0m (two models from the code-reviewer's list; every finding verified)…\n");
-  let r: GateResult;
-  try {
-    r = gate(c, t, repo, cwd, reviewers);
-  } catch (e) {
-    log.error("gate.failed", `the review couldn't run: ${(e as Error).message}`);
-    finish(c, `agent:worker-${id}`, id, epoch, "review", {
-      handoff: `${handoff}\n\n## Review: couldn't run (${(e as Error).message.slice(0, 200)}); check the change yourself`,
-    });
-    return true;
-  } finally {
-    beat();
-  }
-  log.info(
-    "gate.result",
-    `${r.status}${"blocking" in r ? `: ${r.blocking.length} blocking` : ""}${"advisory" in r ? `, ${r.advisory.length} advisory` : ""}`,
-  );
-  process.stdout.write(
-    `${r.status === "pass" ? "\x1b[32m✓ passed\x1b[0m" : r.status === "blocked" ? `\x1b[33m! ${r.blocking.length} blocking: back for round ${r.round}\x1b[0m` : r.status === "stepback" ? "\x1b[31m■ not converging: stepping back\x1b[0m" : r.status === "secret" ? "\x1b[31m✗ a secret in the change: nothing was sent\x1b[0m" : r.status === "unreviewed" ? `\x1b[31m✗ not reviewed: ${r.why}\x1b[0m` : `· ${r.why}`}\n`,
-  );
-  const actor = `agent:worker-${id}`;
-  if (r.status === "pass") {
-    // The push runs the repo's pre-push hook (type-checks, tests): promise the lease past its timeout first.
-    beat(PUSH_TIMEOUT_MS + 5 * 60_000);
-    const opened = openAfterGate(c, t, repo, cwd, log);
-    beat();
-    if (!opened.url && opened.why && hookRound(c, id, epoch, `${handoff}\n\n${passNote(r)}`, opened.why, repo.name)) return true;
-    if (opened.url)
-      finish(c, actor, id, epoch, "done", {
-        handoff: `${handoff}\n\n${passNote(r)}\n\nOpened ${opened.url}${opened.below.length ? ` (on the PRs below it: ${opened.below.join(", ")})` : ""}; Radar follows it from here.`,
-      });
-    else {
-      // Local work that passed is the lead's to land unless the repo or stream says the person's (land_by): nothing in
-      // it needs the person, and its trunk's PR is what they review. A ticket someone assigned by hand stays theirs.
-      const by = opened.local && !t.assignee ? landedBy(c.db, repo, t) : null;
-      const lead = by?.by === "lead" ? by.from : null;
-      const after = finish(c, actor, id, epoch, "review", {
-        handoff: `${handoff}\n\n${passNote(r)}${opened.why ? `\n\n${opened.why.startsWith("none:") ? `No PR: ${opened.why.slice(6)}` : `The PR didn't open: ${opened.why}`}` : ""}`,
-      });
-      if (after && lead) landPassed(c, id, repo, lead);
-    }
-  } else if (r.status === "skipped") finish(c, actor, id, epoch, "review", { handoff });
-  else if (r.status === "unreviewed")
-    finish(c, actor, id, epoch, "review", {
-      handoff: `${handoff}\n\n## Not reviewed: ${r.why}\nNothing was pushed or landed. Once a code-reviewer can run, \`radar status ${id} todo\` hands it back through review again; or check the change yourself.`,
-    });
-  else if (r.status === "blocked") {
-    // One blocked review is a small model's last: the round goes to a frontier model (src/conductor/small.ts). Other
-    // work that moves up does on its second failure, checks and blocked reviews counted together.
-    const failures = eventCount(c.db, "check_failed", id) + r.round;
-    const moveUp = decide(c.db, "checks", id, { misses: failures }) === "move-up";
-    const moved =
-      ran && (small || (up && moveUp)) ? escalate(c.db, id, ran, `its change was blocked in review (round ${r.round})`, { small }) : "";
-    finish(c, actor, id, epoch, "todo", { handoff: [handoff, roundBrief(r, id), moved].filter(Boolean).join("\n\n"), handedBack: true });
-  } else if (r.status === "secret")
-    finish(c, actor, id, epoch, "todo", {
-      handoff: `${handoff}\n\n## Review stopped: the secret scan found ${r.hits.join(", ")} in the change. Nothing was sent to any model. Remove it from the commits (rewrite them; don't just delete it in a new commit) and hand back again.`,
-      handedBack: true,
-    });
-  else {
-    finish(c, actor, id, epoch, "todo", {
-      handoff: `${handoff}\n\n## Not converging: ${r.why}. Stepping back in ${r.ticket}.`,
-      handedBack: true,
-    });
-    setStatus(c.db, "radar", id, "backlog", { reason: `waiting on the step-back ${r.ticket}` });
-  }
-  return true;
-}
-
-/** Rebase rounds a ticket gets when its passed work doesn't apply on its trunk, before the lead takes it. */
-export const LAND_ROUNDS = LOOP_DEFAULTS.land.rounds;
-
-/** Local work that passed review, where land_by is the lead's: Radar lands it on its trunk at once, and fast-forwards
- *  the remote's trunk when the repo's trunk_push allows. Work that doesn't apply goes back to its worker to rebase,
- *  twice; anything else that stops it is the lead's. Dependents start once it's done, so a stack lands in order. */
-export function landPassed(c: WorkerCtx, id: string, repo: Repo, from: string): void {
-  const log = c.log.with({ task: id });
-  const toLead = (why: string) => {
-    patchTicket(
-      c.db,
-      "radar",
-      id,
-      { assignee: "lead", handoff: appendNote(c, id, `Radar couldn't land it: ${why}. The lead lands it (land_by lead, from ${from}).`) },
-      { reason: `passed review and lands locally; ${why}` },
-    );
-    event(c.db, "radar", "land_failed", id, { why: why.slice(0, 1000) });
-  };
-  let landed: Landed;
-  try {
-    landed = landTicket(c.db, "radar", id);
-  } catch (e) {
-    const why = (e as Error).message;
-    const rounds = eventCount(c.db, "land_conflict", id);
-    if (e instanceof LandError && /doesn't apply cleanly/.test(why) && decide(c.db, "land", id, { rounds }) === "rebase-round") {
-      const onto = getTicket(c.db, id)?.base ?? repo.base;
-      event(c.db, "radar", "land_conflict", id, { onto, why: why.slice(0, 1000), round: rounds + 1 });
-      patchTicket(
-        c.db,
-        "radar",
-        id,
-        {
-          status: "todo",
-          handoff: appendNote(
-            c,
-            id,
-            `## Rebase onto ${onto}\nYour change passed review but doesn't apply on ${onto}: ${why} Rebase your branch onto ${onto} (git rebase ${onto}), resolve the conflicts keeping both sides' intent, check the tests, and hand back. It's reviewed again, then lands by itself.`,
-          ),
-        },
-        { reason: `passed review but conflicts with ${onto}: a rebase round` },
-      );
-      log.info("land.conflict", `doesn't apply on ${onto}: back for a rebase (round ${rounds + 1})`);
-    } else toLead(why);
-    return;
-  }
-  log.info("land.landed", `landed on ${landed.onto}: ${landed.commits.length} commit(s), now ${landed.to.slice(0, 9)}`);
-  if (repo.trunk_push === "ask") return;
-  try {
-    pushFastForward({ ...c, actor: "radar" }, landed.onto, repo.name);
-  } catch (e) {
-    event(c.db, "radar", "trunk_push_failed", id, { trunk: landed.onto, why: (e as Error).message.slice(0, 1000) });
-  }
-}
-const appendNote = (c: WorkerCtx, id: string, note: string) => [getTicket(c.db, id)?.handoff, note].filter(Boolean).join("\n\n");
-
 /** A repo's checkout steps, from this machine's own records (on a node, the hub's with the node's overrides). */
 const getRepoSteps = (db: Db, repo: string) => findRepo(db, repo)?.steps ?? {};
-
-/** What forgePush says when the repo's own pre-push hook stopped a push (src/prs/prs.ts). */
-const HOOK_REFUSED = /stopped by the repo's pre-push hook/;
-
-/** The repo's own pre-push hook (its type-checks and tests) refused the push after the review passed: that's the
- *  worker's to fix, like a blocking finding, with everything the hook printed. Twice; the third time it goes to the
- *  person like any PR that didn't open. Returns whether the ticket went back to the worker. */
-export function hookRound(c: WorkerCtx, id: string, epoch: number, handoff: string, why: string, repo: string): boolean {
-  if (!HOOK_REFUSED.test(why)) return false;
-  const actor = `agent:worker-${id}`;
-  const before = eventCount(c.db, "push_hook_failed", id);
-  event(c.db, actor, "push_hook_failed", id, { epoch, why: why.slice(0, 4000), round: before + 1 });
-  if (before >= 2) return false;
-  finish(c, actor, id, epoch, "todo", {
-    handoff: `${handoff}\n\n## The repo's pre-push hook refused the push (try ${before + 1} of 2)\nThe review passed, but the hook ${repo} runs before every push stopped it. Fix what it reports, commit, and hand back:\n\n${why}`,
-    handedBack: true,
-  });
-  return true;
-}
-
-/** Once the review passes, the PR opens (prOpen), from the worker's draft, while the worker still holds the checkout.
- *  A failure leaves the ticket in review for the person, saying why. */
-function openAfterGate(
-  c: WorkerCtx,
-  t: Ticket,
-  repo: Repo,
-  cwd: string,
-  log: Logger,
-): { url?: string; below: string[]; why?: string; local?: boolean } {
-  const l = landing(c.db, repo, t);
-  if (l.land === "local") {
-    log.info("pr.skipped", `${t.id} lands locally (${l.from}): no push, no PR; it waits in review for radar land`);
-    return {
-      below: [],
-      local: true,
-      why: `none: it lands locally (${l.from}). \`radar land ${t.id}\` puts its commits on ${t.base ?? repo.base}`,
-    };
-  }
-  if (c.cfg.prOpen === "off" || c.cfg.prPowers === "none") return { below: [] };
-  // A repo with no git host Radar opens pull requests on (no remote, a plain git server, one whose adapter doesn't
-  // follow PRs): its work waits on its branch, quietly. That's a setup, not a failure.
-  const host = forgeRepo(repo, c.cfg);
-  if (!host || !forgeAdapter(host.kind).follows) {
-    log.info("pr.skipped", `${t.id}: ${repo.name}'s remote isn't on a git host Radar opens pull requests on; the branch waits`);
-    return {
-      below: [],
-      why: `none: ${repo.name}'s remote isn't on a git host Radar opens pull requests on (GitHub, or a connected Forgejo or Gitea: radar forge list). Its work is on ${t.branch}`,
-    };
-  }
-  try {
-    const actor = `agent:worker-${t.id}`;
-    const pc = { db: c.db, home: c.home, log, actor, budget: c.cfg.budget };
-    const r = openTicketPr(
-      { db: c.db, cfg: c.cfg, gh: forgeFor(c), home: c.home, checkout: (tid, fn) => withCheckout(pc, tid, (s) => fn(s.path)) },
-      actor,
-      { ticket: t, repo, cwd, draft: c.cfg.prOpen === "draft" },
-    );
-    log.info(
-      "pr.opened",
-      `${r.created ? "opened" : "already open:"} ${r.url}${r.below.length ? ` (stacked on ${r.below.join(", ")})` : ""}`,
-    );
-    process.stdout.write(`\x1b[32m→ ${r.url}\x1b[0m\n`);
-    return { url: r.url, below: r.below };
-  } catch (e) {
-    // Only the pool was full (a PR below it needed a checkout): the conductor opens it from the draft once one frees
-    // (retryPrOpenings), as it does for `radar pr create --from-draft`.
-    const retry = e instanceof PoolFull ? { draft: c.cfg.prOpen === "draft" } : undefined;
-    const why = `${(e as Error).message.slice(0, 4000)}${retry ? ". Radar opens it by itself once a checkout frees" : ""}`;
-    log.warn("pr.open_failed", why);
-    event(c.db, `agent:worker-${t.id}`, "pr_create_failed", t.id, { why, ...(retry ? { retry } : {}) });
-    return { below: [], why };
-  }
-}
 
 const WEEK = 7 * 86_400_000;
 

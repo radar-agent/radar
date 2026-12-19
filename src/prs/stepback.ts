@@ -13,28 +13,44 @@ import { followerRoundsSince, openStepBack, stepBackSince } from "../data/querie
 import * as prItems from "../data/tables/pr-items.ts";
 import type { PrSnap } from "../forge/forge.ts";
 import type { Repo } from "../pool/repos.ts";
-import { decide, LOOP_DEFAULTS } from "../tasks/loop.ts";
+import { decide, type GraphAt, LOOP_DEFAULTS } from "../tasks/loop.ts";
 import { STAGE } from "../tasks/stages.ts";
 import { createTicket, getTicket } from "../tasks/tickets.ts";
 import type { Item } from "./findings.ts";
 import type { PrRow } from "./row.ts";
 
+const WORDS = ["no rounds", "one round", "two rounds", "three rounds", "four rounds", "five rounds"];
+const roundsWords = (n: number) => WORDS[n] ?? `${n} rounds`;
+
 export const ROUND_BUDGET = LOOP_DEFAULTS["step-back"].rounds;
 
 /** Why this PR should step back now, or null. `ticket` is the PR's, for whoever observes the decision. `labels`: the PR's
- *  at this read; `skip`: the labels that hold it (stepBackSkip). */
+ *  at this read; `skip`: the labels that hold it (stepBackSkip); `graph`: the workflow node that decides, with its
+ *  params, when a workflow runs the ticket's loop. */
 export function stepBackTrigger(
   db: Db,
   pr: string,
   items: Item[],
   ticket: string | null = null,
-  o: { labels?: string[]; skip?: string[] } = {},
+  o: { labels?: string[]; skip?: string[]; graph?: GraphAt } = {},
 ): string | null {
+  return stepBackRule(db, pr, items, ticket, o).why;
+}
+
+/** What the step-back rule chose for the PR now (round, finding-back, check-failing or budget), and why it steps back
+ *  (null for a round). */
+function stepBackRule(
+  db: Db,
+  pr: string,
+  items: Item[],
+  ticket: string | null,
+  o: { labels?: string[]; skip?: string[]; graph?: GraphAt },
+): { chose: string; why: string | null } {
   // Counted from the last step-back, the decision on it, or its cancelling: after that the PR starts afresh.
   const since = stepBackSince(db, pr);
   // Only findings a worker has run a round on (rounds counts runs, not queuings), and not the item itself.
   const prior = (fp: string, key: string) => prItems.priorRounds(db, pr, fp, key, since);
-  const p = LOOP_DEFAULTS["step-back"];
+  const p = { ...LOOP_DEFAULTS["step-back"], ...(o.graph?.params ?? {}) } as (typeof LOOP_DEFAULTS)["step-back"];
   let findingRounds = 0;
   let checkRounds = 0;
   // The first item that steps back, in the order read: its words are the step-back's why.
@@ -47,7 +63,7 @@ export function stepBackTrigger(
       if (n >= p.findingBack) first ??= `the same review finding came back after a round (${i.fp})`;
     } else if (i.kind === "check") {
       checkRounds = Math.max(checkRounds, n);
-      if (n >= p.checkFailing) first ??= `${i.fp.slice("check:".length)} is still failing after two rounds on it`;
+      if (n >= p.checkFailing) first ??= `${i.fp.slice("check:".length)} is still failing after ${roundsWords(n)} on it`;
     }
   }
   // Rounds the follower ran; a round queued by hand (`hand`) is the lead's or the person's own call.
@@ -58,17 +74,41 @@ export function stepBackTrigger(
     ticket,
     { findingRounds, checkRounds, rounds, ...(o.labels?.length ? { labels: o.labels } : {}) },
     o.skip?.length ? { skip: o.skip } : {},
+    o.graph,
   );
-  if (chose === "round") return null;
-  return chose === "budget" ? `${rounds} rounds without converging` : first;
+  if (chose === "round") return { chose, why: null };
+  return { chose, why: chose === "budget" ? `${rounds} rounds without converging` : first };
 }
 
 /** Files the step-back for a PR that isn't converging (once), and returns its ticket id; null when rounds may go on. */
-export function stepBack(db: Db, actor: Actor, row: PrRow, snap: PrSnap, items: Item[], repo: Repo, skip: string[] = []): string | null {
+export function stepBack(
+  db: Db,
+  actor: Actor,
+  row: PrRow,
+  snap: PrSnap,
+  items: Item[],
+  repo: Repo,
+  skip: string[] = [],
+  graph?: GraphAt,
+): string | null {
+  return stepBackNow(db, actor, row, snap, items, repo, skip, graph).ticket;
+}
+
+/** As stepBack, with what the rule chose: `open` when a step-back on the PR is open already. */
+export function stepBackNow(
+  db: Db,
+  actor: Actor,
+  row: PrRow,
+  snap: PrSnap,
+  items: Item[],
+  repo: Repo,
+  skip: string[] = [],
+  graph?: GraphAt,
+): { ticket: string | null; chose: string } {
   const open = openStepBack(db, row.key);
-  if (open) return open;
-  const why = stepBackTrigger(db, row.key, items, row.ticket, { labels: snap.labels ?? [], skip });
-  if (!why) return null;
+  if (open) return { ticket: open, chose: "open" };
+  const { chose, why } = stepBackRule(db, row.key, items, row.ticket, { labels: snap.labels ?? [], skip, ...(graph ? { graph } : {}) });
+  if (!why) return { ticket: null, chose };
   const ledger = prItems.ledger(db, row.key);
   const ticket = row.ticket ? getTicket(db, row.ticket) : null;
   const t = createTicket(db, actor, {
@@ -97,5 +137,5 @@ export function stepBack(db: Db, actor: Actor, row: PrRow, snap: PrSnap, items: 
     ].join("\n"),
   });
   event(db, actor, "pr_stepback", row.ticket, { pr: row.key, why, ticket: t.id });
-  return t.id;
+  return { ticket: t.id, chose };
 }

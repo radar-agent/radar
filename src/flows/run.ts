@@ -27,6 +27,7 @@ import {
   TIMED_OUT,
 } from "../nodes/types.ts";
 import type { WorkerCtx } from "../tasks/finish.ts";
+import type { LoopPlace } from "../tasks/loop.ts";
 import { canQueue } from "../tasks/tickets.ts";
 import type { ExecRow } from "./data/wf-execs.ts";
 import * as execs from "./data/wf-execs.ts";
@@ -47,10 +48,12 @@ export type RunInput = {
   trigger?: { node: string; outputs: Record<string, unknown> };
   /** The node run (core/workflow) that started it, in another run. */
   parent?: number;
+  /** Started by Radar itself (a ticket's development loop), not by someone who may start runs. */
+  system?: boolean;
 };
 
 /** The ways a run is told apart from its rows, for the engine and for `radar flow run`. */
-export type Ctx = { db: Db; home: Home; wc?: WorkerCtx };
+export type Ctx = { db: Db; home: Home; wc?: WorkerCtx; place?: LoopPlace };
 
 /** In a dry run, how a node ends instead of starting: null runs it for real. Keyed by the dry run's own database, so
  *  every run in it (a sub-workflow's too) is dry, whoever starts it. */
@@ -110,7 +113,7 @@ function asDeclared(k: string, v: unknown, type: string | undefined): unknown {
  *  hand at its core/start node, which hands on the inputs. Only the lead and the person start runs. */
 export function startRun(c: Ctx, actor: Actor, name: string, o: RunInput): RunRow {
   readNodeSources(c.home);
-  const refused = mayRun(actor);
+  const refused = o.system ? null : mayRun(actor);
   if (refused) throw new FlowError(refused);
   if (!canQueue(actor)) throw new FlowError("only the lead or the person queues work, and a workflow's nodes are work");
   const id = newRunId(c.db);
@@ -395,6 +398,7 @@ function ctxFor(
     now,
     lookup: lookupIn(run, execs.ofRun(c.db, run.id), e.scope, now),
     ...(c.wc ? { wc: c.wc } : {}),
+    ...(c.place ? { place: c.place } : {}),
   };
 }
 
@@ -741,12 +745,12 @@ function endAfter(c: Ctx, run: RunRow, e: ExecRow, n: Node, outcome: string): vo
 }
 
 /** Moves every running run on; returns how many moved. */
-export function advanceAll(c: Ctx): number {
+export function advanceAll(c: Ctx, o: { skip?: (run: RunRow) => boolean } = {}): number {
   readNodeSources(c.home);
   let moved = 0;
   for (let pass = 0; pass < 5; pass++) {
     let any = false;
-    for (const run of runs.running(c.db)) if (advanceRun(c, run)) any = true;
+    for (const run of runs.running(c.db)) if (!o.skip?.(run) && advanceRun(c, run)) any = true;
     if (!any) break;
     moved++;
   }
