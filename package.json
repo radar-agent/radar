@@ -1,7 +1,7 @@
 {
   "name": "radar-agent",
   "version": "0.6.0",
-  "description": "Describe the work you want done. Radar builds a workflow for it and runs each step with AI agents on Claude Code, Codex, pi or Grok Build, scripts or you, on your own computer. You keep control where you want it, and Radar automates the rest.",
+  "description": "Describe the type of work you want done, and Radar builds the workflow to carry it out.",
   "keywords": [
     "ai",
     "agents",

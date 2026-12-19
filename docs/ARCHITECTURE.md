@@ -1,6 +1,6 @@
 # Architecture
 
-Radar builds a workflow for the work you describe (a graph of steps, each done by an AI agent, a script or a person) and runs it, stopping only where you keep control. Underneath, Radar is a small **core** plus **modules**. The core runs work: it keeps the records and the event log, starts workers on tickets in reusable checkouts, and checks every tool call an agent makes. Everything else Radar knows or does is a module, which plugs into the core through named **extension points** and can be taken out. Remove a module's folder and its one line in the list of modules, and Radar still builds, starts and works, without that one thing.
+Radar builds a workflow for the work you describe, and runs it. Underneath, Radar is a small **core** plus **modules**. The core runs work: it keeps the records and the event log, starts workers on tickets in reusable checkouts, and checks every tool call an agent makes. Everything else Radar knows or does is a module, which plugs into the core through named **extension points** and can be taken out. Remove a module's folder and its one line in the list of modules, and Radar still builds, starts and works, without that one thing.
 
 This page is the map: what the core is, what each module adds and where, and how information moves between them. Then it goes through the core's parts in detail.
 

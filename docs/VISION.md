@@ -1,14 +1,6 @@
 # Vision
 
-Describe the kind of work you want Radar to do. Radar builds a workflow for it: a graph of steps, each one done by an AI agent, a script or you, with the decisions between them. Each step is set up the way you like to get things done, so you keep control where you want it and Radar automates the rest.
-
-That's the whole product. Everything else serves it:
-
-- **The workflow is the unit of work.** Building software is one workflow, and Radar ships it. Answering a customer, a weekly review and a release are others. A workflow is a document anyone can read, draw or ask Radar to change, and every version is kept.
-- **You choose where you're in the loop.** Each kind of decision has a setting: run it, draft it for your OK, or ask you. Radar can't loosen those settings itself, and every action an agent takes passes a check in plain code first.
-- **Steps reach what you connect.** An agent step runs on any harness (Claude Code, pi, Codex, Grok Build), any connection (a subscription, an API key, a model you run) and any machine you add. A tool step reaches any service or MCP server you connect. If there's a tool for it, a workflow can use it.
-- **It gets better, and shows you the proof.** Radar measures every step against the workflow's goal. A change to a workflow or a role is tried on real work first, kept only if it does better, and reported with the numbers.
-- **It knows your world.** Radar remembers your decisions, rules and how you like things done, each with its evidence, so every step starts from what's true for you. And it records every step, so you can see what it did, what it cost and where your data went.
+Describe the kind of work you want Radar to do. Radar builds a workflow for it: a graph of steps, each one done by an AI agent, a script or you. Each step is set up the way you like to get things done, so you keep control where you want it and Radar automates the rest.
 
 What's built is in the [README](../README.md) and [Architecture](ARCHITECTURE.md); what's next is in the [Roadmap](ROADMAP.md). This document is the why.
 

@@ -90,6 +90,14 @@ What gives the "before" away:
 - **Slogans as headings.** "You set the shape" makes the reader decode it. "You decide how the work goes" doesn't.
 - **Nouns where people use verbs.** "A hold", "a plan pass", "a round" are fine as product terms, once defined. In the sentence around them, say what happens: "Radar stops starting agents on that account."
 
+## Say it once, in one place
+
+Each page, section and summary says what it is about, and nothing else. Don't restate the whole product in every intro.
+
+- **Summaries are one short sentence.** A page description, a meta tag, the package description and llms.txt say what the thing does and stop. "Describe the type of work you want done, and Radar builds the workflow to carry it out." Not that plus the harnesses, the machine, the licence and the development loop.
+- **Lists that change live in one place.** The supported harnesses, connections, services and modules each have a home page (and a generated reference). Elsewhere, link to it instead of naming them again. Every copy is another place to go stale when one is added or removed.
+- **If a sentence needs parentheses to fit everything in, it's doing too much.** Cut what another section already says.
+
 ## Sentences and punctuation
 
 After the voice, sentence shape is what makes a page hard to read. A reader holds one idea at a time. Give them one.

@@ -13,7 +13,7 @@ import type { Route } from "./+types/home";
 export function meta(_: Route.MetaArgs) {
   const title = `${appName}: ${tagline}`;
   const description =
-    "Describe the work you want done. Radar builds a workflow for it and runs it with AI agents, stopping only for the decisions you keep. Open source, on your own computer, with Claude Code, Codex, pi or Grok Build.";
+    "Describe the type of work you want done, and Radar builds the workflow to carry it out. Open source, on your own computer.";
   return [
     { title },
     { name: "description", content: description },
