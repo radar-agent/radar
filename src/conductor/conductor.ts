@@ -11,7 +11,7 @@
 
 import { clearHeartbeat, writeHeartbeat } from "../context/situation.ts";
 import { type Actor, type Db, event, tx } from "../data/db.ts";
-import { budgetReachedNoted, runningAway, runsOnAccount } from "../data/queries/conductor.ts";
+import { budgetReachedNoted, inProgressClaims, runningAway, runsOnAccount } from "../data/queries/conductor.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as tickets from "../data/tables/tickets.ts";
 import * as workers from "../data/tables/workers.ts";
@@ -91,7 +91,7 @@ import { endWorker, handOnUnansweredStops } from "../tasks/finish.ts";
 import { LOOP_RUNNERS } from "../tasks/loop.ts";
 import { chooseRole, type RoleChoice } from "../tasks/stage-roles.ts";
 import { listStreams, StreamRoom } from "../tasks/streams.ts";
-import { claim, readyTickets, release, staleClaims, type Ticket } from "../tasks/tickets.ts";
+import { claim, readyTickets, release, staleClaims, type Ticket, waitsForWorker } from "../tasks/tickets.ts";
 import { foldLead } from "../usage/lead.ts";
 import { clockTick } from "./clock.ts";
 import { runJobs } from "./jobs.ts";
@@ -330,7 +330,7 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   }
 
   // 3. Start ready tickets, within the global cap and each repo's pool, unless the agent itself is failing.
-  const running = tickets.count(c.db, { status: "in_progress" });
+  const running = inProgressClaims(c.db).length;
   // Each connection is held on its own, and a model on it alone for a limit that is the model's own: a hold moves work
   // to the next configuration a role has, instead of stopping everything (src/harness/holds.ts).
   const holds = new Map<string, Hold | null>();
@@ -442,7 +442,8 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
   };
   for (const t of streams.order(ready)) {
     // Preparing work earlier in this pass may have moved this ticket (parked or cancelled what it filed).
-    if (tickets.get(c.db, t.id)?.status !== "todo") continue;
+    const cur = tickets.get(c.db, t.id);
+    if (!cur || !waitsForWorker(cur)) continue;
     if (room <= 0) {
       report.waiting.push(t.id);
       continue;

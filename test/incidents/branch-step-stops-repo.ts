@@ -25,7 +25,7 @@ export default {
     assert.equal(unhealthy(sim.db, "local", "clone"), null, "the only machine still takes the repo's work");
     for (const t of [old1, old2]) {
       const after = sim.get(t.id);
-      assert.equal(after.status, "todo");
+      assert.ok(sim.queued(t.id), "back for its next worker");
       assert.equal(after.attempts, 0, "no attempt spent");
       assert.ok(after.defer_until && after.defer_until > sim.now(), `${t.id} waits on its own`);
     }

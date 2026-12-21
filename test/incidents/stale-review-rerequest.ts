@@ -51,7 +51,7 @@ function followThrough(sim: Sim) {
     sim.sync();
   }
   const t = sim.prTicket(120);
-  if (t && sim.get(t).status === "todo") {
+  if (t && sim.queued(t)) {
     sim.work(t);
     return true;
   }

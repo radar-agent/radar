@@ -41,7 +41,7 @@ export default {
     sim.pr(301, conflict);
     sim.sync();
     const waits = sim.prTicket(301) as string;
-    assert.equal(sim.get(waits).status, "todo");
+    assert.ok(sim.queued(waits));
     assert.deepEqual(await sim.run("10m"), [], "held with --all: nothing starts, the round included");
     const held = perform(ctx(PERSON), "pr", "get", { id: "acme/app#301" }) as { waiting: string; hold: { stops: boolean; by: string } };
     assert.equal(held.hold.stops, true);

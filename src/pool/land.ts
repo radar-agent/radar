@@ -25,7 +25,7 @@ export function landTicket(db: Db, actor: Actor, id: string, o: { onto?: string;
   const t = getTicket(db, id);
   if (!t) throw new LandError(`no ticket ${id}`);
   if (!t.repo || !t.branch) throw new LandError(`${id} has no branch in a repo: nothing to land`);
-  if (t.status === "in_progress") throw new LandError(`${id} is being worked on: land it once it's handed back`);
+  if (t.status === "in_progress" && t.claimed_by) throw new LandError(`${id} is being worked on: land it once it's handed back`);
   if (t.status === "cancelled") throw new LandError(`${id} is cancelled`);
   // A done ticket can land, but only once.
   if (t.status === "done" && events.exists(db, { kind: "landed", ticket: id }))

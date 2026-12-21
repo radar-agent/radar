@@ -12,7 +12,7 @@ import { prGoneBeforeStart } from "../src/prs/closeout.ts";
 import { getPr, setShepherd, syncPrs } from "../src/prs/prs.ts";
 import { perform } from "../src/resources/registry.ts";
 import { loadRole } from "../src/roles/roles.ts";
-import { createTicket, getTicket, setStatus, type Ticket } from "../src/tasks/tickets.ts";
+import { createTicket, getTicket, setStatus, type Ticket, waitsForWorker } from "../src/tasks/tickets.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -43,7 +43,7 @@ test("a PR switched off is read and shown but costs nothing; switched on, its ne
   gh.set(failing(2));
   syncPrs(c);
   const round = getPr(w.db, "acme/app#1")?.ticket as string;
-  assert.equal(get(round).status, "todo");
+  assert.ok(waitsForWorker(get(round)), "its round waits for a worker");
 
   const off = setShepherd(w.db, "human:me", false, { keys: ["acme/app#1"] });
   assert.deepEqual(off, { changed: ["acme/app#1"], parked: [round] });
@@ -56,7 +56,7 @@ test("a PR switched off is read and shown but costs nothing; switched on, its ne
 
   setShepherd(w.db, "human:me", true, { keys: ["acme/app#1"] });
   syncPrs(c);
-  assert.equal(get(round).status, "todo", "on again: the next read queues it, though nothing on GitHub changed");
+  assert.ok(waitsForWorker(get(round)), "on again: the next read queues it, though nothing on GitHub changed");
 });
 
 test("all at once, per repo, and where new PRs start", () => {
@@ -199,7 +199,7 @@ test("merged-pr-leaves-nothing-open catches a merged PR whose ticket was left op
   w.db.prepare("UPDATE prs SET state = 'MERGED' WHERE key = 'acme/app#5'").run();
   assert.deepEqual(
     checkInvariants(w.db, 0, ["merged-pr-leaves-nothing-open"]).map((b) => b.what),
-    [`acme/app#5 was merged but ${round} (pr-round) is still todo`],
+    [`acme/app#5 was merged but ${round} (pr-round) is still in_progress`],
   );
   gh.set({ ...failing(5), state: "MERGED" });
   syncPrs(c);

@@ -5,16 +5,19 @@ import { internalIds } from "../src/forge/outbound.ts";
 import { checkInvariants } from "../src/invariants/invariants.ts";
 import {
   addNote,
+  assignToRun,
   blockersOf,
   branchName,
   claim,
   createTicket,
+  getTicket,
   heartbeat,
   readyTickets,
   relate,
   release,
   setStatus,
   staleClaims,
+  wantWorker,
 } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -223,4 +226,27 @@ test("the event log is append-only", () => {
   addNote(w.db, "t", t.id, "hello");
   assert.throws(() => w.db.exec("UPDATE events SET kind = 'x'"), /append-only/);
   assert.throws(() => w.db.exec("DELETE FROM events"), /append-only/);
+});
+
+test("a run holds its ticket in_progress; a worker claims it only when the run asks for one, and a claim takes the request", () => {
+  const t = createTicket(w.db, "t", { title: "cart" });
+  const held = assignToRun(w.db, "radar", t.id, "its workflow runs it");
+  assert.equal(held.status, "in_progress");
+  assert.equal(held.claimed_by, null, "a run holds it; no worker is on it");
+  assert.ok(!readyTickets(w.db).some((r) => r.id === t.id), "nothing asked for a worker");
+  assert.throws(() => claim(w.db, "conductor", t.id, "w1", 60_000));
+  assert.equal(wantWorker(w.db, "radar", t.id, "build"), true);
+  assert.equal(wantWorker(w.db, "radar", t.id, "build"), false, "asked once");
+  assert.ok(readyTickets(w.db).some((r) => r.id === t.id));
+  const { epoch } = claim(w.db, "conductor", t.id, "w1", 60_000);
+  const claimed = getTicket(w.db, t.id);
+  assert.deepEqual([claimed?.status, claimed?.claimed_by, claimed?.wants_worker], ["in_progress", "w1", 0]);
+  // While a worker is on it, nobody else moves it. With no workflow run recorded as its owner, a release to todo is the queue's.
+  assert.throws(() => setStatus(w.db, "radar", t.id, "review"));
+  release(w.db, "agent:worker-x", t.id, epoch, { to: "todo" });
+  assert.equal(getTicket(w.db, t.id)?.status, "todo");
+  assignToRun(w.db, "radar", t.id, "its workflow runs it");
+  wantWorker(w.db, "radar", t.id, "build");
+  setStatus(w.db, "radar", t.id, "review");
+  assert.equal(getTicket(w.db, t.id)?.wants_worker, 0, "a move clears the request");
 });

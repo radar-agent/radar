@@ -39,7 +39,7 @@ export function openSourcesOf(db: Db, id: string, kinds: readonly string[]): Tic
 /** A ready ticket's row, with how many open tickets it unblocks. */
 export type ReadyRow = TicketRow & { unblocks: number };
 
-/** Tickets ready to start, best first: priority, then how many open tickets each unblocks, then age. An epic is never
+/** Tickets ready to start (todo, or held by a run that wants a worker), best first: priority, then how many open tickets each unblocks, then age. An epic is never
  *  ready: it's a container, and its children are the work. */
 export function readyTicketRows(db: Db, now: number, repo: string | null): ReadyRow[] {
   const rows = stmt(
@@ -48,7 +48,7 @@ export function readyTicketRows(db: Db, now: number, repo: string | null): Ready
          (SELECT COUNT(*) FROM relations r JOIN tickets d ON d.id = r.dst
             WHERE r.src = t.id AND r.kind = 'blocks' AND d.${OPEN}) AS unblocks
        FROM tickets t
-       WHERE t.status = 'todo'
+       WHERE (t.status = 'todo' OR (t.status = 'in_progress' AND t.wants_worker = 1))
          AND t.type != 'epic'
          AND (t.defer_until IS NULL OR t.defer_until <= ?)
          AND (t.claimed_by IS NULL OR t.lease_expires_at < ?)
@@ -56,7 +56,7 @@ export function readyTicketRows(db: Db, now: number, repo: string | null): Ready
          AND NOT EXISTS (
            SELECT 1 FROM relations r JOIN tickets b ON b.id = r.src
            WHERE r.dst = t.id AND r.kind = 'blocks' AND b.${OPEN})
-       ORDER BY t.priority, unblocks DESC, t.created_at`,
+       ORDER BY t.priority, unblocks DESC, t.created_at, t.rowid`,
   ).all(now, now, repo, repo) as Raw[];
   return rows.map(tickets.decode) as ReadyRow[];
 }

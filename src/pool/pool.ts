@@ -115,7 +115,7 @@ export function leaseInUse(db: Db, s: Slot, now = nowMs()): string | null {
     return pidAlive(s.holder_pid) ? `process ${s.holder_pid} borrowed it for a push or a PR and is still running` : null;
   if (!s.ticket) return null;
   const t = tickets.get(db, s.ticket);
-  if (t?.status === "in_progress") return `${s.ticket} is running in it (\`radar status ${s.ticket} todo\` stops it first)`;
+  if (t?.status === "in_progress" && t.claimed_by) return `${s.ticket} is running in it (\`radar status ${s.ticket} todo\` stops it first)`;
   if (lastRunStillIn(db, s.ticket, now))
     return `${s.ticket}'s last run may still have its agent in it (its pane is open); it comes back once that agent exits or its pane closes`;
   return null;

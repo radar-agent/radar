@@ -39,6 +39,7 @@ export const TICKET_WORK: WorkType = {
     { id: "queued", about: "in todo with nothing blocking it" },
     { id: "blocked", about: "in todo, waiting on another ticket" },
     { id: "running", about: "a worker has it" },
+    { id: "in-run", about: "in progress with no worker on it: its workflow's run has it (checking, reviewing, following its PR)" },
     { id: "handed-back", about: "in review: its worker handed back its work" },
     { id: "asked", about: "in review: its worker asked a question and waits for the answer" },
     { id: "proposal", about: "in review: its worker says it's already done or proposes another way, for the lead to decide" },
@@ -50,7 +51,7 @@ export const TICKET_WORK: WorkType = {
     if (!t) return [];
     if (t.status === "backlog") return ["parked"];
     if (t.status === "todo") return [blockersOf(db, id).length ? "blocked" : "queued"];
-    if (t.status === "in_progress") return ["running"];
+    if (t.status === "in_progress") return [t.claimed_by ? "running" : t.wants_worker ? "queued" : "in-run"];
     if (t.status === "review")
       return [t.outcome === "asked" ? "asked" : REVIEW_PENDING.includes(t.outcome ?? "") ? "proposal" : "handed-back"];
     return [t.status];

@@ -14,7 +14,7 @@ export default {
     sim.herdr.failRun = "shell not ready";
     const started = await sim.tick(); // the sleep job's pane fails the same way, and the conductor carries on
     assert.deepEqual(started, [], "the start failed");
-    assert.equal(sim.get(t.id).status, "todo");
+    assert.ok(sim.queued(t.id));
     const orphan = sim.paneOf(t.id, 1);
     assert.ok(orphan, "the pane was recorded before its command was run");
     assert.ok(sim.herdr.isOpen(orphan.pane_id), "and Herdr still has it");

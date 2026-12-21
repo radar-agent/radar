@@ -57,7 +57,7 @@ export function withdrawUnpicked(
     if (!reason) continue;
     assignments.remove(db, { ticket: r.ticket, epoch: r.epoch });
     const t = getTicket(db, r.ticket);
-    if (t?.status !== "in_progress" || t.claim_epoch !== r.epoch) continue;
+    if (t?.status !== "in_progress" || !t.claimed_by || t.claim_epoch !== r.epoch) continue;
     release(db, actor, t.id, r.epoch, { to: "todo" }, policy, now);
     event(db, actor, "assignment_withdrawn", t.id, { machine: r.machine, epoch: r.epoch, why: reason });
     out.push(t.id);
@@ -102,7 +102,7 @@ export function pickUp(db: Db, machine: string): Assignment[] {
   for (const r of rows) {
     assignments.patch(db, { ticket: r.ticket, epoch: r.epoch }, { picked_at: nowMs() });
     const t = getTicket(db, r.ticket);
-    if (t?.status !== "in_progress" || t.claim_epoch !== r.epoch) continue; // its claim moved on
+    if (t?.status !== "in_progress" || !t.claimed_by || t.claim_epoch !== r.epoch) continue; // its claim moved on
     const repo = t.repo ? findRepo(db, t.repo) : null;
     const route = workers.get(db, { ticket: r.ticket, epoch: r.epoch })?.route ?? null;
     const { path: _path, ...settings } = repo ?? ({} as Repo);
@@ -135,7 +135,7 @@ export function stale(db: Db, running: { ticket: string; epoch: number }[], now 
   return running.filter((r) => {
     const t = getTicket(db, r.ticket);
     if (!t || t.claim_epoch !== r.epoch) return true;
-    if (t.status === "in_progress") return false;
+    if (t.status === "in_progress" && t.claimed_by) return false;
     const rel = lastReleaseOfRun(db, r.ticket, r.epoch);
     return !(rel && rel.actor === `agent:worker-${r.ticket}` && now - rel.at < 10 * 60_000);
   });

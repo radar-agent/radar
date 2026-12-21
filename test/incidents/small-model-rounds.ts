@@ -116,7 +116,7 @@ export default {
       g(slot.path, "add", ".");
       g(slot.path, "commit", "-qm", "gate renew actions");
       await handBack(sim, t.id, "Gated the renew actions.");
-      assert.equal(sim.get(t.id).status, "todo");
+      assert.ok(sim.queued(t.id));
       assert.match(sim.get(t.id).handoff ?? "", /failed Radar's checks[\s\S]*not this ticket's branch/);
       assert.equal(reviews, 0, "nothing went to a reviewer");
       assert.equal(sim.count("gate"), 0);
@@ -137,7 +137,7 @@ export default {
     }
     assert.equal(reviews, 1);
     const after = sim.get(t.id);
-    assert.equal(after.status, "todo");
+    assert.ok(sim.queued(t.id));
     assert.ok(after.labels.includes("escalated"), "moved off small models");
     assert.equal(after.model, null, "the pin to the box is gone");
     assert.match(after.handoff ?? "", /Review round 1[\s\S]*Moved to a frontier model/);

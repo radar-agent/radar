@@ -365,7 +365,7 @@ export function streamCounts(db: Db, ready: Set<string>, streams: Stream[] = lis
     const s = streamOf(db, t, streams).stream;
     const n = count.get(s) ?? { open: 0, running: 0, ready: 0 };
     n.open++;
-    if (t.status === "in_progress") n.running++;
+    if (t.status === "in_progress" && t.claimed_by) n.running++;
     if (ready.has(t.id)) n.ready++;
     count.set(s, n);
   }

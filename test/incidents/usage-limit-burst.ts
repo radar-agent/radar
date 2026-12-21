@@ -19,7 +19,7 @@ export default {
     assert.deepEqual(await sim.run("35m"), [], "nothing starts until the limit resets at 03:40Z");
     for (const id of ids) {
       assert.equal(sim.get(id).attempts, 0, `${id}: the agent being down isn't the ticket's attempt`);
-      assert.equal(sim.get(id).status, "todo", `${id}: nobody parked`);
+      assert.ok(sim.queued(id), `${id}: nobody parked`);
     }
     const probe = await sim.nextStart("10m");
     assert.equal(probe.length, 1, "after the reset, one worker goes first");

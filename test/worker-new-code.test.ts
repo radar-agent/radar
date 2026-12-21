@@ -51,7 +51,7 @@ test("a run's end after the code changed is settled in a fresh process on the ne
   await api.finish({ ...end, quick });
   assert.ok(said.includes("worker.finish_on_new_code"), said.join(", "));
   assert.ok(!said.includes("worker.finish_on_new_code_failed"), "the fresh process settled it");
-  assert.equal(s.get(t.id).status, "todo", "back for another try, as the code on disk decided");
+  assert.ok(s.queued(t.id), "back for another try, as the code on disk decided");
   assert.equal(s.get(t.id).claim_epoch, epoch);
 });
 
@@ -64,5 +64,5 @@ test("the same code settles the run here", async () => {
   const { quick } = await api.ended(end);
   await api.finish({ ...end, quick });
   assert.ok(!said.includes("worker.finish_on_new_code"));
-  assert.equal(s.get(t.id).status, "todo");
+  assert.ok(s.queued(t.id), "its run wants the next worker");
 });

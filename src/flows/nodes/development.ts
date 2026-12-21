@@ -23,7 +23,7 @@ import { stepBackNow } from "../../prs/stepback.ts";
 import type { WorkerCtx } from "../../tasks/finish.ts";
 import { type GraphAt, LOOP_DEFAULTS, type LoopAt, type LoopLimits, type LoopLimitsAt, type LoopPlace } from "../../tasks/loop.ts";
 import { isGated, stageOf } from "../../tasks/stages.ts";
-import { getTicket, type Ticket } from "../../tasks/tickets.ts";
+import { getTicket, runHeld, setStatus, type Ticket, wantWorker } from "../../tasks/tickets.ts";
 import * as runs from "../data/wf-runs.ts";
 
 /** The shipped development workflow's name: the one every ticket runs unless a rule chooses another. */
@@ -242,16 +242,29 @@ export const workNode = node({
   validate: (n, c) => needsTicket(n, c),
   start(x) {
     const t = ticketNow(x);
-    const from = t ? { epoch: t.claim_epoch, running: t.status === "in_progress" } : {};
-    return takeHandBack(x, from) ?? { job: { waiting: "hand-back", ...from } };
+    const from = t ? { epoch: t.claim_epoch, running: Boolean(t.claimed_by) } : {};
+    const ended = takeHandBack(x, from);
+    if (ended) return ended;
+    askWorker(x);
+    return { job: { waiting: "hand-back", ...from } };
   },
   poll(x, job) {
-    return takeHandBack(x, { epoch: Number(job.epoch ?? 0), running: job.running === true });
+    const ended = takeHandBack(x, { epoch: Number(job.epoch ?? 0), running: job.running === true });
+    if (!ended) askWorker(x);
+    return ended;
   },
 });
 
+/** The run holds its ticket with no worker on it: it asks the conductor for one, which claims it in its turn. */
+function askWorker(x: ExecCtx): void {
+  const id = ticketOf(x);
+  const t = id ? getTicket(x.db, id) : null;
+  if (t && runHeld(t) && !t.wants_worker)
+    wantWorker(x.db, "radar", t.id, `${x.node.title ?? x.node.id} in ${x.run.workflow} (${x.run.id})`);
+}
+
 /** The work the node waits for: a gated hand-back it takes, or, for a ticket whose stage isn't gated (a PR round), a
- *  run claimed since the node started (`from`) that has ended. */
+ *  run claimed since the node started (`from`) that has ended with nothing left to retry. */
 function takeHandBack(x: ExecCtx, from: { epoch?: number; running?: boolean }): Ended | null {
   const id = ticketOf(x);
   const t = id ? getTicket(x.db, id) : null;
@@ -263,8 +276,8 @@ function takeHandBack(x: ExecCtx, from: { epoch?: number; running?: boolean }): 
   }
   if (t.status === "cancelled") return { outcome: "cancelled", error: `${id} was cancelled` };
   const ran = t.claim_epoch > (from.epoch ?? t.claim_epoch) || (from.running === true && t.claim_epoch === from.epoch);
-  if (!isGated(stageOf(t)) && ran && t.status !== "todo" && t.status !== "in_progress")
-    return { outcome: "ended", outputs: { epoch: t.claim_epoch, handoff: t.handoff ?? "" } };
+  const over = !t.claimed_by && !t.wants_worker && t.status !== "todo";
+  if (!isGated(stageOf(t)) && ran && over) return { outcome: "ended", outputs: { epoch: t.claim_epoch, handoff: t.handoff ?? "" } };
   if (t.status === "done") return { outcome: "closed", outputs: { epoch: t.claim_epoch, handoff: t.handoff ?? "" } };
   return null;
 }
@@ -396,10 +409,12 @@ export const landNode = node({
     if (!t || !repo) return { outcome: "cancelled", error: "its ticket or repo is gone" };
     if (landing(x.db, repo, t).land !== "local") return { outcome: "stop", error: `${t.id} doesn't land locally` };
     const by = t.assignee ? { by: "person", from: `assigned to ${t.assignee}` } : landedBy(x.db, repo, t);
-    if (by.by === "lead" && t.status === "review") {
+    if (by.by === "lead" && (runHeld(t) || t.status === "review")) {
       if (!x.wc) throw new Error("landing runs inside the conductor or a worker's hand-back");
       return { outcome: steps().land(x.wc, t.id, repo, by.from, graphOf(x, "land")) };
     }
+    // The person lands it: it waits for them in review.
+    if (runHeld(t)) setStatus(x.db, "radar", t.id, "review", { reason: `waiting for ${by.from} to land it`, run: x.run.id });
     return waitLanded(x) ?? { job: { waiting: "landing" } };
   },
   poll: (x) => waitLanded(x),
@@ -411,7 +426,7 @@ function waitLanded(x: ExecCtx): Ended | null {
   const t = ticketNow(x);
   if (!t || t.status === "cancelled") return { outcome: "cancelled", error: "its ticket was cancelled" };
   if (t.status === "done") return { outcome: "landed" };
-  if (t.status === "todo" || t.status === "in_progress") return { outcome: "rebase-round" };
+  if (t.status === "todo" || t.claimed_by) return { outcome: "rebase-round" };
   return null;
 }
 
@@ -485,7 +500,7 @@ function watch(x: ExecCtx): Ended | null {
   if (row.state === "CLOSED") return { outcome: "closed", outputs: { ...pr, findings: 0 } };
   const s = prStatus(row);
   if (!row.shepherd || !s?.items.length || s.hold || (s.decidedAfter ?? 0) < t.claim_epoch || openStepBack(x.db, row.key)) return null;
-  if (!roundCanQueue(x.db, row, s.snap) || t.status === "todo") return null;
+  if (!roundCanQueue(x.db, row, s.snap) || t.wants_worker) return null;
   return { outcome: "findings", outputs: { ...pr, findings: s.items.length } };
 }
 
@@ -561,7 +576,59 @@ export const prRoundNode = node({
   },
 });
 
+const STATUSES = ["review", "done", "backlog", "cancelled"] as const;
+
+export const ticketStatusNode = node({
+  id: "core/ticket-status",
+  title: "Set the ticket's status",
+  summary:
+    "Moves its run's ticket to review, done, the backlog or cancelled, with a reason: where the ticket goes is the run's to say. Never into todo or in_progress: Radar puts a ticket in a run's hands when the run starts it.",
+  keywords: ["development", "ticket", "status", "review", "done", "backlog", "person"],
+  use: "Where the workflow decides what happens to its ticket: over to the person (review) when the loop stops short, done when its work is in, the backlog while it waits on something. A ticket still in_progress when its run ends goes to review by itself, and the lead hears.",
+  avoid: "Asking for another round or a worker: a core/work node does that.",
+  examples: [
+    {
+      about: "over to the person when the loop can't go on",
+      node: {
+        type: "core/ticket-status@1",
+        params: { status: "review", reason: "the loop stopped short of delivering it" },
+        after: ["build.held"],
+      },
+    },
+  ],
+  params: Type.Object(
+    {
+      status: Type.Union(
+        STATUSES.map((v) => Type.Literal(v)),
+        { description: "where the ticket goes: review (to the person), done, backlog or cancelled" },
+      ),
+      reason: Type.String({ minLength: 1, description: "why, as the ticket's history shows it (a template)" }),
+    },
+    { additionalProperties: false },
+  ),
+  templates: ["reason"],
+  inputs: TICKET_IN,
+  outcomes: [
+    { name: "set", about: "the ticket is in that status now" },
+    { name: "refused", about: "the move isn't allowed (done before its work shipped, or a worker on it)", error: true },
+  ],
+  effects: ["writes"],
+  validate: (n, c) => needsTicket(n, c),
+  start(x) {
+    const id = ticketOf(x);
+    const p = x.params as { status: (typeof STATUSES)[number]; reason: string };
+    if (!id) return { outcome: "refused", error: "it has no ticket" };
+    try {
+      setStatus(x.db, "radar", id, p.status, { reason: p.reason, run: x.run.id });
+      return { outcome: "set" };
+    } catch (e) {
+      return { outcome: "refused", error: (e as Error).message };
+    }
+  },
+});
+
 export const DEVELOPMENT_NODE_TYPES = [
+  ticketStatusNode,
   ticketReadyNode,
   workNode,
   checksNode,
@@ -674,12 +741,18 @@ export const DEVELOPMENT_DOC: Doc = {
         ],
       },
     },
+    "to-person": {
+      type: "core/ticket-status@1",
+      title: "Over to the person",
+      params: { status: "review", reason: "the development loop stopped short of delivering it: it's yours to look at" },
+      after: ["build.held", "build.limit", "pr.held", "pr.limit"],
+    },
   },
   ends: {
     landed: ["build.landed"],
     merged: ["pr.merged"],
     "stepped-back": ["build.step-back"],
-    held: ["build.held", "build.limit", "pr.held", "pr.limit"],
+    held: ["to-person.set", "to-person.refused"],
     closed: ["build.closed"],
     dropped: ["build.dropped", "pr.closed"],
   },

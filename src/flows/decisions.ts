@@ -31,7 +31,7 @@ function carried(from: Doc): Doc {
 
 /** The revision of the development workflow Radar ships: raised with every change to DEVELOPMENT_DOC, so a development
  *  workflow still as Radar shipped it takes the new one. */
-export const SHIPPED_REVISION = 4;
+export const SHIPPED_REVISION = 5;
 const SHIPPED_WHY =
   /^(?:The development loop, shipped with Radar|The loop runs on the graph now|Shipped: the development loop, revision (\d+))/;
 

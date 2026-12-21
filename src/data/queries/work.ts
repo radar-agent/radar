@@ -55,7 +55,7 @@ export function liveRuns(
   return stmt(
     db,
     `SELECT w.ticket, w.started_at, w.route, w.machine, w.role FROM workers w JOIN tickets t ON t.id = w.ticket
-      WHERE w.ended_at IS NULL AND t.status = 'in_progress' AND w.epoch = t.claim_epoch`,
+      WHERE w.ended_at IS NULL AND t.status = 'in_progress' AND t.claimed_by IS NOT NULL AND w.epoch = t.claim_epoch`,
   ).all() as { ticket: string; started_at: number; route: string | null; machine: string | null; role: string | null }[];
 }
 

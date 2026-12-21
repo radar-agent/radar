@@ -21,7 +21,7 @@ import type { WorkerCtx } from "../tasks/finish.ts";
 import { type LoopLimitsAt, type LoopPlace, type LoopRunner, loopChoice } from "../tasks/loop.ts";
 import { isGated, STAGE, stageOf } from "../tasks/stages.ts";
 import { streamOf } from "../tasks/streams.ts";
-import { getTicket, type Ticket } from "../tasks/tickets.ts";
+import { assignToRun, getTicket, runHeld, setStatus, type Ticket } from "../tasks/tickets.ts";
 import * as execs from "./data/wf-execs.ts";
 import * as loops from "./data/wf-loops.ts";
 import type { RunRow } from "./data/wf-runs.ts";
@@ -131,6 +131,8 @@ export function ensureLoopRun(c: Ctx, id: string, o: { restart?: boolean } = {})
   // ends a run of a ticket that isn't queued again.
   const opened = loopPr(c.db, t);
   const pr = opened?.state === "OPEN" || (opened && !ACTIVE.has(t.status));
+  // Assigned to its workflow: in the run's hands from here, every later status its nodes' (or the person's).
+  if (t.status !== "in_progress") assignToRun(c.db, "radar", id, `the ${name} workflow runs it`);
   readNodeSources(c.home);
   const run = startRun(c, "radar", name, {
     system: true,
@@ -174,7 +176,9 @@ export function handBackLoop(c: WorkerCtx, place: LoopPlace): boolean {
   } finally {
     loops.patch(c.db, place.ticket, { held_pid: null });
   }
-  return place.taken !== undefined || place.spent;
+  const took = place.taken !== undefined || place.spent;
+  if (took) settle(c, place.ticket);
+  return took;
 }
 
 /** The params a ticket's running run gives one of the loop's limits: those its node sets. */
@@ -195,7 +199,10 @@ export function loopPass(c: Ctx): void {
     const row = loops.get(c.db, t.id);
     if (row && heldElsewhere(row)) continue;
     const run = runOf(c.db, row);
-    if (!run || run.status === "ended" || run.status === "stopped") ensureLoopRun(c, t.id);
+    if (!run || run.status === "ended" || run.status === "stopped") {
+      ensureLoopRun(c, t.id);
+      settle(c, t.id);
+    }
   }
   // A followed PR whose ticket never had a run (taken up from before, or made for it by the follower): its run starts at
   // watching it. One whose run ended waits for its ticket to be queued again.
@@ -203,12 +210,30 @@ export function loopPass(c: Ctx): void {
     const t = pr.ticket ? getTicket(c.db, pr.ticket) : null;
     if (!t || t.status === "cancelled" || !isDevelopment(t) || loops.get(c.db, t.id)?.run) continue;
     ensureLoopRun(c, t.id);
+    settle(c, t.id);
   }
   for (const run of runs.running(c.db)) {
     const row = loops.ofRun(c.db, run.id);
     if (!row || heldElsewhere(row)) continue;
     advanceRun(c, run);
+    settle(c, row.ticket);
   }
+}
+
+/** After a ticket's run moved: a run that's over (ended, stuck or stopped) leaves no ticket in its hands, so one still
+ *  in_progress with no worker goes to review, and the lead hears (`loop_left`). */
+function settle(c: Ctx, id: string): void {
+  const row = loops.get(c.db, id);
+  const run = runOf(c.db, row);
+  const t = getTicket(c.db, id);
+  if (!row || !run || !t || run.status === "running") return;
+  if (!runHeld(t)) return;
+  const why = run.status === "ended" ? `ended (${run.ended_by})` : `is ${run.status}${run.why ? `: ${run.why}` : ""}`;
+  setStatus(c.db, "radar", id, "review", {
+    reason: `its ${run.workflow} run ${run.id} ${why} without saying where the ticket goes`,
+    run: run.id,
+  });
+  event(c.db, "radar", "loop_left", id, { run: run.id, status: "review", why: run.status });
 }
 
 /** Starts a ticket's loop again from where the ticket is (`radar flow loop <ticket> restart`): its run, running or
@@ -224,6 +249,7 @@ export function restartLoop(c: Ctx, id: string, actor: Actor = "radar"): RunRow 
   if (was && (was.status === "running" || was.status === "stuck")) stopUnder(c, actor, was, "restarted by hand");
   loops.patch(c.db, id, { run: null });
   const run = ensureLoopRun(c, id);
+  if (!run) settle(c, id);
   event(c.db, actor, "loop_restarted", id, { from: was?.id ?? null, to: run?.id ?? null });
   return run;
 }

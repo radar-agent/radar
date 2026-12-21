@@ -50,10 +50,12 @@ export function finish(
     retryAt?: number;
     /** The agent is still running in the checkout: it's released at its exit instead (finishRun). */
     keepSlot?: boolean;
+    /** For the lead or the person to decide what comes next: to review, out of its run's hands (ReleaseOutcome). */
+    decide?: boolean;
   } = {},
 ): Ticket | null {
   const t = mustGet(c.db, id);
-  if (t.status !== "in_progress" || t.claim_epoch !== epoch) return null;
+  if (t.status !== "in_progress" || !t.claimed_by || t.claim_epoch !== epoch) return null;
   const log = c.log.with({ task: id });
   const pc = { db: c.db, home: c.home, log, actor, budget: c.cfg.budget };
   const { wip } = o.keepSlot ? { wip: null } : releaseSlot(pc, id);
@@ -80,7 +82,9 @@ export function finish(
           handedBack: o.handedBack,
           retryAt: o.retryAt,
         }
-      : { to, handoff: handoff || undefined };
+      : to === "review"
+        ? { to, handoff: handoff || undefined, decide: Boolean(o.decide || left) }
+        : { to, handoff: handoff || undefined };
   const after = release(c.db, actor, id, epoch, out, { maxAttempts: c.cfg.maxAttempts, retryBaseMs: c.cfg.retryBaseMs });
   // A run sent back to the queue with an error failed; without one (a round, a step-back, a re-brief) it handed on.
   endWorker(c.db, id, epoch, to === "todo" && o.error ? "failed" : to);
@@ -92,7 +96,7 @@ export function finish(
     );
   // A PR's own ticket whose PR Radar doesn't shepherd closes once its work is handed back: after the push, so its
   // round's commits are on the PR.
-  if (after.status === "review") closeUnfollowedHandBack(c.db, actor, id);
+  if (to === "review") closeUnfollowedHandBack(c.db, actor, id);
   return mustGet(c.db, id);
 }
 
@@ -111,9 +115,9 @@ export function handBackClaimed(
   o: { handoff?: string } = {},
 ): Ticket | null | "asked" {
   const t = mustGet(c.db, id);
-  if (t.status !== "in_progress") return null;
+  if (t.status !== "in_progress" || !t.claimed_by) return null;
   const live = workers.runningHere(c.db, id, t.claim_epoch);
-  if (!live) return finish(c, actor, id, t.claim_epoch, to, o);
+  if (!live) return finish(c, actor, id, t.claim_epoch, to, { ...o, decide: true });
   event(c.db, actor, "stop_requested", id, { epoch: t.claim_epoch, to, ...(o.handoff ? { handoff: o.handoff } : {}) });
   c.log.info("worker.stop_asked", `asked ${id}'s worker to stop and hand it to ${to}`, { task: id });
   return "asked";
@@ -127,7 +131,7 @@ export function awaitStop(c: WorkerCtx, id: string, waitMs = STOP_WAIT_MS): { ti
   let answered = false;
   for (const until = nowMs() + waitMs; nowMs() < until; ) {
     const t = mustGet(c.db, id);
-    if (t.status !== "in_progress" || t.claim_epoch !== epoch) {
+    if (t.status !== "in_progress" || !t.claimed_by || t.claim_epoch !== epoch) {
       answered = true;
       break;
     }
@@ -142,7 +146,7 @@ export function awaitStop(c: WorkerCtx, id: string, waitMs = STOP_WAIT_MS): { ti
 function handOnUnanswered(c: WorkerCtx, id: string, epoch: number): void {
   const req = stopRequest(c.db, id, epoch);
   if (!req) return;
-  finish(c, req.by as Actor, id, epoch, req.to, { handoff: req.handoff });
+  finish(c, req.by as Actor, id, epoch, req.to, { handoff: req.handoff, decide: true });
   endWorker(c.db, id, epoch, "stopped");
   c.log.warn("worker.stop_unanswered", `${id}'s worker didn't stop when asked; handed it to ${req.to} without it`, { task: id });
 }

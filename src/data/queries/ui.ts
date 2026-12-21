@@ -30,7 +30,7 @@ export type MachineWorker = Static<typeof MachineWorker>;
 export function machineWorkers(db: Db): MachineWorker[] {
   return stmt(
     db,
-    "SELECT COALESCE(w.machine, 'local') AS machine, w.ticket, w.route, w.started_at, t.title FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE t.status = 'in_progress' ORDER BY w.started_at",
+    "SELECT COALESCE(w.machine, 'local') AS machine, w.ticket, w.route, w.started_at, t.title FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE t.status = 'in_progress' AND t.claimed_by IS NOT NULL ORDER BY w.started_at",
   ).all() as MachineWorker[];
 }
 

@@ -15,7 +15,7 @@ export default {
     const t = sim.ticket("Orders: one action sheet");
     for (let i = 0; i < sim.c.cfg.maxAttempts; i++) {
       sim.work(t.id, { exit: 1, ms: 120_000 }); // failed runs that got going: quick deaths alone never park
-      if (sim.get(t.id).status === "todo") sim.db.prepare("UPDATE tickets SET defer_until = NULL WHERE id = ?").run(t.id);
+      if (sim.queued(t.id)) sim.db.prepare("UPDATE tickets SET defer_until = NULL WHERE id = ?").run(t.id);
     }
     assert.equal(sim.get(t.id).status, "backlog");
     assert.ok(parked(t.id), "really parked: the person sees it");

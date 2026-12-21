@@ -28,7 +28,7 @@ import {
 } from "../src/prs/prs.ts";
 import { loadRole } from "../src/roles/roles.ts";
 import { createStream } from "../src/tasks/streams.ts";
-import { claim, createTicket, getTicket, release } from "../src/tasks/tickets.ts";
+import { claim, createTicket, getTicket, release, type Ticket, waitsForWorker } from "../src/tasks/tickets.ts";
 
 /** A worker runs the ticket and hands it back: that, and only that, is a round. */
 const runRound = (id: string) => {
@@ -138,7 +138,7 @@ test("an existing ticket about the PR is reused, merged PRs close their ticket",
   gh.set(snap(5, { mergeable: "CONFLICTING", mergeState: "DIRTY" }));
   syncPrs(c);
   assert.equal(getPr(w.db, "acme/app#5")?.ticket, old.id);
-  assert.equal(getTicket(w.db, old.id)?.status, "todo");
+  assert.ok(waitsForWorker(getTicket(w.db, old.id) as Ticket), "its run follows the PR and wants a round's worker");
   gh.set(snap(5, { state: "MERGED" }));
   const r = syncPrs(c);
   assert.deepEqual(r.closed, ["acme/app#5"]);
@@ -173,7 +173,7 @@ test("workers act only on their own PR, within the person's powers; a person's t
   syncPrs(c);
   const mine = getPr(w.db, "acme/app#1")?.ticket as string;
   const other = getPr(w.db, "acme/app#3")?.ticket as string;
-  w.db.prepare("UPDATE tickets SET status = 'in_progress' WHERE id IN (?, ?)").run(mine, other);
+  w.db.prepare("UPDATE tickets SET status = 'in_progress', claimed_by = 'w1' WHERE id IN (?, ?)").run(mine, other);
   const worker = `agent:worker-${mine}`;
   const row = scopedPr(w.db, { ticket: mine, actor: worker });
   assert.equal(row.key, "acme/app#1");
@@ -191,7 +191,7 @@ test("a PR's own worker labels it (run-cypress starts its CI) within the person'
   gh.set(snap(1, { checks: [{ name: "lint", state: "fail", url: null }] }));
   syncPrs(c);
   const mine = getPr(w.db, "acme/app#1")?.ticket as string;
-  w.db.prepare("UPDATE tickets SET status = 'in_progress' WHERE id = ?").run(mine);
+  w.db.prepare("UPDATE tickets SET status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(mine);
   const worker = `agent:worker-${mine}`;
   const row = scopedPr(w.db, { ticket: mine, actor: worker });
   assert.throws(
@@ -259,7 +259,7 @@ test("a requested review becomes a reviewer ticket; its review is drafted, and p
   assert.deepEqual(r.reviews, ["acme/app#9"]);
   const row = getPr(w.db, "acme/app#9");
   assert.equal(getTicket(w.db, row?.ticket ?? "")?.stage, "pr-review");
-  w.db.prepare("UPDATE tickets SET status = 'in_progress' WHERE id = ?").run(row?.ticket ?? "");
+  w.db.prepare("UPDATE tickets SET status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(row?.ticket ?? "");
   const msg = submitReview(c, `agent:worker-${row?.ticket}`, getPr(w.db, "acme/app#9") as never, {
     event: "REQUEST_CHANGES",
     body: "Two problems",
@@ -293,7 +293,7 @@ test("a new head's draft review replaces the older one's ask: one ask per PR, an
   syncPrs(c);
   const draft = (body: string) => {
     const row = getPr(w.db, "acme/app#9");
-    w.db.prepare("UPDATE tickets SET status = 'in_progress' WHERE id = ?").run(row?.ticket ?? "");
+    w.db.prepare("UPDATE tickets SET status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(row?.ticket ?? "");
     submitReview(c, `agent:worker-${row?.ticket}`, row as never, { event: "REQUEST_CHANGES", body, comments: [] });
   };
   const open = () => listAsks(w.db, { status: "open" }).filter((a) => a.context.some((r) => r.startsWith("review-draft:acme/app#9|")));
@@ -483,7 +483,7 @@ test("an older shepherd ticket on its own branch is parked, and the PR's new tic
 test("radar pr create pushes the ticket's branch and opens its PR once; the worker can then act on it; closing needs a reason", () => {
   const { repo, gh, c } = setup();
   const t = createTicket(w.db, "t", { title: "Make login retry", repo: repo.name });
-  w.db.prepare("UPDATE tickets SET branch = 'radar/login-retry', status = 'in_progress' WHERE id = ?").run(t.id);
+  w.db.prepare("UPDATE tickets SET branch = 'radar/login-retry', status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(t.id);
   const ticket = getTicket(w.db, t.id) as NonNullable<ReturnType<typeof getTicket>>;
   const pcx = { ...c, slugOf: () => "acme/app" };
   const open = () =>
@@ -882,7 +882,7 @@ test("a worker's PR opens from its draft; stacked on another ticket's unpushed b
   const a = createTicket(w.db, "t", { title: "Wave 1", repo: repo.name });
   const b = createTicket(w.db, "t", { title: "Wave 2", repo: repo.name, base: "radar/a" });
   w.db.prepare("UPDATE tickets SET branch = 'radar/a', status = 'done' WHERE id = ?").run(a.id);
-  w.db.prepare("UPDATE tickets SET branch = 'radar/b', status = 'in_progress' WHERE id = ?").run(b.id);
+  w.db.prepare("UPDATE tickets SET branch = 'radar/b', status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(b.id);
   g(w.clone, "checkout", "-q", "-b", "radar/a");
   commit("one.txt");
   g(w.clone, "checkout", "-q", "-b", "radar/b");
@@ -1019,7 +1019,7 @@ test("a round counts when a worker runs it: refreshes of a queued round, and thr
 test("a round isn't queued on the PR's ticket while another ticket is working its branch", () => {
   const { gh, c } = setup();
   const other = createTicket(w.db, "t", { title: "Fix the thing", repo: "clone" });
-  w.db.prepare("UPDATE tickets SET branch = ?, status = 'in_progress' WHERE id = ?").run(snap(5).headRef, other.id);
+  w.db.prepare("UPDATE tickets SET branch = ?, status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(snap(5).headRef, other.id);
   gh.set(snap(5, { mergeable: "CONFLICTING", mergeState: "DIRTY" }));
   assert.deepEqual(syncPrs(c).queued, []);
 });
@@ -1052,7 +1052,7 @@ test("a stream that lands locally opens no PRs for its tickets", () => {
   const { repo, gh, c } = setup();
   createStream(w.db, "t", 3, "ui", { match: { titles: ["Design system"] }, land: "local" });
   const t = createTicket(w.db, "t", { title: "Design system: new button", repo: repo.name });
-  w.db.prepare("UPDATE tickets SET branch = 'radar/ui-button', status = 'in_progress' WHERE id = ?").run(t.id);
+  w.db.prepare("UPDATE tickets SET branch = 'radar/ui-button', status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(t.id);
   const ticket = getTicket(w.db, t.id) as NonNullable<ReturnType<typeof getTicket>>;
   assert.throws(
     () =>

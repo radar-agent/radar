@@ -62,7 +62,7 @@ export default {
       delete process.env.RADAR_WORKER_COMMAND;
     }
     const after = sim.get(t.id);
-    assert.equal(after.status, "todo");
+    assert.ok(sim.queued(t.id));
     assert.match(after.last_error ?? "", /tool call `pnpm build` was still running after 91 minutes/);
     assert.equal(after.attempts, 1, "a failed attempt");
     const idle = sim.db.prepare("SELECT payload FROM events WHERE kind = 'worker_idle' AND ticket = ?").all(t.id) as { payload: string }[];

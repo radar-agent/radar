@@ -73,7 +73,7 @@ const setup = () => {
 /** A ticket with a branch of its own and a commit on it, ready to open its PR. */
 const ready = (title: string, branch: string): Ticket => {
   const t = createTicket(w.db, LEAD, { title, repo: "clone" });
-  w.db.prepare("UPDATE tickets SET branch = ?, status = 'in_progress' WHERE id = ?").run(branch, t.id);
+  w.db.prepare("UPDATE tickets SET branch = ?, status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(branch, t.id);
   g(w.clone, "checkout", "-q", "-b", branch, "main");
   writeFileSync(join(w.clone, `${branch.replace(/\W/g, "-")}.txt`), `${title}\n`);
   g(w.clone, "add", ".");

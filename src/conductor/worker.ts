@@ -69,8 +69,9 @@ export function askFromWorker(c: WorkerCtx, actor: Actor, a: NewAsk, run: { tick
   const id = a.ticket;
   if (!id || run.ticket !== id || !run.epoch) return ask;
   const handedBack = handedBackRun(c.db, id, run.epoch);
-  if (handedBack || getTicket(c.db, id)?.status !== "in_progress") return ask;
-  if (finish(c, actor, id, run.epoch, "review", { handoff: `Asked: ${ask.question} (${ask.id})`, keepSlot: true })) {
+  const now = getTicket(c.db, id);
+  if (handedBack || now?.status !== "in_progress" || !now.claimed_by) return ask;
+  if (finish(c, actor, id, run.epoch, "review", { handoff: `Asked: ${ask.question} (${ask.id})`, keepSlot: true, decide: true })) {
     tickets.patch(c.db, id, { outcome: "asked" });
     event(c.db, actor, "outcome", id, { outcome: "asked", ask: ask.id });
   }
@@ -162,13 +163,22 @@ export function finishRun(
   // run's, or a process borrowed it.
   const cur = getTicket(c.db, id);
   const kept = slotOfTicket(c.db, id);
-  if (cur && cur.status !== "in_progress" && kept && kept.holder_pid === null)
+  if (cur && !(cur.status === "in_progress" && cur.claimed_by) && kept && kept.holder_pid === null)
     releaseSlot({ db: c.db, home: c.home, log, actor: `agent:worker-${id}`, budget: c.cfg.budget }, id);
   let pending = lastHandback(c.db, id, epoch);
   // A clean exit whose final message holds the `radar done` it meant to run is handed back from there, as if it had run
   // it (src/conductor/handback.ts); one Radar can't apply is parked below, saying why.
   let unapplied: string | undefined;
-  if (!pending && e.code === 0 && !e.stopped && !e.script && e.reply && cur?.status === "in_progress" && cur.claim_epoch === epoch) {
+  if (
+    !pending &&
+    e.code === 0 &&
+    !e.stopped &&
+    !e.script &&
+    e.reply &&
+    cur?.status === "in_progress" &&
+    cur.claimed_by &&
+    cur.claim_epoch === epoch
+  ) {
     const r = handBackFromReply({ ...c, actor: `agent:worker-${id}` }, id, epoch, e.reply, e.cwd);
     if (r)
       log.info(
@@ -249,7 +259,7 @@ export function finishRun(
   // commit on its branch (finish), and no attempt is spent. Taken back while it ran: already handed on, nothing to do.
   if (e.stopKind === "requested") {
     const req = stopRequest(c.db, id, epoch);
-    const after = req ? finish(c, req.by as Actor, id, epoch, req.to, { handoff: req.handoff }) : null;
+    const after = req ? finish(c, req.by as Actor, id, epoch, req.to, { handoff: req.handoff, decide: true }) : null;
     if (!after) endWorker(c.db, id, epoch, "stopped");
     return;
   }

@@ -37,7 +37,8 @@ export default {
       sim.end(t, { done: true });
       sim.pr(n, { checks: [pass], changedFiles: 2, headSha: `fix${n}`, updatedAt: new Date(sim.now()).toISOString() });
       sim.sync();
-      assert.equal(sim.get(t).status, "review");
+      assert.equal(sim.get(t).status, "in_progress", "its run follows the PR, for the person to merge");
+      assert.ok(!sim.get(t).claimed_by && !sim.queued(t), "no worker on it, and none wanted");
     }
 
     // Hours pass with the reserve idle: nothing for Radar to start, so no starved news.

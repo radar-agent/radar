@@ -230,7 +230,7 @@ export function situation(
   );
 
   // Who's working.
-  const running = listTickets(db, { status: ["in_progress"] });
+  const running = listTickets(db, { status: ["in_progress"] }).filter((t) => t.claimed_by);
   if (running.length) {
     lines.push(`- Working now (${running.length}):`);
     for (const t of running.slice(0, 8)) {

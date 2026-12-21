@@ -57,7 +57,17 @@ import { LOOP_RUNNERS, limitsFor, loopOwner, loopRuns } from "../tasks/loop.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import { STAGE, stageOf } from "../tasks/stages.ts";
 import type { Ticket } from "../tasks/tickets.ts";
-import { createTicket, getTicket, patchTicket, pushableBranch, setStatus } from "../tasks/tickets.ts";
+import {
+  createTicket,
+  getTicket,
+  patchTicket,
+  pushableBranch,
+  runHeld,
+  setStatus,
+  waitsForWorker,
+  wantWorker,
+  working,
+} from "../tasks/tickets.ts";
 import { closeOutAll, closeOutPr, closeUnfollowedHandBack, followBaseBuilds } from "./closeout.ts";
 import {
   type Actionable,
@@ -627,7 +637,8 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
   // A round the follower queued that no worker has run has nothing left to work on: back to the backlog.
   if (
     !items.length &&
-    t0?.status === "todo" &&
+    t0 &&
+    waitsForWorker(t0) &&
     lastRoundQueuedBy(c.db, t0.id) === null &&
     prItems.pendingItems(c.db, row.key).length &&
     !pendingGuidance(c.db, row.key).length
@@ -654,7 +665,7 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
           ? `${own.length} thing(s) left to you: rounds here don't start on ${left.join(" or ")}`
           : waiting,
     readAt: nowMs(),
-    decidedAfter: t0 ? t0.claim_epoch - (t0.status === "in_progress" ? 1 : 0) : 0,
+    decidedAfter: t0 ? t0.claim_epoch - (working(t0) ? 1 : 0) : 0,
     viewer,
     ...(calm && awaits ? { awaits } : {}),
     ...(rereview.length ? { rereview } : {}),
@@ -668,7 +679,7 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
   }
   // A round queued that no worker has started works from the latest read: its brief and items follow each read, and
   // one parked in the backlog (shepherding switched off) is queued again.
-  const unrun = t0?.status === "todo" || (t0?.status === "backlog" && prItems.pendingItems(c.db, row.key).length > 0);
+  const unrun = (t0 && waitsForWorker(t0)) || (t0?.status === "backlog" && prItems.pendingItems(c.db, row.key).length > 0);
   if (owned && unrun) queueFollowerRound(c.db, actor, row, snap, items, repo, report);
   // A PR with no ticket whose loop runs: its ticket now, which the loop's runner takes up (src/flows/loop.ts).
   else if (!owned && loopRuns()) prTicket(c.db, actor, row, snap, repo, items);
@@ -714,8 +725,8 @@ function rerunFirst(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Ite
 /** Whether a round could be queued on the PR now: nothing works its branch. */
 export function roundCanQueue(db: Db, row: PrRow, snap: PrSnap): boolean {
   const t = row.ticket ? getTicket(db, row.ticket) : null;
-  if (t && t.status === "in_progress") return false;
-  return !tickets.exists(db, { status: "in_progress", branch: snap.headRef, repo: row.repo ?? "" });
+  if (t && working(t)) return false;
+  return !tickets.workingBranch(db, row.repo ?? "", snap.headRef);
 }
 
 /** Queues the follower's round on `items` (the PR's latest read), unless one is already queued or running (it'll pick
@@ -732,9 +743,9 @@ export function queueFollowerRound(
 ): Ticket | null {
   const c = { db };
   let t = row.ticket ? getTicket(c.db, row.ticket) : adoptExisting(c.db, row, repo);
-  if (t && t.status === "in_progress") return null;
-  if (tickets.exists(c.db, { status: "in_progress", branch: snap.headRef, repo: repo.name })) return null;
-  const alreadyQueued = t?.status === "todo";
+  if (t && working(t)) return null;
+  if (tickets.workingBranch(c.db, repo.name, snap.headRef)) return null;
+  const alreadyQueued = Boolean(t && waitsForWorker(t));
   const round = roundsRun(c.db, row.key) + 1;
   const text = brief(snap, items, round);
   if (!t) t = newPrTicket(c.db, actor, row, snap, repo, text, "todo");
@@ -745,7 +756,8 @@ export function queueFollowerRound(
     // A new round starts with no outcome: the last round's (a decided proposal's) isn't this one's.
     if (t.outcome) tickets.patch(c.db, t.id, { outcome: null });
     asRound(c.db, t, snap.headRef);
-    if (t.status !== "todo") setStatus(c.db, actor, t.id, "todo", { reason: `${row.key} needs another round` });
+    // A ticket its run holds stays with it: the run's next work node asks for the worker.
+    if (t.status !== "todo" && !runHeld(t)) setStatus(c.db, actor, t.id, "todo", { reason: `${row.key} needs another round` });
   }
   // Handed to the round, pending until a worker runs it: only then does it count (src/prs/rounds.ts).
   // Anything handed over earlier that's gone from the latest read (fixed, resolved) isn't part of this round.
@@ -850,7 +862,7 @@ function emptyPr(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Item[]
   prs.patch(c.db, row.key, { status: JSON.stringify(status) });
   prItems.unpendExcept(c.db, row.key, []);
   const t = row.ticket ? getTicket(c.db, row.ticket) : null;
-  if (t?.status === "todo" && lastRoundQueuedBy(c.db, t.id) === null)
+  if (t && waitsForWorker(t) && lastRoundQueuedBy(c.db, t.id) === null)
     setStatus(c.db, actor, t.id, "backlog", { reason: `${row.key} has nothing beyond ${snap.baseRef}: no round to run` });
   if (
     askToClose(c.db, actor, row, snap.headSha, {
@@ -959,7 +971,7 @@ function untieOtherKind(db: Db, actor: Actor, key: string) {
   const t = row?.ticket ? getTicket(db, row.ticket) : null;
   if (!row || !t || (stageOf(t) === STAGE.prReview) === (row.kind === "review")) return;
   prs.patch(db, key, { ticket: null });
-  if (t.status === "todo")
+  if (t.status === "todo" || runHeld(t))
     setStatus(db, actor, t.id, "backlog", {
       reason: `${key} is ${row.kind === "review" ? "one Radar reviews" : "one Radar works on"} now`,
     });
@@ -1099,8 +1111,7 @@ export function scopedPr(db: Db, o: { ticket?: string | null; pr?: string | null
     (branch ? prs.find(db, { head_ref: branch, state: "OPEN" }, { order: [["updated_at", "desc"]] }) : undefined);
   if (!row) throw new PrError(`${o.ticket} has no PR (radar pr create opens one for its branch)`);
   const t = getTicket(db, o.ticket);
-  if (t?.status !== "in_progress")
-    throw new PrError(`${o.ticket} isn't being worked on (it's ${t?.status}); nothing may act on its PR now`);
+  if (!t || !working(t)) throw new PrError(`${o.ticket} isn't being worked on (it's ${t?.status}); nothing may act on its PR now`);
   if (row.state !== "OPEN") throw new PrError(`${row.key} is ${row.state.toLowerCase()}; nothing more goes to it`);
   return row;
 }
@@ -1792,7 +1803,7 @@ export function adoptPr(db: Db, actor: Actor, p: { owner: string; name: string; 
   if (before?.kind === "review") {
     prs.patch(db, prKey(p), { ticket: null });
     const t = before.ticket ? getTicket(db, before.ticket) : null;
-    if (t && (t.status === "todo" || t.status === "backlog"))
+    if (t && (t.status === "todo" || t.status === "backlog" || runHeld(t)))
       setStatus(db, actor, t.id, "cancelled", { reason: `taken over: Radar shepherds ${prKey(p)} now` });
   }
   event(db, actor, "pr_adopted", null, { pr: prKey(p), from: before?.kind ?? null });
@@ -1813,7 +1824,7 @@ export function dropPr(db: Db, cfg: Pick<Config, "prReviews">, actor: Actor, key
       : {}),
   });
   const t = adopted && row.ticket ? getTicket(db, row.ticket) : null;
-  if (t && (t.status === "todo" || t.status === "backlog"))
+  if (t && (t.status === "todo" || t.status === "backlog" || runHeld(t)))
     setStatus(db, actor, t.id, "cancelled", { reason: `dropped: Radar no longer works on ${key}` });
   event(db, actor, "pr_dropped", row.ticket, { pr: key, adopted });
 }
@@ -1851,8 +1862,8 @@ export function queueRound(db: Db, actor: Actor, given: PrRow, text: string): Ti
   const snap = prStatus(row)?.snap;
   const head = snap?.headRef ?? row.head_ref;
   if (!head || !row.repo) throw new PrError(`Radar hasn't read ${row.key} yet (radar pr sync), so it doesn't know its branch`);
-  const busy = tickets.find(db, { status: "in_progress", branch: head, repo: row.repo });
-  if (busy) throw new PrError(`${busy.id} is working ${row.key}'s branch right now; queue the round when it hands back`);
+  const busy = tickets.workingBranch(db, row.repo, head);
+  if (busy) throw new PrError(`${busy} is working ${row.key}'s branch right now; queue the round when it hands back`);
   let t = row.ticket ? getTicket(db, row.ticket) : null;
   const items = prStatus(row)?.items ?? [];
   const round = roundsRun(db, row.key) + 1;
@@ -1874,7 +1885,8 @@ export function queueRound(db: Db, actor: Actor, given: PrRow, text: string): Ti
   } else {
     asRound(db, t, head);
     patchTicket(db, actor, t.id, { brief: roundBrief(db, actor, { pr: row.key, ticket: t.id, current: t.brief, read, add }) });
-    if (t.status !== "todo") setStatus(db, actor, t.id, "todo", { reason: `${actor} queued a round on ${row.key}` });
+    if (runHeld(t)) wantWorker(db, actor, t.id, `${actor} queued a round on ${row.key}`);
+    else if (t.status !== "todo") setStatus(db, actor, t.id, "todo", { reason: `${actor} queued a round on ${row.key}` });
   }
   for (const i of items) prItems.markPendingKeepFingerprint(db, row.key, i.key, nowMs(), i.fp ?? null);
   event(db, actor, "pr_round_queued", t.id, { pr: row.key, round, items: items.map((i) => i.key), by: actor });

@@ -77,7 +77,7 @@ export function endOrphanViewers(db: Db, now: number): number {
 export function dueAt(p: OpenPane, g: Graces, now: number): number | null {
   const after = (ended: number, clean: boolean) => ended + (clean ? g.tabGraceMs : g.failedTabGraceMs);
   if (p.kind === "worker") {
-    const live = p.ticket_status === "in_progress" && p.claim_epoch === p.epoch && p.run_ended_at === null;
+    const live = p.ticket_status === "in_progress" && p.claimed_by !== null && p.claim_epoch === p.epoch && p.run_ended_at === null;
     if (live) return null;
     // No row, or a row nobody ended: the launch failed after the split, or a claim was released without ending its run.
     // Nothing ran there worth reading.

@@ -23,7 +23,7 @@ export default {
       to: "todo",
     });
     assert.notEqual(r.done, "refused", JSON.stringify(r));
-    assert.equal(sim.get(t).status, "todo");
+    assert.ok(sim.queued(t), "back for a round");
     assert.equal(sim.count("pr_guidance_used"), 0, "a round sent back to the queue hasn't used the brief");
 
     // The next read briefs the next round: the lead's words still lead it, and a round that hands on uses them.

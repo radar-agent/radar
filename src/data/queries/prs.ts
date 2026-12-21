@@ -128,12 +128,13 @@ export type TicketSummary = Static<typeof TicketSummary>;
 export const ticketSummary = (db: Db, id: string): TicketSummary | undefined =>
   stmt(db, "SELECT id, title, status FROM tickets WHERE id = ?").get(id) as TicketSummary | undefined;
 
-/** Queued (todo) tickets of a PR: its own ticket, or a step-back labelled with it. */
+/** Tickets of a PR waiting for a worker (queued, or their run wants one): its own ticket, or a step-back labelled with
+ *  it. */
 export const queuedForPr = (db: Db, ticket: string, pr: string): { id: string }[] =>
-  stmt(db, "SELECT id FROM tickets WHERE status = 'todo' AND (id = ? OR (stage = 'stepback' AND labels LIKE ?))").all(
-    ticket,
-    `%"pr:${pr}"%`,
-  ) as {
+  stmt(
+    db,
+    "SELECT id FROM tickets WHERE (status = 'todo' OR (status = 'in_progress' AND claimed_by IS NULL AND wants_worker = 1)) AND (id = ? OR (stage = 'stepback' AND labels LIKE ?))",
+  ).all(ticket, `%"pr:${pr}"%`) as {
     id: string;
   }[];
 
@@ -151,6 +152,7 @@ export const copyDatabase = (db: Db, path: string): void => {
 export const TiedTicket = Type.Object({
   id: Type.String(),
   status: Type.String(),
+  claimed_by: Type.Union([Type.String(), Type.Null()]),
   stage: Nullable(Type.String()),
   branch: Nullable(Type.String()),
 });
@@ -166,7 +168,7 @@ export const openTiedTickets = (
 ): TiedTicket[] =>
   stmt(
     db,
-    `SELECT id, status, stage, branch FROM tickets t
+    `SELECT id, status, claimed_by, stage, branch FROM tickets t
      WHERE status IN ('backlog','todo','in_progress','review')
        AND (id = ?1 OR (stage = 'stepback' AND labels LIKE ?2) OR (repo = ?3 AND branch IS NOT NULL AND branch IN (?4, ?5)))
        AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ticket = t.id AND json_extract(e.payload, '$.pr') = ?6

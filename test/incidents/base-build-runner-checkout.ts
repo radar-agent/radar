@@ -51,7 +51,7 @@ export default {
     sim.sync();
     assert.deepEqual(sim.gh.reran, [["9100"]], "the failed job runs again");
     assert.equal(sim.count("pr_base_build_rerun"), 1);
-    assert.equal(sim.get(own).status, "review", "still waiting on the build");
+    assert.equal(sim.get(own).status, "backlog", "still waiting on the build");
     assert.equal(sim.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE title LIKE 'Base build red%'").get()?.n, 0);
 
     // The run again passes: done, and nothing for the lead.

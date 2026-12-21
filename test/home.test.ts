@@ -38,7 +38,7 @@ afterEach(() => {
 /** A ticket in the hands of a worker on `machine` (as the conductor or a node leaves it). */
 function running(title: string, machine: string, startedAgo: number): string {
   const id = createTicket(w.db, PERSON, { title }).id;
-  w.db.prepare("UPDATE tickets SET status = 'in_progress', claim_epoch = 1 WHERE id = ?").run(id);
+  w.db.prepare("UPDATE tickets SET status = 'in_progress', claimed_by = 'w1', claim_epoch = 1 WHERE id = ?").run(id);
   w.db
     .prepare(
       "INSERT INTO workers (ticket, epoch, cwd, started_at, route, machine) VALUES (?, 1, '/x', ?, 'claude/subscription/opus@high', ?)",

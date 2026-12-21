@@ -91,6 +91,7 @@ type Open = {
   repo: string | null;
   stream: string | null;
   status: string;
+  claimed_by: string | null;
   created_by: string;
   backlog_why: string | null;
   last_error: string | null;
@@ -137,7 +138,7 @@ export function streamStates(
   const ready = new Set(readyTickets(db, now).map((t) => t.id));
   const away = new Set(runningAway(db));
   const here = new Map<string | null, number>();
-  for (const t of open) if (t.status === "in_progress" && !away.has(t.id)) here.set(t.s, (here.get(t.s) ?? 0) + 1);
+  for (const t of open) if (t.status === "in_progress" && t.claimed_by && !away.has(t.id)) here.set(t.s, (here.get(t.s) ?? 0) + 1);
   const busy = [...here.values()].reduce((a, b) => a + b, 0);
   const idleWorkers = Math.max(0, cfg.maxWorkers - busy);
   // A lending stream's idle reserve is in General's hands when General runs more than its own share.
@@ -153,7 +154,7 @@ export function streamStates(
   for (const s of [...streams, null]) {
     const name = s?.name ?? null;
     const mine = open.filter((t) => t.s === name);
-    const running = mine.filter((t) => t.status === "in_progress").length;
+    const running = mine.filter((t) => t.status === "in_progress" && t.claimed_by).length;
     const readyN = mine.filter((t) => ready.has(t.id)).length;
     const blocked = mine.filter((t) => t.status === "todo" && t.type !== "epic" && !ready.has(t.id)).length;
     const backlog = mine.filter((t) => t.status === "backlog" && !t.last_error && t.type !== "epic");
@@ -171,7 +172,8 @@ export function streamStates(
     const reason = s ? workReason(s) : idleWorkers > 0 ? `${idleWorkers} idle worker(s)` : null;
     const hold = holdOf(cfg, s);
     const work = mine.filter((t) => t.type !== "epic");
-    const onPerson = work.length > 0 && work.every(withPerson);
+    // A ticket its run holds with no worker on it waits on what the run watches (its PR, a reviewer): nothing to start.
+    const onPerson = work.length > 0 && work.every((t) => withPerson(t) || (t.status === "in_progress" && !t.claimed_by));
     const starved = idleSince !== null && now - idleSince >= STARVED_MS && reason !== null && hold.held_since === null && !onPerson;
     states.push({
       name: name ?? GENERAL,

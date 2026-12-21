@@ -42,7 +42,7 @@ export function runsClaimedSince(db: Db, seq: number): ClaimedRun[] {
        COALESCE(json_extract(e.payload, '$.account'), (SELECT ${WORKER_ACCOUNT_SQL} FROM workers w WHERE w.ticket = e.ticket AND w.epoch = json_extract(e.payload, '$.epoch'))) AS account,
        COALESCE(json_extract(e.payload, '$.route'), (SELECT w.route FROM workers w WHERE w.ticket = e.ticket AND w.epoch = json_extract(e.payload, '$.epoch'))) AS route
      FROM events e JOIN tickets t ON t.id = e.ticket
-     WHERE e.kind = 'claimed' AND e.seq > ? AND t.status = 'in_progress' AND t.claim_epoch = json_extract(e.payload, '$.epoch')
+     WHERE e.kind = 'claimed' AND e.seq > ? AND t.status = 'in_progress' AND t.claimed_by IS NOT NULL AND t.claim_epoch = json_extract(e.payload, '$.epoch')
      ORDER BY e.seq`,
   ).all(seq) as ClaimedRun[];
 }
@@ -128,7 +128,7 @@ export function runsOnAccount(db: Db, account: string): number {
   return (
     stmt(
       db,
-      `SELECT COUNT(*) AS n FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE t.status = 'in_progress' AND ${WORKER_ACCOUNT_SQL} = ?`,
+      `SELECT COUNT(*) AS n FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE t.status = 'in_progress' AND t.claimed_by IS NOT NULL AND ${WORKER_ACCOUNT_SQL} = ?`,
     ).get(account) as { n: number }
   ).n;
 }
@@ -138,7 +138,7 @@ export function runningAway(db: Db): string[] {
   return (
     stmt(
       db,
-      "SELECT w.ticket FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE t.status = 'in_progress' AND COALESCE(w.machine, 'local') != 'local'",
+      "SELECT w.ticket FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE t.status = 'in_progress' AND t.claimed_by IS NOT NULL AND COALESCE(w.machine, 'local') != 'local'",
     ).all() as { ticket: string }[]
   ).map((r) => r.ticket);
 }
@@ -148,7 +148,7 @@ export type Claim = Static<typeof Claim>;
 
 /** Every ticket in progress, with its claim's epoch. */
 export function inProgressClaims(db: Db): Claim[] {
-  return stmt(db, "SELECT id, claim_epoch FROM tickets WHERE status = 'in_progress'").all() as Claim[];
+  return stmt(db, "SELECT id, claim_epoch FROM tickets WHERE status = 'in_progress' AND claimed_by IS NOT NULL").all() as Claim[];
 }
 
 export const LiveRun = Type.Object({
@@ -167,7 +167,7 @@ export function liveRuns(db: Db): LiveRun[] {
   return stmt(
     db,
     `SELECT l.ticket, l.epoch, l.at, l.context, l.requests, l.tokens, l.model FROM live_context l
-      JOIN tickets t ON t.id = l.ticket AND t.claim_epoch = l.epoch AND t.status = 'in_progress'`,
+      JOIN tickets t ON t.id = l.ticket AND t.claim_epoch = l.epoch AND t.status = 'in_progress' AND t.claimed_by IS NOT NULL`,
   ).all() as LiveRun[];
 }
 
@@ -341,6 +341,7 @@ export const OpenTicket = Type.Object({
   repo: Nullable(Type.String()),
   stream: Nullable(Type.String()),
   status: Type.String(),
+  claimed_by: Nullable(Type.String()),
   created_by: Type.String(),
   backlog_why: Nullable(Type.String()),
   last_error: Nullable(Type.String()),
@@ -354,7 +355,7 @@ export function openTickets(db: Db): OpenTicket[] {
   return (
     stmt(
       db,
-      "SELECT id, title, type, labels, base, repo, stream, status, created_by, backlog_why, last_error, assignee, outcome FROM tickets WHERE status NOT IN ('done','cancelled')",
+      "SELECT id, title, type, labels, base, repo, stream, status, claimed_by, created_by, backlog_why, last_error, assignee, outcome FROM tickets WHERE status NOT IN ('done','cancelled')",
     ).all() as (Omit<OpenTicket, "labels"> & { labels: string })[]
   ).map((r) => ({ ...r, labels: JSON.parse(r.labels) as string[] }));
 }

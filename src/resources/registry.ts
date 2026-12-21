@@ -505,7 +505,7 @@ const ticket: Resource = {
       });
     // A claimed ticket holds a checkout: changing its status goes through the hand-back (work saved, slot freed). While
     // its worker still runs, the worker is asked to stop and does it (the ticket stays in progress for those seconds).
-    if (status !== undefined && status !== t.status && t.status === "in_progress") {
+    if (status !== undefined && status !== t.status && t.status === "in_progress" && t.claimed_by) {
       if (!FINISH_TO.includes(status as FinishTo)) throw new ResourceError(`a claimed ticket can go to ${FINISH_TO.join(", ")}`);
       handBackClaimed(c, c.actor, id, status as FinishTo, { handoff: rest.handoff as string | undefined });
       delete rest.handoff;
