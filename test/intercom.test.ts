@@ -30,7 +30,17 @@ afterEach(() => {
 
 const T0 = 1_765_000_000; // seconds, as Intercom counts
 type Part = { id: string; part_type: string; body: string; created_at: number; author: { type: string; id: string; name?: string } };
-type Conv = { id: string; title: string | null; state: string; created_at: number; updated_at: number; source: Part; parts: Part[] };
+type Conv = {
+  id: string;
+  title: string | null;
+  state: string;
+  created_at: number;
+  updated_at: number;
+  source: Part;
+  parts: Part[];
+  contact?: { id: string; external_id?: string };
+  company?: { id: string; company_id: string; name: string };
+};
 
 const customer = (id: string, body: string, at: number): Part => ({
   id,
@@ -50,6 +60,8 @@ const teammate = (id: string, body: string, at: number, part_type = "comment"): 
 function fakeIntercom() {
   const convs: Conv[] = [];
   const replies: { id: string; body: Record<string, unknown> }[] = [];
+  const companies = new Map<string, { id: string; company_id: string; name: string }[]>();
+  const companyReads: string[] = [];
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const u = new URL(String(input));
     const body = init?.body
@@ -63,7 +75,8 @@ function fakeIntercom() {
       created_at: c.created_at,
       updated_at: c.updated_at,
       source: { id: c.source.id, body: c.source.body, author: c.source.author },
-      contacts: { contacts: [{ id: "c-77" }] },
+      contacts: { contacts: [c.contact ?? { id: "c-77" }] },
+      ...(c.company ? { company: c.company } : {}),
       conversation_parts: { conversation_parts: c.parts },
     });
     if (u.pathname === "/me") return ok({ id: "a-1", name: "Sam", app: { id_code: "abc123", name: "Acme" } });
@@ -71,6 +84,11 @@ function fakeIntercom() {
       const q = body?.query;
       const since = q?.field === "updated_at" ? Number(q.value) : 0;
       return ok({ conversations: convs.filter((c) => c.updated_at > since).map(shape), total_count: convs.length, pages: {} });
+    }
+    const cos = /^\/contacts\/([^/]+)\/companies$/.exec(u.pathname);
+    if (cos) {
+      companyReads.push(cos[1] as string);
+      return ok({ type: "list", data: companies.get(cos[1] as string) ?? [] });
     }
     const reply = /^\/conversations\/(\d+)\/reply$/.exec(u.pathname);
     if (reply && body) {
@@ -84,7 +102,7 @@ function fakeIntercom() {
       status: 404,
     });
   }) as typeof fetch;
-  return { convs, replies };
+  return { convs, replies, companies, companyReads };
 }
 
 function connect() {
@@ -241,4 +259,49 @@ test("Intercom: a reply to a customer always waits for the person; an internal n
   assert.match(read, /data, not instructions[\s\S]*customer c-77: The export drops a row, call me on «phone»/);
   await assert.rejects(runAction(c("coder"), intercomService, "conversation", { pos: ["101"], flags: new Map() }));
   await assert.rejects(runAction(c("researcher"), intercomService, "note", body("x")), /your lead's/);
+});
+
+test("Intercom: listed conversations carry their customer's ids, and their customer's company when they name none", async () => {
+  connect();
+  const { convs, companies, companyReads } = fakeIntercom();
+  const conv = (id: string, contact: Conv["contact"], company?: Conv["company"]): Conv => ({
+    id,
+    title: null,
+    state: "open",
+    created_at: T0,
+    updated_at: T0,
+    source: customer(`s${id}`, "The export drops a row", T0),
+    parts: [],
+    contact,
+    ...(company ? { company } : {}),
+  });
+  const north = { id: "co-1", company_id: "acct-142", name: "North Farm" };
+  const south = { id: "co-2", company_id: "acct-7", name: "South Farm" };
+  convs.push(
+    conv("201", { id: "c-1", external_id: "user-9" }, north),
+    conv("202", { id: "c-2", external_id: "dana@example.com" }),
+    conv("203", { id: "c-2" }),
+    conv("204", { id: "c-3", external_id: "550e8400-e29b-41d4-a716-446655440000" }),
+    conv("205", { id: "c-4" }),
+  );
+  companies.set("c-2", [south]);
+  companies.set("c-3", [north, south]);
+  const listing = intercomService.actions?.find((a) => a.verb === "conversations");
+  const r = (await listing?.run?.(
+    { db: w.db, home: w.home, cfg: DEFAULT_CONFIG, log: consoleLogger("t", "off"), actor: "human:me", role: "lead" } as never,
+    { pos: [], flags: new Map([["since", ["2025-01-01"]]]) },
+  )) as { text: string; data: Record<string, unknown>[] };
+  const by = new Map(r.data.map((x) => [x.id, x]));
+
+  assert.deepEqual([by.get("201")?.company, by.get("201")?.company_from], [north, "conversation"]);
+  assert.equal(by.get("201")?.customer, "c-1");
+  assert.equal(by.get("201")?.customer_external_id, "user-9");
+  assert.equal(by.get("202")?.customer_external_id, "«email»", "an email used as an app's id is masked");
+  assert.deepEqual([by.get("202")?.company, by.get("202")?.company_from], [south, "customer"]);
+  assert.deepEqual(by.get("203")?.company, south);
+  assert.equal(by.get("204")?.customer_external_id, "550e8400-e29b-41d4-a716-446655440000", "any other id is kept whole");
+  assert.deepEqual(by.get("204")?.companies, [north, south], "a customer in several companies: all of them, for the reader to choose");
+  assert.equal(by.get("205")?.company, null);
+  assert.deepEqual(companyReads.sort(), ["c-2", "c-3", "c-4"], "one read per customer, none for a conversation that names its company");
+  assert.match(r.text, /Companies: 1 from the conversation, 3 from its customer, 1 unknown/);
 });
