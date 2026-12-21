@@ -30,7 +30,7 @@ export const LOOP_DEFAULTS = {
     scope: "branch" as "branch" | "since-last-pass",
     reviewers: 2,
     configurations: [] as string[],
-    blocks: ["correctness", "security"],
+    blocks: ["correctness", "security", "tests"],
     exclude: [] as string[],
     reviewMinutes: 20,
     verifyMinutes: 10,
