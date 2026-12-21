@@ -4,7 +4,7 @@
 
 import { Value } from "typebox/value";
 import { type Expr, type ExprError, parseExpr, pathsOf, templatePaths, unguardedPaths } from "../lib/expr.ts";
-import { type Doc, FORMAT, ID, type Metric, type Node, type Problem, RESERVED, splitPort, walk } from "../lib/workflow-doc.ts";
+import { type Doc, FORMAT, ID, type Metric, NODE_FIELDS, type Node, type Problem, RESERVED, splitPort, walk } from "../lib/workflow-doc.ts";
 import {
   assignable,
   type CheckCtx,
@@ -87,6 +87,16 @@ export function check(doc: Doc, ctx: Omit<CheckCtx, "doc"> = {}): Problem[] {
         "id",
         `"${id}" can't be a node's id: lowercase letters, digits and dashes, starting with a letter${RESERVED.includes(id) ? `, and not ${RESERVED.join(", ")}` : ""}`,
       );
+    for (const k of Object.keys(n))
+      if (!(NODE_FIELDS as readonly string[]).includes(k))
+        err(
+          `${path}.${k}`,
+          "unknown-field",
+          info.has(k)
+            ? `${k} isn't a field of a node: it's a node of its own, named by its id alone (${k}.params…), wherever it is`
+            : `${k} isn't a field of a node (a node has ${NODE_FIELDS.join(", ")})`,
+          info.has(k) ? `remove ${id}.${k}, and set what you meant on ${k} itself` : "put your own data in ext",
+        );
     const ref = parseTypeRef(n.type);
     if (!ref) {
       err(`${path}.type`, "type-ref", `"${n.type}" isn't a type: write <namespace>/<name>@<major>, such as core/agent@1`);

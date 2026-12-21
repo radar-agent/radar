@@ -2,7 +2,7 @@
 // to a copy of the document, so an agent changes what it means to and nothing else. The result is checked whole before
 // anything is saved (check.ts); an operation that can't apply stops the batch, and nothing changes.
 
-import { cloneDoc, type Doc, DocError, findNode, type Node, splitPort, walk } from "../lib/workflow-doc.ts";
+import { cloneDoc, type Doc, DocError, findNode, NODE_FIELDS, type Node, splitPort, walk } from "../lib/workflow-doc.ts";
 import { nodeType, outcomesOf } from "./types.ts";
 
 export type Op =
@@ -35,6 +35,13 @@ export class OpError extends DocError {
 
 const fail = (i: number, o: Op, msg: string): never => {
   throw new OpError(`operation ${i + 1} (${o.op}): ${msg}`, [{ path: `ops.${i}`, code: "op", message: msg, level: "error" }]);
+};
+
+/** A value as a change shows it: JSON, cut short, or "unset". */
+export const shown = (v: unknown): string => {
+  if (v === undefined) return "unset";
+  const j = JSON.stringify(v);
+  return j.length > 120 ? `${j.slice(0, 117)}…` : j;
 };
 
 const graphOf = (d: Doc, scope: string | undefined): Record<string, Node> | null => {
@@ -98,10 +105,36 @@ export function applyOps(doc: Doc, ops: Op[]): { doc: Doc; did: string[] } {
         const head = parts[0] as string;
         let target: Record<string, unknown>;
         let rest: string[];
+        let where = "";
         const f = findNode(d, head);
         if (f && parts.length > 1) {
-          target = f.node as Record<string, unknown>;
+          // A path may go through the scopes a node is in: build.review.params and build.nodes.review.params are
+          // review's params, as review.params is.
+          let node = f.node;
+          where = head;
           rest = parts.slice(1);
+          for (;;) {
+            const via = rest[0] === "nodes" && rest.length > 2 ? 1 : 0;
+            const inner = node.nodes?.[rest[via] as string];
+            if (!inner || rest.length < via + 2) break;
+            where = rest[via] as string;
+            node = inner;
+            rest = rest.slice(via + 1);
+          }
+          const field = rest[0] as string;
+          if (!(NODE_FIELDS as readonly string[]).includes(field))
+            fail(
+              i,
+              o,
+              findNode(d, field)
+                ? `${o.path}: ${field} isn't in ${where}: it's a node elsewhere, named by its id alone (${rest.join(".")})`
+                : `${o.path}: ${field} isn't a field of a node (a node has ${NODE_FIELDS.join(", ")})${
+                    (nodeType(node.type)?.params as { properties?: Record<string, unknown> } | undefined)?.properties?.[field] !== undefined
+                      ? `; ${field} is one of ${where}'s params: ${where}.params.${rest.join(".")}`
+                      : ""
+                  }`,
+            );
+          target = node as Record<string, unknown>;
         } else if (["title", "about", "goal", "inputs", "ends", "limits", "requires", "ui", "ext"].includes(head)) {
           target = d as Record<string, unknown>;
           rest = parts;
@@ -115,9 +148,14 @@ export function applyOps(doc: Doc, ops: Op[]): { doc: Doc; did: string[] } {
           cur = cur[k] as Record<string, unknown>;
         }
         const last = rest.at(-1) as string;
-        if (o.value === null || o.value === undefined) delete cur[last];
+        const path = [where, ...rest].filter(Boolean).join(".");
+        const was = cur[last];
+        const removing = o.value === null || o.value === undefined;
+        if (removing) delete cur[last];
         else cur[last] = o.value;
-        did.push(o.value === null || o.value === undefined ? `removed ${o.path}` : `set ${o.path}`);
+        if (JSON.stringify(was) === JSON.stringify(removing ? undefined : o.value))
+          did.push(`${path} is ${shown(was)} already: nothing changed`);
+        else did.push(`${path}: ${shown(was)} → ${shown(removing ? undefined : o.value)}`);
         continue;
       }
       case "connect":
@@ -249,21 +287,36 @@ export function parseOps(text: string): Op[] {
   return list as Op[];
 }
 
-/** What changed between two documents, in words: nodes added, removed and changed. */
+/** What changed between two documents, a line each: a node added (+) or removed (-), or a value changed (~), with what it was and is. */
 export function diffDocs(a: Doc | null, b: Doc): string[] {
   const before = new Map(walk(a?.nodes ?? {}).map((x) => [x.id, x.node]));
   const after = new Map(walk(b.nodes).map((x) => [x.id, x.node]));
-  const strip = (n: Node) => JSON.stringify({ ...n, nodes: undefined });
   const out: string[] = [];
   for (const [id, n] of after) if (!before.has(id)) out.push(`+ ${id} (${n.type})`);
   for (const [id, n] of before) if (!after.has(id)) out.push(`- ${id} (${n.type})`);
   for (const [id, n] of after) {
     const was = before.get(id);
-    if (was && strip(was) !== strip(n)) out.push(`~ ${id}`);
+    if (was) out.push(...settingChanges({ ...was, nodes: undefined }, { ...n, nodes: undefined }, id));
   }
-  if (a && JSON.stringify(a.ends) !== JSON.stringify(b.ends)) out.push("~ ends");
-  for (const k of ["title", "about", "goal", "inputs", "limits"] as const)
-    if (a && JSON.stringify(a[k]) !== JSON.stringify(b[k])) out.push(`~ ${k}`);
+  if (a) for (const k of ["title", "about", "goal", "inputs", "limits", "ends"] as const) out.push(...settingChanges(a[k], b[k], k));
+  return out;
+}
+
+/** Each value that differs between `a` and `b`, by its path under `base`: `~ review.params.scope: unset → "since-last-pass"`.
+ *  Lists and values that aren't objects are compared whole. */
+function settingChanges(a: unknown, b: unknown, base: string): string[] {
+  const leaves = (v: unknown, path: string, into: Map<string, unknown>): Map<string, unknown> => {
+    if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length)
+      for (const [k, x] of Object.entries(v)) leaves(x, `${path}.${k}`, into);
+    else if (v !== undefined) into.set(path, v);
+    return into;
+  };
+  const was = leaves(a, base, new Map());
+  const now = leaves(b, base, new Map());
+  const out: string[] = [];
+  for (const path of new Set([...was.keys(), ...now.keys()]))
+    if (JSON.stringify(was.get(path)) !== JSON.stringify(now.get(path)))
+      out.push(`~ ${path}: ${shown(was.get(path))} → ${shown(now.get(path))}`);
   return out;
 }
 

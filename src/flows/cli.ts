@@ -67,9 +67,9 @@ const num = (v: string | undefined, what: string): number | undefined => {
   return n;
 };
 
-/** What a save says: its version, whether it's live, what changed, and its warnings. */
+/** What a save says: its version, what changed in it as stored, which version is live now, and its warnings. */
 const savedText = (name: string, r: SaveResult) =>
-  `Saved ${name} v${r.version}${r.live ? " (live: new runs take it)" : " (a draft: radar flow promote makes it live)"}.${r.changes.length ? `\n${r.changes.map((c) => `  ${c}`).join("\n")}` : ""}${r.warnings.length ? `\n\nWarnings:\n${problemText(r.warnings)}` : ""}\n`;
+  `Saved ${name} v${r.version}${r.live ? "" : " as a draft"}.${r.changes.length ? `\nWhat changed, as saved:\n${r.changes.map((c) => `  ${c}`).join("\n")}` : "\nNothing changed in it."}\nLive now: ${r.liveNow === null ? "no version" : `${name} v${r.liveNow}`}${r.live ? ": new runs take it" : ` (radar flow promote ${name} ${r.version} makes the draft live)`}.${r.warnings.length ? `\n\nWarnings:\n${problemText(r.warnings)}` : ""}\n`;
 
 /** A save that was refused, with every problem. */
 function saving<T>(f: () => T): T {
@@ -299,7 +299,7 @@ export const flowEdit = defineCommand({
     const text = flag(a, "ops") ?? (flag(a, "file") ? fileText(flag(a, "file") as string) : undefined);
     const ops = parseOps(need(text, "--ops '<json>' or --file <path>"));
     const r = saving(() => editWorkflow(c.db, c.home, c.actor, name, ops, saveOpts(a)));
-    return out(`${r.did.map((d) => `did: ${d}`).join("\n")}\n${savedText(name, r)}`);
+    return out(`${r.did.map((d, i) => `${i + 1}. ${d}`).join("\n")}\n${savedText(name, r)}`);
   },
 });
 

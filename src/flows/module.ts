@@ -24,13 +24,14 @@ import type { Module } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { EVENT_TYPES } from "../nodes/events.ts";
 import { NODE_TYPES, nodeTypes, readNodeSources } from "../nodes/types.ts";
+import { DOCTOR_CHECKS } from "../onboarding/doctor.ts";
 import { BASH_RULES } from "../policy/policy.ts";
 import { streamAutonomy } from "../tasks/autonomy.ts";
 import { LOOP_DECISIONS, LOOP_RUNNERS } from "../tasks/loop.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { FLOW_COMMANDS } from "./cli.ts";
 import { FLOWS_MIGRATIONS } from "./data/schema.ts";
-import { recordDecision, shipDevelopment } from "./decisions.ts";
+import { offeredRevision, recordDecision, shipDevelopment } from "./decisions.ts";
 import { RADAR_EVENT_TYPES } from "./event-types.ts";
 import { syncInbox } from "./events.ts";
 import { guardLive } from "./guard.ts";
@@ -49,6 +50,16 @@ import { FLOW_ROUTES } from "./web.ts";
 import { FLOW_HOOK_ROUTE } from "./webhooks.ts";
 
 const HOUR = 3_600_000;
+
+/** A saved version's changes for the lead's news: the first dozen lines. */
+const changesText = (v: unknown): string => {
+  const lines = Array.isArray(v) ? (v as string[]) : [];
+  if (!lines.length) return "";
+  return ` What changed:\n${lines
+    .slice(0, 12)
+    .map((l) => `  ${l}`)
+    .join("\n")}${lines.length > 12 ? `\n  …and ${lines.length - 12} more (radar flow history)` : ""}\n`;
+};
 let converted = false;
 let forgotAt = 0;
 
@@ -173,8 +184,15 @@ export default {
         kind: "flow_changed",
         text: (p, e) =>
           isPerson(e.actor)
-            ? `The person changed the ${String(p.name)} workflow (v${String(p.version)}${p.live ? "" : ", a draft"}): ${first(String(p.why ?? ""), 200)}. radar flow show ${String(p.name)}`
-            : null,
+            ? `The person changed the ${String(p.name)} workflow (v${String(p.version)}${p.live ? "" : ", a draft"}): ${first(String(p.why ?? ""), 200)}.${changesText(p.changes)} radar flow show ${String(p.name)}`
+            : e.actor === "radar" && p.live
+              ? `Radar's new shipped ${String(p.name)} workflow is live as v${String(p.version)}: ${first(String(p.why ?? ""), 200)}.${changesText(p.changes)} radar flow show ${String(p.name)}`
+              : null,
+      },
+      {
+        kind: "flow_revision_offered",
+        text: (p) =>
+          `Radar ships revision ${String(p.revision)} of the ${String(p.name)} workflow, but the live v${String(p.live)} is your own, so it's saved as a draft, v${String(p.version)}, with v${String(p.live)}'s params carried over. v${String(p.live)} stays live until you promote it.${changesText(p.changes)} Check that every setting you rely on is still there (radar flow show ${String(p.name)} --version ${String(p.version)}), fix what isn't on the draft (radar flow edit ${String(p.name)} --base ${String(p.version)} --draft), then promote it (radar flow promote ${String(p.name)} <version> --why "…") or tell the person why not.`,
       },
       {
         kind: "flow_converted",
@@ -192,6 +210,18 @@ export default {
           `A run of the ${String(p.flow)} flow (${first(String(p.title ?? ""), 80)}) was stopped: flows became workflows. Start it again with radar flow start ${String(p.flow)} if it should go on.`,
       },
     );
+    DOCTOR_CHECKS.add((c) => {
+      const o = offeredRevision(c.db);
+      return o
+        ? [
+            {
+              bad: true,
+              what: `Radar's shipped revision ${o.revision} of the development workflow waits as a draft (v${o.version}): v${o.live}, someone's own, is live`,
+              fix: `read it (radar flow show development --version ${o.version}), then radar flow promote development ${o.version} --why "…", or keep v${o.live}`,
+            },
+          ]
+        : [];
+    });
     // `radar find` reaches the node types (a plugin's included) and the starter workflows by what they're for.
     FIND_SOURCES.add(({ home }) => {
       readNodeSources(home);

@@ -64,6 +64,23 @@ export type Node = {
   [k: string]: unknown;
 };
 
+/** The fields a node has. Anything else on a node is a mistake the checker names (a node's own data goes in `ext`). */
+export const NODE_FIELDS = [
+  "type",
+  "title",
+  "params",
+  "inputs",
+  "outputs",
+  "outcomes",
+  "after",
+  "join",
+  "policy",
+  "contract",
+  "nodes",
+  "exits",
+  "ext",
+] as const;
+
 /** One node's own shape; a scope's inner nodes are checked one by one (shapeOf), each with this. */
 const NodeSchema: TSchema = Type.Object(
   {
