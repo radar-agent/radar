@@ -9,29 +9,34 @@ import { nowMs } from "../lib/time.ts";
 import type { Doc } from "../lib/workflow-doc.ts";
 import { walk } from "../lib/workflow-doc.ts";
 import { errorsOf, problemText } from "../nodes/check.ts";
+import { diffDocs } from "../nodes/ops.ts";
 import type { LoopDecision } from "../tasks/loop.ts";
 import * as aliases from "./data/wf-aliases.ts";
 import * as versions from "./data/wf-versions.ts";
 import { DEVELOPMENT, DEVELOPMENT_DOC, LOOP_NODE, ticketReadyNode, WORK } from "./nodes/development.ts";
-import { checkDoc, isLocked, LIVE } from "./store.ts";
+import { checkDoc, isLocked, LIVE, liveVersion } from "./store.ts";
 
 const typeOf = (t: string) => t.replace(/@\d+$/, "");
 
-/** The development workflow as shipped with its params replaced by `from`'s, node type by node type: what a
- *  development workflow from before the loop ran on the graph becomes. */
+/** The development workflow as shipped, with `from`'s params on each of the loop's nodes: by the node's id when `from`
+ *  has a node of that id and type, else from `from`'s node of that type. */
 function carried(from: Doc): Doc {
+  const byId = new Map(walk(from.nodes).map((w) => [w.id, w.node]));
   const byType = new Map(walk(from.nodes).map((w) => [typeOf(w.node.type), w.node.params]));
   const doc = structuredClone(DEVELOPMENT_DOC);
   for (const w of walk(doc.nodes)) {
-    const was = byType.get(typeOf(w.node.type));
-    if (was && Object.values(LOOP_NODE).includes(typeOf(w.node.type))) w.node.params = { ...(w.node.params ?? {}), ...was };
+    const type = typeOf(w.node.type);
+    if (!Object.values(LOOP_NODE).includes(type)) continue;
+    const same = byId.get(w.id);
+    const was = same && typeOf(same.type) === type ? same.params : byType.get(type);
+    if (was) w.node.params = { ...(w.node.params ?? {}), ...was };
   }
   return doc;
 }
 
 /** The revision of the development workflow Radar ships: raised with every change to DEVELOPMENT_DOC, so a development
- *  workflow still as Radar shipped it takes the new one. */
-export const SHIPPED_REVISION = 4;
+ *  workflow still as Radar shipped it takes the new one, and one someone changed is offered it as a draft. */
+export const SHIPPED_REVISION = 5;
 const SHIPPED_WHY =
   /^(?:The development loop, shipped with Radar|The loop runs on the graph now|Shipped: the development loop, revision (\d+))/;
 
@@ -42,28 +47,62 @@ function shippedRevision(v: { by: string; why: string }): number | null {
   return m ? Number(m[1] ?? 2) : null;
 }
 
-/** Saves the development workflow as shipped: once, when there's no workflow of that name yet; and, when its latest
- *  version is an earlier revision of Radar's own (nobody has changed it since), or one from before the loop ran on the
- *  graph (a core/ticket-ready workflow with no core/work), the shipped one with that version's params, live unless the
- *  workflow is locked (then a draft for the person). */
+/** Saves the development workflow as shipped, judged by the live version (else the newest):
+ *  - when there's none yet, or the live one is an earlier revision of Radar's own or from before the loop ran on the
+ *    graph (a core/ticket-ready workflow with no core/work): the shipped one with its params, live unless the workflow
+ *    is locked (then a draft for the person);
+ *  - when the live one is someone's own: the shipped one with its params as a draft, once per revision, and the lead
+ *    hears what it would change (`flow_revision_offered`). The live version stays live.
+ *  True when it saved one. */
 export function shipDevelopment(db: Db, home: Home): boolean {
   const latest = versions.latest(db, DEVELOPMENT);
-  const types = latest?.doc ? walk(latest.doc.nodes).map((w) => typeOf(w.node.type)) : [];
-  const old = latest?.doc && types.includes(ticketReadyNode.id) && !types.includes(WORK);
-  const rev = latest ? shippedRevision(latest) : null;
-  if (latest && !old && (rev === null || rev >= SHIPPED_REVISION)) return false;
-  const doc = latest?.doc ? carried(latest.doc) : DEVELOPMENT_DOC;
+  // Removed (a last version with no document): it stays removed.
+  if (latest && !latest.doc) return false;
+  const base = liveVersion(db, DEVELOPMENT) ?? (latest?.doc ? liveVersion(db, DEVELOPMENT, latest.version) : null);
+  const types = base?.doc ? walk(base.doc.nodes).map((w) => typeOf(w.node.type)) : [];
+  const old = base?.doc && types.includes(ticketReadyNode.id) && !types.includes(WORK);
+  const rev = base ? shippedRevision(base) : null;
+  if (base && !old && rev !== null && rev >= SHIPPED_REVISION) return false;
+  const own = Boolean(base && !old && rev === null);
+  if (own && versions.of(db, DEVELOPMENT).some((v) => (shippedRevision(v) ?? 0) >= SHIPPED_REVISION)) return false;
+  const doc = base?.doc ? carried(base.doc) : DEVELOPMENT_DOC;
   const bad = errorsOf(checkDoc(db, home, DEVELOPMENT, doc));
   if (bad.length) throw new Error(`the shipped development workflow doesn't check:\n${problemText(bad)}`);
   const version = (latest?.version ?? 0) + 1;
-  const live = !latest || !isLocked(db, DEVELOPMENT);
+  const live = !latest || (!own && !isLocked(db, DEVELOPMENT));
+  const changes = base ? diffDocs(base.doc, doc) : [];
   tx(db, () => {
-    const why = `Shipped: the development loop, revision ${SHIPPED_REVISION}${latest ? `, with v${latest.version}'s params` : ""}${live ? "" : " (a draft: the workflow is locked, so the person makes it live)"}`;
-    versions.insert(db, { name: DEVELOPMENT, version, doc, by: "radar", at: nowMs(), why, parent: latest?.version ?? null });
+    const why = `Shipped: the development loop, revision ${SHIPPED_REVISION}${base ? `, with v${base.version}'s params` : ""}${live ? "" : own ? ` (a draft: v${base?.version} is someone's own, so it stays live until this is promoted)` : " (a draft: the workflow is locked, so the person makes it live)"}`;
+    versions.insert(db, {
+      name: DEVELOPMENT,
+      version,
+      doc,
+      by: "radar",
+      at: nowMs(),
+      why,
+      parent: base?.version ?? latest?.version ?? null,
+    });
     if (live) aliases.set(db, { name: DEVELOPMENT, alias: LIVE, version, by: "radar", at: nowMs() });
-    if (latest) event(db, "radar", "flow_changed", null, { name: DEVELOPMENT, version, why, live });
+    if (latest) event(db, "radar", "flow_changed", null, { name: DEVELOPMENT, version, why, live, changes });
+    if (own)
+      event(db, "radar", "flow_revision_offered", null, {
+        name: DEVELOPMENT,
+        version,
+        revision: SHIPPED_REVISION,
+        live: base?.version ?? null,
+        changes,
+      });
   });
   return true;
+}
+
+/** The newest draft Radar's shipping saved beside a live version that isn't Radar's: what `radar doctor` names. */
+export function offeredRevision(db: Db): { version: number; live: number; revision: number } | null {
+  const live = liveVersion(db, DEVELOPMENT);
+  if (!live || shippedRevision(live) !== null) return null;
+  const draft = versions.of(db, DEVELOPMENT).find((v) => v.version > live.version && shippedRevision(v) !== null);
+  const revision = draft ? shippedRevision(draft) : null;
+  return draft && revision !== null ? { version: draft.version, live: live.version, revision } : null;
 }
 
 /** Keeps one of the loop's decisions as a `loop_decided` event: where it was decided, on what, and what it chose. */

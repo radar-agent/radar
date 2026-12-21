@@ -33,8 +33,8 @@ import { nowMs } from "../lib/time.ts";
 import { type Unshipped, unshipped, unshippedHelp } from "../pool/ship.ts";
 import { roundRan } from "../prs/rounds.ts";
 import { clearLive } from "../usage/live-context.ts";
-import { loopClaimed } from "./loop.ts";
-import { STAGE } from "./stages.ts";
+import { loopClaimed, loopOwner } from "./loop.ts";
+import { isGated, STAGE, stageOf } from "./stages.ts";
 import { getStream, type StreamTicket, streamOf } from "./streams.ts";
 
 export const STATUSES = ["backlog", "todo", "in_progress", "review", "done", "cancelled"] as const;
@@ -103,6 +103,8 @@ export type Ticket = {
   owns_trunk?: string | null;
   /** Why it waits in backlog (what it's waiting on), as whoever put it there said. */
   backlog_why?: string | null;
+  /** 1 while the run that holds it waits for a worker (`wantWorker`); a claim clears it. */
+  wants_worker?: number;
   created_by: string;
   created_at: number;
   updated_at: number;
@@ -315,20 +317,36 @@ export function setStatus(db: Db, actor: Actor, id: string, to: Status, o: Statu
 
 /** `merged`: the ticket's work is merged (its PR merged), so it closes as done from backlog too. `toLead`: a ticket in
  *  review goes to the backlog for the lead to decide (its merged PR's base build failed). `unshipped`: why it closes
- *  as done though commits of its own never shipped (src/pool/ship.ts); without it, that's refused. */
-export type StatusOpts = { reason?: string; merged?: boolean; toLead?: boolean; unshipped?: string };
+ *  as done though commits of its own never shipped (src/pool/ship.ts); without it, that's refused. `run`: the run whose
+ *  node moved it (core/ticket-status, the review gate), kept on the event. */
+export type StatusOpts = { reason?: string; merged?: boolean; toLead?: boolean; unshipped?: string; run?: string };
+
+/** Where a ticket a run holds (in_progress, no worker on it) may go: anywhere but back into a claim. */
+const HELD_TRANSITIONS: Status[] = ["review", "done", "cancelled", "backlog", "todo"];
+
+/** Whether a run holds the ticket with no worker on it: in_progress, unclaimed. */
+export const runHeld = (t: { status: string; claimed_by?: string | null }): boolean => t.status === "in_progress" && !t.claimed_by;
+
+/** Whether a worker is on the ticket now (a live claim): what "running" means, whoever holds the ticket. */
+export const working = (t: { status: string; claimed_by?: string | null }): boolean => t.status === "in_progress" && Boolean(t.claimed_by);
+
+/** Whether the ticket waits for a worker: queued (todo), or its run asked for one (`wantWorker`). */
+export const waitsForWorker = (t: { status: string; claimed_by?: string | null; wants_worker?: number }): boolean =>
+  t.status === "todo" || (runHeld(t) && Boolean(t.wants_worker));
 
 function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: StatusOpts = {}): Ticket {
   const t = mustGet(db, id);
   if (t.status === to) return t;
-  if (t.status === "in_progress")
+  const held = runHeld(t);
+  if (t.status === "in_progress" && !held)
     throw new TicketError(`${id} is in progress (claimed by ${t.claimed_by}); hand it back with: radar done ${id} --status ${to}`);
   // An epic never leaves backlog to be worked, so it closes from there.
   const epicCloses = t.type === "epic" && t.status === "backlog" && to === "done";
   const mergedCloses = o.merged === true && t.status === "backlog" && to === "done";
   const leadDecides = o.toLead === true && t.status === "review" && to === "backlog";
-  if (!TRANSITIONS[t.status].includes(to) && !epicCloses && !mergedCloses && !leadDecides)
-    throw new TicketError(`${id} can't go from ${t.status} to ${to} (allowed: ${TRANSITIONS[t.status].join(", ")})`);
+  const allowed = held ? HELD_TRANSITIONS : TRANSITIONS[t.status];
+  if (!allowed.includes(to) && !epicCloses && !mergedCloses && !leadDecides)
+    throw new TicketError(`${id} can't go from ${t.status} to ${to} (allowed: ${allowed.join(", ")})`);
   let left: Unshipped | null = null;
   if (to === "done") {
     const open = openChildIds(db, id);
@@ -365,6 +383,7 @@ function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: StatusOpts
     from: t.status,
     to,
     reason: o.reason,
+    ...(o.run ? { run: o.run } : {}),
     ...(o.merged ? { merged: true } : {}),
     ...(left ? { unshipped: o.unshipped?.trim(), commits: left.commits.length } : {}),
   });
@@ -654,6 +673,31 @@ export function pushableBranch(db: Db, actor: Actor, t: Ticket, cwd: string, rem
   return next;
 }
 
+/** Puts a ticket in its run's hands: in_progress with no worker on it (the conductor assigning it to a workflow). From
+ *  todo, the backlog, review or done; a cancelled ticket stays so. */
+export function assignToRun(db: Db, actor: Actor, id: string, reason: string): Ticket {
+  return tx(db, () => {
+    const t = mustGet(db, id);
+    if (t.status === "in_progress") return t;
+    if (t.status === "cancelled") throw new TicketError(`${id} is cancelled: queue it again first (radar status ${id} todo)`);
+    tickets.setStatusRow(db, id, { status: "in_progress", now: nowMs(), closeReason: null, unpark: false, backlogWhy: null });
+    event(db, actor, "status", id, { from: t.status, to: "in_progress", reason });
+    return mustGet(db, id);
+  });
+}
+
+/** The run that holds `id` asks for a worker (a round): the conductor claims it as it would a todo ticket. No-op when
+ *  a worker is on it, it already waits for one, or no run holds it. */
+export function wantWorker(db: Db, actor: Actor, id: string, reason: string): boolean {
+  return tx(db, () => {
+    const t = mustGet(db, id);
+    if (!runHeld(t) || t.wants_worker) return false;
+    tickets.patch(db, id, { wants_worker: 1, updated_at: nowMs() });
+    event(db, actor, "worker_wanted", id, { reason });
+    return true;
+  });
+}
+
 /** Leases ticket `id` to `worker` until now + `leaseMs`, if it's ready. Atomic: two claimants can't both win. Sets the
  * ticket's branch the first time (`branchName`); it never changes after that, so a retry reuses its own branch. `on`:
  * the connection and configuration its run starts on, named on the `claimed` event so every reader (a hold's probe, the
@@ -669,7 +713,8 @@ export function claim(
 ): Claim {
   return tx(db, () => {
     const t = mustGet(db, id);
-    if (t.status !== "todo") throw new TicketError(`${id} is ${t.status}, not todo`);
+    if (t.status !== "todo" && !(runHeld(t) && t.wants_worker))
+      throw new TicketError(`${id} is ${t.status}, not todo${t.status === "in_progress" ? " (nor waiting for a worker)" : ""}`);
     const blockers = blockersOf(db, id);
     if (blockers.length) throw new TicketError(`${id} is blocked by ${blockers.map((b) => b.id).join(", ")}`);
     if (t.defer_until && t.defer_until > now) throw new TicketError(`${id} is deferred`);
@@ -703,7 +748,9 @@ export function heartbeat(db: Db, id: string, epoch: number, leaseMs: number, no
 }
 
 export type ReleaseOutcome =
-  | { to: "review"; handoff?: string }
+  /** `decide`: for the lead or the person to decide what comes next (a question, a proposal, someone else's hand-back):
+   *  it leaves its run's hands for review. Without it, a ticket a run holds stays in_progress for the run's next node. */
+  | { to: "review"; handoff?: string; decide?: boolean }
   | { to: "done"; handoff?: string }
   | { to: "cancelled"; handoff?: string }
   /** The work stopped: back to todo. With an error it's a failed attempt, unless the agent was down; `quick` says it
@@ -758,13 +805,31 @@ export function release(
     const counted = failed ? t.attempts + 1 : out.to === "todo" && !handedBack ? t.attempts : 0;
     const attempts = quickOnly ? Math.min(counted, Math.max(policy.maxAttempts - 1, 1)) : counted;
     const parked = failed && attempts >= policy.maxAttempts && !quickOnly;
-    const to: Status = parked ? "backlog" : out.to;
+    // A ticket a run holds stays in its hands: the run's nodes read the hand-back and set what comes next. Sent back to
+    // the queue by anything but the run's own steps (`handedBack`: their next work node asks), it wants the next worker
+    // at once: a failed run, a worker's own hand-back to todo, a stop someone asked for. A hand-back to
+    // review stays only where the run reads it without the gate (a PR's round); a gated one that reached review here
+    // skipped the gate, so it's the person's.
+    const keepsReview = out.to === "review" && !out.decide && !isGated(stageOf(t));
+    const held = loopOwner(db, id) !== null && (out.to === "todo" || keepsReview);
+    const to: Status = parked ? "backlog" : held ? "in_progress" : out.to;
+    const wants = held && !parked && out.to === "todo" && !handedBack;
     const deferUntil =
       failed && !parked ? now + policy.retryBaseMs * 2 ** (attempts - 1) : out.to === "todo" ? (out.retryAt ?? null) : null;
-    tickets.releaseRow(db, id, { status: to, attempts, deferUntil, lastError: error ?? t.last_error, handoff: out.handoff ?? null, now });
+    tickets.releaseRow(db, id, {
+      status: to,
+      attempts,
+      deferUntil,
+      lastError: error ?? t.last_error,
+      handoff: out.handoff ?? null,
+      now,
+      wants,
+    });
     event(db, actor, "released", id, {
       epoch,
       to,
+      // Kept by its run: where the worker handed it, which the run's nodes read.
+      ...(held && !parked ? { handed: out.to } : {}),
       attempts,
       parked,
       error,
@@ -776,8 +841,10 @@ export function release(
     clearLive(db, id); // the run is over: its live context goes (src/usage/live-context.ts)
     if (!agentDown) {
       // A run of a PR's ticket is a round on that PR; one a script ran may leave guidance waiting for a model's round.
-      const again = roundRan(db, actor, id, now, { epoch, failed, handedOver: to === "review" || to === "done" });
-      if (again && (to === "review" || to === "done")) setStatusIn(db, "radar", id, "todo", { reason: again });
+      const handedOver = to === "review" || to === "done" || (held && !wants);
+      const again = roundRan(db, actor, id, now, { epoch, failed, handedOver });
+      if (again && held && !wants) wantWorker(db, "radar", id, again);
+      else if (again && (to === "review" || to === "done")) setStatusIn(db, "radar", id, "todo", { reason: again });
     }
     return mustGet(db, id);
   });

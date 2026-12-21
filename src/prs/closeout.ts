@@ -28,7 +28,7 @@ import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
 import { findRepo, ignoresCheck } from "../pool/repos.ts";
 import { STAGE, stageOf } from "../tasks/stages.ts";
-import { createTicket, getTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
+import { createTicket, getTicket, runHeld, setStatus, type Ticket, working } from "../tasks/tickets.ts";
 
 type PrRow = prs.PrRow;
 
@@ -102,7 +102,7 @@ export function closeOutPr(db: Db, actor: Actor, pr: PrRow): CloseOut {
   }
   if (waitsOnBaseBuild(row) && row.ticket) {
     const own = getTicket(db, row.ticket);
-    if (own?.status === "todo" && !goneBeforeStartNoted(db, own.id, row.key) && !baseRedNoted(db, own.id, row.key))
+    if (own && (own.status === "todo" || runHeld(own)) && !goneBeforeStartNoted(db, own.id, row.key) && !baseRedNoted(db, own.id, row.key))
       setStatus(db, actor, own.id, "backlog", { reason: `${row.key} was merged: waiting on the base build of its merge commit` });
   }
   const why = `${row.key} was ${verb(row.state)}`;
@@ -117,7 +117,7 @@ export function closeOutPr(db: Db, actor: Actor, pr: PrRow): CloseOut {
     }
   };
   for (const t of left.tickets) {
-    if (t.status === "in_progress") continue;
+    if (working(t)) continue;
     const isThePr = t.id === row.ticket || (t.branch !== null && t.branch === row.head_ref);
     const merged = row.state === "MERGED" && isThePr && attempt(() => setStatus(db, actor, t.id, "done", { reason: why, merged: true }));
     if (merged || attempt(() => setStatus(db, actor, t.id, "cancelled", { reason: why }))) out.closed.push(t.id);
@@ -304,7 +304,14 @@ function noteGreenAfterRed(db: Db, actor: Actor, row: PrRow, commit: string): vo
 export function closeUnfollowedHandBack(db: Db, actor: Actor, id: string): boolean {
   const row = prs.find(db, { ticket: id });
   const t = getTicket(db, id);
-  if (row?.kind !== "ours" || row.shepherd || t?.status !== "review" || ["already-done", "propose"].includes(t.outcome ?? "")) return false;
+  if (
+    !t ||
+    row?.kind !== "ours" ||
+    row.shepherd ||
+    !(t.status === "review" || runHeld(t)) ||
+    ["already-done", "propose"].includes(t.outcome ?? "")
+  )
+    return false;
   setStatus(db, actor, id, "done", { reason: `shepherding ${row.key} is off: its work is handed back, and nothing more follows it` });
   return true;
 }

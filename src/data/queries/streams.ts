@@ -58,22 +58,22 @@ const parsed = <T extends { labels: string }>(rows: T[]) =>
 /** Tickets being worked now. */
 export function busyStreamTickets(db: Db): StreamTicketRow[] {
   return parsed(
-    stmt(db, "SELECT id, title, labels, base, repo, stream FROM tickets WHERE status = 'in_progress'").all() as (Omit<
-      StreamTicketRow,
-      "labels"
-    > & {
+    stmt(
+      db,
+      "SELECT id, title, labels, base, repo, stream FROM tickets WHERE status = 'in_progress' AND claimed_by IS NOT NULL",
+    ).all() as (Omit<StreamTicketRow, "labels"> & {
       labels: string;
     })[],
   );
 }
 
 /** Every open ticket, with its status. */
-export function openStreamTickets(db: Db): (StreamTicketRow & { status: string })[] {
+export function openStreamTickets(db: Db): (StreamTicketRow & { status: string; claimed_by: string | null })[] {
   return parsed(
-    stmt(db, "SELECT id, title, labels, base, repo, stream, status FROM tickets WHERE status NOT IN ('done','cancelled')").all() as (Omit<
-      StreamTicketRow,
-      "labels"
-    > & { labels: string; status: string })[],
+    stmt(
+      db,
+      "SELECT id, title, labels, base, repo, stream, status, claimed_by FROM tickets WHERE status NOT IN ('done','cancelled')",
+    ).all() as (Omit<StreamTicketRow, "labels"> & { labels: string; status: string; claimed_by: string | null })[],
   );
 }
 

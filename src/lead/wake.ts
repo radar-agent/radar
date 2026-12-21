@@ -151,6 +151,13 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         });
       else if (to === "review")
         items.push({ seq: r.seq, at: r.at, text: `${name} is back for review${t?.handoff ? `: ${first(t.handoff)}` : ""}` });
+      // A round its run keeps (released in_progress, handed to review): the run goes on following its PR.
+      else if (to === "in_progress" && p.handed === "review")
+        items.push({
+          seq: r.seq,
+          at: r.at,
+          text: `${name} handed back its round, and its workflow follows the PR again${t?.handoff ? `: ${first(t.handoff)}` : ""}`,
+        });
       else if (to === "done") items.push({ seq: r.seq, at: r.at, text: `${name} finished` });
       else if (to === "cancelled")
         items.push({ seq: r.seq, at: r.at, text: `${name} was cancelled by its worker${t?.handoff ? `: ${first(t.handoff)}` : ""}` });

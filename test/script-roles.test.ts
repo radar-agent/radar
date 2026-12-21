@@ -153,7 +153,7 @@ test("a failing or refused script gives the work to the next rule's role, and is
   assert.equal(runOf(sim, t.id, epoch).role, "quick-fix");
   assert.notEqual(await runWorker(sim.wc, t.id, epoch), 0);
   const after = sim.get(t.id);
-  assert.equal(after.status, "todo");
+  assert.ok(sim.queued(t.id), "its run wants the next worker");
   assert.equal(after.attempts, 0, "not the ticket's fault: no attempt spent");
   assert.match(after.last_error ?? "", /the quick-fix script failed: command 1 exited with \d+: `pnpm generate`/);
   assert.match(after.handoff ?? "", /this run is the next role in line/);
@@ -193,7 +193,7 @@ test("a script that exits by a code its role names hands the work on: nothing fa
   const epoch = sim.get(t.id).claim_epoch;
   await runWorker(sim.wc, t.id, epoch);
   const after = sim.get(t.id);
-  assert.equal(after.status, "todo");
+  assert.ok(sim.queued(t.id), "its run wants the next worker");
   assert.equal(after.attempts, 0);
   assert.equal(after.last_error ?? null, null, "no error: it handed on as planned");
   assert.match(after.handoff ?? "", /The triage script handed this on \(exit 2\)[\s\S]*not shared with the base/);

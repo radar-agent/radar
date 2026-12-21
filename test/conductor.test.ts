@@ -6,7 +6,7 @@ import { type ConductorCtx, type Launcher, type LaunchSpec, tick } from "../src/
 import { consoleLogger } from "../src/lib/log.ts";
 import { addRepo, slotsOf } from "../src/pool/pool.ts";
 import { finish } from "../src/tasks/finish.ts";
-import { createTicket, getTicket } from "../src/tasks/tickets.ts";
+import { createTicket, getTicket, runHeld, type Ticket, waitsForWorker } from "../src/tasks/tickets.ts";
 import { g, type World, world } from "./helpers.ts";
 
 let w: World;
@@ -88,7 +88,7 @@ test("an expired lease is reaped: work saved, slot freed, ticket retried later",
   assert.equal(getTicket(w.db, t.id)?.status, "in_progress");
   const r = await tick(c, now + 5000);
   assert.deepEqual(r.reaped, [t.id]);
-  assert.equal(getTicket(w.db, t.id)?.status, "todo");
+  assert.ok(waitsForWorker(getTicket(w.db, t.id) as Ticket), "its run wants the next worker");
   assert.equal(slotsOf(w.db, "clone")[0]?.state, "free");
 });
 
@@ -186,7 +186,7 @@ test("a stop asked of a running worker saves its uncommitted work as a WIP commi
     delete process.env.RADAR_WORKER_COMMAND;
   }
   const after = getTicket(w.db, t.id);
-  assert.equal(after?.status, "todo");
+  assert.ok(after && runHeld(after), "back in its run's hands, for the run's next worker");
   assert.match(after?.handoff ?? "", /paused for rd-21we5u/);
   assert.equal(after?.attempts, 0, "a stop someone asked for costs no attempt");
   assert.equal(slotOfTicket(w.db, t.id), null, "the slot is free");
@@ -303,7 +303,7 @@ test("a lease that fails because of its checkout breaks the checkout, not the ti
   const r = await tick(c);
   assert.deepEqual(r.started, []);
   const after = getTicket(w.db, t.id);
-  assert.equal(after?.status, "todo");
+  assert.ok(after && runHeld(after), "still its run's, for the next worker");
   assert.equal(after?.attempts, 0, "the checkout failed, not the ticket");
   assert.equal(slotsOf(w.db, "clone")[0]?.state, "broken");
   const news = leadEvents(w.db, 0)

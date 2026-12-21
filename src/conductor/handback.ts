@@ -81,7 +81,7 @@ export function handBack(
   },
 ): HandBack {
   const t = mustGet(c.db, id);
-  if (t.status !== "in_progress") {
+  if (t.status !== "in_progress" || !t.claimed_by) {
     const s = perform(c, "ticket", "patch", { id, input: { status: o.to, ...(o.handoff ? { handoff: o.handoff } : {}) } }) as Record_;
     return { done: "moved", status: String(s.status) };
   }
@@ -142,7 +142,9 @@ export function handBack(
   // The outcome is the ticket's before it's released, so what a release decides (a PR not shepherded closes its ticket,
   // a proposal stays) reads it.
   if (outcome && t.claim_epoch === epoch) tickets.patch(c.db, id, { outcome });
-  const after = finish(c, c.actor, id, epoch, to, { handoff: o.handoff });
+  // An outcome beyond proceeding (a proposal, a block, a narrowed scope) is for the lead to decide.
+  const decide = Boolean(outcome && outcome !== "proceed");
+  const after = finish(c, c.actor, id, epoch, to, { handoff: o.handoff, decide });
   if (!after) throw new Error(`${id}'s claim moved on (epoch ${epoch} is stale); nothing changed`);
   if (outcome) event(c.db, c.actor, "outcome", id, { outcome });
   if (superseded) noteSuperseded(c.db, c.actor, superseded.row, { head: superseded.row.head_sha, how: "test-merge", ticket: id });

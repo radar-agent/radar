@@ -15,7 +15,7 @@ export function machineBranches(db: Db, machine: string): string[] {
   return (
     stmt(
       db,
-      "SELECT t.branch FROM tickets t JOIN workers w ON w.ticket = t.id AND w.epoch = t.claim_epoch WHERE w.machine = ? AND t.status = 'in_progress' AND t.branch IS NOT NULL",
+      "SELECT t.branch FROM tickets t JOIN workers w ON w.ticket = t.id AND w.epoch = t.claim_epoch WHERE w.machine = ? AND t.status = 'in_progress' AND t.claimed_by IS NOT NULL AND t.branch IS NOT NULL",
     ).all(machine) as { branch: string }[]
   ).map((r) => r.branch);
 }

@@ -243,7 +243,7 @@ test("work a worker machine hasn't picked up goes back to the queue, at no cost,
   patchMachine(sim.db, "human:me", "box", { enabled: false });
   sim.advance("10s");
   await sim.tick();
-  assert.equal(sim.get(t.id).status, "todo");
+  assert.ok(sim.queued(t.id), "its run wants the next worker");
   assert.equal(sim.get(t.id).attempts, 0, "the machine kept it from starting, not the ticket");
   assert.equal(sim.count("assignment_withdrawn"), 1);
   assert.equal(sim.db.prepare("SELECT COUNT(*) AS n FROM assignments WHERE ticket = ?").get(t.id)?.n, 0);

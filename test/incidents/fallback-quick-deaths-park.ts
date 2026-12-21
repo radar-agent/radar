@@ -47,14 +47,14 @@ export default {
     // After the hold, the probe dies the same way: still the connection's failure, and the ticket is never parked.
     assert.deepEqual(await sim.nextStart("15m"), [id]);
     sim.end(id, { exit: 1, why: UNKNOWN, ms: 4_000 });
-    assert.equal(sim.get(id).status, "todo", "quick deaths alone never park a ticket");
+    assert.ok(sim.queued(id), "quick deaths alone never park a ticket");
     assert.equal(sim.get(id).attempts, 1);
 
     // Cursor's own words for being out of usage are a usage limit: no attempt, and a limit hold on its connection.
     assert.deepEqual(await sim.nextStart("15m"), [id]);
     sim.end(id, { exit: 1, why: CURSOR_OUT, ms: 4_000 });
     assert.equal(sim.get(id).attempts, 1, "out of usage is the agent down");
-    assert.equal(sim.get(id).status, "todo");
+    assert.ok(sim.queued(id));
     assert.deepEqual(await sim.run("20m"), [], "both connections held at their limits: the work waits");
   },
 } satisfies Incident;

@@ -16,14 +16,14 @@ import * as execs from "../src/flows/data/wf-execs.ts";
 import * as loops from "../src/flows/data/wf-loops.ts";
 import * as runs from "../src/flows/data/wf-runs.ts";
 import { dryRun, dryRunText } from "../src/flows/dry-run.ts";
-import { restartLoop } from "../src/flows/loop.ts";
+import { loopPass, restartLoop } from "../src/flows/loop.ts";
 import { DEVELOPMENT } from "../src/flows/nodes/development.ts";
 import { numbersOf } from "../src/flows/numbers.ts";
 import { editWorkflow, liveVersion, saveWorkflow } from "../src/flows/store.ts";
 import { NO_USAGE } from "../src/harness/harness.ts";
 import { slotOfTicket } from "../src/pool/pool.ts";
 import { openFindings, type Raw, setOutcome } from "../src/review/gate.ts";
-import { patchTicket } from "../src/tasks/tickets.ts";
+import { assignToRun, patchTicket } from "../src/tasks/tickets.ts";
 import { setWorkflow } from "../src/workflows/workflows.ts";
 import { g } from "./helpers.ts";
 import { Sim } from "./sim.ts";
@@ -112,7 +112,9 @@ test("a new ticket's loop runs on the graph: build, a blocked review's round, a 
   assert.equal(liveVersion(s.db, DEVELOPMENT)?.version, 1, "the development workflow shipped with the first pass");
 
   await handsBack(s, t.id, [bug(3)]);
-  assert.equal(s.get(t.id).status, "todo", "blocked: back for a round");
+  assert.equal(s.get(t.id).status, "in_progress", "blocked: still its run's, back for a round");
+  assert.equal(s.get(t.id).claimed_by, null, "no worker on it between rounds");
+  assert.equal(s.get(t.id).wants_worker, 1, "its run asks for the round's worker");
   assert.match(s.get(t.id).handoff ?? "", /an empty cart totals NaN/);
   const row = loops.get(s.db, t.id);
   assert.ok(row?.run, "its run started");
@@ -266,4 +268,54 @@ test("a dry run of development on a recorded ticket walks the path its loop took
   assert.equal(strict.ticket?.same, false);
   assert.equal(strict.end, "stepped-back", "the blocked review, decided again with the version's limit, steps back");
   assert.match(dryRunText(strict), /leaves the path .*: review decides step-back where .* chose round/);
+});
+
+test("a run over with its ticket still in its hands hands the ticket to the person, and the lead hears", async () => {
+  const s = (sim = new Sim({ start: "2026-12-18T09:00:00Z", maxWorkers: 1 }));
+  await s.tick();
+  // A development workflow that ends a build before any work, saying nothing of where the ticket goes.
+  const live = liveVersion(s.db, DEVELOPMENT);
+  const keep = new Set(["ticket", "start", "work"]);
+  const doc = {
+    ...(live?.doc ?? {}),
+    nodes: {
+      ticket: { type: "core/ticket-ready@1" },
+      start: {
+        type: "core/switch@1",
+        params: { cases: [{ outcome: "pr", when: "ticket.pr" }], otherwise: "build" },
+        after: ["ticket.fired"],
+      },
+      work: { type: "core/work@1", after: ["start.pr"] },
+    },
+    ends: { skipped: ["start.build"], done: ["work.done", "work.ended", "work.closed", "work.cancelled"] },
+  };
+  const removes = Object.keys(live?.doc.nodes ?? {}).filter((id) => !keep.has(id));
+  saveWorkflow(s.db, s.w.home, "human:sam", DEVELOPMENT, doc, {
+    why: "end builds at once",
+    removes: [
+      ...removes,
+      "checks",
+      "review",
+      "deliver",
+      "land",
+      "watch",
+      "decide",
+      "round",
+      "fix",
+      "round-work",
+      "round-checks",
+      "round-review",
+      "push",
+    ],
+  });
+  const t = s.ticket("Cart: an empty cart totals zero");
+  assignToRun(s.db, "radar", t.id, "the development workflow runs it");
+  loopPass({ db: s.db, home: s.w.home, wc: s.wc });
+  const row = loops.get(s.db, t.id);
+  assert.equal(runs.get(s.db, row?.run as string)?.ended_by, "skipped");
+  assert.equal(s.get(t.id).status, "review", "no run holds it now: it's the person's");
+  const left = eventsOf(s.db, t.id, 100).find((e) => e.kind === "loop_left");
+  assert.ok(left, "the lead hears its run let go of it");
+  const moved = eventsOf(s.db, t.id, 100).find((e) => e.kind === "status" && JSON.parse(e.payload).to === "review");
+  assert.equal(JSON.parse(moved?.payload ?? "{}").run, row?.run, "the move names the run");
 });

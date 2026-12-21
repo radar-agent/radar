@@ -46,7 +46,7 @@ export default {
     const code = await runSilent(sim, hung.id);
     assert.notEqual(code, "still running", "the silent agent was stopped");
     const after = sim.get(hung.id);
-    assert.equal(after.status, "todo");
+    assert.ok(sim.queued(hung.id));
     assert.match(after.last_error ?? "", /silent for 2\d minutes/);
     assert.equal(after.attempts, 1, "a failed attempt, not a free one");
     assert.equal(sim.count("worker_idle"), 1, "the stop is recorded");
@@ -87,7 +87,7 @@ export default {
       gateReviewers.make = real;
     }
     const handed = sim.get(lingers.id);
-    assert.equal(handed.status, "todo", "the gate ran on its hand-back: back as a round");
+    assert.ok(sim.queued(lingers.id), "the gate ran on its hand-back: back as a round");
     assert.equal(handed.last_error, null, "a round, not a failure");
     assert.match(handed.handoff ?? "", /a free account has no plan/);
   },

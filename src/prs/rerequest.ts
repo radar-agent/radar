@@ -11,7 +11,7 @@ import * as tickets from "../data/tables/tickets.ts";
 import type { Forge, PrSnap } from "../forge/forge.ts";
 import type { Config } from "../lib/config.ts";
 import type { Logger } from "../lib/log.ts";
-import { getTicket } from "../tasks/tickets.ts";
+import { getTicket, waitsForWorker, working } from "../tasks/tickets.ts";
 import { type Actionable, clip, type ReviewWait, reviewWaits, verdicts } from "./findings.ts";
 import { PrError } from "./review-draft.ts";
 import { ledgerOf, needPowers, nodeOf, ownPr, type PrRow, prStatus, rereadAfterWrite } from "./row.ts";
@@ -95,8 +95,8 @@ function askAgain(c: Ctx, actor: Actor, row: PrRow, snap: PrSnap, waits: ReviewW
 /** Whether a round is queued or running on the PR: its fixes may not all be pushed yet. */
 function roundPending(db: Db, row: PrRow, snap: PrSnap): boolean {
   const t = row.ticket ? getTicket(db, row.ticket) : null;
-  if (t?.status === "todo" || t?.status === "in_progress") return true;
-  return !!row.repo && tickets.exists(db, { status: "in_progress", branch: snap.headRef, repo: row.repo });
+  if (t && (waitsForWorker(t) || working(t))) return true;
+  return !!row.repo && tickets.workingBranch(db, row.repo, snap.headRef) !== null;
 }
 
 /** The follower's part, on each read of a shepherded PR with nothing queued for a round: reviewers whose requested

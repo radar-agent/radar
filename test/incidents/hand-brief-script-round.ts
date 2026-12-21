@@ -47,7 +47,7 @@ export default {
     assert.deepEqual(await sim.nextStart(), [t]);
     assert.equal(roleOf(sim, t), "script");
     sim.end(t, { done: true });
-    assert.equal(sim.get(t).status, "todo", "the lead's brief still waits for a model: the round is queued again at once");
+    assert.ok(sim.queued(t), "the lead's brief still waits for a model: the round is queued again at once");
 
     // The rebase pushed: a new read. The lead's words stay, the read is replaced.
     sim.advance("2m");
@@ -61,15 +61,15 @@ export default {
     assert.notEqual(roleOf(sim, t), "script");
     sim.end(t, { done: true });
 
-    // The lead appends to the round ticket's brief while it waits in review. The next read files a round on new
+    // The lead appends to the round ticket's brief while its run follows the PR. The next read files a round on new
     // findings: the lead's first brief is used and done, the appended text leads the new brief, ahead of Radar's read.
-    assert.equal(sim.get(t).status, "review");
+    assert.ok(!sim.queued(t) && !sim.get(t).claimed_by, "no round waits: its run follows the PR");
     const extra = "Keep the e2e fix inside holds.spec.ts; don't touch the fixtures.";
     patchTicket(sim.db, LEAD, t, { brief: `${sim.get(t).brief}\n\n${extra}` });
     sim.advance("10m");
     sim.pr(140, { changedFiles: 3, checks: [{ name: "e2e", state: "fail", url: null }], updatedAt: "2026-12-15T09:20:00Z" });
     sim.sync();
-    assert.equal(sim.get(t).status, "todo");
+    assert.ok(sim.queued(t), "the next round waits for a worker");
     assert.ok(!sim.get(t).brief.includes(scope), "used once by a model's round, it's done");
     assert.ok(sim.get(t).brief.startsWith(extra), "appended guidance survives the next round's brief, ahead of Radar's read");
     assert.match(sim.get(t).brief, /Check failing: e2e/);
@@ -86,11 +86,11 @@ export default {
     // A model's round that hands back uses it; the round after is briefed from Radar's read alone.
     assert.deepEqual(await sim.nextStart("30m"), [t]);
     sim.end(t, { done: true });
-    assert.equal(sim.get(t).status, "review");
+    assert.equal(sim.get(t).status, "in_progress", "handed back: its run follows the PR");
     sim.advance("10m");
     sim.pr(140, { changedFiles: 3, checks: [{ name: "typecheck", state: "fail", url: null }], updatedAt: "2026-12-15T10:30:00Z" });
     sim.sync();
-    assert.equal(sim.get(t).status, "todo");
+    assert.ok(sim.queued(t), "the next round waits for a worker");
     assert.ok(!sim.get(t).brief.includes(extra), "the run that handed back used it");
     assert.ok(sim.get(t).brief.startsWith("<!-- radar:round -->"), "nothing waiting: Radar's read is the whole brief");
   },

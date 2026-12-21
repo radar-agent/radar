@@ -399,6 +399,22 @@ radar flow restore report-to-fix 3 --why "back to the three-way triage"
 - **A whole document** (`radar flow set`, or **Edit** on the Flow page) is checked the same way. Radar refuses one that drops a node the live version has, unless you name it: `--removes answer`. A change that overwrites someone else's newer version is refused too. `--base <version>` says which version you started from.
 - `--draft` saves a version without making it live. `radar flow promote <name> <version>` makes it live.
 
+A `set` names a node by its id, even a node inside a loop. In `development`, `review.params.scope` sets the review gate's scope, though `review` sits inside the `build` loop. Radar refuses a field that no node has, so a misspelt path fails instead of saving nothing. It also refuses an edit that wouldn't change anything.
+
+Every save prints what it stored, one value to a line, and which version is live now:
+
+```
+1. review.params.scope: unset → "since-last-pass"
+Saved development v2.
+What changed, as saved:
+  ~ review.params.scope: unset → "since-last-pass"
+Live now: development v2: new runs take it.
+```
+
+`unset` means the node had no value of its own there, so it used its default.
+
+`radar flow history <name>` lists the same changes for every version.
+
 ## Who can change what
 
 You and Radar can start, stop and resume runs. Other agents can't. What Radar can change depends on how much you let it decide ([autonomy](/docs/automation/autonomy)). Radar reads that from the ceiling you set for General, not from General's level. The ceiling is the most autonomy any workstream can have, and you set it with `radar stream set general --autonomy-max N`.
@@ -532,6 +548,22 @@ Each task gets a run of its own, started when the task is first claimed. The run
 
 The nodes do exactly what Radar's code does, through the same code. They start agents, review changes, push and land the same way.
 
+### Where a task's status comes from
+
+While a run has a task, the task is `in_progress`. That's true even when no agent is working on it, such as while Radar watches its pull request or waits for a reviewer. `radar now` and Home count only the tasks an agent is on.
+
+The run moves the task from there. A `core/ticket-status` node sets its task to `review`, `done`, `backlog` or `cancelled`, with a reason. The shipped `development` uses one to hand the task to you when the loop stops short. Other moves come from the nodes that decide them. A step-back parks the task in `backlog` until it's decided, and a merged pull request closes it. If a run ends and still holds its task, Radar sends the task to `review` and notes which run let it go.
+
+```json
+"to-person": {
+  "type": "core/ticket-status@1",
+  "params": { "status": "review", "reason": "the development loop stopped short of delivering it: it's yours to look at" },
+  "after": ["build.held", "build.limit", "pr.held", "pr.limit"]
+}
+```
+
+A node can move only its own run's task, and only where that task can go. A move the task can't make ends the node `refused`.
+
 ### The loop's limits
 
 Every limit in the loop is a node's setting. A setting left unset uses the value in the last column.
@@ -611,7 +643,12 @@ The loop's node types work in other workflows too. Each one acts on a task, so t
 
 ### When Radar saves it
 
-Radar saves the development workflow the first time the conductor runs. If your `development` is an earlier version Radar shipped, Radar saves the new one as its next version. It goes live unless you locked the workflow. If you wrote your own `development`, Radar leaves it alone.
+Radar saves the development workflow the first time the conductor runs. When a new Radar ships a new revision of it, what happens depends on the live version:
+
+- **The live version is one Radar shipped.** Radar saves the new revision with your params, and it goes live. If you locked the workflow, it waits as a draft for you.
+- **The live version is your own**, or one Radar changed for you. Radar saves the new revision as a draft, with the live version's params carried over, and keeps your version live. Radar is told what the draft would change, and `radar doctor` names it until it's promoted. Read it with `radar flow show development --version <n>`, then promote it.
+
+Carrying over covers params only. If you added or rewired nodes, put them back on the draft before you promote it.
 
 ## Workflows in the old step format
 

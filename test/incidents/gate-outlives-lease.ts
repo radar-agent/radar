@@ -84,7 +84,7 @@ export default {
 
     assert.deepEqual(reapedDuring, [], "the claim held through every step of the gate");
     const after = sim.get(t.id);
-    assert.equal(after.status, "todo", "back as a round with the four findings");
+    assert.ok(sim.queued(t.id), "back as a round with the four findings");
     assert.match(after.handoff ?? "", /finding 1/);
     const reaped = sim.db
       .prepare("SELECT COUNT(*) AS n FROM events WHERE ticket = ? AND kind = 'released' AND payload LIKE '%lease expired%'")

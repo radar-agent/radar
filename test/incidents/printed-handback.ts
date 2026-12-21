@@ -81,7 +81,7 @@ export default {
       assert.equal(sim.count("gate"), 1, "the review gate ran, as after any hand-back");
       assert.equal(reviews, 1);
       const afterA = sim.get(a.id);
-      assert.equal(afterA.status, "todo", "back as a round with the blocking finding");
+      assert.ok(sim.queued(a.id), "back as a round with the blocking finding");
       assert.match(afterA.handoff ?? "", /^Added retries to the fetch helper\.\nTests pass; nothing left\./, "its own handoff, whole");
       assert.match(afterA.handoff ?? "", /isn't idempotent/);
       assert.equal(afterA.attempts, 0, "no attempt spent");

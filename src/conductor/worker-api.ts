@@ -208,7 +208,7 @@ export class LocalWorkerApi implements WorkerApi {
     rmSync(file, { force: true });
     if (r.status === 0) return true;
     const t = getTicket(this.c.db, this.ticket);
-    const ours = t?.status === "in_progress" && t.claim_epoch === this.epoch;
+    const ours = t?.status === "in_progress" && Boolean(t.claimed_by) && t.claim_epoch === this.epoch;
     log.warn(
       "worker.finish_on_new_code_failed",
       `the hand-back on the new code exited ${r.status ?? r.signal}${ours ? ": settling it here" : ""}`,
@@ -246,7 +246,7 @@ export function startInfo(
   keep?: (s: StartInfo) => void,
 ): StartInfo {
   const ticket = mustGet(c.db, id);
-  if (ticket.status !== "in_progress" || ticket.claim_epoch !== epoch)
+  if (ticket.status !== "in_progress" || !ticket.claimed_by || ticket.claim_epoch !== epoch)
     throw new Error(`${id} isn't claimed under epoch ${epoch} (it's ${ticket.status}, epoch ${ticket.claim_epoch}); not starting`);
   // The run got this far, so its machine readied the repo's checkout: any earlier failure there is over.
   if (ticket.repo && o.inSlot) {
@@ -431,7 +431,7 @@ export function endedRun(
   // pi and Codex can exit 0 though their last model call failed (no credits, a rate limit, a bad model id): unless the
   // work was already handed back, that's a failed run, and its reason decides whether the connection is held.
   const handedBack = handedBackRun(c.db, id, epoch);
-  const code = e.code === 0 && e.harnessError && !handedBack && getTicket(c.db, id)?.status === "in_progress" ? 1 : e.code;
+  const code = e.code === 0 && e.harnessError && !handedBack && getTicket(c.db, id)?.claimed_by ? 1 : e.code;
   const quick = recordExit(c, id, {
     code,
     ms: e.ms,
@@ -447,7 +447,7 @@ export function endedRun(
 /** A worker on the hub: its slot was leased by the conductor; it reports through the local API. */
 export async function runWorker(c: WorkerCtx, id: string, epoch: number): Promise<number> {
   const t = mustGet(c.db, id);
-  if (t.status !== "in_progress" || t.claim_epoch !== epoch)
+  if (t.status !== "in_progress" || !t.claimed_by || t.claim_epoch !== epoch)
     throw new TicketError(`${id} isn't claimed under epoch ${epoch} (it's ${t.status}, epoch ${t.claim_epoch}); not starting`);
   const api = new LocalWorkerApi(c, id, epoch, { stamp: codeStamp() });
   return runAgent(c, api, { slot: slotOfTicket(c.db, id), draftPath: draftPath(c.home, id) });

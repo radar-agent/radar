@@ -63,7 +63,7 @@ export default {
     } finally {
       gateReviewers.make = real;
     }
-    assert.equal(sim.get(t.id).status, "todo", "back as a round");
+    assert.ok(sim.queued(t.id), "back as a round");
     assert.equal(sim.get(t.id).last_error, null, "not a failure");
 
     // The round starts at once beside the finished run's pane; that pane closes after the short grace.

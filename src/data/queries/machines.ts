@@ -8,7 +8,7 @@ export function machineRunning(db: Db, machine: string): string[] {
   return (
     stmt(
       db,
-      "SELECT t.id FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE w.machine = ? AND t.status = 'in_progress'",
+      "SELECT t.id FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE w.machine = ? AND t.status = 'in_progress' AND t.claimed_by IS NOT NULL",
     ).all(machine) as { id: string }[]
   ).map((x) => x.id);
 }
@@ -20,7 +20,7 @@ export type MachineLoad = Static<typeof MachineLoad>;
 export function runningByMachine(db: Db): MachineLoad[] {
   return stmt(
     db,
-    "SELECT COALESCE(w.machine, 'local') AS machine, COUNT(*) AS n FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE t.status = 'in_progress' GROUP BY 1",
+    "SELECT COALESCE(w.machine, 'local') AS machine, COUNT(*) AS n FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch WHERE t.status = 'in_progress' AND t.claimed_by IS NOT NULL GROUP BY 1",
   ).all() as MachineLoad[];
 }
 
@@ -68,7 +68,7 @@ export function repoRunsSince(db: Db, machine: string, repo: string, since: numb
     stmt(
       db,
       `SELECT COUNT(*) AS n FROM workers w JOIN tickets t ON t.id = w.ticket AND t.claim_epoch = w.epoch
-         WHERE COALESCE(w.machine, 'local') = ? AND t.repo = ? AND t.status = 'in_progress' AND w.started_at >= ?`,
+         WHERE COALESCE(w.machine, 'local') = ? AND t.repo = ? AND t.status = 'in_progress' AND t.claimed_by IS NOT NULL AND w.started_at >= ?`,
     ).get(machine, repo, since) as { n: number }
   ).n;
 }

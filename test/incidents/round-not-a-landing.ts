@@ -90,7 +90,8 @@ export default {
       patchTicket(sim.db, "agent:lead", id, { role: "rebase" });
       assert.deepEqual(await sim.tick(), [id]);
       assert.equal(await runWorker(sim.wc, id, sim.get(id).claim_epoch), 0, "the script rebased and handed back");
-      assert.equal(sim.get(id).status, "review");
+      assert.equal(sim.get(id).status, "in_progress", "handed back: its run follows the PR");
+      assert.equal(sim.get(id).claimed_by, null);
       assert.deepEqual(couldntLand(id, 0), []);
       // The lead reads the hand-back, takes the ticket and closes it.
       patchTicket(sim.db, "agent:lead", id, { assignee: "lead" });
@@ -103,11 +104,11 @@ export default {
       assert.deepEqual(sim.sync().queued, ["acme/app#7"]);
       assert.deepEqual(await sim.nextStart(), [id]);
       sim.end(id, { done: true });
-      assert.equal(sim.get(id).status, "review");
+      assert.equal(sim.get(id).status, "in_progress", "handed back: its run follows the PR");
       assert.deepEqual(couldntLand(id, seen), [], "a model's round is no landing");
       assert.ok(
-        leadEvents(sim.db, seen).items.some((i) => i.text.includes(id) && /back for review/.test(i.text)),
-        "the lead hears it's back",
+        leadEvents(sim.db, seen).items.some((i) => i.text.includes(id) && /handed back its round/.test(i.text)),
+        "the lead hears the round is in",
       );
       seen = leadEvents(sim.db, seen).last;
       setStatus(sim.db, "agent:lead", id, "done", { reason: "Check fixed" });
@@ -119,7 +120,7 @@ export default {
       assert.deepEqual(sim.sync().queued, ["acme/app#7"]);
       assert.deepEqual(await sim.nextStart(), [id]);
       assert.equal(await runWorker(sim.wc, id, sim.get(id).claim_epoch), 0);
-      assert.equal(sim.get(id).status, "review");
+      assert.equal(sim.get(id).status, "in_progress", "handed back: its run follows the PR");
       assert.deepEqual(couldntLand(id, seen), [], "the script's round is no landing");
       assert.equal(sim.count("land_failed"), 0, "nothing tried to land it");
       seen = leadEvents(sim.db, seen).last;
@@ -133,7 +134,7 @@ export default {
       patchTicket(sim.db, "agent:lead", other, { role: "rebase" });
       assert.deepEqual(await sim.nextStart(), [other]);
       assert.notEqual(await runWorker(sim.wc, other, sim.get(other).claim_epoch), 0, "the rebase stopped on the conflict");
-      assert.equal(sim.get(other).status, "todo", "the next role in line takes the round");
+      assert.ok(sim.queued(other), "the next role in line takes the round");
       const news = leadEvents(sim.db, seen).items.filter((i) => i.text.includes(other));
       assert.ok(
         news.some((i) => /rebase script failed/.test(i.text) && /git rebase/.test(i.text)),

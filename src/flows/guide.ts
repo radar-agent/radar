@@ -59,6 +59,8 @@ A dash is part of a name (look-up-data), so put spaces around minus. A missing p
 
 Every change is a new version; the live one is what new runs take. A save is checked whole and refused with every problem, each with its path and often a fix, whoever wrote it and however. A change that drops nodes the live version has must name them (--removes a,b), so nothing goes by accident. Give --base <version> when you read it first: if it changed since, the save is refused and nothing is lost.
 
+A set's path starts at a node's id, wherever the node is (ids are unique in the whole workflow): review.params.scope sets review's params though review is inside a loop, and so do build.review.params.scope and build.nodes.review.params.scope. A field no node has is refused, and so is a batch that changes nothing. Every save prints what it stored, a value to a line (~ review.params.scope: "branch" → "since-last-pass"), and which version is live now: read it before you say a change is live.
+
   radar flow check --file doc.json                       check without saving
   radar flow set <name> --file doc.json --why "…" [--hypothesis "…"] [--removes a,b] [--base n] [--draft]
   radar flow edit <name> --ops '<json>' --why "…"        operations, applied in order to the live version:

@@ -98,7 +98,7 @@ export default {
 
     // Its next blocked review is round 1 again, not another step-back at once.
     await blockedRun(sim, t.id, 4);
-    assert.equal(sim.get(t.id).status, "todo", "a round, not a step-back");
+    assert.ok(sim.queued(t.id), "a round, not a step-back");
     assert.equal(sim.stepBacks().length, 1);
 
     // Rejected: back on the queue with the reason, and the step-back closes.

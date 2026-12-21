@@ -22,6 +22,6 @@ export default {
     }
     assert.equal(sim.count("pr_round"), 0, "no worker has run a round");
     assert.equal(sim.stepBacks().length, 0, "so nothing to step back from");
-    assert.equal(sim.get(sim.prTicket(111) as string).status, "todo", "the one round is still waiting for a worker");
+    assert.ok(sim.queued(sim.prTicket(111) as string), "the one round is still waiting for a worker");
   },
 } satisfies Incident;

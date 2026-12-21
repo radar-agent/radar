@@ -95,7 +95,7 @@ test("a local ticket starts from the local trunk, is never pushed, opens no PR, 
     log: consoleLogger("t", "off"),
     checkout: <T>(_id: string, fn: (cwd: string) => T): T => fn(w.clone),
   };
-  w.db.prepare("UPDATE tickets SET status = 'in_progress' WHERE id = ?").run(t.id);
+  w.db.prepare("UPDATE tickets SET status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(t.id);
   assert.throws(
     () => createPr(c, "agent:worker-x", { ticket: get(t.id), repo, cwd: w.clone, title: "x", body: "y", draft: false }),
     /lands locally \(ticket .*\): it's never pushed and opens no PR/,

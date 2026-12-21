@@ -463,6 +463,12 @@ An ask is a question an agent can't decide, with why, options (cost and risk) an
 
 **Stored lifecycle:** `backlog → todo → in_progress → review → done`, with `cancelled` reachable from any open state. Transitions are checked in one table (`TRANSITIONS`), and every change appends an event.
 
+**`in_progress` means a workflow run holds the ticket, not that a worker is on it.** The conductor's claim, or a run starting for the ticket (`assignToRun`), is the only way into `in_progress`. After that, the run moves it: a `core/ticket-status` node, or the steps its nodes call (the review gate's step-back parks it, a merged PR closes it). A worker is on it only while `claimed_by` is set (`working`); one the run holds with no worker (`runHeld`) is watching its PR, waiting for a reviewer or between rounds. So every count of what's running, every claim fence and every pane check reads `claimed_by`, never the status alone.
+
+- **Asking for a worker.** A run asks the conductor for its next worker by setting `wants_worker` (`wantWorker`, from a `core/work` node). The ready queue and `claim` take a `todo` ticket, or an `in_progress` one that asks (`waitsForWorker`); a claim, and any status change, clears the request.
+- **A release keeps a held ticket.** When a run owns the ticket (`wf_loops`), a release to `todo` (a failure, a worker's own hand-back for another try) stays `in_progress` and asks for the next worker at once, and a PR round's plain hand-back to `review` stays with the run, which goes back to following the PR. A release whose outcome someone must decide (an ask, a proposal, a hand-back whose outcome isn't "proceed", a stop, unshipped work: `decide`) goes to `review` as before. The `released` event names where the worker sent it (`handed`).
+- **A run that's over lets go.** A run that ended, got stuck or was stopped while it still holds its ticket sends the ticket to `review`, naming the run, and the lead hears (`loop_left`; `settle` in `src/flows/loop.ts`).
+
 **Derived, never stored:**
 
 - **blocked**: a `blocks` edge comes from a ticket that isn't done or cancelled.

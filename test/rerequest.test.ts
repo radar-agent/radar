@@ -17,7 +17,7 @@ import { addRepo } from "../src/pool/pool.ts";
 import { actionable, type Ledger } from "../src/prs/findings.ts";
 import { getPr, PrError, type PrRow, prStates, prStatus, syncPrs } from "../src/prs/prs.ts";
 import { rerequestReview } from "../src/prs/rerequest.ts";
-import { claim, getTicket, release } from "../src/tasks/tickets.ts";
+import { claim, getTicket, release, type Ticket, waitsForWorker } from "../src/tasks/tickets.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -175,7 +175,7 @@ test("once everything alice asked for is addressed, her review is re-requested o
   assert.match(s?.waiting ?? "", /changes addressed: waiting on alice to review again/);
   assert.ok(prStates(row()).includes("awaiting-rereview"));
   assert.ok(!prStates(row()).includes("changes-requested"), "nothing she asked for is left undone");
-  assert.equal(getTicket(w.db, row().ticket as string)?.status, "review", "no round queued for her review");
+  assert.ok(!waitsForWorker(getTicket(w.db, row().ticket as string) as Ticket), "no round queued for her review");
 
   // Later reads, GitHub still listing her as requested or not: never a second time for the same review.
   for (const at of ["11:00", "12:00"]) {
@@ -200,7 +200,7 @@ test("once everything alice asked for is addressed, her review is re-requested o
     prStatus(row())?.items.map((i) => i.key),
     ["review:R2"],
   );
-  assert.equal(getTicket(w.db, row().ticket as string)?.status, "todo");
+  assert.ok(waitsForWorker(getTicket(w.db, row().ticket as string) as Ticket), "a round on her new review waits for a worker");
 });
 
 test("no re-request while a round is pending, when it's switched off, without the power to reply, or on a forge that can't", () => {
@@ -211,7 +211,7 @@ test("no re-request while a round is pending, when it's switched off, without th
   // Fixed, but lint fails now: a round is queued for it, and its push may still change what she'd see.
   pending.gh.set(fixed({ checks: [{ name: "lint", state: "fail", url: null }] }));
   syncPrs(pending.c);
-  assert.equal(getTicket(w.db, row().ticket as string)?.status, "todo");
+  assert.ok(waitsForWorker(getTicket(w.db, row().ticket as string) as Ticket), "a round waits for a worker");
   assert.deepEqual(pending.gh.requested, []);
   w.cleanup();
 

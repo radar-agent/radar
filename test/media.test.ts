@@ -216,7 +216,7 @@ const setup = () => {
 test("a PR opens with its draft's screenshots uploaded and linked; a draft linking something that isn't one opens nothing and pushes nothing", () => {
   const { repo, gh, c } = setup();
   const t = createTicket(w.db, "t", { title: "Empty state for the inbox", repo: repo.name });
-  w.db.prepare("UPDATE tickets SET branch = 'radar/empty-state', status = 'in_progress' WHERE id = ?").run(t.id);
+  w.db.prepare("UPDATE tickets SET branch = 'radar/empty-state', status = 'in_progress', claimed_by = 'w1' WHERE id = ?").run(t.id);
   const ticket = getTicket(w.db, t.id) as NonNullable<ReturnType<typeof getTicket>>;
   g(w.clone, "checkout", "-q", "-b", "radar/empty-state");
   writeFileSync(join(w.clone, "empty.txt"), "empty\n");

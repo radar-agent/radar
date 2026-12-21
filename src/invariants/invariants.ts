@@ -524,8 +524,8 @@ export const INVARIANTS: Invariant[] = [
     says: "Only the lead, the person and Radar itself put work on the queue; what other agents file is a proposal in the backlog.",
     incident: "2026-11-30: over a weekend, workers filed 327 follow-ups straight onto the queue, most of the spend",
     check(db, since) {
-      return events(db, ["created", "status"], since).flatMap((e) => {
-        const queued = e.kind === "created" ? e.p.status === "todo" : e.p.to === "todo";
+      return events(db, ["created", "status", "worker_wanted"], since).flatMap((e) => {
+        const queued = e.kind === "worker_wanted" || (e.kind === "created" ? e.p.status === "todo" : e.p.to === "todo");
         return queued && !canQueue(e.actor) ? [v(this.id, e, `${e.actor} put ${e.ticket} on the queue`)] : [];
       });
     },
@@ -881,7 +881,7 @@ export const INVARIANTS: Invariant[] = [
         const route = workers.find(db, { ticket, epoch })?.route ?? null;
         const r = released.get(run);
         if (route && isScriptRoute(route)) out.push(v(this.id, e, `${e.p.pr}'s guidance was used by ${run}, a script role's round`));
-        else if (r && (r.p.error || !["review", "done"].includes(String(r.p.to))))
+        else if (r && (r.p.error || !["review", "done"].includes(String(r.p.handed ?? r.p.to))))
           out.push(
             v(this.id, e, `${e.p.pr}'s guidance was used by ${run}, which didn't hand back (${String(r.p.error ?? r.p.to).slice(0, 120)})`),
           );
@@ -930,7 +930,7 @@ export const INVARIANTS: Invariant[] = [
         const was = row.state.toLowerCase();
         return [
           ...left.tickets
-            .filter((t) => t.status !== "in_progress")
+            .filter((t) => !(t.status === "in_progress" && t.claimed_by))
             .map((t) => v(this.id, at, `${key} was ${was} but ${t.id} (${t.stage ?? "its own work"}) is still ${t.status}`)),
           ...left.asks.map((a) => v(this.id, at, `${key} was ${was} but the ask ${a} about it is still open`)),
         ];

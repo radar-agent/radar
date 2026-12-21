@@ -83,7 +83,7 @@ Ctrl-C stops only the tab you're in. `radar now` says what's running, what start
 `radar stop`, from any terminal, stops everything Radar started, in this order:
 
 1. The conductor goes first, so nothing new starts.
-2. Then the workers. Each task in progress goes back to `todo`. Its uncommitted work is saved as a work-in-progress commit on its branch, and its checkout goes back to the pool.
+2. Then the workers. Each task an agent was on goes back to waiting for an agent: to `todo`, or, for a task its workflow holds, `in_progress` with a request for the next agent. Its uncommitted work is saved as a work-in-progress commit on its branch, and its checkout goes back to the pool.
 3. Then Radar's own tabs.
 
 Tabs you opened yourself stay open. `radar stop --server` also stops Herdr, which closes every workspace. `radar` brings it all back.

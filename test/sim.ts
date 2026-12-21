@@ -27,7 +27,7 @@ import { addRepo, slotOfTicket } from "../src/pool/pool.ts";
 import { acceptWithRound } from "../src/prs/accept.ts";
 import { getPr, queueRound, syncPrs } from "../src/prs/prs.ts";
 import { finish } from "../src/tasks/finish.ts";
-import { claim, createTicket, getTicket, heartbeat, patchTicket, setStatus, type Ticket } from "../src/tasks/tickets.ts";
+import { claim, createTicket, getTicket, heartbeat, patchTicket, setStatus, type Ticket, waitsForWorker } from "../src/tasks/tickets.ts";
 import { foldLead } from "../src/usage/lead.ts";
 import { FakeGitHub, FakeHerdr, FakeLeadChild, FakeLeadTab, snap } from "./fakes.ts";
 import { type World, world } from "./helpers.ts";
@@ -123,8 +123,16 @@ export class Sim {
   paneOf(id: string, epoch = this.get(id).claim_epoch) {
     return herdrPanes.find(this.db, { kind: "worker", ticket: id, epoch });
   }
+  /** Whether the ticket waits for a worker: queued, or its run asked for one. */
+  queued(id: string): boolean {
+    return waitsForWorker(this.get(id));
+  }
   running(): string[] {
-    return (this.db.prepare("SELECT id FROM tickets WHERE status = 'in_progress' ORDER BY id").all() as { id: string }[]).map((r) => r.id);
+    return (
+      this.db.prepare("SELECT id FROM tickets WHERE status = 'in_progress' AND claimed_by IS NOT NULL ORDER BY id").all() as {
+        id: string;
+      }[]
+    ).map((r) => r.id);
   }
 
   /** Workers that have gone silent (their process hung): they stop heart-beating, so their lease runs out. */
@@ -132,7 +140,9 @@ export class Sim {
   /** One conductor tick: running workers heartbeat (as their processes do), then the conductor reaps, starts ready
    *  tickets (or holds). Returns the tickets it started. */
   async tick(): Promise<string[]> {
-    for (const t of this.db.prepare("SELECT id, claim_epoch FROM tickets WHERE status = 'in_progress'").all() as {
+    for (const t of this.db
+      .prepare("SELECT id, claim_epoch FROM tickets WHERE status = 'in_progress' AND claimed_by IS NOT NULL")
+      .all() as {
       id: string;
       claim_epoch: number;
     }[])
@@ -175,7 +185,7 @@ export class Sim {
   /** A running worker's run ends. */
   end(id: string, how: RunEnd): void {
     const t = this.get(id);
-    if (t.status !== "in_progress") throw new Error(`sim: ${id} isn't running (it's ${t.status})`);
+    if (t.status !== "in_progress" || !t.claimed_by) throw new Error(`sim: ${id} isn't running (it's ${t.status})`);
     const wc = { db: this.db, home: this.w.home, cfg: this.c.cfg, log: this.c.log };
     // The account the conductor started it on, as the worker records it (src/harness/routes.ts).
     const on = this.db.prepare("SELECT route, account, started_at FROM workers WHERE ticket = ? AND epoch = ?").get(id, t.claim_epoch) as
@@ -191,7 +201,10 @@ export class Sim {
       const outcome = "propose" in how ? "propose" : "already-done";
       this.db.prepare("UPDATE tickets SET outcome = ? WHERE id = ?").run(outcome, id);
       recordExit(wc, id, { code: 0, ms: ran, usd: 0.8, why: "", ...acct });
-      finish(wc, `agent:worker-${id}`, id, t.claim_epoch, "review", { handoff: "propose" in how ? how.propose : how.alreadyDone });
+      finish(wc, `agent:worker-${id}`, id, t.claim_epoch, "review", {
+        handoff: "propose" in how ? how.propose : how.alreadyDone,
+        decide: true,
+      });
     } else {
       const quick = recordExit(wc, id, { code: how.exit, ms: how.ms ?? 1_500, usd: how.usd ?? 0, why: how.why ?? "", ...acct });
       handBackExit(wc, id, t.claim_epoch, { code: how.exit, why: how.why ?? "", quick });

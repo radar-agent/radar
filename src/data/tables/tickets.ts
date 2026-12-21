@@ -54,6 +54,9 @@ export const TicketRow = Type.Object({
   owns_trunk: Nullable(Type.String()),
   stream: Nullable(Type.String()),
   backlog_why: Nullable(Type.String()),
+  /** 1 while the run that holds it (in_progress, unclaimed) waits for a worker: the conductor claims it as it would a
+   *  todo ticket. */
+  wants_worker: Type.Integer(),
 });
 export type TicketRow = Static<typeof TicketRow>;
 export type TicketInsert = InsertOf<TicketRow, "id" | "title" | "created_by" | "created_at" | "updated_at">;
@@ -96,7 +99,7 @@ export function setStatusRow(
 ): void {
   stmt(
     db,
-    `UPDATE tickets SET status = ?, updated_at = ?, close_reason = ?,
+    `UPDATE tickets SET status = ?, updated_at = ?, close_reason = ?, wants_worker = 0,
        attempts = CASE WHEN ? THEN 0 ELSE attempts END,
        defer_until = CASE WHEN ? THEN NULL ELSE defer_until END,
        last_error = CASE WHEN ? THEN NULL ELSE last_error END,
@@ -105,31 +108,51 @@ export function setStatusRow(
   ).run(r.status, r.now, r.closeReason, r.unpark ? 1 : 0, r.unpark ? 1 : 0, r.unpark ? 1 : 0, r.backlogWhy, id);
 }
 
-/** Leases `id` if it's still claimable (todo, not an epic, and unclaimed or its lease expired): bumps the epoch and sets the branch
+/** Leases `id` if it's still claimable (todo, or in_progress with its run wanting a worker; not an epic; unclaimed or its
+ *  lease expired): bumps the epoch, clears the want and sets the branch
  *  once. The number of rows changed: 1 won the claim. */
 export function claimRow(db: Db, id: string, worker: string, until: number, branch: string, now: number): number {
   return Number(
     stmt(
       db,
-      `UPDATE tickets SET status = 'in_progress', claimed_by = ?, claim_epoch = claim_epoch + 1,
+      `UPDATE tickets SET status = 'in_progress', wants_worker = 0, claimed_by = ?, claim_epoch = claim_epoch + 1,
            lease_expires_at = ?, branch = COALESCE(branch, ?), updated_at = ?
-         WHERE id = ? AND status = 'todo' AND type != 'epic' AND (claimed_by IS NULL OR lease_expires_at < ?)`,
+         WHERE id = ? AND (status = 'todo' OR (status = 'in_progress' AND wants_worker = 1)) AND type != 'epic'
+           AND (claimed_by IS NULL OR lease_expires_at < ?)`,
     ).run(worker, until, branch, now, id, now).changes,
   );
 }
 
-/** Ends a claim's row (src/tasks/tickets.ts release): the lease goes; a null handoff keeps the old one. */
+/** Ends a claim's row (src/tasks/tickets.ts release): the lease goes; a null handoff keeps the old one. `wants`: the
+ *  run that holds it still waits for a worker (one that failed). */
 export function releaseRow(
   db: Db,
   id: string,
-  r: { status: string; attempts: number; deferUntil: number | null; lastError: string | null; handoff: string | null; now: number },
+  r: {
+    status: string;
+    attempts: number;
+    deferUntil: number | null;
+    lastError: string | null;
+    handoff: string | null;
+    now: number;
+    wants?: boolean;
+  },
 ): void {
   stmt(
     db,
     `UPDATE tickets SET status = ?, claimed_by = NULL, lease_expires_at = NULL, attempts = ?, defer_until = ?,
-         last_error = ?, handoff = COALESCE(?, handoff), updated_at = ? WHERE id = ?`,
-  ).run(r.status, r.attempts, r.deferUntil, r.lastError, r.handoff === null ? null : unwrapProse(r.handoff), r.now, id);
+         last_error = ?, handoff = COALESCE(?, handoff), updated_at = ?, wants_worker = ? WHERE id = ?`,
+  ).run(r.status, r.attempts, r.deferUntil, r.lastError, r.handoff === null ? null : unwrapProse(r.handoff), r.now, r.wants ? 1 : 0, id);
 }
+
+/** The ticket a worker is on that works `branch` in `repo` now (a live claim), or null. */
+export const workingBranch = (db: Db, repo: string, branch: string): string | null =>
+  (
+    stmt(db, "SELECT id FROM tickets WHERE repo = ? AND branch = ? AND claimed_by IS NOT NULL AND status = 'in_progress' LIMIT 1").get(
+      repo,
+      branch,
+    ) as { id: string } | undefined
+  )?.id ?? null;
 
 /** Claimed tickets whose lease ran out before `now`. */
 export function staleClaims(db: Db, now: number): TicketRow[] {

@@ -171,7 +171,9 @@ export type SaveOptions = {
   draft?: boolean;
 };
 
-export type SaveResult = { version: number; live: boolean; warnings: Problem[]; changes: string[] };
+/** A save: its version, whether it went live, the version new runs take now, and what changed, read back from the
+ *  stored version against the one it was made from. */
+export type SaveResult = { version: number; live: boolean; liveNow: number | null; warnings: Problem[]; changes: string[] };
 
 /** Saves a new version of `name`: checked whole, refused with every error; with what changed and the warnings. */
 export function saveWorkflow(db: Db, home: Home, actor: Actor, name: string, input: unknown, o: SaveOptions): SaveResult {
@@ -218,7 +220,14 @@ export function saveWorkflow(db: Db, home: Home, actor: Actor, name: string, inp
       ...(o.hypothesis ? { hypothesis: o.hypothesis.trim() } : {}),
     });
   });
-  return { version, live: !o.draft, warnings: problems.filter((p) => p.level === "warning"), changes };
+  const stored = liveVersion(db, name, version)?.doc;
+  return {
+    version,
+    live: !o.draft,
+    liveNow: liveVersion(db, name)?.version ?? null,
+    warnings: problems.filter((p) => p.level === "warning"),
+    changes: stored ? diffDocs(before, stored) : changes,
+  };
 }
 
 /** Changes the live version (or the newest, when none is live) by operations, and saves the result as a new version.
@@ -232,6 +241,10 @@ export function editWorkflow(db: Db, home: Home, actor: Actor, name: string, ops
     })();
   if (!from) throw new FlowError(`no workflow ${name} (radar flow)`);
   const { doc, did } = applyOps(from.doc, ops);
+  if (!diffDocs(from.doc, doc).length)
+    throw new FlowError(
+      `these operations change nothing in ${name} v${from.version}, so nothing was saved:\n${did.map((x) => `  ${x}`).join("\n")}`,
+    );
   // Only a `remove` operation drops nodes (with what's inside them), and it names them by being written.
   const removes = [...(o.removes ?? []), ...(ops.some((x) => x.op === "remove") ? removedBy(from.doc, doc) : [])];
   return { ...saveWorkflow(db, home, actor, name, doc, { ...o, removes, base: o.base ?? versions.latest(db, name)?.version }), did };

@@ -23,13 +23,13 @@ export default {
     const red = sim.prTicket(200) as string;
     const green = sim.prTicket(201) as string;
 
-    // Both merge. The build of each merge commit is still running: the tickets wait, in review.
+    // Both merge. The build of each merge commit is still running: the tickets wait, in the backlog.
     sim.gh.builds.set("acme/app#200", { sha: "m200abcdef12", checks: [pending] });
     sim.gh.builds.set("acme/app#201", { sha: "m201abcdef12", checks: [] });
     sim.pr(200, { state: "MERGED", updatedAt: "2026-12-06T12:20:00Z" });
     sim.pr(201, { state: "MERGED", updatedAt: "2026-12-06T12:20:00Z" });
     sim.sync();
-    for (const t of [red, green]) assert.equal(sim.get(t).status, "review", `${t} waits on the base build`);
+    for (const t of [red, green]) assert.equal(sim.get(t).status, "backlog", `${t} waits on the base build`);
     assert.deepEqual(await sim.tick(), [], "nothing starts on a merged PR");
     assert.deepEqual(sim.violations(), [], "a ticket waiting on its base build isn't a leftover");
 
@@ -63,7 +63,7 @@ export default {
     sim.sync();
     sim.advance("23h");
     sim.sync();
-    assert.equal(sim.get(quiet).status, "review");
+    assert.equal(sim.get(quiet).status, "backlog", "still waiting on its base build");
     sim.advance("2h");
     sim.sync();
     assert.equal(sim.get(quiet).status, "done");

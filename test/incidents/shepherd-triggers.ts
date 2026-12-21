@@ -72,7 +72,7 @@ export default {
       mergeState: "DIRTY",
     });
     assert.deepEqual(sim.sync().queued, []);
-    assert.equal(sim.get(queued).status, "review");
+    assert.ok(!sim.queued(queued) && !sim.get(queued).claimed_by, "no round: its run only follows the PR");
     // Back to the setting: the check and the conflict are a round's again.
     setShepherdOn(sim.db, "human:sim", null, { keys: [own] });
     assert.deepEqual(sim.sync().queued, [own]);

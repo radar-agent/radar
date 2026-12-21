@@ -4,13 +4,18 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { MODULES } from "../src/cli/modules.ts";
-import { shipDevelopment } from "../src/flows/decisions.ts";
+import { eventsOf } from "../src/data/queries/tickets.ts";
+import * as aliases from "../src/flows/data/wf-aliases.ts";
+import * as runs from "../src/flows/data/wf-runs.ts";
+import * as versions from "../src/flows/data/wf-versions.ts";
+import { offeredRevision, SHIPPED_REVISION, shipDevelopment } from "../src/flows/decisions.ts";
 import { dryRun } from "../src/flows/dry-run.ts";
 import { DEVELOPMENT, DEVELOPMENT_DOC } from "../src/flows/nodes/development.ts";
 import { startRun } from "../src/flows/run.ts";
-import { checkDoc, liveVersion, saveWorkflow } from "../src/flows/store.ts";
+import { checkDoc, editWorkflow, LIVE, liveVersion, promote, saveWorkflow } from "../src/flows/store.ts";
 import { loadModules } from "../src/lib/modules.ts";
-import { FORMAT } from "../src/lib/workflow-doc.ts";
+import { FORMAT, walk } from "../src/lib/workflow-doc.ts";
+import { assignToRun } from "../src/tasks/tickets.ts";
 import { Sim } from "./sim.ts";
 
 const ME = "human:sam";
@@ -105,4 +110,87 @@ test("the development workflow dry-runs: its decision nodes end by an assumed ou
   const moved = dryRun(c, ME, DEVELOPMENT, { assume: { checks: "move-up" } });
   const at = moved.steps.findIndex((x) => x.node === "checks");
   assert.deepEqual([moved.steps[at]?.outcome, moved.steps[at]?.how, moved.steps[at + 1]?.node], ["move-up", "assumed", "work"]);
+});
+
+test("core/ticket-status moves its run's ticket, naming the run, and refuses a move the ticket can't make", async () => {
+  const s = fresh();
+  await s.tick();
+  const doc = {
+    radar: FORMAT,
+    title: "Hand a ticket to the person",
+    inputs: { ticket: { type: "text", about: "the ticket" } },
+    nodes: {
+      start: { type: "core/start@1" },
+      over: {
+        type: "core/ticket-status@1",
+        params: { status: "review", reason: "over to the person" },
+        after: ["start.fired"],
+        inputs: { ticket: { expr: "input.ticket" } },
+      },
+    },
+    ends: { set: ["over.set"], refused: ["over.refused"] },
+  };
+  saveWorkflow(s.db, s.w.home, ME, "hand-over", doc, { why: "x" });
+  const ctx = { db: s.db, home: s.w.home, wc: s.wc };
+  // A queued ticket can't go to review: refused, and it stays queued.
+  const queued = s.ticket("Cart: queued");
+  const r1 = startRun(ctx, ME, "hand-over", { title: "x", input: { ticket: queued.id } });
+  assert.equal(runs.get(s.db, r1.id)?.ended_by, "refused");
+  assert.equal(s.get(queued.id).status, "todo");
+  // One a run holds goes where the node says, and the move names the run.
+  const held = s.ticket("Cart: held");
+  assignToRun(s.db, "radar", held.id, "for the test");
+  const r2 = startRun(ctx, ME, "hand-over", { title: "x", input: { ticket: held.id } });
+  assert.equal(runs.get(s.db, r2.id)?.ended_by, "set");
+  assert.equal(s.get(held.id).status, "review");
+  const moved = eventsOf(s.db, held.id, 50).find((e) => e.kind === "status" && JSON.parse(e.payload).to === "review");
+  assert.deepEqual(
+    { run: JSON.parse(moved?.payload ?? "{}").run, reason: JSON.parse(moved?.payload ?? "{}").reason },
+    { run: r2.id, reason: "over to the person" },
+  );
+});
+
+test("a shipped revision never replaces a development workflow someone changed: it's a draft with their params, once, and the lead and radar doctor hear", () => {
+  const s = fresh();
+  // An earlier revision Radar shipped, then the lead's own change: different scopes for the build's and the rounds' reviews.
+  versions.insert(s.db, {
+    name: DEVELOPMENT,
+    version: 1,
+    doc: DEVELOPMENT_DOC,
+    by: "radar",
+    at: Date.now(),
+    why: "Shipped: the development loop, revision 4",
+    parent: null,
+  });
+  aliases.set(s.db, { name: DEVELOPMENT, alias: LIVE, version: 1, by: "radar", at: Date.now() });
+  editWorkflow(
+    s.db,
+    s.w.home,
+    ME,
+    DEVELOPMENT,
+    [
+      { op: "set", path: "review.params.scope", value: "since-last-pass" },
+      { op: "set", path: "round-review.params.scope", value: "branch" },
+    ],
+    { why: "reviews after the first read what changed" },
+  );
+  assert.equal(shipDevelopment(s.db, s.w.home), true);
+  assert.equal(liveVersion(s.db, DEVELOPMENT)?.version, 2, "the person's own stays live");
+  const draft = liveVersion(s.db, DEVELOPMENT, 3);
+  assert.equal(draft?.by, "radar");
+  const params = (id: string) => walk(draft?.doc.nodes ?? {}).find((w) => w.id === id)?.node.params;
+  assert.equal(params("review")?.scope, "since-last-pass", "carried by the node's id");
+  assert.equal(params("round-review")?.scope, "branch");
+  const offered = s.db.prepare("SELECT payload FROM events WHERE kind = 'flow_revision_offered'").all() as { payload: string }[];
+  assert.equal(offered.length, 1);
+  assert.deepEqual(
+    { ...JSON.parse(offered[0]?.payload ?? "{}"), changes: undefined },
+    { name: DEVELOPMENT, version: 3, revision: SHIPPED_REVISION, live: 2, changes: undefined },
+  );
+  assert.deepEqual(offeredRevision(s.db), { version: 3, live: 2, revision: SHIPPED_REVISION });
+  assert.equal(shipDevelopment(s.db, s.w.home), false, "offered once per revision");
+  // Promoted, it's Radar's own again: nothing waits.
+  promote(s.db, s.w.home, ME, DEVELOPMENT, 3, "take revision 5");
+  assert.equal(offeredRevision(s.db), null);
+  assert.equal(shipDevelopment(s.db, s.w.home), false);
 });

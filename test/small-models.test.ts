@@ -191,7 +191,7 @@ test("a small model's run stopped at its time limit hands the ticket to a fronti
   const { quick } = await api.ended(end);
   await api.finish({ ...end, quick });
   const after = sim.get(t.id);
-  assert.equal(after.status, "todo");
+  assert.ok(sim.queued(t.id), "its run wants the next worker");
   assert.ok(after.labels.includes(ESCALATED));
   assert.equal(after.attempts, attempts, "not the ticket's fault");
   assert.match(after.handoff ?? "", /Moved to a frontier model[\s\S]*time limit/);

@@ -111,7 +111,7 @@ export default {
     const first = await handsBack(sim, a.id, cwd);
     assert.equal(first.reviews, 1);
     assert.equal(hookRuns(), 2, "the hook ran, failed, ran again and failed again");
-    assert.equal(sim.get(a.id).status, "todo", "the hook's refusal goes back to the worker");
+    assert.ok(sim.queued(a.id), "the hook's refusal goes back to the worker");
     assert.equal(sim.gh.created.length, 1);
 
     assert.deepEqual(await sim.tick(), [a.id]);
@@ -127,7 +127,7 @@ export default {
     assert.deepEqual(await sim.tick(), [b.id]);
     cwd = work(sim, b.id, "await validationChecks();");
     await handsBack(sim, b.id, cwd, { findings: [finding] });
-    assert.equal(sim.get(b.id).status, "todo", "blocked: a round");
+    assert.ok(sim.queued(b.id), "blocked: a round");
     assert.deepEqual(await sim.tick(), [b.id]);
     for (const f of openFindings(sim.db, b.id))
       setOutcome(

@@ -30,7 +30,8 @@ export default {
     sim.sync();
     const own = sim.prTicket(211) as string;
     sim.work(own);
-    assert.equal(sim.get(own).status, "review");
+    assert.equal(sim.get(own).status, "in_progress", "handed back: its run follows the PR");
+    assert.equal(sim.get(own).claimed_by, null);
     setShepherd(sim.db, "human:sim", false, { keys: ["acme/app#211"] });
     assert.equal(sim.get(own).status, "done");
     setShepherd(sim.db, "human:sim", true, { keys: ["acme/app#211"] });

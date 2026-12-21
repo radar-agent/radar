@@ -39,8 +39,10 @@ export function tell(db: Db, actor: Actor, ticket: string, text: string): Worker
   const t = getTicket(db, ticket);
   if (!t) throw new TellError(`no ticket ${ticket}`);
   if (!text.trim()) throw new TellError('say something: radar tell <ticket> "…"');
-  if (t.status !== "in_progress")
-    throw new TellError(`${ticket} isn't running (it's ${t.status}): put it in the brief or a note for its next run instead`);
+  if (t.status !== "in_progress" || !t.claimed_by)
+    throw new TellError(
+      `${ticket} isn't running (it's ${t.claimed_by === null && t.status === "in_progress" ? "between workers" : t.status}): put it in the brief or a note for its next run instead`,
+    );
   const id = workerMessages.add(db, ticket, t.claim_epoch, text.trim(), actor, nowMs());
   event(db, actor, "worker_told", ticket, { id, epoch: t.claim_epoch, text: text.trim().slice(0, 500) });
   return pending(db, ticket).find((m) => m.id === id) as WorkerMessage;
@@ -107,7 +109,7 @@ export function peek(c: { db: Db; home: Home }, ticket: string, lines = 40): Pee
     title: t.title,
     status: t.status,
     epoch,
-    running: t.status === "in_progress",
+    running: t.status === "in_progress" && Boolean(t.claimed_by),
     startedAt: w?.started_at ?? null,
     route: w?.route ?? null,
     machine: w?.machine ?? null,

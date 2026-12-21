@@ -178,7 +178,7 @@ test("operations change what they name; a batch that can't apply changes nothing
   fresh();
   const { doc: d, did } = applyOps(TRIAGE, [{ op: "set", path: "triage.params.role", value: "triager" }]);
   assert.equal((d.nodes.triage as Node).params?.role, "triager");
-  assert.deepEqual(did, ["set triage.params.role"]);
+  assert.deepEqual(did, ['triage.params.role: unset → "triager"']);
   assert.equal((TRIAGE.nodes.triage as Node).params?.role, undefined, "the original is untouched");
   const wrapped = applyOps(TRIAGE, [
     { op: "add", id: "ship", node: agent("Ship"), in: undefined },
@@ -197,6 +197,40 @@ test("operations change what they name; a batch that can't apply changes nothing
   assert.equal(gone.ends.answered, undefined, "the end only it reached goes with it");
   assert.throws(() => applyOps(TRIAGE, [{ op: "set", path: "x.y", value: 1 }]), /operation 1 \(set\)/);
   assert.match(viewDoc(TRIAGE), /triage\s+core\/agent@1[\s\S]*bug→fix/);
+});
+
+/** fix, inside fix-loop. */
+const innerFix = (d: Doc): Node => ((d.nodes["fix-loop"] as Node).nodes as Record<string, Node>).fix as Node;
+
+test("a set names a node inside a loop by its id, or by the path through the loop; a field a node hasn't got is refused, and a save says what it stored", () => {
+  const s = fresh();
+  const looped = applyOps(TRIAGE, [{ op: "wrap", id: "fix-loop", type: "core/loop@1", params: { max: 3 }, nodes: ["fix"] }]).doc;
+  save(s, "looped", looped);
+  // By its id alone, or through the loop: both reach fix's own params.
+  for (const path of ["fix.params.role", "fix-loop.fix.params.role", "fix-loop.nodes.fix.params.role"]) {
+    const { doc: d, did } = applyOps(looped, [{ op: "set", path, value: "triager" }]);
+    assert.equal(innerFix(d).params?.role, "triager", path);
+    assert.deepEqual(did, ['fix.params.role: unset → "triager"'], path);
+    assert.equal((d.nodes["fix-loop"] as Node).fix, undefined, "nothing written on the loop");
+  }
+  // A field no node has is refused, naming what a node has.
+  assert.throws(() => applyOps(looped, [{ op: "set", path: "fix-loop.retries", value: 2 }]), /retries isn't a field of a node/);
+  // A node that isn't inside the one named is named by its id.
+  assert.throws(() => applyOps(looped, [{ op: "set", path: "fix-loop.answer.params.role", value: "x" }]), /answer isn't in fix-loop/);
+  // A document with a stray field on a node doesn't save, saying where the setting belongs.
+  const stray = structuredClone(looped);
+  (stray.nodes["fix-loop"] as Record<string, unknown>).fix = { params: { role: "triager" } };
+  assert.throws(() => save(s, "looped", stray), /fix isn't a field of a node: it's a node of its own/);
+  // An edit that changes nothing saves nothing.
+  assert.throws(
+    () => editWorkflow(s.db, s.w.home, ME, "looped", [{ op: "set", path: "fix-loop.params.max", value: 3 }], { why: "x" }),
+    /change nothing in looped v1, so nothing was saved:\n {2}fix-loop.params.max is 3 already/,
+  );
+  // A save reports each value it changed as stored, and which version is live.
+  const r = editWorkflow(s.db, s.w.home, ME, "looped", [{ op: "set", path: "fix-loop.fix.params.role", value: "triager" }], { why: "x" });
+  assert.deepEqual(r.changes, ['~ fix.params.role: unset → "triager"']);
+  assert.equal(r.liveNow, 2);
+  assert.equal(innerFix(liveVersion(s.db, "looped")?.doc as Doc).params?.role, "triager");
 });
 
 test("every save is checked whole; dropping a node takes its name; a stale base is refused; versions are kept", () => {
@@ -265,11 +299,17 @@ test("who changes what: workers never; the lead params at 3 and structure at 4; 
     4,
   );
   ceiling(s, 2);
-  assert.throws(() => editWorkflow(s.db, s.w.home, LEAD, "triage", role, { why: "x" }), /General's ceiling at 3/);
+  assert.throws(
+    () => editWorkflow(s.db, s.w.home, LEAD, "triage", [{ op: "set", path: "triage.params.role", value: "sorter" }], { why: "x" }),
+    /General's ceiling at 3/,
+  );
   ceiling(s, 4);
   assert.throws(() => setLocked(s.db, LEAD, "triage", true), /locking a workflow is the person's/);
   setLocked(s.db, ME, "triage", true);
-  assert.throws(() => editWorkflow(s.db, s.w.home, LEAD, "triage", role, { why: "x" }), /locked: only the person/);
+  assert.throws(
+    () => editWorkflow(s.db, s.w.home, LEAD, "triage", [{ op: "set", path: "triage.params.role", value: "sorter" }], { why: "x" }),
+    /locked: only the person/,
+  );
   assert.ok(start(s, "triage", { actor: LEAD }).id, "starting a locked one is still the lead's");
   const bash = (command: string) =>
     decide({ tool: "bash", name: "Bash", input: { command }, cwd: "/tmp" }, loadRole(s.w.home, "lead"), s.w.home, { stage: null }).allow;

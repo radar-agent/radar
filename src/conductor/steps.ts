@@ -33,7 +33,8 @@ import {
 } from "../review/gate.ts";
 import { finish, type WorkerCtx } from "../tasks/finish.ts";
 import { decide, type GraphAt, LOOP_DEFAULTS, type LoopAt, type LoopLimits, type LoopPlace, limitsFor } from "../tasks/loop.ts";
-import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
+import { isGated, stageOf } from "../tasks/stages.ts";
+import { getTicket, patchTicket, runHeld, setStatus, type Ticket } from "../tasks/tickets.ts";
 import { checkChange, escalate, movesUp, routeOfRun, specOf } from "./small.ts";
 
 /** Who reviews a worker's change in the gate: the real reviewers; incident replays put their own here. */
@@ -47,7 +48,7 @@ export type StepGraph = (at: LoopAt) => GraphAt | undefined;
 function placed(c: WorkerCtx, p: LoopPlace): { t: Ticket; repo: Repo } | null {
   const t = getTicket(c.db, p.ticket);
   const repo = t?.repo ? findRepo(c.db, t.repo) : null;
-  if (!t || !repo || t.status !== "in_progress" || t.claim_epoch !== p.epoch) return null;
+  if (!t || !repo || t.status !== "in_progress" || !t.claimed_by || t.claim_epoch !== p.epoch) return null;
   return { t, repo };
 }
 
@@ -185,7 +186,12 @@ export function reviewStep(c: WorkerCtx, p: LoopPlace, graph?: StepGraph): "pass
     return "round";
   }
   handOn(c, p, "todo", { handoff: `${p.handoff}\n\n## Not converging: ${r.why}. Stepping back in ${r.ticket}.`, handedBack: true });
-  setStatus(c.db, "radar", p.ticket, "backlog", { reason: `waiting on the step-back ${r.ticket}` });
+  // Parked behind the step-back, whose decision queues it again (releaseStepBackTarget). A PR's round its run holds
+  // stays with the run: its watch waits for the decision.
+  const now = getTicket(c.db, p.ticket);
+  const run = graph?.("gate")?.run;
+  if (now && !(runHeld(now) && !isGated(stageOf(now))))
+    setStatus(c.db, "radar", p.ticket, "backlog", { reason: `waiting on the step-back ${r.ticket}`, ...(run ? { run } : {}) });
   return "step-back";
 }
 
@@ -240,9 +246,11 @@ export function deliverStep(
  *  reviews or delivers it, so it waits in review for the person, saying why, and the lead hears (`loop_unsettled`). */
 export function unsettled(c: WorkerCtx, p: LoopPlace, why: string): void {
   if (!placed(c, p)) return;
-  handOn(c, p, "review", {
+  const t = handOn(c, p, "review", {
     handoff: `${p.handoff}\n\n## Not checked, reviewed or delivered\n${why}. Nothing was pushed or landed. Once the development loop runs again, queue it (\`radar status ${p.ticket} todo\`) and its worker hands the same change back through it.`,
   });
+  // No run took it, so none holds it: it waits for the person.
+  if (t && runHeld(t)) setStatus(c.db, "radar", p.ticket, "review", { reason: why });
   event(c.db, "radar", "loop_unsettled", p.ticket, { epoch: p.epoch, why: why.slice(0, 1000) });
 }
 
@@ -299,14 +307,16 @@ export function landPassed(c: WorkerCtx, id: string, repo: Repo, from: string, g
     const why = (e as Error).message;
     const rounds = eventCount(c.db, "land_conflict", id);
     if (e instanceof LandError && /doesn't apply cleanly/.test(why) && decide(c.db, "land", id, { rounds }, {}, graph) === "rebase-round") {
-      const onto = getTicket(c.db, id)?.base ?? repo.base;
+      const now = getTicket(c.db, id);
+      const onto = now?.base ?? repo.base;
       event(c.db, "radar", "land_conflict", id, { onto, why: why.slice(0, 1000), round: rounds + 1 });
+      // A ticket its run holds stays with it: the run's next work node asks for the worker.
       patchTicket(
         c.db,
         "radar",
         id,
         {
-          status: "todo",
+          ...(now && runHeld(now) ? {} : { status: "todo" as const }),
           handoff: appendNote(
             c.db,
             id,

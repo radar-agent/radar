@@ -213,7 +213,7 @@ export function trunkStatus(c: TrunkCtx, name: string, repoName?: string): Trunk
           ticketCommits(r.path, x, name, remotesFor(r, name)).length > 0,
       )
       .map((x) => ({ ticket: x.id, title: x.title, status: x.status })),
-    running: onIt.filter((x) => x.status === "in_progress").map((x) => x.id),
+    running: onIt.filter((x) => x.status === "in_progress" && x.claimed_by).map((x) => x.id),
     pr: trunks.get(c.db, { repo: r.name, name })?.pr ?? null,
   };
 }
@@ -322,7 +322,7 @@ export function rebaseOntoBase(
 
 function notRunning(c: TrunkCtx, r: Repo, name: string): void {
   const running = listTickets(c.db, { status: ["in_progress"] }).filter(
-    (x) => x.repo === r.name && (x.base === name || x.owns_trunk === name),
+    (x) => x.claimed_by && x.repo === r.name && (x.base === name || x.owns_trunk === name),
   );
   if (running.length)
     throw new TrunkError(

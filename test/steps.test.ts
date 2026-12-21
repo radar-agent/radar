@@ -24,7 +24,7 @@ import {
   sweepCompose,
   validateSteps,
 } from "../src/pool/steps.ts";
-import { claim, createTicket, getTicket } from "../src/tasks/tickets.ts";
+import { claim, createTicket, getTicket, waitsForWorker } from "../src/tasks/tickets.ts";
 import { FAKE_DOCKER, NO_BUDGET, type World, world } from "./helpers.ts";
 
 let w: World;
@@ -221,7 +221,7 @@ test("a checkout that won't get ready stops the run before the agent, costs no a
   const hub = { db: w.db, home: w.home, cfg: { ...w.cfg, budget: NO_BUDGET }, log };
   finishRun(hub, t.id, epoch, end);
   const after = getTicket(w.db, t.id)!;
-  assert.equal(after.status, "todo");
+  assert.ok(waitsForWorker(after), "its run wants the next worker");
   assert.equal(after.attempts, 0);
   assert.ok(after.defer_until && Math.abs(after.defer_until - (nowMs() + 10 * 60_000)) < 5_000, "the ticket waits ten minutes");
   assert.equal(unhealthy(w.db, "local", "clone"), null, "the machine still takes the repo's other work");

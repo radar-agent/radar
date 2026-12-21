@@ -228,7 +228,8 @@ export const agentNode: NodeType = {
     if (!t) return;
     const reason = `the ${x.run.workflow} workflow (${x.run.id}) moved on without it: ${why}`;
     if (t.status === "todo" || t.status === "backlog") setStatus(x.db, x.actor as Actor, id, "cancelled", { reason });
-    else if (t.status === "in_progress" && x.wc) handBackClaimed(x.wc, x.actor as Actor, id, "cancelled", { handoff: reason });
+    else if (t.status === "in_progress" && t.claimed_by && x.wc)
+      handBackClaimed(x.wc, x.actor as Actor, id, "cancelled", { handoff: reason });
   },
 };
 
