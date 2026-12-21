@@ -9,9 +9,9 @@
 // the stuck detector run where the code is.
 
 import { MEDIA_BRANCH } from "../forge/media.ts";
-import { gateReviewers, hookRound, LAND_ROUNDS, landPassed, runGate } from "./steps.ts";
+import { gateReviewers, hookRound, landPassed, unsettled } from "./steps.ts";
 
-export { gateReviewers, hookRound, LAND_ROUNDS, landPassed };
+export { gateReviewers, hookRound, landPassed };
 
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -184,9 +184,18 @@ export function finishRun(
   // An agent stopped for lingering after it handed back still handed back: its hand-back goes on.
   if (pending && (!e.stopped || e.stopKind === "idle") && e.cwd) {
     const place: LoopPlace = { ticket: id, epoch, cwd: e.cwd, handoff: (pending as { handoff: string }).handoff, beat, log, spent: false };
-    // A workflow that runs the ticket's loop takes its hand-back; otherwise the code's steps run.
-    if (loopOwner(c.db, id)?.handBack?.(c, place)) return;
-    if (runGate(c, place)) return;
+    // The ticket's development loop settles its hand-back; with none to (no runner, or its run couldn't), it waits in
+    // review unchecked.
+    const owner = loopOwner(c.db, id);
+    if (owner?.handBack?.(c, place)) return;
+    unsettled(
+      c,
+      place,
+      owner
+        ? `Its development workflow couldn't take the hand-back (radar flow loop ${id})`
+        : "Nothing runs the development loop: the flows module isn't loaded (radar doctor)",
+    );
+    if (place.spent) return;
   }
   // The machine couldn't ready the checkout (its setup, services or health check): not the agent's fault, so no
   // attempt is spent. Blamed on the ticket's branch, only the ticket waits; blamed on the machine, the machine is ruled

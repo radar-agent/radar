@@ -13,9 +13,9 @@ import { Flow } from "./flow";
 import { Harness, HarnessPicker, HarnessTabs, RememberHarness } from "./harness";
 import { PlugBoard } from "./plug-board";
 import { Replay } from "./replay";
-import { ShadowCompare } from "./shadow-compare";
 import { StreamShares } from "./stream-shares";
 import { TicketJourney } from "./ticket-journey";
+import { VersionCompare } from "./version-compare";
 
 /** What the terminal prints, set apart from what you type. */
 function Output({ children, title = "Output" }: { children: ReactNode; title?: string }) {
@@ -67,7 +67,7 @@ export const explainers = {
   Replay,
   Checkpoints,
   PlugBoard,
-  ShadowCompare,
+  VersionCompare,
 };
 
 export function getMDXComponents(components?: MDXComponents) {

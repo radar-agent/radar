@@ -16,11 +16,10 @@ A workflow is a graph of typed nodes: an agent's ticket, a script, a question fo
 - `radar flow show <name>`: in run order, with each node's numbers. `radar flow numbers <name>`: with each edge taken.
 - `radar flow runs`, `radar flow run <id>`; `radar flow why <run>`: where a run went wrong, most certain first.
 - `radar flow dry-run <name> [--replay <run> | --ticket <id>] [--assume node=outcome]`: the path a version takes, nothing filed or sent; `--ticket` walks what a ticket's development loop did and says where the version would leave it.
-- `radar flow shadow`: each of the development loop's decisions with both answers, the graph's and the code's rule, and every difference.
 
 ## The development loop
 
-`development` runs each new ticket's loop: work, Radar's checks, the review gate, open-pr and land in a build loop, then the PR's watch, step-back decision and rounds. Its params are the loop's limits (reviewers, what blocks, timeouts, rounds, draft, hook retries, the PR's triggers); edit them and the next ticket runs that way, and `radar flow dry-run development --ticket <id>` first shows what the change would have done to a real one. Who runs a stream's or repo's loop, and which development workflow, is a workflow rule: `radar workflow set <name> --loop graph|shadow|code --development <flow> --why "…"`. `radar flow loop` shows each ticket's; `radar flow loop <ticket> code` hands one ticket back to the code mid-flight.
+`development` runs every development ticket's loop: work, Radar's checks, the review gate, open-pr and land in a build loop, then the PR's watch, step-back decision and rounds. Its params are the loop's limits (reviewers, what blocks, timeouts, rounds, draft, hook retries, the PR's triggers); edit them and the next ticket runs that way, and `radar flow dry-run development --ticket <id>` first shows what the change would have done to a real one. Which development workflow a stream's or repo's tickets run is a workflow rule: `radar workflow set <name> --development <flow> --why "…"`. `radar flow loop` shows each ticket's loop; `radar flow loop <ticket> restart` stops a stuck run and starts one from where the ticket is. Each decision the loop makes is kept with its facts and limits (`loop_decided`).
 
 ## Change one
 

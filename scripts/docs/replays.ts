@@ -331,14 +331,12 @@ async function layout(d: Doc) {
   return { width: out.width as number, height: out.height as number, at, edges };
 }
 
-// The shadow: Radar's development workflow decides beside the code. Pull requests' rounds go through the code's own
-// decide() (src/tasks/loop.ts), which the flows module compares with the live workflow and records. Then the person
-// saves versions with another step-back limit, and the same decisions are made again against each.
-const { shipDevelopment, shadowReport } = await import("../../src/flows/shadow.ts");
+// Comparing versions: pull requests' rounds decided by the development workflow's live step-back node, and the same
+// decisions made again by versions the person saved with another step-back limit (as `radar flow dry-run` does).
+const { shipDevelopment } = await import("../../src/flows/decisions.ts");
 const { DEVELOPMENT, LOOP_NODE } = await import("../../src/flows/nodes/development.ts");
 const { liveVersion } = await import("../../src/flows/store.ts");
-const { decide } = await import("../../src/tasks/loop.ts");
-const { createTicket } = await import("../../src/tasks/tickets.ts");
+const { LOOP_DEFAULTS, LOOP_RULES } = await import("../../src/tasks/loop.ts");
 at(200);
 shipDevelopment(db, home);
 type Round = { findingRounds: number; checkRounds: number };
@@ -383,35 +381,32 @@ const PRS: { title: string; rounds: Round[] }[] = [
     ],
   },
 ];
-const tickets = PRS.map((p) => createTicket(db, PERSON, { title: p.title, repo: "billing" }).id);
-function decideAll() {
-  PRS.forEach((p, i) => {
-    for (const [k, r] of p.rounds.entries()) {
-      const chose = decide(db, "step-back", tickets[i] as string, { ...r, rounds: k + 1 });
-      if (chose !== "round") break;
-    }
-  });
-}
 const { walk } = await import("../../src/lib/workflow-doc.ts");
 const stepBack = (doc: Doc) => walk(doc.nodes).find((x) => x.node.type.startsWith(`${LOOP_NODE["step-back"]}@`))?.node;
-const stepBackNode = stepBack(liveVersion(db, DEVELOPMENT)?.doc as Doc);
-if (!stepBackNode) throw new Error("the development workflow has no step-back node");
-const shadow: Record<string, { pr: string; round: number; code: string; graph: string | null }[]> = {};
+const liveDoc = liveVersion(db, DEVELOPMENT)?.doc as Doc;
+const liveNode = stepBack(liveDoc);
+if (!liveNode) throw new Error("the development workflow has no step-back node");
+const rule = (facts: Record<string, unknown>, params: Record<string, unknown> | undefined) =>
+  (LOOP_RULES["step-back"] as (f: unknown, p: unknown) => string)(facts, { ...LOOP_DEFAULTS["step-back"], ...(params ?? {}) });
+// Each round the live version decided, until it stepped back: what it chose, and what each saved version would have.
+const compare: Record<string, { pr: string; round: number; live: string; version: string }[]> = {};
 for (const limit of [3, 2, 4]) {
   at(210 + limit);
-  const live = liveVersion(db, DEVELOPMENT);
-  if (!live) throw new Error("no development workflow");
-  const doc = structuredClone(live.doc);
+  const doc = structuredClone(liveDoc);
   const node = stepBack(doc) as Node;
   node.params = { ...(node.params ?? {}), rounds: limit };
-  const saved = saveWorkflow(db, home, PERSON, DEVELOPMENT, doc, { why: `step back after ${limit} rounds` });
-  decideAll();
-  shadow[String(limit)] = shadowReport(db, 0, 1000)
-    .all.filter((x) => x.version === saved.version && x.at === "step-back")
-    .map((x) => {
-      const f = x.facts as { rounds: number };
-      return { pr: PRS[tickets.indexOf(String(x.ticket))]?.title ?? "?", round: f.rounds, code: x.chose, graph: x.graph };
-    });
+  saveWorkflow(db, home, PERSON, DEVELOPMENT, doc, { why: `step back after ${limit} rounds` });
+  const { params } = node;
+  compare[String(limit)] = PRS.flatMap((p) => {
+    const out: { pr: string; round: number; live: string; version: string }[] = [];
+    for (const [k, r] of p.rounds.entries()) {
+      const facts = { ...r, rounds: k + 1 };
+      const live = rule(facts, liveNode.params);
+      out.push({ pr: p.title, round: k + 1, live, version: rule(facts, params) });
+      if (live !== "round") break;
+    }
+    return out;
+  });
 }
 
 const d = hero("person");
@@ -433,7 +428,7 @@ const data = {
   ),
   ends: Object.keys(d.ends),
   graph,
-  shadow,
+  compare,
   runs: {
     you: { endedBy: runs.get(db, you)?.ended_by, steps: steps(you) },
     radar: { endedBy: runs.get(db, radar)?.ended_by, steps: steps(radar) },

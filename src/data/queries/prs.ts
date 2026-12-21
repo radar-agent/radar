@@ -5,6 +5,17 @@ import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../db.ts";
 import { Nullable } from "../table.ts";
 
+/** The last event's seq (0 with none). */
+export const lastSeq = (db: Db): number => (stmt(db, "SELECT COALESCE(MAX(seq), 0) AS s FROM events").get() as { s: number }).s;
+
+/** The PRs that had a round queued after event `seq` (`pr_round_queued`), in order. */
+export const roundsQueuedSince = (db: Db, seq: number): string[] =>
+  (
+    stmt(db, "SELECT DISTINCT json_extract(payload, '$.pr') AS pr FROM events WHERE kind = 'pr_round_queued' AND seq > ? ORDER BY seq").all(
+      seq,
+    ) as { pr: string }[]
+  ).map((r) => r.pr);
+
 /** Rounds a worker has run on a PR, all told (`pr_round` events). */
 export const roundsRun = (db: Db, pr: string): number =>
   (stmt(db, "SELECT COUNT(*) AS n FROM events WHERE kind = 'pr_round' AND json_extract(payload, '$.pr') = ?").get(pr) as { n: number }).n;

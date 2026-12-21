@@ -61,7 +61,7 @@ export type GateResult =
   | { status: "unreviewed"; head: string; why: string; waits?: true };
 
 /** How long one review and one verification may take. The gate is synchronous, so a worker extends its lease past
- *  each step before it starts (runGate in src/conductor/worker.ts). */
+ *  each step before it starts (the loop's review node, src/conductor/steps.ts). */
 export const REVIEW_TIMEOUT_MS = LOOP_DEFAULTS.gate.reviewMinutes * 60_000;
 export const VERIFY_TIMEOUT_MS = LOOP_DEFAULTS.gate.verifyMinutes * 60_000;
 

@@ -30,6 +30,7 @@ import { LOOP_DECISIONS, LOOP_RUNNERS } from "../tasks/loop.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { FLOW_COMMANDS } from "./cli.ts";
 import { FLOWS_MIGRATIONS } from "./data/schema.ts";
+import { recordDecision, shipDevelopment } from "./decisions.ts";
 import { RADAR_EVENT_TYPES } from "./event-types.ts";
 import { syncInbox } from "./events.ts";
 import { guardLive } from "./guard.ts";
@@ -40,7 +41,6 @@ import { useCommandKit } from "./nodes/command.ts";
 import { DEVELOPMENT_NODE_TYPES, useLoopKit } from "./nodes/development.ts";
 import { CORE_NODE_TYPES } from "./nodes/index.ts";
 import { advanceAll, forgetSensitive } from "./run.ts";
-import { shadowDecision, shipDevelopment } from "./shadow.ts";
 import { STARTERS } from "./starters.ts";
 import { isLocked, listWorkflows, PARAMS_LEVEL, STRUCTURE_LEVEL } from "./store.ts";
 import { guardTries } from "./tries.ts";
@@ -72,7 +72,7 @@ export default {
     });
     MODULE_SCHEMA.add(FLOWS_MIGRATIONS, new URL("./data/migrations/", import.meta.url));
     NODE_TYPES.add(...CORE_NODE_TYPES, ...DEVELOPMENT_NODE_TYPES);
-    LOOP_DECISIONS.add(shadowDecision);
+    LOOP_DECISIONS.add(recordDecision);
     // The development loop runs as a workflow: its nodes act through the conductor's own steps, handed to them here.
     useLoopKit({
       checks: checksStep,

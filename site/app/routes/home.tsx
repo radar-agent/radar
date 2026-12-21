@@ -5,7 +5,7 @@ import { Checkpoints } from "@/components/checkpoints";
 import { HARNESSES, SupportBadge } from "@/components/harness";
 import { PlugBoard } from "@/components/plug-board";
 import { Replay } from "@/components/replay";
-import { ShadowCompare } from "@/components/shadow-compare";
+import { VersionCompare } from "@/components/version-compare";
 import { baseOptions } from "@/lib/layout.shared";
 import { appName, githubUrl, siteUrl, tagline } from "@/lib/shared";
 import type { Route } from "./+types/home";
@@ -410,9 +410,9 @@ export default function Home() {
           title="Try a change on real work before you trust it"
           lede="Radar measures how every step goes. Before a new version of a workflow goes live, replay last week's work through it, or run it on a few new jobs next to the current one. If a change Radar made turns out worse, Radar switches back by itself. It improves its own agents the same way, one change at a time, and shows you the numbers."
         >
-          <ShadowCompare />
+          <VersionCompare />
           <p className="mt-4 text-sm text-fd-muted-foreground">
-            Recorded from Radar's own development workflow running beside its code, then the same decisions replayed with two other limits.{" "}
+            Recorded from Radar's own development workflow, then the same decisions asked of two versions with other limits.{" "}
             <Link to="/docs/automation/improving" className="text-fd-primary underline underline-offset-4">
               Radar improving itself
             </Link>

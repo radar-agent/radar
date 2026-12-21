@@ -1,7 +1,8 @@
-// The development loop on the graph (docs/plans/workflow-language.md, phase 3): a new ticket's loop is a run of its
-// development workflow; the run's nodes act on its hand-backs through the code's own steps (Radar's checks, the review
-// gate, delivering, landing); a changed param changes what the next ticket does; the code's rule answers beside every
-// decision; and flipping a ticket back to the code mid-flight leaves it where it is for the code to go on.
+// The development loop on the graph (docs/plans/workflow-language.md, phases 3 and 6): every development ticket's loop
+// is a run of its development workflow; the run's nodes act on its hand-backs through Radar's steps (Radar's checks,
+// the review gate, delivering, landing); a changed param changes what the next ticket does, and each decision is kept;
+// a ticket in flight with no run is taken up where it is; a run starts again by hand; a hand-back no run can take waits
+// in review unchecked.
 
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -10,14 +11,14 @@ import { afterEach, test } from "node:test";
 import { handBack } from "../src/conductor/handback.ts";
 import { gateReviewers } from "../src/conductor/worker.ts";
 import { LocalWorkerApi } from "../src/conductor/worker-api.ts";
+import { eventsOf } from "../src/data/queries/tickets.ts";
 import * as execs from "../src/flows/data/wf-execs.ts";
 import * as loops from "../src/flows/data/wf-loops.ts";
 import * as runs from "../src/flows/data/wf-runs.ts";
 import { dryRun, dryRunText } from "../src/flows/dry-run.ts";
-import { setTicketLoop } from "../src/flows/loop.ts";
+import { restartLoop } from "../src/flows/loop.ts";
 import { DEVELOPMENT } from "../src/flows/nodes/development.ts";
 import { numbersOf } from "../src/flows/numbers.ts";
-import { shadowReport } from "../src/flows/shadow.ts";
 import { editWorkflow, liveVersion, saveWorkflow } from "../src/flows/store.ts";
 import { NO_USAGE } from "../src/harness/harness.ts";
 import { slotOfTicket } from "../src/pool/pool.ts";
@@ -107,7 +108,7 @@ test("a new ticket's loop runs on the graph: build, a blocked review's round, a 
   g(s.w.clone, "branch", TRUNK, "main");
   const t = await localTicket(s, "Cart: total an empty cart as zero");
   assert.deepEqual(await s.tick(), [t.id]);
-  assert.equal(loops.get(s.db, t.id)?.mode, "graph", "a new ticket's loop is the graph's");
+  assert.equal(loops.get(s.db, t.id)?.workflow, DEVELOPMENT, "a new ticket's loop runs the development workflow");
   assert.equal(liveVersion(s.db, DEVELOPMENT)?.version, 1, "the development workflow shipped with the first pass");
 
   await handsBack(s, t.id, [bug(3)]);
@@ -135,7 +136,12 @@ test("a new ticket's loop runs on the graph: build, a blocked review's round, a 
   assert.equal(n.nodes.find((x) => x.node === "review")?.outcomes.round, 1, "the review's round, counted per node");
 });
 
-test("a changed limit changes what the next ticket does; the code's rule answers beside, and the shadow shows the difference", async () => {
+const decided = (s: Sim, id: string) =>
+  eventsOf(s.db, id, 1000)
+    .filter((e) => e.kind === "loop_decided")
+    .map((e) => JSON.parse(e.payload) as { at: string; chose: string; node?: string; facts: unknown });
+
+test("a changed limit changes what the next ticket does, and the decision is kept with what it was decided on", async () => {
   const s = (sim = new Sim({ start: "2026-12-18T09:00:00Z", maxWorkers: 1 }));
   g(s.w.clone, "branch", TRUNK, "main");
   await s.tick();
@@ -148,17 +154,27 @@ test("a changed limit changes what the next ticket does; the code's rule answers
   await handsBack(s, t.id, [bug(9)]);
   assert.equal(s.get(t.id).status, "backlog", "it stepped back: parked behind the step-back");
   assert.equal(runs.get(s.db, loops.get(s.db, t.id)?.run as string)?.ended_by, "stepped-back");
-  const r = shadowReport(s.db, 0);
-  const gate = r.all.find((d) => d.at === "gate" && d.ticket === t.id);
+  const gate = decided(s, t.id).find((d) => d.at === "gate");
   assert.ok(gate, "the gate's decision is kept");
-  assert.equal(gate.runner, "graph");
-  assert.equal(gate.graph, "step-back", "what the graph did");
-  assert.equal(gate.chose, "round", "what the code's rule would have done");
-  assert.equal(r.graph, 1);
-  assert.equal(r.differ, 1);
+  assert.equal(gate.chose, "step-back");
+  assert.equal(gate.node, "review");
+  assert.deepEqual(gate.facts, { blockedBefore: 0, back: false });
 });
 
-test("flipping a ticket back to the code mid-flight stops its run and the code goes on from where it is", async () => {
+test("a ticket in flight with no run is taken up where it is: its hand-back starts one", async () => {
+  const s = (sim = new Sim({ start: "2026-12-18T09:00:00Z", maxWorkers: 1 }));
+  g(s.w.clone, "branch", TRUNK, "main");
+  const t = await localTicket(s, "Cart: an older ticket");
+  assert.deepEqual(await s.tick(), [t.id]);
+  // As a ticket claimed before the loop ran on the graph: no loop of its own yet.
+  loops.table.removeWhere(s.db, { ticket: t.id });
+  await handsBack(s, t.id);
+  assert.equal(s.get(t.id).status, "done", "checked, reviewed and landed by a run started at its hand-back");
+  const row = loops.get(s.db, t.id);
+  assert.equal(runs.get(s.db, row?.run as string)?.ended_by, "landed");
+});
+
+test("a run starts again by hand from where its ticket is; a hand-back no run can take waits in review unchecked", async () => {
   const s = (sim = new Sim({ start: "2026-12-18T09:00:00Z", maxWorkers: 1 }));
   g(s.w.clone, "branch", TRUNK, "main");
   const t = await localTicket(s, "Cart: show the empty state");
@@ -167,25 +183,32 @@ test("flipping a ticket back to the code mid-flight stops its run and the code g
   const run = loops.get(s.db, t.id)?.run as string;
   assert.equal(runs.get(s.db, run)?.status, "running", "waiting for the round's hand-back");
 
-  setTicketLoop({ db: s.db, home: s.w.home, wc: s.wc }, t.id, "code");
+  const next = restartLoop({ db: s.db, home: s.w.home, wc: s.wc }, t.id, "human:sam");
   assert.equal(runs.get(s.db, run)?.status, "stopped");
-  assert.equal(loops.get(s.db, t.id)?.mode, "code");
+  assert.ok(next && next.id !== run, "a new run");
+  assert.equal(loops.get(s.db, t.id)?.run, next?.id);
 
+  // The development workflow can't run a loop now (it doesn't start from core/ticket-ready): the hand-back waits.
+  const broken = structuredClone(liveVersion(s.db, DEVELOPMENT)?.doc);
+  if (!broken) throw new Error("no development workflow");
+  broken.nodes = { note: { type: "core/text@1", params: { template: "nothing here yet" } } as never };
+  broken.ends = { done: ["note.done"] };
+  const was = Object.keys(liveVersion(s.db, DEVELOPMENT)?.doc.nodes ?? {});
+  const inner = ["ticket", "work", "checks", "review", "deliver", "land", "watch", "decide", "round", "fix"];
+  const scoped = ["round-work", "round-checks", "round-review", "push"];
+  saveWorkflow(s.db, s.w.home, "human:sam", DEVELOPMENT, broken, { why: "only the trigger", removes: [...was, ...inner, ...scoped] });
+  restartLoop({ db: s.db, home: s.w.home, wc: s.wc }, t.id, "human:sam");
   assert.deepEqual(await s.tick(), [t.id]);
   await handsBack(s, t.id);
-  assert.equal(s.get(t.id).status, "done", "the code's steps reviewed and landed it");
-  assert.equal(execs.ofRun(s.db, run).filter((e) => e.node === "land").length, 0, "the stopped run did nothing more");
+  assert.equal(s.get(t.id).status, "review", "nothing checked it, so nothing delivered it");
+  assert.match(s.get(t.id).handoff ?? "", /## Not checked, reviewed or delivered/);
+  assert.ok(
+    eventsOf(s.db, t.id, 1000).some((e) => e.kind === "loop_unsettled"),
+    "the lead hears",
+  );
 });
 
-test("a ticket claimed before its loop ran on the graph keeps the code, in shadow", async () => {
-  const s = (sim = new Sim({ start: "2026-12-18T09:00:00Z", maxWorkers: 1 }));
-  const t = s.ticket("Cart: an older ticket");
-  s.db.prepare("UPDATE tickets SET claim_epoch = 3 WHERE id = ?").run(t.id);
-  assert.deepEqual(await s.tick(), [t.id]);
-  assert.equal(loops.get(s.db, t.id)?.mode, "shadow");
-});
-
-test("a repo's workflow picks who runs its loop and which development workflow; code is one command back", async () => {
+test("a repo's workflow picks its development workflow; default goes back to the shipped one", async () => {
   const s = (sim = new Sim({ start: "2026-12-18T09:00:00Z", maxWorkers: 2 }));
   g(s.w.clone, "branch", TRUNK, "main");
   await s.tick();
@@ -210,21 +233,20 @@ test("a repo's workflow picks who runs its loop and which development workflow; 
   assert.equal(runs.get(s.db, loops.get(s.db, t.id)?.run as string)?.workflow, "development-strict");
   assert.equal(s.get(t.id).status, "backlog", "the strict copy stepped back at once");
 
-  // One command puts the repo's loop back on the code: the next ticket runs the code's steps.
-  setWorkflow(s.db, s.w.home, "human:sam", "shop", { loop: { mode: "code" } }, "back to the code for now");
+  // `default` puts the repo back on the shipped development workflow for the next ticket.
+  setWorkflow(s.db, s.w.home, "human:sam", "shop", { loop: { development: null } }, "back to the shipped loop");
   const u = await localTicket(s, "Cart: show the empty state");
   assert.ok((await s.tick()).includes(u.id), "beside the step-back the strict loop filed");
-  assert.equal(loops.get(s.db, u.id)?.mode, "code");
+  assert.equal(loops.get(s.db, u.id)?.workflow, DEVELOPMENT);
   await handsBack(s, u.id);
   assert.equal(s.get(u.id).status, "done");
-  assert.equal(loops.get(s.db, u.id)?.run ?? null, null, "no run: the code did it");
+  assert.equal(runs.get(s.db, loops.get(s.db, u.id)?.run as string)?.workflow, DEVELOPMENT);
 });
 
-test("a dry run of development on a recorded ticket walks the path its loop took, whoever ran it", async () => {
+test("a dry run of development on a recorded ticket walks the path its loop took", async () => {
   const s = (sim = new Sim({ start: "2026-12-18T09:00:00Z", maxWorkers: 1 }));
   g(s.w.clone, "branch", TRUNK, "main");
   await s.tick();
-  setWorkflow(s.db, s.w.home, "human:sam", "shop", { repos: ["clone"], loop: { mode: "shadow" } }, "the code runs it, in shadow");
   const t = await localTicket(s, "Cart: total an empty cart as zero");
   assert.deepEqual(await s.tick(), [t.id]);
   await handsBack(s, t.id, [bug(3)]);

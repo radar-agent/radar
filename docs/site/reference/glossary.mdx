@@ -113,7 +113,7 @@ Each of these words means one thing in Radar, wherever you see it. That holds in
 | **Trigger** | What starts a run. | A node that starts runs. It can start one by hand (`core/start`), on a schedule, when an event happens, or when another system calls the workflow's address. |
 | **Starter** | A workflow to begin from. | A ready-made workflow (`radar flow starters`) you save as your own and change. |
 | **Try** | Testing a change on some of the runs. | A new version of a workflow, run on some new runs beside the live one (`radar flow try`). Guardrails roll it back if it does worse. |
-| **Shadow** | Making the same decisions alongside, without acting on them. | A workflow that makes the same decisions as Radar's built-in process, and records whether it agrees (`radar flow shadow`). That way you can trust it before it acts. |
+| **Shadow** | Making the same decisions alongside, without acting on them. | Radar's model routing starts in shadow (`radar fit routing`): it records which model it would have picked, so you can compare before it chooses. |
 | **Stage** | One step of the development work. | What a run does: build, research, plan, a pull request's round, a step-back or a review. It's the ticket field `stage`. |
 | **Stage rules** | Who does each step. | Rules that pick the role for each stage, per workstream and repo (`radar workflow`). See [Stage rules](/docs/automation/workflows). |
 | **Script role** | A step done by a command, not a model. | A role whose work is shell commands with no model, so it costs no tokens. |
