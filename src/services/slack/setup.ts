@@ -1,5 +1,6 @@
 // `radar connect slack`: the person makes Radar's app in their workspace from Radar's manifest (Slack fills the form
 // in from a link), installs it, and pastes its bot token. Radar then learns who it is there and who the person is.
+import { nowMs } from "../../lib/time.ts";
 import { setSecret } from "../../secrets/vault.ts";
 import { type ServiceCtx, ServiceError, type SetupIO } from "../service.ts";
 import { SLACK_TOKEN, setSlackState, slack, slackState } from "./api.ts";
@@ -63,10 +64,44 @@ export async function slackSetup(c: ServiceCtx, io: SetupIO): Promise<string> {
     person: you.user?.id ?? slackState(c.db).person ?? null,
     channels: slackState(c.db).channels ?? {},
   });
+  const heard =
+    you.user && /^y?$/i.test(io.ask("Check that Radar hears your DMs now? It waits up to two minutes for one [Y/n]").trim())
+      ? await hearsYou(c, io, you.user.id)
+      : null;
   return [
     `Connected to ${me.team} as @${me.user}.${you.user ? "" : " Radar couldn't find you by that email, so your messages count as anyone's until you run radar connect slack again."}`,
+    ...(heard === false ? [NOT_HEARD] : heard ? ["Radar heard your DM."] : []),
     "DM it, or mention it in a channel it's in; it reads Slack every minute in your working hours while the conductor runs.",
     "To have it read a channel for requests and promises: radar slack watch #channel (or tell Radar which).",
     "It posts where others read only with your OK, in your inbox.",
   ].join("\n");
+}
+
+/** What to check when a DM to Radar never arrives. */
+export const NOT_HEARD = [
+  "Radar didn't see your DM. Check the app at api.slack.com/apps → Radar:",
+  "  - Agents & AI Apps: off. With it on, Radar's page in Slack has Chat and History tabs, and what you type there is a thread Radar can't read.",
+  '  - App Home → Messages Tab: on, with "Allow users to send Slash commands and messages from the messages tab" ticked.',
+  "Reinstall the app if Slack asks, then DM Radar again: radar doctor says whether anything reached it.",
+].join("\n");
+
+const TRY_MS = 120_000;
+const EVERY_MS = 5_000;
+
+/** Waits up to two minutes for the person's DM to Radar (a message of their own, not a reply in a thread); true when
+ *  one came. */
+async function hearsYou(c: ServiceCtx, io: SetupIO, person: string): Promise<boolean> {
+  const im = await slack<{ channel: { id: string } }>(c, "conversations.open", { users: person }, { post: true });
+  const since = (nowMs() / 1000).toFixed(6);
+  io.say("DM Radar in Slack now: anything at all, in its Messages tab. Waiting…\n");
+  for (let waited = 0; waited < TRY_MS; waited += EVERY_MS) {
+    await new Promise((r) => setTimeout(r, EVERY_MS));
+    const h = await slack<{ messages?: { user?: string; ts: string; thread_ts?: string }[] }>(c, "conversations.history", {
+      channel: im.channel.id,
+      oldest: since,
+      limit: 20,
+    });
+    if ((h.messages ?? []).some((m) => m.user === person && (!m.thread_ts || m.thread_ts === m.ts))) return true;
+  }
+  return false;
 }

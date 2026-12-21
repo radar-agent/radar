@@ -29,6 +29,10 @@ export const slackMessages: Source = {
   id: "messages",
   doc: "DMs to Radar, mentions of it, replies in its threads, and the channels it watches",
   everyMs: 60_000,
+  quiet: {
+    days: 3,
+    hint: "DM Radar in Slack and run radar doctor again a minute later. If your message never arrives: when Radar's page in Slack has Chat and History tabs, it's set up as an AI app, whose chats Radar can't read (api.slack.com/apps → Radar → Agents & AI Apps: turn it off); and App Home → Messages Tab must be on, allowing messages. Mentions reach Radar only in channels it's in (/invite @Radar).",
+  },
   async poll(c: SourceCtx, cursor, now) {
     const st = slackState(c.db);
     if (!st.bot) throw new Error("Slack isn't set up yet: radar connect slack");

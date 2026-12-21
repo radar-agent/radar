@@ -8,7 +8,7 @@
 // and network-only; anything slow (reading a meeting with a model) happens in a tab.
 import { readFileSync } from "node:fs";
 import { type Db, event } from "../data/db.ts";
-import { lastJobRunAt, lastOkJobNote, serviceFoundSince } from "../data/queries/services.ts";
+import { lastJobRunAt, lastOkJobNote, okRunsSince, serviceFoundSince } from "../data/queries/services.ts";
 import * as jobRuns from "../data/tables/job-runs.ts";
 import * as services from "../data/tables/services.ts";
 import type { McpServerSpec } from "../harness/mcp.ts";
@@ -97,6 +97,9 @@ export type Source = {
   everyMs: number;
   /** Fetches what's new since `cursor` (null the first time) and hands it on; returns the new cursor and a count. */
   poll: (c: SourceCtx, cursor: string | null, now: number) => Promise<{ cursor: string | null; found: number; note?: string }>;
+  /** When a source that reads without error but finds nothing for `days` is likely misset (`radar doctor` says so),
+   *  and what to check. */
+  quiet?: { days: number; hint: string };
 };
 
 /** A choice the person makes about a service on its page (or `radar services set <id> --<key> <value>`). */
@@ -327,6 +330,22 @@ export async function checkService(c: ServiceCtx, s: Service): Promise<ServiceRo
     }
   }
   return serviceRow(c.db, s.id) as ServiceRow;
+}
+
+/** The sources of connected services that have read without error for at least their `quiet` days and found nothing
+ *  in that time: what `radar doctor` names. */
+export function quietSources(db: Db, services: Service[], now = nowMs()): { service: Service; source: Source; days: number }[] {
+  const out: { service: Service; source: Source; days: number }[] = [];
+  for (const s of services) {
+    if (!isConnected(db, s)) continue;
+    for (const src of s.sources) {
+      if (!src.quiet) continue;
+      const since = now - src.quiet.days * 86_400_000;
+      const r = okRunsSince(db, cursorKey(s, src), since);
+      if (r.first !== null && r.first <= since && r.runs > 0 && r.found === 0) out.push({ service: s, source: src, days: src.quiet.days });
+    }
+  }
+  return out;
 }
 
 const cursorKey = (s: Service, src: Source) => `svc:${s.id}:${src.id}`;

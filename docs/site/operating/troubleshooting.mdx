@@ -270,6 +270,16 @@ To fix it:
 
 [Tools and services](/docs/integrations/tools-and-services#slack) has how Slack is set up.
 
+### Radar never answers in Slack
+
+Slack shows as working, but your DMs and mentions get no answer. `radar doctor` says so once Radar has read Slack for three days and found nothing said to it. The usual reasons:
+
+- **The app is an AI app.** Its page in Slack has Chat and History tabs. What you type there goes into threads Radar can't read. Turn off **Agents & AI Apps** at api.slack.com/apps → your Radar app.
+- **DMs are off.** Turn on **App Home → Messages Tab**, and allow messages from it.
+- **The channel isn't Radar's.** A mention reaches Radar only in a channel it's in. Type `/invite @Radar` there.
+
+Then DM Radar, and run `radar doctor` a minute later.
+
 ### A Google command is refused for permission after an upgrade
 
 A new version can ask Google for more access than your sign-in granted. Run `radar connect google` again to grant it. Then enable any API the changelog names in your Google Cloud project. 0.2.0 needs the Docs, Sheets and Slides APIs.

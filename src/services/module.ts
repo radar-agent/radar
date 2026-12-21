@@ -18,6 +18,7 @@ import { DEFAULT_DIRS } from "../lib/layers.ts";
 import type { Module } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { NODE_SOURCES } from "../nodes/types.ts";
+import { DOCTOR_CHECKS } from "../onboarding/doctor.ts";
 import { BASH_RULES } from "../policy/policy.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { servicesBrief } from "./brief.ts";
@@ -26,7 +27,17 @@ import { outboxItems } from "./inbox.ts";
 import { allServices, serviceByMcp } from "./index.ts";
 import { mcpNodeTypes, refreshTools } from "./nodes.ts";
 import { sourceCtx } from "./pipelines.ts";
-import { grantOf, isConnected, mcpServers, optionOf, pollServices, roleGrants, serviceProblems, verbReads } from "./service.ts";
+import {
+  grantOf,
+  isConnected,
+  mcpServers,
+  optionOf,
+  pollServices,
+  quietSources,
+  roleGrants,
+  serviceProblems,
+  verbReads,
+} from "./service.ts";
 import { ROUTES } from "./web.ts";
 
 /** An MCP tool call's server and tool, or null for any other call. */
@@ -54,6 +65,13 @@ export default {
     );
     BRIEFING.add((c) => servicesBrief(c.db, allServices(c.cfg)));
     SETUP_PROBLEMS.add((c) => serviceProblems(c.db));
+    DOCTOR_CHECKS.add((c) =>
+      quietSources(c.db, allServices(c.cfg)).map(({ service, source, days }) => ({
+        bad: true,
+        what: `${service.name} has read ${source.doc} for ${days} days without an error and found nothing`,
+        fix: source.quiet?.hint,
+      })),
+    );
     CAPABILITIES.add({
       id: "send",
       area: "Messages",
