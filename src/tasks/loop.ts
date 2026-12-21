@@ -41,12 +41,15 @@ export const LOOP_DEFAULTS = {
   "step-back": { findingBack: 1, checkFailing: 2, rounds: 3, skip: [] as string[] },
   /** Landing locally: rebase rounds for a change that doesn't apply cleanly. */
   land: { rounds: 2 },
-  /** Opening the PR (or pushing a round to it). `draft`: open it as a draft (the setting prOpen). `hookRetries`: rounds
-   *  for the repo's pre-push hook refusing the push, before it goes to the person. */
-  deliver: { draft: false, hookRetries: 2 },
+  /** Opening the PR (or pushing a round to it). `draft`: open it as a draft (the setting prOpen). `hookRerun`: times
+   *  the push runs the repo's pre-push hook again when it refuses, before a round (a flaky spec). `hookRetries`: rounds
+   *  for the hook refusing the push, before it goes to the person. */
+  deliver: { draft: false, hookRetries: 2, hookRerun: 1 },
   /** Following the PR. `on`: the kinds of finding that start a round (the setting prShepherdOn, or the PR's own
-   *  list). `escalateAfter`: rounds a finding survives before the lead decides it instead. */
-  pr: { on: [] as string[], escalateAfter: 2 },
+   *  list). `escalateAfter`: rounds a finding survives before the lead decides it instead. `rerun`: failing checks run
+   *  again once on their commit before a round is spent on them: those the git host says failed on its runner before
+   *  the code ran (`infra`), every one (`all`), or none. */
+  pr: { on: [] as string[], escalateAfter: 2, rerun: "infra" as "none" | "infra" | "all" },
 };
 export type LoopLimitsAt = keyof typeof LOOP_DEFAULTS;
 export type LoopLimits<A extends LoopLimitsAt> = (typeof LOOP_DEFAULTS)[A];

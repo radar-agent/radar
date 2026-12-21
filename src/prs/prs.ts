@@ -606,6 +606,10 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
     else items.push(i);
   }
   if (over.length) escalate(c, actor, row, snap, over, report);
+  // Failing checks run again once on this commit before a round is spent on them (the watch's `rerun`): they wait for
+  // that run instead.
+  const again = rerunFirst(c, actor, row, snap, items, limits.rerun);
+  if (again.length) items.splice(0, items.length, ...items.filter((i) => !again.includes(i)));
   const before = prStatus(row);
   const { settled, waiting, awaits } = waitingOn(snap, before, a);
   // Not converging: no more rounds of the same; a read-only step back decides what to do instead. Only what a round
@@ -658,6 +662,43 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
   }
   if (owned) return;
   queueFollowerRound(c.db, actor, row, snap, items, repo, report);
+}
+
+/** Runs failing checks of the PR's head again once, before any round on them: those its git host says failed on its
+ *  runner before the code ran (`infra`), or every one (`all`). Returns the items now running again; none when the host
+ *  can't re-run them, or each already ran again on this commit. */
+function rerunFirst(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Item[], mode: string): Item[] {
+  if (mode === "none" || !snap.headSha) return [];
+  const forge = c.gh.forRepo?.(row.owner, row.name) ?? c.gh;
+  if (!forge.caps.rerunFailed) return [];
+  const done = handled(c.db, row.key);
+  const keyOf = (name: string) => `rerun:${snap.headSha}:${name}`;
+  const picked = items.flatMap((i) => {
+    const name = i.kind === "check" ? (i.fp?.slice("check:".length) ?? "") : "";
+    const check = name ? snap.checks.find((x) => x.name === name && fails(x)) : undefined;
+    if (!check || done.has(keyOf(name)) || done.has(`rerun:${snap.headSha}`)) return [];
+    return mode === "all" || check.infra ? [{ i, check }] : [];
+  });
+  if (!picked.length) return [];
+  let runs: string[];
+  try {
+    runs = forge.rerunFailed(
+      ref(row),
+      picked.map((x) => x.check),
+    );
+  } catch (e) {
+    c.log.warn("pr.rerun_failed", `couldn't run ${row.key}'s failed checks again: ${(e as Error).message}`);
+    return [];
+  }
+  if (!runs.length) return [];
+  for (const x of picked) dispose(c.db, row.key, keyOf(x.check.name), "fixed");
+  event(c.db, actor, "pr_rerun", row.ticket, {
+    pr: row.key,
+    runs,
+    checks: picked.map((x) => x.check.name),
+    why: picked.map((x) => x.check.infra ?? "run again once before a round").join("; "),
+  });
+  return picked.map((x) => x.i);
 }
 
 /** Whether a round could be queued on the PR now: nothing works its branch. */

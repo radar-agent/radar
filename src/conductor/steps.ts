@@ -206,9 +206,15 @@ export function deliverStep(
   if (!at) return { delivered: "lost" };
   const { t, repo } = at;
   const draft = limits.draft ?? c.cfg.prOpen === "draft";
-  // The push runs the repo's pre-push hook (type-checks, tests): promise the lease past its timeout first.
+  // The push runs the repo's pre-push hook (type-checks, tests): promise the lease past its timeout first. A refusal
+  // runs the hook again first (`hookRerun` times): a flaky spec costs a minute there instead of a worker's round.
   p.beat(PUSH_TIMEOUT_MS + 5 * 60_000);
-  const opened = openAfterGate(c, t, repo, p.cwd, p.log, draft);
+  let opened = openAfterGate(c, t, repo, p.cwd, p.log, draft);
+  for (let again = 0; again < (limits.hookRerun ?? LOOP_DEFAULTS.deliver.hookRerun) && hookRefused(opened.why); again++) {
+    event(c.db, actorOf(p), "push_hook_rerun", p.ticket, { epoch: p.epoch, why: (opened.why ?? "").slice(0, 2000), try: again + 1 });
+    p.beat(PUSH_TIMEOUT_MS + 5 * 60_000);
+    opened = openAfterGate(c, t, repo, p.cwd, p.log, draft);
+  }
   p.beat();
   if (!opened.url && opened.why && hookRound(c, p.ticket, p.epoch, p.handoff, opened.why, repo.name, limits.hookRetries)) {
     p.spent = true;
@@ -335,6 +341,7 @@ const appendNote = (db: Db, id: string, note: string) => [getTicket(db, id)?.han
 
 /** What forgePush says when the repo's own pre-push hook stopped a push (src/prs/prs.ts). */
 const HOOK_REFUSED = /stopped by the repo's pre-push hook/;
+const hookRefused = (why: string | undefined): boolean => Boolean(why && HOOK_REFUSED.test(why));
 
 /** The repo's own pre-push hook (its type-checks and tests) refused the push after the review passed: that's the
  *  worker's to fix, like a blocking finding, with everything the hook printed. `retries` times (deliver's hookRetries);

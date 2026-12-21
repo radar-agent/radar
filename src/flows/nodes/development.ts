@@ -352,6 +352,7 @@ export const openPrNode = node({
   examples: [{ about: "at today's limits", node: { type: `${LOOP_NODE.deliver}@1`, params: limits("deliver"), after: ["review.pass"] } }],
   params: paramsOf("deliver", {
     hookRetries: "rounds for the repo's pre-push hook refusing the push, before it goes to the person",
+    hookRerun: "times the push runs the repo's pre-push hook again when it refuses, before a round (a flaky spec)",
     draft: Type.Optional(Type.Boolean({ description: "open the PR as a draft; unset: the setting prOpen (today ready)" })),
   }),
   inputs: TICKET_IN,
@@ -438,6 +439,12 @@ export const prWatchNode = node({
   examples: [{ about: "the PR's follower", node: { type: `${LOOP_NODE.pr}@1`, params: limits("pr") } }],
   params: paramsOf("pr", {
     escalateAfter: "rounds a finding survives before the lead decides it instead of another round",
+    rerun: Type.Optional(
+      Type.Union([Type.Literal("none"), Type.Literal("infra"), Type.Literal("all")], {
+        description:
+          "failing checks run again once on their commit before a round is spent on them: those the git host says failed on its runner before the code ran (infra, today), every one (all), or none",
+      }),
+    ),
     on: Type.Optional(
       Type.Array(Type.Union([Type.Literal("reviews"), Type.Literal("checks"), Type.Literal("conflicts"), Type.Literal("behind")]), {
         description: "the kinds of finding that start a round; unset: the PR's own list, or the setting prShepherdOn",

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { handBack } from "../../src/conductor/handback.ts";
 import { gateReviewers } from "../../src/conductor/worker.ts";
@@ -70,17 +70,17 @@ async function handsBack(sim: Sim, id: string, cwd: string, o: { findings?: Raw[
   return asked;
 }
 
-/** The repo's pre-push hook: a spec that fails the first time it runs, then passes. */
-function flakyHook(sim: Sim) {
+/** The repo's pre-push hook: a spec that fails the first `times` runs, then passes. Returns how many times it ran. */
+function flakyHook(sim: Sim, times: number): () => number {
   const hooks = g(sim.w.clone, "rev-parse", "--path-format=absolute", "--git-path", "hooks").trim();
   mkdirSync(hooks, { recursive: true });
-  const flag = join(sim.w.dir, "flaked-once");
+  const count = join(sim.w.dir, `hook-runs-${times}`);
   writeFileSync(
     join(hooks, "pre-push"),
-    `#!/bin/sh\nif [ ! -e "${flag}" ]; then touch "${flag}"; echo "1 failing: report spec timed out" >&2; exit 1; fi\nexit 0\n`,
+    `#!/bin/sh\necho x >> "${count}"\nif [ "$(wc -l < "${count}")" -le ${times} ]; then echo "1 failing: report spec timed out" >&2; exit 1; fi\nexit 0\n`,
   );
   chmodSync(join(hooks, "pre-push"), 0o755);
-  return flag;
+  return () => (existsSync(count) ? readFileSync(count, "utf8").trim().split("\n").length : 0);
 }
 
 export default {
@@ -91,23 +91,34 @@ export default {
     "already reviewed, the build loop ended held, and each sat in review with no PR until the lead opened it by hand.",
   start: { start: "2026-12-21T04:18:00Z", maxWorkers: 1, host: true },
   async run(sim) {
-    // A push the repo's hook refuses (a flaky spec) after the review passed: back to the worker, who finds nothing to
-    // change. The head passed review already, so it goes straight to the push again, and the PR opens.
-    const flag = flakyHook(sim);
+    // A push the repo's hook refuses once (a flaky spec): the push runs the hook again at once, it passes, and the PR
+    // opens with no round.
+    const runs = flakyHook(sim, 1);
+    const z = sim.ticket("Reports: list templates by facility");
+    assert.deepEqual(await sim.tick(), [z.id]);
+    let cwd = work(sim, z.id, "await listByFacility();");
+    await handsBack(sim, z.id, cwd);
+    assert.equal(runs(), 2, "the hook refused, then passed on its rerun");
+    assert.equal(sim.get(z.id).status, "done");
+    assert.equal(sim.gh.created.length, 1);
+
+    // A hook that refuses twice: back to the worker, who finds nothing to change. The head passed review already, so it
+    // goes straight to the push again, and the PR opens.
+    const hookRuns = flakyHook(sim, 2);
     const a = sim.ticket("Reports: await the facility check before creating a template");
     assert.deepEqual(await sim.tick(), [a.id]);
-    let cwd = work(sim, a.id, "await checkFacility();");
+    cwd = work(sim, a.id, "await checkFacility();");
     const first = await handsBack(sim, a.id, cwd);
     assert.equal(first.reviews, 1);
-    assert.ok(existsSync(flag), "the hook ran, and failed");
+    assert.equal(hookRuns(), 2, "the hook ran, failed, ran again and failed again");
     assert.equal(sim.get(a.id).status, "todo", "the hook's refusal goes back to the worker");
-    assert.equal(sim.gh.created.length, 0);
+    assert.equal(sim.gh.created.length, 1);
 
     assert.deepEqual(await sim.tick(), [a.id]);
     cwd = work(sim, a.id, null);
     const again = await handsBack(sim, a.id, cwd);
     assert.equal(again.reviews, 0, "the same head isn't reviewed twice");
-    assert.equal(sim.gh.created.length, 1, "the push goes again, and the PR opens");
+    assert.equal(sim.gh.created.length, 2, "the push goes again, and the PR opens");
     assert.equal(sim.get(a.id).status, "done");
 
     // A blocked review whose finding the worker refutes, with no new commit: the verifier reads the finding again beside
@@ -131,7 +142,7 @@ export default {
     assert.equal(argued.reviews, 0, "no new review of the same head");
     assert.equal(argued.verifies, 1, "the finding is verified again, beside the answer");
     assert.equal(sim.get(b.id).status, "done", "the answer held: it passed and its PR opened");
-    assert.equal(sim.gh.created.length, 2);
+    assert.equal(sim.gh.created.length, 3);
 
     // The same, where the verifier still confirms the finding: another round would change nothing, so it steps back
     // instead of sitting in review.
@@ -145,6 +156,6 @@ export default {
     await handsBack(sim, c.id, cwd, { verdict: "confirmed" });
     assert.equal(sim.stepBacks().length, 1, "a step-back decides between the worker and the verifier");
     assert.equal(sim.get(c.id).status, "backlog", "waiting on the step-back, not sitting in review");
-    assert.equal(sim.gh.created.length, 2);
+    assert.equal(sim.gh.created.length, 3);
   },
 } satisfies Incident;
