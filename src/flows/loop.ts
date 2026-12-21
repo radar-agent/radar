@@ -100,8 +100,7 @@ export function moveWatchers(c: Ctx): void {
     const live = row ? liveVersion(c.db, run.workflow) : null;
     if (!row || !live || run.version >= live.version || heldElsewhere(row)) continue;
     const at = execs.ofRun(c.db, run.id).filter((e) => e.status === "running");
-    if (!at.some((e) => typeOf(e.type) === LOOP_NODE.pr) || at.some((e) => ![LOOP_NODE.pr, "core/loop"].includes(typeOf(e.type))))
-      continue;
+    if (!at.some((e) => typeOf(e.type) === LOOP_NODE.pr) || at.some((e) => ![LOOP_NODE.pr, "core/loop"].includes(typeOf(e.type)))) continue;
     stopUnder(c, "radar", run, `moved to ${run.workflow} v${live.version}: it was only watching its PR`);
     loops.patch(c.db, row.ticket, { run: null });
     const next = ensureLoopRun(c, row.ticket);

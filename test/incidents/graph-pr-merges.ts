@@ -12,8 +12,8 @@ import { slotOfTicket } from "../../src/pool/pool.ts";
 import { findRepo } from "../../src/pool/repos.ts";
 import { getPr, pushPrFastForward } from "../../src/prs/prs.ts";
 import type { PrRow } from "../../src/prs/row.ts";
-import { STAGE } from "../../src/tasks/stages.ts";
 import { draftPath } from "../../src/tasks/pr-draft.ts";
+import { STAGE } from "../../src/tasks/stages.ts";
 import { g } from "../helpers.ts";
 import type { Incident, Sim } from "../sim.ts";
 

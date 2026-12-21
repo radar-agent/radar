@@ -50,7 +50,8 @@ import { scanDiff } from "./secrets.ts";
 export type GateCtx = { db: Db; home: Home; cfg: Config; log: Logger };
 export type Finding = Raw & { id: string; source: string; verdict: string; reason: string; blocking: boolean; fingerprint: string };
 export type GateResult =
-  | { status: "pass"; head: string; blocking: Finding[]; advisory: Finding[]; reviewers: string[] }
+  /** `again`: the head had passed already (a round that changed nothing), so nothing was reviewed. */
+  | { status: "pass"; head: string; blocking: Finding[]; advisory: Finding[]; reviewers: string[]; again?: true }
   | { status: "blocked"; head: string; round: number; blocking: Finding[]; advisory: Finding[]; reviewers: string[] }
   | { status: "stepback"; head: string; why: string; ticket: string; blocking: Finding[] }
   | { status: "secret"; head: string; hits: string[] }
@@ -231,24 +232,22 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers?:
   const who = reviewers ?? realReviewers(c, t, limits);
   const head = git(cwd, "rev-parse", "HEAD").stdout.trim();
   const seen = reviewRuns.get(c.db, { ticket: t.id, head });
+  // A round that handed back the head already reviewed (no new commit): a head that passed passes again, so what
+  // stopped it after the review (a push refused by the repo's hook) is tried again; a blocked one is decided on the
+  // worker's answers to its findings.
+  if (seen?.status === "pass") return { status: "pass", head, blocking: [], advisory: [], reviewers: [], again: true };
+  if (seen?.status === "blocked") {
+    const r = answered(c, t, repo, cwd, head, who, limits);
+    if (r) return r;
+  }
   if (seen) return { status: "skipped", head, why: `head ${head.slice(0, 10)} was already reviewed (${seen.status})` };
   const since = lastPass(c, t, cwd, head, limits.scope);
   const base = since?.head ?? workBase(cwd, repo, t);
-  const files = git(cwd, "diff", "--name-only", `${base}..HEAD`).stdout.split("\n").filter(Boolean);
-  const out = files.filter((f) => !excluded(f) && !limits.exclude.some((p) => f.startsWith(p)));
-  if (!out.length)
+  const sent = outbound(c, repo, cwd, base, limits);
+  if (sent.none)
     return record(c, t, head, { status: "skipped", head, why: "no reviewable changes (only lockfiles, vendored or generated files)" });
-  // Nothing outbound until the secret scan (vault values and token shapes) passes. A hit in what the change adds stops
-  // the run; a matching line it didn't write (context, or removed) is withheld from what's sent.
-  const scanned = scanDiff(
-    git(cwd, "diff", `${base}..HEAD`, "--", ...out).stdout,
-    (s) => exposed(s).map((n) => `vault:${n}`),
-    onDefaultBranch(cwd, repo),
-  );
-  if (scanned.added.length) return record(c, t, head, { status: "secret", head, hits: scanned.added });
-  if (scanned.withheld)
-    c.log.info("gate.withheld", `${scanned.withheld} unchanged or removed line(s) matched a secret rule: withheld from the reviewers`);
-  const diff = scanned.outbound;
+  if (sent.hits) return record(c, t, head, { status: "secret", head, hits: sent.hits });
+  const diff = sent.diff;
 
   const intent = `${t.title}\n\n${t.brief.slice(0, INTENT_CHARS)}`;
   const decided = decidedFindings(c.db, t.id);
@@ -303,6 +302,71 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers?:
     return record(c, t, head, { status: "stepback", head, why, ticket, blocking }, found, since?.head);
   }
   return record(c, t, head, { status: "blocked", head, round: blockedBefore + 1, blocking, advisory, reviewers: used }, found, since?.head);
+}
+
+/** What of the change since `base` goes to the reviewers: nothing (`none`, only lockfiles, vendored or generated files),
+ *  nothing because the secret scan (vault values and token shapes) found one in what it adds (`hits`), or the diff with
+ *  any matching line it didn't write (context, or removed) withheld. */
+function outbound(c: GateCtx, repo: Repo, cwd: string, base: string, limits: GateLimits): { diff: string; none?: true; hits?: string[] } {
+  const files = git(cwd, "diff", "--name-only", `${base}..HEAD`).stdout.split("\n").filter(Boolean);
+  const out = files.filter((f) => !excluded(f) && !limits.exclude.some((p) => f.startsWith(p)));
+  if (!out.length) return { diff: "", none: true };
+  const scanned = scanDiff(
+    git(cwd, "diff", `${base}..HEAD`, "--", ...out).stdout,
+    (s) => exposed(s).map((n) => `vault:${n}`),
+    onDefaultBranch(cwd, repo),
+  );
+  if (scanned.added.length) return { diff: "", hits: scanned.added };
+  if (scanned.withheld)
+    c.log.info("gate.withheld", `${scanned.withheld} unchanged or removed line(s) matched a secret rule: withheld from the reviewers`);
+  return { diff: scanned.outbound };
+}
+
+/** A blocked head handed back again with no new commit, every blocking finding answered (refuted, filed or a
+ *  duplicate, with why): the verifier reads each finding again beside the worker's answer. None still holds: a pass.
+ *  One still does: the worker and the verifier disagree and another round would change nothing, so it steps back.
+ *  Null when a finding has no answer, or one says it was fixed (nothing was committed to fix it). */
+function answered(c: GateCtx, t: Ticket, repo: Repo, cwd: string, head: string, who: Reviewers, limits: GateLimits): GateResult | null {
+  const rows = findings.list(c.db, { ticket: t.id, head, blocking: 1 });
+  if (!rows.length || rows.some((f) => !f.outcome || f.outcome === "fixed")) return null;
+  const sent = outbound(c, repo, cwd, workBase(cwd, repo, t), limits);
+  if (sent.none || sent.hits) return null;
+  const full = riskOf(c.db, t).risk === "full";
+  const still: Finding[] = [];
+  for (const f of rows) {
+    const raw: Raw = {
+      file: f.path,
+      line: f.line ?? 0,
+      kind: f.kind,
+      severity: f.severity,
+      summary: f.summary,
+      failure_scenario: f.scenario,
+    };
+    const earlier = {
+      id: f.id,
+      file: f.path,
+      line: f.line,
+      kind: f.kind,
+      summary: f.summary,
+      outcome: f.outcome as string,
+      why: f.outcome_why ?? "",
+      fingerprint: f.fingerprint,
+    };
+    const v = who.verify({ cwd, diff: sent.diff, finding: raw, full, earlier });
+    if (v.verdict === "confirmed")
+      still.push({ ...raw, id: f.id, source: f.source, verdict: v.verdict, reason: v.reason, blocking: true, fingerprint: f.fingerprint });
+  }
+  const note = `answered without a new commit: ${rows.length - still.length} of ${rows.length} answer(s) held`;
+  if (!still.length) {
+    reviewRuns.patch(c.db, { ticket: t.id, head }, { status: "pass", blocking: 0, note });
+    event(c.db, "radar", "gate", t.id, { status: "pass", head, blocking: 0, advisory: 0, answered: rows.length });
+    return { status: "pass", head, blocking: [], advisory: [], reviewers: [] };
+  }
+  const why = `the worker answered ${still.length} blocking finding(s) without changing the code, and the verifier still confirms them (${still[0]?.file}:${still[0]?.line}: ${still[0]?.summary})`;
+  const ticket = stepBackFor(c.db, t, repo, why, still);
+  reviewRuns.patch(c.db, { ticket: t.id, head }, { status: "stepback", blocking: still.length, note: why });
+  event(c.db, "radar", "gate", t.id, { status: "stepback", head, blocking: still.length, advisory: 0, answered: rows.length });
+  return { status: "stepback", head, why, ticket, blocking: still };
 }
 
 /** `since`: the head the review read from, when it read only what changed since the last one. */
@@ -415,8 +479,13 @@ export function roundBrief(r: Extract<GateResult, { status: "blocked" }>, ticket
 
 /** The summary a passed review leaves in the handoff. */
 export function passNote(r: Extract<GateResult, { status: "pass" }>): string {
+  const by = r.again
+    ? "this head passed before; nothing changed since"
+    : r.reviewers.length
+      ? r.reviewers.join(" + ")
+      : "every blocking finding answered, and the verifier agreed";
   return [
-    `## Review: passed (${r.reviewers.join(" + ")}, head ${r.head.slice(0, 10)})`,
+    `## Review: passed (${by}, head ${r.head.slice(0, 10)})`,
     r.advisory.length ? "Advisory findings, not blocking:" : "No findings.",
     ...r.advisory.map((f) => `- ${f.file}:${f.line} (${f.kind}, ${f.verdict}) ${f.summary}`),
   ].join("\n");
