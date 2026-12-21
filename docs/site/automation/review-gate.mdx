@@ -104,15 +104,15 @@ The reviewers have read-only tools in the checkout, at the head of the change. S
 - **Two reviewers on different models.** They run as the `code-reviewer` role, on the first two configurations in its list that can run. A configuration is which model an agent runs on, and how it's paid for. Set the list on the web UI's Models page, or with `radar models route code-reviewer …`. With no list of its own, the role uses your default list.
 - **The rest of the list are fallbacks.** A configuration that's switched off or held, or whose review fails, gives its place to the next one on a different model. If a reviewer's connection hits a usage limit or spending cap mid-review, it can still review on another connection.
 - **One reviewer, when only one can run.** This happens when there's a single configuration. Either no list is set anywhere, or every other one is switched off or held. The reviewer reviews alone. Its `gate` event in the event log says so, with the words "… reviewed alone: no second reviewer could run".
-- **None, when none can run.** If every reviewer is held, off or failing, the change doesn't pass. It goes to review marked as not reviewed, with nothing pushed or landed. Radar reviews it when it's handed back again (`radar status <id> todo`).
-- **Each reviewer reports** problems with correctness, security and simplicity. A simplicity problem is new code doing a job existing code already does.
+- **None, when none can run.** If every reviewer is held, off or failing, the change doesn't pass, and nothing is pushed or landed. It waits in review, and its handoff says it's waiting for a reviewer. Once one can run, Radar sends it back to its worker to hand the unchanged change back, and it goes through review then (`review_waiting`, then `review_retry`, in the event log).
+- **Each reviewer reports** problems with correctness, security, tests and simplicity. A tests problem is a test that wouldn't catch what it's there for: it still passes with the code deliberately broken. A simplicity problem is new code doing a job existing code already does.
 - **The `verifier` role** checks each finding. It opens the file, follows the failure scenario, and says `confirmed`, `plausible` or `rejected`. It runs one tier cheaper than the reviewers, except at full risk (below). When both reviewers report the same thing at the same place, that's one finding, from both.
 
 Each of these runs only on a configuration you've switched on, like any agent Radar starts. A usage limit or spending cap on a connection holds it there too.
 
 ## Blocking or advisory
 
-A finding **blocks** only when the verifier confirmed it, and it's about correctness or security. Everything else is advisory. It goes in the ticket's handoff for you to read, and never starts a round. A rejected finding is dropped.
+A finding **blocks** only when the verifier confirmed it, and it's about correctness, security or tests. Everything else is advisory. In a development workflow, the review node's `blocks` param sets which kinds block: take `tests` out, and a test that would pass with the code broken is advisory. It goes in the ticket's handoff for you to read, and never starts a round. A rejected finding is dropped.
 
 When the review passes, the ticket's handoff gets a "Review: passed" section. It names the configurations that reviewed and the head commit, and lists any advisory findings under it.
 

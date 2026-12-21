@@ -60,7 +60,10 @@ export class Sim {
     autonomy?: number;
     /** What starts a round on a PR (config prShepherdOn). */
     prShepherdOn?: import("../src/lib/config.ts").Config["prShepherdOn"];
+    /** The repo is on the fake git host (acme/app): a change that passes review opens its PR there. */
+    host?: boolean;
   }) {
+    this.host = o.host ?? false;
     setClock(Temporal.Instant.from(o.start).epochMilliseconds);
     setSystemOffset(o.systemOffsetMin === undefined ? null : o.systemOffsetMin);
     this.w = world();
@@ -111,8 +114,10 @@ export class Sim {
     return getTicket(this.db, id) as Ticket;
   }
   /** What a worker's run is handed (the hub's side of `radar work`). */
+  readonly host: boolean;
   get wc() {
-    return { db: this.db, home: this.w.home, cfg: this.c.cfg, log: this.c.log };
+    const wc = { db: this.db, home: this.w.home, cfg: this.c.cfg, log: this.c.log };
+    return this.host ? { ...wc, gh: this.gh, slugOf: () => "acme/app" } : wc;
   }
   /** The pane Radar recorded for a run of `id` (its current claim's, unless `epoch` is given). */
   paneOf(id: string, epoch = this.get(id).claim_epoch) {
@@ -353,10 +358,9 @@ export class Sim {
   }
 
   private envBefore: Record<string, string | undefined> | null = null;
-  /** The lead's sessions, driven the way `radar lead` drives them, with its tab (Herdr) and its harness processes
-   *  faked: the harnesses count as installed (stand-ins on PATH, never run), and their files live in the sim's own
-   *  folder. `herdr: false`: the lead runs outside Herdr, with no tab Radar can type into. */
-  lead(o: { herdr?: boolean } = {}) {
+  /** Makes the harnesses count as installed, whatever the machine has: stand-ins on PATH (never run), their files in
+   *  the sim's own folder. Undone when the sim closes. */
+  installHarnesses() {
     if (!this.envBefore) {
       this.envBefore = { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, GROK_HOME: process.env.GROK_HOME };
       const bin = join(this.w.dir, "bin");
@@ -370,6 +374,13 @@ export class Sim {
       process.env.GROK_HOME = join(this.w.dir, "grok-home");
       resetLimitChecks();
     }
+  }
+
+  /** The lead's sessions, driven the way `radar lead` drives them, with its tab (Herdr) and its harness processes
+   *  faked: the harnesses count as installed (`installHarnesses`). `herdr: false`: the lead runs outside Herdr, with no
+   *  tab Radar can type into. */
+  lead(o: { herdr?: boolean } = {}) {
+    this.installHarnesses();
     const tab = new FakeLeadTab();
     const children: FakeLeadChild[] = [];
     const said: string[] = [];

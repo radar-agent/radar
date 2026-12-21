@@ -8,6 +8,7 @@
 import type { Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
 import { eventCount } from "../data/queries/conductor.ts";
+import { waitingForReviewer } from "../data/queries/review.ts";
 import { forgeRepo } from "../forge/hosts.ts";
 import { forgeAdapter } from "../forge/registry.ts";
 import { forgeFor } from "../forge/router.ts";
@@ -18,9 +19,20 @@ import { PoolFull, withCheckout } from "../pool/pool.ts";
 import { findRepo, landedBy, landing, type Repo } from "../pool/repos.ts";
 import { pushFastForward } from "../pool/trunk.ts";
 import { openTicketPr, PUSH_TIMEOUT_MS } from "../prs/prs.ts";
-import { type GateResult, gate, gateLimits, passNote, type Reviewers, realReviewers, roundBrief, workBase } from "../review/gate.ts";
+import {
+  type GateResult,
+  gate,
+  gateLimits,
+  gateSet,
+  passNote,
+  type Reviewers,
+  realReviewers,
+  reviewerBlocked,
+  roundBrief,
+  workBase,
+} from "../review/gate.ts";
 import { finish, type WorkerCtx } from "../tasks/finish.ts";
-import { decide, type GraphAt, LOOP_DEFAULTS, type LoopAt, type LoopLimits, type LoopPlace } from "../tasks/loop.ts";
+import { decide, type GraphAt, LOOP_DEFAULTS, type LoopAt, type LoopLimits, type LoopPlace, limitsFor } from "../tasks/loop.ts";
 import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
 import { checkChange, escalate, movesUp, routeOfRun, specOf } from "./small.ts";
 
@@ -140,6 +152,13 @@ export function reviewStep(c: WorkerCtx, p: LoopPlace, graph?: StepGraph): "pass
     handOn(c, p, "review", { handoff: p.handoff });
     return "unreviewed";
   }
+  if (r.status === "unreviewed" && r.waits) {
+    handOn(c, p, "review", {
+      handoff: `${p.handoff}\n\n## Not reviewed yet: no reviewer can run now (${r.why})\nNothing was pushed or landed. Radar queues it again by itself once a reviewer can run, and the change goes through review then.`,
+    });
+    event(c.db, "radar", "review_waiting", p.ticket, { head: r.head, why: r.why });
+    return "unreviewed";
+  }
   if (r.status === "unreviewed") {
     handOn(c, p, "review", {
       handoff: `${p.handoff}\n\n## Not reviewed: ${r.why}\nNothing was pushed or landed. Once a code-reviewer can run, \`radar status ${p.ticket} todo\` hands it back through review again; or check the change yourself.`,
@@ -187,9 +206,15 @@ export function deliverStep(
   if (!at) return { delivered: "lost" };
   const { t, repo } = at;
   const draft = limits.draft ?? c.cfg.prOpen === "draft";
-  // The push runs the repo's pre-push hook (type-checks, tests): promise the lease past its timeout first.
+  // The push runs the repo's pre-push hook (type-checks, tests): promise the lease past its timeout first. A refusal
+  // runs the hook again first (`hookRerun` times): a flaky spec costs a minute there instead of a worker's round.
   p.beat(PUSH_TIMEOUT_MS + 5 * 60_000);
-  const opened = openAfterGate(c, t, repo, p.cwd, p.log, draft);
+  let opened = openAfterGate(c, t, repo, p.cwd, p.log, draft);
+  for (let again = 0; again < (limits.hookRerun ?? LOOP_DEFAULTS.deliver.hookRerun) && hookRefused(opened.why); again++) {
+    event(c.db, actorOf(p), "push_hook_rerun", p.ticket, { epoch: p.epoch, why: (opened.why ?? "").slice(0, 2000), try: again + 1 });
+    p.beat(PUSH_TIMEOUT_MS + 5 * 60_000);
+    opened = openAfterGate(c, t, repo, p.cwd, p.log, draft);
+  }
   p.beat();
   if (!opened.url && opened.why && hookRound(c, p.ticket, p.epoch, p.handoff, opened.why, repo.name, limits.hookRetries)) {
     p.spent = true;
@@ -222,6 +247,33 @@ export function runGate(c: WorkerCtx, p: LoopPlace): boolean {
   if (d.delivered === "local" && d.lands?.by === "lead")
     landPassed(c, p.ticket, findRepo(c.db, getTicket(c.db, p.ticket)?.repo ?? "") as Repo, d.lands.from);
   return true;
+}
+
+/** Each conductor pass: a ticket waiting in review because no reviewer could run goes back to its worker once one can,
+ *  to hand its unchanged work back through review. */
+export function retryWaitingReviews(c: WorkerCtx): string[] {
+  const queued: string[] = [];
+  for (const id of waitingForReviewer(c.db)) {
+    const t = getTicket(c.db, id);
+    if (!t || reviewerBlocked(c, t, limitsFor(c.db, id, "gate", gateSet(c.cfg)))) continue;
+    patchTicket(
+      c.db,
+      "radar",
+      id,
+      {
+        status: "todo",
+        handoff: appendNote(
+          c.db,
+          id,
+          "## A reviewer can run now\nYour change wasn't reviewed because no reviewer could run. Nothing in it needs to change: hand it back as it is (`radar done`), and it goes through review.",
+        ),
+      },
+      { reason: "a reviewer can run now: its change goes through review" },
+    );
+    event(c.db, "radar", "review_retry", id, {});
+    queued.push(id);
+  }
+  return queued;
 }
 
 /** Rebase rounds a ticket gets when its passed work doesn't apply on its trunk, before the lead takes it. */
@@ -289,6 +341,7 @@ const appendNote = (db: Db, id: string, note: string) => [getTicket(db, id)?.han
 
 /** What forgePush says when the repo's own pre-push hook stopped a push (src/prs/prs.ts). */
 const HOOK_REFUSED = /stopped by the repo's pre-push hook/;
+const hookRefused = (why: string | undefined): boolean => Boolean(why && HOOK_REFUSED.test(why));
 
 /** The repo's own pre-push hook (its type-checks and tests) refused the push after the review passed: that's the
  *  worker's to fix, like a blocking finding, with everything the hook printed. `retries` times (deliver's hookRetries);
@@ -336,7 +389,7 @@ function openAfterGate(
   if (c.cfg.prOpen === "off" || c.cfg.prPowers === "none") return { below: [] };
   // A repo with no git host Radar opens pull requests on (no remote, a plain git server, one whose adapter doesn't
   // follow PRs): its work waits on its branch, quietly. That's a setup, not a failure.
-  const host = forgeRepo(repo, c.cfg);
+  const host = c.slugOf ? (c.slugOf(repo) ? { kind: "github" as const } : null) : forgeRepo(repo, c.cfg);
   if (!host || !forgeAdapter(host.kind).follows) {
     log.info("pr.skipped", `${t.id}: ${repo.name}'s remote isn't on a git host Radar opens pull requests on; the branch waits`);
     return {
@@ -348,7 +401,14 @@ function openAfterGate(
     const actor = `agent:worker-${t.id}`;
     const pc = { db: c.db, home: c.home, log, actor, budget: c.cfg.budget };
     const r = openTicketPr(
-      { db: c.db, cfg: c.cfg, gh: forgeFor(c), home: c.home, checkout: (tid, fn) => withCheckout(pc, tid, (s) => fn(s.path)) },
+      {
+        db: c.db,
+        cfg: c.cfg,
+        gh: c.gh ?? forgeFor(c),
+        home: c.home,
+        ...(c.slugOf ? { slugOf: c.slugOf } : {}),
+        checkout: (tid, fn) => withCheckout(pc, tid, (s) => fn(s.path)),
+      },
       actor,
       { ticket: t, repo, cwd, draft },
     );

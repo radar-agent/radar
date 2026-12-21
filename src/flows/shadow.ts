@@ -33,23 +33,36 @@ function carried(from: Doc): Doc {
   return doc;
 }
 
+/** The revision of the development workflow Radar ships: raised with every change to DEVELOPMENT_DOC, so a development
+ *  workflow still as Radar shipped it takes the new one. */
+export const SHIPPED_REVISION = 3;
+const SHIPPED_WHY =
+  /^(?:The development loop, shipped with Radar|The loop runs on the graph now|Shipped: the development loop, revision (\d+))/;
+
+/** Which revision of Radar's shipped loop a version is, or null when anyone but Radar's shipping wrote it. */
+function shippedRevision(v: { by: string; why: string }): number | null {
+  if (v.by !== "radar") return null;
+  const m = SHIPPED_WHY.exec(v.why);
+  return m ? Number(m[1] ?? 2) : null;
+}
+
 /** Saves the development workflow as shipped: once, when there's no workflow of that name yet; and, when its latest
- *  version is one from before the loop ran on the graph (a core/ticket-ready workflow with no core/work), the shipped
- *  one with that version's params, live unless the workflow is locked (then a draft for the person). */
+ *  version is an earlier revision of Radar's own (nobody has changed it since), or one from before the loop ran on the
+ *  graph (a core/ticket-ready workflow with no core/work), the shipped one with that version's params, live unless the
+ *  workflow is locked (then a draft for the person). */
 export function shipDevelopment(db: Db, home: Home): boolean {
   const latest = versions.latest(db, DEVELOPMENT);
   const types = latest?.doc ? walk(latest.doc.nodes).map((w) => typeOf(w.node.type)) : [];
   const old = latest?.doc && types.includes(ticketReadyNode.id) && !types.includes(WORK);
-  if (latest && !old) return false;
+  const rev = latest ? shippedRevision(latest) : null;
+  if (latest && !old && (rev === null || rev >= SHIPPED_REVISION)) return false;
   const doc = latest?.doc ? carried(latest.doc) : DEVELOPMENT_DOC;
   const bad = errorsOf(checkDoc(db, home, DEVELOPMENT, doc));
   if (bad.length) throw new Error(`the shipped development workflow doesn't check:\n${problemText(bad)}`);
   const version = (latest?.version ?? 0) + 1;
   const live = !latest || !isLocked(db, DEVELOPMENT);
   tx(db, () => {
-    const why = latest
-      ? `The loop runs on the graph now: the shipped development workflow, with v${latest.version}'s params${live ? "" : " (a draft: the workflow is locked, so the person makes it live)"}`
-      : "The development loop, shipped with Radar: the conductor runs it for each ticket the loop's switch gives the graph";
+    const why = `Shipped: the development loop, revision ${SHIPPED_REVISION}${latest ? `, with v${latest.version}'s params` : ""}${live ? "" : " (a draft: the workflow is locked, so the person makes it live)"}`;
     versions.insert(db, { name: DEVELOPMENT, version, doc, by: "radar", at: nowMs(), why, parent: latest?.version ?? null });
     if (live) aliases.set(db, { name: DEVELOPMENT, alias: LIVE, version, by: "radar", at: nowMs() });
     if (latest) event(db, "radar", "flow_changed", null, { name: DEVELOPMENT, version, why, live });

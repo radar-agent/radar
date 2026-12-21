@@ -8,19 +8,22 @@ import type { Actor, Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
 import { inProgressClaims, lastSlotRelease, lastStopAskedAt, lastStopRequest } from "../data/queries/conductor.ts";
 import * as workers from "../data/tables/workers.ts";
+import type { Forge } from "../forge/forge.ts";
 import { noteHandback } from "../learn/code-edits.ts";
 import type { Config } from "../lib/config.ts";
 import type { Home } from "../lib/home.ts";
 import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
 import { releaseSlot, withCheckout } from "../pool/pool.ts";
-import { pushTicketBranch } from "../pool/repos.ts";
+import { pushTicketBranch, type Repo } from "../pool/repos.ts";
 import { unshipped, unshippedHelp } from "../pool/ship.ts";
 import { closeUnfollowedHandBack } from "../prs/closeout.ts";
 import { forgePush } from "../prs/prs.ts";
 import { mustGet, release, type Ticket } from "./tickets.ts";
 
-export type WorkerCtx = { db: Db; home: Home; cfg: Config; log: Logger };
+/** `gh` and `slugOf`: the git host and where each repo is on it, when the caller has them (the incident simulator);
+ *  without them, each repo's remote says. */
+export type WorkerCtx = { db: Db; home: Home; cfg: Config; log: Logger; gh?: Forge; slugOf?: (r: Repo) => string | null };
 
 export function endWorker(db: Db, ticket: string, epoch: number, outcome: string, now = nowMs()): void {
   workers.end(db, ticket, epoch, outcome, now);

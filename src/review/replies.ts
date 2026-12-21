@@ -5,7 +5,7 @@ import { type Static, Type } from "typebox";
 export const FINDING = Type.Object({
   file: Type.String({ description: "The file, as a path from the repository's root." }),
   line: Type.Integer({ description: "The line the defect is at, in the change's head." }),
-  kind: Type.Union([Type.Literal("correctness"), Type.Literal("security"), Type.Literal("simplicity")]),
+  kind: Type.Union([Type.Literal("correctness"), Type.Literal("security"), Type.Literal("tests"), Type.Literal("simplicity")]),
   severity: Type.Union([Type.Literal("important"), Type.Literal("minor")], {
     description: "important: fails in normal use or by an easy input, and should block. minor: a narrow trigger, a small consequence.",
   }),

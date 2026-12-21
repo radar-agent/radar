@@ -515,7 +515,36 @@ function leftRed<T extends PrSnap>(snap: T, repo: Repo): T {
   return { ...snap, checks: snap.checks.map((x) => (x.state === "fail" && ignoresCheck(repo, x.name) ? { ...x, ignored: true } : x)) };
 }
 
-function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: string, repo: Repo, report: SyncReport) {
+/** The PR a ticket's loop follows: the one tied to it, else the newest opened from its branch, tied to it now (its
+ *  rounds are then the ticket's own, so one run follows the PR). Null when it has none, or another ticket has the PR. */
+export function loopPr(db: Db, t: Pick<Ticket, "id" | "branch" | "repo">): PrRow | null {
+  const own = prs.find(db, { ticket: t.id });
+  if (own) return own;
+  if (!t.branch || !t.repo) return null;
+  const row = prs.find(db, { head_ref: t.branch, repo: t.repo, kind: "ours" }, { order: [["updated_at", "desc"]] });
+  if (!row) return null;
+  if (row.ticket) return row.ticket === t.id ? row : null;
+  prs.patch(db, row.key, { ticket: t.id });
+  event(db, "radar", "pr_ticket_tied", t.id, { pr: row.key, why: "its loop opened it and follows it" });
+  return getPr(db, row.key) ?? null;
+}
+
+/** The ticket that opened a PR works its rounds as rounds: on the PR's branch. */
+function asRound(db: Db, t: Ticket, head: string) {
+  if (stageOf(t) !== STAGE.prRound) tickets.patch(db, t.id, { stage: STAGE.prRound, role: null, branch: head, base: head });
+}
+
+/** A PR opened by a ticket whose loop a runner runs: tied to that ticket before anything is decided on it, so its
+ *  rounds go to that ticket and its run. */
+function tieToLoop(db: Db, row: PrRow): PrRow {
+  if (row.ticket || row.kind !== "ours" || !row.head_ref || !row.repo) return row;
+  const t = tickets.find(db, { branch: row.head_ref, repo: row.repo }, { order: [["created_at", "desc"]] });
+  if (!t || !loopOwner(db, t.id)) return row;
+  return loopPr(db, t) ?? row;
+}
+
+function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: string, repo: Repo, report: SyncReport) {
+  const row = tieToLoop(c.db, read);
   const done = handled(c.db, row.key);
   // A workflow that runs the PR's ticket's loop decides its step-backs and queues its rounds (its nodes call stepBack
   // and queueFollowerRound); its limits say what starts a round and when a finding goes to the lead.
@@ -577,6 +606,10 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
     else items.push(i);
   }
   if (over.length) escalate(c, actor, row, snap, over, report);
+  // Failing checks run again once on this commit before a round is spent on them (the watch's `rerun`): they wait for
+  // that run instead.
+  const again = rerunFirst(c, actor, row, snap, items, limits.rerun);
+  if (again.length) items.splice(0, items.length, ...items.filter((i) => !again.includes(i)));
   const before = prStatus(row);
   const { settled, waiting, awaits } = waitingOn(snap, before, a);
   // Not converging: no more rounds of the same; a read-only step back decides what to do instead. Only what a round
@@ -629,6 +662,43 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   }
   if (owned) return;
   queueFollowerRound(c.db, actor, row, snap, items, repo, report);
+}
+
+/** Runs failing checks of the PR's head again once, before any round on them: those its git host says failed on its
+ *  runner before the code ran (`infra`), or every one (`all`). Returns the items now running again; none when the host
+ *  can't re-run them, or each already ran again on this commit. */
+function rerunFirst(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Item[], mode: string): Item[] {
+  if (mode === "none" || !snap.headSha) return [];
+  const forge = c.gh.forRepo?.(row.owner, row.name) ?? c.gh;
+  if (!forge.caps.rerunFailed) return [];
+  const done = handled(c.db, row.key);
+  const keyOf = (name: string) => `rerun:${snap.headSha}:${name}`;
+  const picked = items.flatMap((i) => {
+    const name = i.kind === "check" ? (i.fp?.slice("check:".length) ?? "") : "";
+    const check = name ? snap.checks.find((x) => x.name === name && fails(x)) : undefined;
+    if (!check || done.has(keyOf(name)) || done.has(`rerun:${snap.headSha}`)) return [];
+    return mode === "all" || check.infra ? [{ i, check }] : [];
+  });
+  if (!picked.length) return [];
+  let runs: string[];
+  try {
+    runs = forge.rerunFailed(
+      ref(row),
+      picked.map((x) => x.check),
+    );
+  } catch (e) {
+    c.log.warn("pr.rerun_failed", `couldn't run ${row.key}'s failed checks again: ${(e as Error).message}`);
+    return [];
+  }
+  if (!runs.length) return [];
+  for (const x of picked) dispose(c.db, row.key, keyOf(x.check.name), "fixed");
+  event(c.db, actor, "pr_rerun", row.ticket, {
+    pr: row.key,
+    runs,
+    checks: picked.map((x) => x.check.name),
+    why: picked.map((x) => x.check.infra ?? "run again once before a round").join("; "),
+  });
+  return picked.map((x) => x.i);
 }
 
 /** Whether a round could be queued on the PR now: nothing works its branch. */
@@ -686,6 +756,7 @@ export function queueFollowerRound(
     if (next !== t.brief) patchTicket(c.db, actor, t.id, { brief: next });
     // A new round starts with no outcome: the last round's (a decided proposal's) isn't this one's.
     if (t.outcome) tickets.patch(c.db, t.id, { outcome: null });
+    asRound(c.db, t, snap.headRef);
     if (t.status !== "todo") setStatus(c.db, actor, t.id, "todo", { reason: `${row.key} needs another round` });
   }
   // Handed to the round, pending until a worker runs it: only then does it count (src/prs/rounds.ts).
@@ -1747,7 +1818,8 @@ export function dryRunSync(c: PrCtx): {
 /** `radar pr round`: the lead (or the person) queues a round with a brief of its own: a fixed scope after a step-back,
  * a rebase of a PR with no ticket yet. It files or reuses the PR's own ticket, on the PR's branch. The brief is
  * recorded as the PR's round guidance (src/prs/guidance.ts), ahead of Radar's read, until a model's round uses it. */
-export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Ticket {
+export function queueRound(db: Db, actor: Actor, given: PrRow, text: string): Ticket {
+  const row = tieToLoop(db, given);
   if (row.kind === "review") throw new PrError(`Radar reviews ${row.key}; it doesn't work on it (radar pr takeover ${row.key} first)`);
   if (row.state !== "OPEN") throw new PrError(`${row.key} is ${row.state.toLowerCase()}`);
   const snap = prStatus(row)?.snap;
@@ -1774,6 +1846,7 @@ export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Tick
     tickets.patch(db, t.id, { branch: head });
     prs.patch(db, row.key, { ticket: t.id });
   } else {
+    asRound(db, t, head);
     patchTicket(db, actor, t.id, { brief: roundBrief(db, actor, { pr: row.key, ticket: t.id, current: t.brief, read, add }) });
     if (t.status !== "todo") setStatus(db, actor, t.id, "todo", { reason: `${actor} queued a round on ${row.key}` });
   }
