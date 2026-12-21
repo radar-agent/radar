@@ -74,7 +74,7 @@ export type Conversation = {
   created_at: number;
   updated_at: number;
   source?: { id?: string; body?: string | null; author?: Author; subject?: string | null };
-  contacts?: { contacts?: { id: string }[] };
+  contacts?: { contacts?: { id: string; external_id?: string | null }[] };
   conversation_parts?: { conversation_parts?: Part[] };
 };
 

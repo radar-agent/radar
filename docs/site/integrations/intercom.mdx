@@ -115,7 +115,9 @@ radar intercom customer 64f0c2…
 ```
 
 - `search` finds conversations whose text has the words, newest first. Options: `--state open|closed`, `--since <date>`. It takes `--json` too.
-- `conversations --since <date> [--until <date>] [--state open|closed]` counts every conversation created in a period. With `--json`, it lists them for a report, up to 5,000 at a time. Each one has its state, and when it was opened, first answered and closed. It also has its tags, team, custom attributes, and the company it's tied to when Intercom has one. Its first line comes with contact details masked.
+- `conversations --since <date> [--until <date>] [--state open|closed]` counts every conversation created in a period. With `--json`, it lists them for a report, up to 5,000 at a time. Each one has its state, and when it was opened, first answered and closed. It also has its tags, team and custom attributes. Its first line comes with contact details masked.
+  - **Its customer:** `customer` is their Intercom id, the one `customer` below takes. `customer_external_id` is their id in your own app, when you send Intercom one. An id that looks like an email address is masked.
+  - **Its company:** when the conversation isn't tied to a company, Radar reads its customer's companies, once per customer. `company_from` says which it is, `conversation` or `customer`. When the customer is in several companies, `company` is the first and `companies` lists them all. Each company has its Intercom `id`, your own `company_id` and its `name`.
 - `conversation <id|link>` prints one conversation as text, with who said what and when.
 - `customer <id>` shows a customer by their Intercom id. That's their companies and plans, when they joined and were last seen, and their latest conversations. Add `--json` for a script.
 

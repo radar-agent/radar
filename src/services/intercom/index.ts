@@ -1,6 +1,7 @@
 // Intercom: customers' conversations with the team. Radar reads them for problems and requests (triaged on models that
 // don't train on them, contact details masked), looks them up for a ticket's context, and writes replies the person
 // approves and internal notes the team reads.
+import { redactPersonal } from "../../lib/redact.ts";
 import { flagOf, type Service, ServiceError, textFrom } from "../service.ts";
 import {
   type Conversation,
@@ -41,7 +42,16 @@ type Listed = Conversation & {
   statistics?: { first_admin_reply_at?: number | null; last_close_at?: number | null; count_reopens?: number } | null;
 };
 
-/** A conversation as a script reads it: no contact details, the customer's words masked and cut to a line. */
+type Company = { id?: string; company_id?: string; name?: string; plan?: { name?: string } };
+const companyOf = (x: Company) => ({ id: x.id ?? null, company_id: x.company_id ?? null, name: x.name ?? null });
+
+/** A contact's id in the team's own app, as a script may read it: an id shaped like an email (an app may use one) is
+ *  masked; any other is kept whole, since the masking of someone's words reads a long number or a UUID as a phone. */
+const externalId = (id: string | null | undefined): string | null => (!id ? null : id.includes("@") ? redactPersonal(id) : id);
+
+/** A conversation as a script reads it: no contact details, the customer's words masked and cut to a line. `customer`
+ *  is the Intercom id of its first contact (`radar intercom customer` reads them), `customer_external_id` that
+ *  contact's id in the team's own app (`externalId`). */
 function brief(x: Listed, app: string | undefined) {
   const at = (n: number | null | undefined) => (n ? Temporal.Instant.fromEpochMilliseconds(n * 1000).toString() : null);
   return {
@@ -58,10 +68,42 @@ function brief(x: Listed, app: string | undefined) {
     assignee: x.admin_assignee_id === null || x.admin_assignee_id === undefined ? null : String(x.admin_assignee_id),
     tags: (x.tags?.tags ?? []).map((t) => t.name),
     attributes: x.custom_attributes ?? {},
-    company: x.company ? { id: x.company.id ?? null, company_id: x.company.company_id ?? null, name: x.company.name ?? null } : null,
+    customer: x.contacts?.contacts?.[0]?.id ?? null,
+    customer_external_id: externalId(x.contacts?.contacts?.[0]?.external_id),
+    company: x.company ? companyOf(x.company) : null,
+    /** Every company of the customer, when the conversation names none and the customer is in more than one. */
+    companies: null as ReturnType<typeof companyOf>[] | null,
+    /** Where `company` came from: the conversation itself, or its customer's companies. */
+    company_from: (x.company ? "conversation" : null) as "conversation" | "customer" | null,
     title: x.title ? oneLine(customerText(x.title), 200) : null,
     summary: oneLine(customerText(x.source?.body), 200),
   };
+}
+
+/** Fills each conversation that names no company with its customer's: Intercom keeps a company on the conversation
+ *  only when one was set on it, and on the customer always. One read per customer, a few at a time; a customer whose
+ *  companies can't be read leaves the conversation without one. Several companies: the first is `company`, and all of
+ *  them are in `companies` for the reader to choose. */
+async function withCompanies(c: Parameters<NonNullable<Service["check"]>>[0], rows: ReturnType<typeof brief>[]): Promise<number> {
+  const who = [...new Set(rows.filter((r) => !r.company && r.customer).map((r) => r.customer as string))];
+  const theirs = new Map<string, ReturnType<typeof companyOf>[]>();
+  for (let i = 0; i < who.length; i += 4)
+    await Promise.all(
+      who.slice(i, i + 4).map(async (id) => {
+        const r = await intercom<{ data?: Company[] }>(c, `/contacts/${id}/companies`).catch(() => null);
+        theirs.set(id, (r?.data ?? []).map(companyOf));
+      }),
+    );
+  let filled = 0;
+  for (const r of rows) {
+    const cos = !r.company && r.customer ? theirs.get(r.customer) : undefined;
+    if (!cos?.length) continue;
+    r.company = cos[0] ?? null;
+    r.company_from = "customer";
+    if (cos.length > 1) r.companies = cos;
+    filled++;
+  }
+  return filled;
 }
 
 async function conversation(c: Parameters<NonNullable<Service["check"]>>[0], ref: string | undefined): Promise<Conversation> {
@@ -156,7 +198,7 @@ export const intercomService: Service = {
     {
       verb: "conversations",
       access: "read",
-      help: "radar intercom conversations --since <date> [--until <date>] [--state open|closed] [--json]   every conversation created in a period, for reports: state, times, tags, team, its custom attributes (contact details masked)",
+      help: "radar intercom conversations --since <date> [--until <date>] [--state open|closed] [--json]   every conversation created in a period, for reports: state, times, tags, team, its custom attributes, its customer's Intercom id and company (contact details masked)",
       async run(c, a) {
         const since = flagOf(a, "since");
         if (!since) throw new ServiceError("radar intercom conversations --since <date> (2026-11-01)");
@@ -184,9 +226,12 @@ export const intercomService: Service = {
           all.push(...(r.conversations ?? []).map((x) => brief(x, app)));
           after = r.pages?.next?.starting_after;
         } while (after && all.length < MAX_LISTED);
+        const named = all.filter((x) => x.company).length;
+        const filled = await withCompanies(c, all);
         const open = all.filter((x) => x.state === "open").length;
+        const missing = all.length - named - filled;
         return {
-          text: `${all.length} conversation(s) created since ${since}${until ? ` until ${until}` : ""}${all.length >= MAX_LISTED ? ` (the first ${MAX_LISTED})` : ""}: ${open} open. --json lists them.`,
+          text: `${all.length} conversation(s) created since ${since}${until ? ` until ${until}` : ""}${all.length >= MAX_LISTED ? ` (the first ${MAX_LISTED})` : ""}: ${open} open. Companies: ${named} from the conversation, ${filled} from its customer, ${missing} unknown. --json lists them.`,
           data: all,
         };
       },
@@ -213,7 +258,6 @@ export const intercomService: Service = {
         const id = a.pos[0]?.trim();
         if (!id) throw new ServiceError("radar intercom customer <their Intercom id>");
         type Contact = { id: string; role?: string; created_at?: number; last_seen_at?: number | null; location?: { country?: string } };
-        type Company = { id?: string; company_id?: string; name?: string; plan?: { name?: string } };
         const ct = await intercom<Contact>(c, `/contacts/${id}`);
         const cos = await intercom<{ data?: Company[] }>(c, `/contacts/${id}/companies`).catch(() => ({
           data: [],
@@ -231,12 +275,7 @@ export const intercomService: Service = {
           id: ct.id,
           role: ct.role ?? "user",
           country: ct.location?.country ?? null,
-          companies: (cos.data ?? []).map((x) => ({
-            id: x.id ?? null,
-            company_id: x.company_id ?? null,
-            name: x.name ?? null,
-            plan: x.plan?.name ?? null,
-          })),
+          companies: (cos.data ?? []).map((x) => ({ ...companyOf(x), plan: x.plan?.name ?? null })),
           joined_at: at(ct.created_at),
           last_seen_at: at(ct.last_seen_at),
           conversations: convs.total_count ?? 0,
