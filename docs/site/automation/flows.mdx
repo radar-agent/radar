@@ -542,15 +542,17 @@ Every limit in the loop is a node's setting. A setting left unset uses the value
 | `review` | `rounds` | 2 | blocked reviews before the next one steps back instead |
 | `review` | `reviewers` | 2 | how many reviewers read each change |
 | `review` | `configurations` | any the code reviewer runs on | which models review, by the start of their configuration, such as `claude/` |
-| `review` | `blocks` | `correctness`, `security` | the kinds of confirmed finding that send work back. The rest are advice. |
+| `review` | `blocks` | `correctness`, `security`, `tests` | the kinds of confirmed finding that send work back. The rest are advice. |
 | `review` | `exclude` | none | paths left out of the review |
 | `review` | `reviewMinutes`, `verifyMinutes` | 20, 10 | how long a reviewer, and the check on each finding, may take |
 | `review` | `scope` | your [`gateScope`](/docs/reference/config#gatescope) (`branch`) | what a review after the first reads: the whole change, or only what changed since the last review |
 | `deliver` | `draft` | your `prOpen` setting | whether the pull request opens as a draft |
+| `deliver` | `hookRerun` | 1 | times the push runs the repo's pre-push hook again when it refuses, before a round (a flaky spec) |
 | `deliver` | `hookRetries` | 2 | rounds when the repo's pre-push hook refuses the push, before it goes to you |
 | `land` | `rounds` | 2 | rebase rounds for local work that doesn't apply cleanly to its base |
 | `watch` | `on` | your [`prShepherdOn`](/docs/reference/config#prshepherdon) | which findings start a round: reviews, checks, conflicts, being behind |
 | `watch` | `escalateAfter` | 2 | rounds a finding survives before Radar decides it instead of another round |
+| `watch` | `rerun` | `infra` | which failing checks run again once on their commit before a round: those that failed on the runner before the code ran (`infra`), every one (`all`), or `none` |
 | `decide` | `findingBack`, `checkFailing`, `rounds` | 1, 2, 3 | pull request rounds before a step-back: on one review finding that keeps coming back, on a failing check, and in all |
 | `decide` | `skip` | your [`stepBackSkip`](/docs/reference/config#stepbackskip) (none) | pull request labels that hold the step-back while one is on |
 
