@@ -18,11 +18,12 @@ import type { Node } from "../../lib/workflow-doc.ts";
 import { type Doc, FORMAT, walk } from "../../lib/workflow-doc.ts";
 import { type CheckCtx, type Ended, type ExecCtx, NODE_API, type NodeType, type OutcomeSpec, type Started } from "../../nodes/types.ts";
 import { findRepo, landedBy, landing, type Repo } from "../../pool/repos.ts";
-import { queueFollowerRound, roundCanQueue } from "../../prs/prs.ts";
+import { loopPr, queueFollowerRound, roundCanQueue } from "../../prs/prs.ts";
 import { prStatus } from "../../prs/row.ts";
 import { stepBackNow } from "../../prs/stepback.ts";
 import type { WorkerCtx } from "../../tasks/finish.ts";
 import { type GraphAt, LOOP_DEFAULTS, type LoopAt, type LoopLimits, type LoopLimitsAt, type LoopPlace } from "../../tasks/loop.ts";
+import { isGated, stageOf } from "../../tasks/stages.ts";
 import { getTicket, type Ticket } from "../../tasks/tickets.ts";
 import * as runs from "../data/wf-runs.ts";
 
@@ -231,20 +232,28 @@ export const workNode = node({
   ],
   outcomes: [
     { name: "done", about: "the worker handed its code back" },
+    {
+      name: "ended",
+      about: "its run ended without a hand-back to read here: a PR round, which pushes its own work, handed back",
+    },
     { name: "closed", about: "the ticket was closed (done) without its code coming back here: by the lead or the person" },
     { name: "cancelled", about: "the ticket was cancelled", error: true },
   ],
   effects: ["reads"],
   validate: (n, c) => needsTicket(n, c),
   start(x) {
-    return takeHandBack(x) ?? { job: { waiting: "hand-back" } };
+    const t = ticketNow(x);
+    const from = t ? { epoch: t.claim_epoch, running: t.status === "in_progress" } : {};
+    return takeHandBack(x, from) ?? { job: { waiting: "hand-back", ...from } };
   },
-  poll(x) {
-    return takeHandBack(x);
+  poll(x, job) {
+    return takeHandBack(x, { epoch: Number(job.epoch ?? 0), running: job.running === true });
   },
 });
 
-function takeHandBack(x: ExecCtx): Ended | null {
+/** The work the node waits for: a gated hand-back it takes, or, for a ticket whose stage isn't gated (a PR round), a
+ *  run claimed since the node started (`from`) that has ended. */
+function takeHandBack(x: ExecCtx, from: { epoch?: number; running?: boolean }): Ended | null {
   const id = ticketOf(x);
   const t = id ? getTicket(x.db, id) : null;
   if (!id || !t) return { outcome: "cancelled", error: "its ticket is gone" };
@@ -254,6 +263,9 @@ function takeHandBack(x: ExecCtx): Ended | null {
     return { outcome: "done", outputs: { epoch: p.epoch, handoff: p.handoff }, handoff: p.handoff };
   }
   if (t.status === "cancelled") return { outcome: "cancelled", error: `${id} was cancelled` };
+  const ran = t.claim_epoch > (from.epoch ?? t.claim_epoch) || (from.running === true && t.claim_epoch === from.epoch);
+  if (!isGated(stageOf(t)) && ran && t.status !== "todo" && t.status !== "in_progress")
+    return { outcome: "ended", outputs: { epoch: t.claim_epoch, handoff: t.handoff ?? "" } };
   if (t.status === "done") return { outcome: "closed", outputs: { epoch: t.claim_epoch, handoff: t.handoff ?? "" } };
   return null;
 }
@@ -403,11 +415,18 @@ function waitLanded(x: ExecCtx): Ended | null {
   return null;
 }
 
-/** The PR a ticket's work opened: its own ticket's. */
+/** The PR the ticket's work opened (tied to it on the first read, so its rounds are the ticket's), or null. */
 const prOf = (x: ExecCtx) => {
-  const id = ticketOf(x);
-  return id ? (prsTable.find(x.db, { ticket: id }) ?? null) : null;
+  const t = ticketNow(x);
+  return t ? loopPr(x.db, t) : null;
 };
+
+/** A PR from the ticket's branch that another ticket works: that ticket's loop follows it, not this one. */
+function followedElsewhere(x: ExecCtx, t: Ticket): string | null {
+  if (!t.branch || !t.repo) return null;
+  const row = prsTable.find(x.db, { head_ref: t.branch, repo: t.repo, kind: "ours" }, { order: [["updated_at", "desc"]] });
+  return row?.ticket && row.ticket !== t.id ? `${row.key} is ${row.ticket}'s: its rounds and its follower run there` : null;
+}
 
 export const prWatchNode = node({
   id: LOOP_NODE.pr,
@@ -451,12 +470,15 @@ function watch(x: ExecCtx, since: number): Ended | null {
   const p = x.place;
   if (p && p.ticket === t.id && p.taken === undefined && !p.spent) return { outcome: "handed-back" };
   const row = prOf(x);
-  if (!row) return null;
+  if (!row) {
+    const elsewhere = followedElsewhere(x, t);
+    return elsewhere ? { outcome: "closed", error: elsewhere } : null;
+  }
   const pr = { pr: row.key };
   if (row.state === "MERGED") return { outcome: "merged", outputs: { ...pr, findings: 0 } };
   if (row.state === "CLOSED") return { outcome: "closed", outputs: { ...pr, findings: 0 } };
   const s = prStatus(row);
-  if (!row.shepherd || !s?.items.length || s.readAt < since || openStepBack(x.db, row.key)) return null;
+  if (!row.shepherd || !s?.items.length || s.readAt <= since || openStepBack(x.db, row.key)) return null;
   if (!roundCanQueue(x.db, row, s.snap) || t.status === "todo") return null;
   return { outcome: "findings", outputs: { ...pr, findings: s.items.length } };
 }
@@ -585,6 +607,7 @@ export const DEVELOPMENT_DOC: Doc = {
         closed: ["work.closed"],
         dropped: ["work.cancelled", "land.cancelled"],
         again: [
+          "work.ended",
           "checks.retry",
           "checks.move-up",
           "checks.lost",
@@ -612,7 +635,7 @@ export const DEVELOPMENT_DOC: Doc = {
           after: ["round.queued", "watch.handed-back"],
           nodes: handBackGraph("Round on {run.title}", "round-"),
           exits: {
-            pushed: ["push.opened"],
+            pushed: ["push.opened", "round-work.ended"],
             "step-back": ["round-review.step-back"],
             held: ["round-review.unreviewed", "push.none", "push.failed", "push.local"],
             closed: ["round-work.closed"],

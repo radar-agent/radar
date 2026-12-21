@@ -11,18 +11,19 @@
 // moment, and the code goes on from the ticket's state.
 
 import { type Actor, type Db, event } from "../data/db.ts";
-import * as prsTable from "../data/tables/prs.ts";
 import * as ticketsTable from "../data/tables/tickets.ts";
 import type { Home } from "../lib/home.ts";
 import { nowMs } from "../lib/time.ts";
 import { walk } from "../lib/workflow-doc.ts";
 import { readNodeSources } from "../nodes/types.ts";
 import { findRepo, landing } from "../pool/repos.ts";
+import { loopPr } from "../prs/prs.ts";
 import type { WorkerCtx } from "../tasks/finish.ts";
 import { type LoopLimitsAt, type LoopMode, type LoopPlace, type LoopRunner, loopChoice } from "../tasks/loop.ts";
 import { isGated, stageOf } from "../tasks/stages.ts";
 import { streamOf } from "../tasks/streams.ts";
 import { getTicket, type Ticket } from "../tasks/tickets.ts";
+import * as execs from "./data/wf-execs.ts";
 import * as loops from "./data/wf-loops.ts";
 import type { RunRow } from "./data/wf-runs.ts";
 import * as runs from "./data/wf-runs.ts";
@@ -91,6 +92,23 @@ export function ownsLoop(db: Db, id: string): boolean {
   return Boolean(t && ACTIVE.has(t.status));
 }
 
+/** Runs of an older version of a development workflow that are only watching their PR: moved to the live version
+ *  (stopped, and a new run started that goes straight to watching), so a fix to the loop reaches the PRs it follows. */
+export function moveWatchers(c: Ctx): void {
+  for (const run of runs.running(c.db)) {
+    const row = loops.ofRun(c.db, run.id);
+    const live = row ? liveVersion(c.db, run.workflow) : null;
+    if (!row || !live || run.version >= live.version || heldElsewhere(row)) continue;
+    const at = execs.ofRun(c.db, run.id).filter((e) => e.status === "running");
+    if (!at.some((e) => typeOf(e.type) === LOOP_NODE.pr) || at.some((e) => ![LOOP_NODE.pr, "core/loop"].includes(typeOf(e.type))))
+      continue;
+    stopUnder(c, "radar", run, `moved to ${run.workflow} v${live.version}: it was only watching its PR`);
+    loops.patch(c.db, row.ticket, { run: null });
+    const next = ensureLoopRun(c, row.ticket);
+    event(c.db, "radar", "loop_moved", row.ticket, { from: run.id, to: next?.id ?? null, workflow: run.workflow, version: live.version });
+  }
+}
+
 /** The ticket's running development run, started now when it has none. */
 export function ensureLoopRun(c: Ctx, id: string): RunRow | null {
   const row = loops.get(c.db, id);
@@ -104,7 +122,10 @@ export function ensureLoopRun(c: Ctx, id: string): RunRow | null {
   const trigger = live ? Object.entries(live.doc.nodes).find(([, n]) => typeOf(n.type) === TICKET_READY)?.[0] : undefined;
   if (!live || !trigger) return null;
   const repo = t.repo ? findRepo(c.db, t.repo) : null;
-  const pr = prsTable.find(c.db, { ticket: id });
+  // Its PR, when its work opened one: an open one is followed; a merged or closed one only ends a run of a ticket
+  // that isn't queued again.
+  const opened = loopPr(c.db, t);
+  const pr = opened?.state === "OPEN" || (opened && !ACTIVE.has(t.status));
   readNodeSources(c.home);
   const run = startRun(c, "radar", row.workflow, {
     system: true,
@@ -114,7 +135,7 @@ export function ensureLoopRun(c: Ctx, id: string): RunRow | null {
     stream: streamOf(c.db, t).stream,
     trigger: {
       node: trigger,
-      outputs: { ticket: id, lands: repo ? landing(c.db, repo, t).land === "local" : false, pr: pr?.state === "OPEN" },
+      outputs: { ticket: id, lands: repo ? landing(c.db, repo, t).land === "local" : false, pr: Boolean(pr) },
     },
   });
   loops.patch(c.db, id, { run: run.id });
@@ -234,6 +255,7 @@ export function loopRunner(): LoopRunner {
     pass(c) {
       lastHome = c.home;
       shipDevelopment(c.db, c.home);
+      moveWatchers({ db: c.db, home: c.home });
       loopPass({ db: c.db, home: c.home, ...(c.cfg && c.log ? { wc: c as WorkerCtx } : {}) });
     },
   };

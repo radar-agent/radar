@@ -60,7 +60,10 @@ export class Sim {
     autonomy?: number;
     /** What starts a round on a PR (config prShepherdOn). */
     prShepherdOn?: import("../src/lib/config.ts").Config["prShepherdOn"];
+    /** The repo is on the fake git host (acme/app): a change that passes review opens its PR there. */
+    host?: boolean;
   }) {
+    this.host = o.host ?? false;
     setClock(Temporal.Instant.from(o.start).epochMilliseconds);
     setSystemOffset(o.systemOffsetMin === undefined ? null : o.systemOffsetMin);
     this.w = world();
@@ -111,8 +114,10 @@ export class Sim {
     return getTicket(this.db, id) as Ticket;
   }
   /** What a worker's run is handed (the hub's side of `radar work`). */
+  readonly host: boolean;
   get wc() {
-    return { db: this.db, home: this.w.home, cfg: this.c.cfg, log: this.c.log };
+    const wc = { db: this.db, home: this.w.home, cfg: this.c.cfg, log: this.c.log };
+    return this.host ? { ...wc, gh: this.gh, slugOf: () => "acme/app" } : wc;
   }
   /** The pane Radar recorded for a run of `id` (its current claim's, unless `epoch` is given). */
   paneOf(id: string, epoch = this.get(id).claim_epoch) {

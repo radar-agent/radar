@@ -336,7 +336,7 @@ function openAfterGate(
   if (c.cfg.prOpen === "off" || c.cfg.prPowers === "none") return { below: [] };
   // A repo with no git host Radar opens pull requests on (no remote, a plain git server, one whose adapter doesn't
   // follow PRs): its work waits on its branch, quietly. That's a setup, not a failure.
-  const host = forgeRepo(repo, c.cfg);
+  const host = c.slugOf ? (c.slugOf(repo) ? { kind: "github" as const } : null) : forgeRepo(repo, c.cfg);
   if (!host || !forgeAdapter(host.kind).follows) {
     log.info("pr.skipped", `${t.id}: ${repo.name}'s remote isn't on a git host Radar opens pull requests on; the branch waits`);
     return {
@@ -348,7 +348,14 @@ function openAfterGate(
     const actor = `agent:worker-${t.id}`;
     const pc = { db: c.db, home: c.home, log, actor, budget: c.cfg.budget };
     const r = openTicketPr(
-      { db: c.db, cfg: c.cfg, gh: forgeFor(c), home: c.home, checkout: (tid, fn) => withCheckout(pc, tid, (s) => fn(s.path)) },
+      {
+        db: c.db,
+        cfg: c.cfg,
+        gh: c.gh ?? forgeFor(c),
+        home: c.home,
+        ...(c.slugOf ? { slugOf: c.slugOf } : {}),
+        checkout: (tid, fn) => withCheckout(pc, tid, (s) => fn(s.path)),
+      },
       actor,
       { ticket: t, repo, cwd, draft },
     );

@@ -515,7 +515,36 @@ function leftRed<T extends PrSnap>(snap: T, repo: Repo): T {
   return { ...snap, checks: snap.checks.map((x) => (x.state === "fail" && ignoresCheck(repo, x.name) ? { ...x, ignored: true } : x)) };
 }
 
-function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: string, repo: Repo, report: SyncReport) {
+/** The PR a ticket's loop follows: the one tied to it, else the newest opened from its branch, tied to it now (its
+ *  rounds are then the ticket's own, so one run follows the PR). Null when it has none, or another ticket has the PR. */
+export function loopPr(db: Db, t: Pick<Ticket, "id" | "branch" | "repo">): PrRow | null {
+  const own = prs.find(db, { ticket: t.id });
+  if (own) return own;
+  if (!t.branch || !t.repo) return null;
+  const row = prs.find(db, { head_ref: t.branch, repo: t.repo, kind: "ours" }, { order: [["updated_at", "desc"]] });
+  if (!row) return null;
+  if (row.ticket) return row.ticket === t.id ? row : null;
+  prs.patch(db, row.key, { ticket: t.id });
+  event(db, "radar", "pr_ticket_tied", t.id, { pr: row.key, why: "its loop opened it and follows it" });
+  return getPr(db, row.key) ?? null;
+}
+
+/** The ticket that opened a PR works its rounds as rounds: on the PR's branch. */
+function asRound(db: Db, t: Ticket, head: string) {
+  if (stageOf(t) !== STAGE.prRound) tickets.patch(db, t.id, { stage: STAGE.prRound, role: null, branch: head, base: head });
+}
+
+/** A PR opened by a ticket whose loop a runner runs: tied to that ticket before anything is decided on it, so its
+ *  rounds go to that ticket and its run. */
+function tieToLoop(db: Db, row: PrRow): PrRow {
+  if (row.ticket || row.kind !== "ours" || !row.head_ref || !row.repo) return row;
+  const t = tickets.find(db, { branch: row.head_ref, repo: row.repo }, { order: [["created_at", "desc"]] });
+  if (!t || !loopOwner(db, t.id)) return row;
+  return loopPr(db, t) ?? row;
+}
+
+function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: string, repo: Repo, report: SyncReport) {
+  const row = tieToLoop(c.db, read);
   const done = handled(c.db, row.key);
   // A workflow that runs the PR's ticket's loop decides its step-backs and queues its rounds (its nodes call stepBack
   // and queueFollowerRound); its limits say what starts a round and when a finding goes to the lead.
@@ -686,6 +715,7 @@ export function queueFollowerRound(
     if (next !== t.brief) patchTicket(c.db, actor, t.id, { brief: next });
     // A new round starts with no outcome: the last round's (a decided proposal's) isn't this one's.
     if (t.outcome) tickets.patch(c.db, t.id, { outcome: null });
+    asRound(c.db, t, snap.headRef);
     if (t.status !== "todo") setStatus(c.db, actor, t.id, "todo", { reason: `${row.key} needs another round` });
   }
   // Handed to the round, pending until a worker runs it: only then does it count (src/prs/rounds.ts).
@@ -1747,7 +1777,8 @@ export function dryRunSync(c: PrCtx): {
 /** `radar pr round`: the lead (or the person) queues a round with a brief of its own: a fixed scope after a step-back,
  * a rebase of a PR with no ticket yet. It files or reuses the PR's own ticket, on the PR's branch. The brief is
  * recorded as the PR's round guidance (src/prs/guidance.ts), ahead of Radar's read, until a model's round uses it. */
-export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Ticket {
+export function queueRound(db: Db, actor: Actor, given: PrRow, text: string): Ticket {
+  const row = tieToLoop(db, given);
   if (row.kind === "review") throw new PrError(`Radar reviews ${row.key}; it doesn't work on it (radar pr takeover ${row.key} first)`);
   if (row.state !== "OPEN") throw new PrError(`${row.key} is ${row.state.toLowerCase()}`);
   const snap = prStatus(row)?.snap;
@@ -1774,6 +1805,7 @@ export function queueRound(db: Db, actor: Actor, row: PrRow, text: string): Tick
     tickets.patch(db, t.id, { branch: head });
     prs.patch(db, row.key, { ticket: t.id });
   } else {
+    asRound(db, t, head);
     patchTicket(db, actor, t.id, { brief: roundBrief(db, actor, { pr: row.key, ticket: t.id, current: t.brief, read, add }) });
     if (t.status !== "todo") setStatus(db, actor, t.id, "todo", { reason: `${actor} queued a round on ${row.key}` });
   }
