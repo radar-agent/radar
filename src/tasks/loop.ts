@@ -1,13 +1,11 @@
 // The development loop's decisions as rules, its limits as params, and who runs it (docs/plans/workflow-language.md,
 // "The development loop as a workflow"). Each decision is a pure function of what was counted (its facts) and its
-// limits (its params), so the code that runs the loop and the node that stands for it in a workflow decide by the same
-// rule. Every decision is reported to LOOP_DECISIONS, with the code's answer and, when a workflow runs the ticket's
-// loop, the workflow's beside it, so either side can be compared with the other. An observer never changes what the
-// loop does, and one that throws is ignored.
+// limits (its params): the node of a ticket's development workflow that stands for it decides by its rule with the
+// node's params. Every decision is reported to LOOP_DECISIONS, which keep it; an observer never changes what the loop
+// does, and one that throws is ignored.
 //
-// Who runs a ticket's loop: Radar's code, or a runner a module adds (LOOP_RUNNERS; the flows module runs it as a
-// workflow). A runner that owns a ticket takes its gated hand-backs and its PR's rounds; the code then neither decides
-// nor acts for it, and acts only when the runner's nodes call the same functions it would.
+// Who runs a ticket's loop: a runner a module adds (LOOP_RUNNERS; the flows module runs it as a workflow). With no
+// runner, nothing checks, reviews or delivers a hand-back: it waits in review for the person, and PRs are only read.
 
 import type { Db } from "../data/db.ts";
 import type { Home } from "../lib/home.ts";
@@ -86,23 +84,22 @@ export const LOOP_RULES: { [A in LoopAt]: (f: LoopFacts[A], p: LoopParams<A>) =>
 /** Where a workflow that runs a ticket's loop decided, with the params its node gave. */
 export type GraphAt = { workflow: string; version: number; run: string; node: string; params: Record<string, unknown> };
 
-/** One decision of the loop: where, on which ticket, from what, and what the code's rule chose (`chose`, with the
- *  limits the person's settings changed from LOOP_DEFAULTS, `set`). When a workflow runs the ticket's loop, `graph` is
- *  what its node chose with its params, and that's what the loop did. */
+/** One decision of the loop: where, on which ticket, from what, and what it chose (`chose`), with the limits the
+ *  person's settings changed from LOOP_DEFAULTS (`set`) and, when a workflow's node decided, where (`graph`). */
 export type LoopDecision<A extends LoopAt = LoopAt> = {
   at: A;
   ticket: string | null;
   facts: LoopFacts[A];
   chose: string;
   set?: Partial<LoopParams<A>>;
-  graph?: GraphAt & { chose: string };
+  graph?: GraphAt;
 };
 
-/** Observers of the loop's decisions, called after each (the flows module keeps both answers). */
+/** Observers of the loop's decisions, called after each (the flows module keeps them). */
 export const LOOP_DECISIONS = point<(db: Db, d: LoopDecision) => void>("loop-decisions");
 
-/** Decides by the rule: with today's limits and what the person's settings change of them (`set`), or, when a
- *  workflow runs the ticket's loop (`graph`), with its node's params. Every observer hears both answers. */
+/** Decides by the rule, with today's limits, what the person's settings change of them (`set`), and the deciding
+ *  node's params (`graph`) over both. Every observer hears the decision. */
 export function decide<A extends LoopAt>(
   db: Db,
   at: A,
@@ -112,8 +109,7 @@ export function decide<A extends LoopAt>(
   graph?: GraphAt,
 ): string {
   const rule = LOOP_RULES[at] as unknown as (f: LoopFacts[A], p: Record<string, unknown>) => string;
-  const chose = rule(facts, { ...LOOP_DEFAULTS[at], ...set });
-  const g = graph ? rule(facts, { ...LOOP_DEFAULTS[at], ...set, ...graph.params }) : null;
+  const chose = rule(facts, { ...LOOP_DEFAULTS[at], ...set, ...(graph?.params ?? {}) });
   for (const o of LOOP_DECISIONS.list()) {
     try {
       o(db, {
@@ -122,21 +118,16 @@ export function decide<A extends LoopAt>(
         facts,
         chose,
         ...(Object.keys(set).length ? { set } : {}),
-        ...(graph && g !== null ? { graph: { ...graph, chose: g } } : {}),
+        ...(graph ? { graph } : {}),
       } as LoopDecision);
     } catch {
       // An observer never changes the loop.
     }
   }
-  return g ?? chose;
+  return chose;
 }
 
-/** Who runs a ticket's loop, as the person's switch sets it per stream and repo: Radar's code alone, the code with the
- *  development workflow deciding beside it (shadow), or the workflow (graph), with the code's rule answering beside. */
-export const LOOP_MODES = ["code", "shadow", "graph"] as const;
-export type LoopMode = (typeof LOOP_MODES)[number];
-
-/** A gated hand-back the code would review now: the run's checkout (`cwd`), its claim, what it handed back, and a
+/** A gated hand-back to settle now: the run's checkout (`cwd`), its claim, what it handed back, and a
  *  heartbeat to promise the claim past a long step. `spent` once something handed the ticket on (to the queue, the
  *  person or done), so no work node takes the same hand-back twice. */
 export type LoopPlace = {
@@ -151,18 +142,19 @@ export type LoopPlace = {
   taken?: number;
 };
 
-/** A runner of the development loop other than the code (the flows module's workflows). */
+/** A runner of the development loop (the flows module's workflows). */
 export type LoopRunner = {
   id: string;
-  /** Whether it runs this ticket's loop: the code then leaves its gated hand-backs and its PR's rounds to it. */
+  /** Whether it runs this ticket's loop: its gated hand-backs and its PR's rounds are then its own. */
   owns(db: Db, ticket: string): boolean;
-  /** The limits the ticket's run gives `at` (its node's params), or null: the code's own then. */
+  /** The limits the ticket's run gives `at` (its node's params), or null: today's limits then. */
   limits?(db: Db, ticket: string, at: LoopLimitsAt): Record<string, unknown> | null;
-  /** A ticket was claimed: a runner that takes new tickets decides here whether it runs this one. */
+  /** A ticket was claimed: a runner decides here which workflow runs it. */
   claimed?(db: Db, ticket: string): void;
-  /** A gated hand-back of a ticket it owns: true when it took it (the code then does nothing more with it). */
+  /** A gated hand-back of a ticket it owns: true when it settled it. */
   handBack?(c: WorkerCtx, place: LoopPlace): boolean;
-  /** Each conductor pass, before it starts workers: moves what it runs on. */
+  /** Each conductor pass, and after each read of the PRs: moves what it runs on, and takes up tickets and followed
+   *  PRs that have no run. */
   pass?(c: { db: Db; home: Home } & Partial<WorkerCtx>): void;
 };
 export const LOOP_RUNNERS = point<LoopRunner>("loop-runners");
@@ -175,11 +167,14 @@ const quiet = <T>(f: () => T, or: T): T => {
   }
 };
 
-/** The runner that owns a ticket's loop, or null: the code runs it. */
+/** The runner that owns a ticket's loop, or null: nothing runs it. */
 export function loopOwner(db: Db, ticket: string | null): LoopRunner | null {
   if (!ticket) return null;
   return LOOP_RUNNERS.list().find((r) => quiet(() => r.owns(db, ticket), false)) ?? null;
 }
+
+/** Whether anything runs the development loop: without a runner, hand-backs wait in review unchecked. */
+export const loopRuns = (): boolean => LOOP_RUNNERS.list().length > 0;
 
 /** A limit group as the loop runs it for a ticket: today's values, what the person's settings change (`set`), and what
  *  the ticket's runner gives. */
@@ -193,29 +188,18 @@ export function loopClaimed(db: Db, ticket: string): void {
   for (const r of LOOP_RUNNERS.list()) quiet(() => r.claimed?.(db, ticket), undefined);
 }
 
-/** Which runner and development workflow the person's rules choose for a stream and repo (the workflows module), or
- *  null: the default (the graph, `development`). */
-export type LoopChoice = { mode?: LoopMode; workflow?: string; by?: string };
+/** Which development workflow the person's rules choose for a stream and repo (the workflows module), or null: the
+ *  default, `development`. */
+export type LoopChoice = { workflow?: string; by?: string };
 export const LOOP_CHOICE = point<(db: Db, q: { stream: string | null; repo: string | null }) => LoopChoice | null>("loop-choice");
 
-export const DEFAULT_LOOP: Required<Omit<LoopChoice, "by">> = { mode: "graph", workflow: "development" };
+export const DEFAULT_LOOP = { workflow: "development" };
 
-/** The rules' choice for a stream and repo: the first answer that sets each field, else the default. */
-export function loopChoice(
-  db: Db,
-  q: { stream: string | null; repo: string | null },
-): Required<Omit<LoopChoice, "by">> & { by: string | null } {
-  let mode: LoopMode | undefined;
-  let workflow: string | undefined;
-  let by: string | null = null;
+/** The rules' choice for a stream and repo: the first answer that names a workflow, else the default. */
+export function loopChoice(db: Db, q: { stream: string | null; repo: string | null }): { workflow: string; by: string | null } {
   for (const f of LOOP_CHOICE.list()) {
     const c = quiet(() => f(db, q), null);
-    if (!c) continue;
-    if (!mode && c.mode) {
-      mode = c.mode;
-      by = c.by ?? by;
-    }
-    if (!workflow && c.workflow) workflow = c.workflow;
+    if (c?.workflow) return { workflow: c.workflow, by: c.by ?? null };
   }
-  return { mode: mode ?? DEFAULT_LOOP.mode, workflow: workflow ?? DEFAULT_LOOP.workflow, by };
+  return { workflow: DEFAULT_LOOP.workflow, by: null };
 }

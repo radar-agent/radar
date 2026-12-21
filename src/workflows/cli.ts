@@ -38,7 +38,7 @@ const summary = (w: Workflow) =>
     Object.entries(w.stages)
       .map(([s, rules]) => `${s}: ${rules.map(ruleText).join(", else ")}`)
       .join("; ") || "no stages bound yet"
-  }${w.loop?.mode || w.loop?.development ? `\n    the development loop: ${[w.loop.mode ? `run by ${w.loop.mode === "graph" ? "the graph" : w.loop.mode === "shadow" ? "the code, in shadow" : "the code"}` : "", w.loop.development ? `on the ${w.loop.development} workflow` : ""].filter(Boolean).join(", ")} (new tickets)` : ""}`;
+  }${w.loop?.development ? `\n    the development loop: on the ${w.loop.development} workflow (new tickets)` : ""}`;
 
 /** One `--stage` value: `<stage>=<role>`, optionally `when state=<a,b> checks=<regex> labels=<a,b> title=<regex>`. */
 export function parseStage(v: string): { stage: string; rule: Rule } {
@@ -118,29 +118,21 @@ export const workflowShow = defineCommand({
   },
 });
 
-/** `--loop` and `--development` as a change to the workflow's loop switch: `default` unsets a field. */
-function loopInput(mode: string | undefined, development: string | undefined): Pick<WorkflowInput, "loop"> {
-  if (mode === undefined && development === undefined) return {};
-  if (mode !== undefined && !["graph", "shadow", "code", "default"].includes(mode))
-    throw new UsageError(`--loop is graph, shadow, code or default, not "${mode}"`);
-  return {
-    loop: {
-      ...(mode !== undefined ? { mode: mode === "default" ? null : (mode as "graph" | "shadow" | "code") } : {}),
-      ...(development !== undefined ? { development: development === "default" ? null : development } : {}),
-    },
-  };
+/** `--development` as a change to the workflow's development workflow: `default` unsets it. */
+function loopInput(development: string | undefined): Pick<WorkflowInput, "loop"> {
+  if (development === undefined) return {};
+  return { loop: { development: development === "default" ? null : development } };
 }
 
 export const workflowSet = defineCommand({
   name: "workflow set",
   group: "roles",
-  flags: ["stage", "clear", "streams", "repos", "title", "about", "off", "on", "loop", "development", "why"],
+  flags: ["stage", "clear", "streams", "repos", "title", "about", "off", "on", "development", "why"],
   help: [
-    'radar workflow set <name> --stage <stage>=<role> [when state=<a,b> checks=<re> labels=<a,b> title=<re>]… [--clear <stage>] [--streams a,b] [--repos x] [--title …] [--about …] [--off|--on] [--loop graph|shadow|code|default] [--development <flow>|default] --why "…"',
+    'radar workflow set <name> --stage <stage>=<role> [when state=<a,b> checks=<re> labels=<a,b> title=<re>]… [--clear <stage>] [--streams a,b] [--repos x] [--title …] [--about …] [--off|--on] [--development <flow>|default] --why "…"',
     "                                                  create or change a workflow (a new version); --stage again for the same",
     "                                                  stage adds a rule after it, tried in order; the first that matches runs",
-    "                                                  --loop: who runs new tickets' development loop (graph: the development",
-    "                                                  workflow; code; shadow: code, compared with it); --development: which flow",
+    "                                                  --development: the development workflow (a flow) new tickets' loop runs",
   ],
   context: { proc: "cli", console: "info" },
   tool: {
@@ -155,12 +147,6 @@ export const workflowSet = defineCommand({
         repos: { type: "string", description: "comma-separated repos it's for; empty: any" },
         title: { type: "string" },
         about: { type: "string" },
-        loop: {
-          type: "string",
-          enum: ["graph", "shadow", "code", "default"],
-          description:
-            "who runs new tickets' development loop for its streams and repos: graph (its development workflow), shadow (the code, compared with it), code; default unsets it",
-        },
         development: { type: "string", description: "the development workflow (a flow) its tickets run; default unsets it" },
         why: { type: "string", description: "why this change: its history keeps it" },
       },
@@ -184,7 +170,7 @@ export const workflowSet = defineCommand({
       ...(flag(a, "title") !== undefined ? { title: flag(a, "title") } : {}),
       ...(flag(a, "about") !== undefined ? { about: flag(a, "about") } : {}),
       ...(bool(a, "off") ? { off: true } : bool(a, "on") ? { off: false } : {}),
-      ...loopInput(flag(a, "loop"), flag(a, "development")),
+      ...loopInput(flag(a, "development")),
     };
     const was = getWorkflow(c.db, name);
     const w = setWorkflow(c.db, c.home, c.actor, name, input, flag(a, "why") ?? "");

@@ -46,12 +46,12 @@ export function loopPath(db: Db, id: string): LoopPath | null {
     facts?: Record<string, unknown>;
     set?: Record<string, unknown>;
   };
-  // The decision kept for `at` nearest before event `until` within the hand-back that began at `i` (a decision is kept
-  // once per set of facts, so an earlier one with the same facts stands for it).
+  // The decision kept for `at` nearest before event `until` within the hand-back that began at `i` (`loop_decided`, or an
+  // older ticket's `loop_shadow`, which kept the code's answer and the graph's: `runner` says which acted).
   const shadowNear = (at: LoopAt, i: number, until: number): Shadow | undefined => {
     for (let j = Math.min(until, evs.length) - 1; j >= 0; j--) {
       const e = evs[j] as Ev;
-      if (e.kind === "loop_shadow" && e.payload.at === at) return e.payload as Shadow;
+      if ((e.kind === "loop_decided" || e.kind === "loop_shadow") && e.payload.at === at) return e.payload as Shadow;
       if (j < i && e.kind === "handback_pending") break;
     }
     return undefined;

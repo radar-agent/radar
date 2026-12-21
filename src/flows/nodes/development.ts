@@ -1,14 +1,13 @@
 // The development loop's node types and the `development` workflow made of them (docs/plans/workflow-language.md,
-// "The development loop as a workflow"). A development run is one ticket's loop: the conductor starts one when a
-// ticket the workflow runs reaches todo (src/flows/loop.ts), and its nodes act on that ticket through the same
-// functions Radar's code runs the loop with (src/conductor/steps.ts, src/prs/): no node starts a worker, reviews,
-// pushes or lands any other way. The worker itself is the conductor's, as for every ticket: `core/work` waits for its
-// hand-back. The nodes that read the change (checks, the review gate, delivering it) act inside that hand-back, while
-// the worker still holds the checkout and its claim; the others act on the engine's passes.
+// "The development loop as a workflow"). A development run is one ticket's loop: every development ticket gets one
+// (src/flows/loop.ts), and its nodes act on that ticket through Radar's steps (src/conductor/steps.ts, src/prs/): no
+// node starts a worker, reviews, pushes or lands any other way. The worker itself is the conductor's, as for every
+// ticket: `core/work` waits for its hand-back. The nodes that read the change (checks, the review gate, delivering
+// it) act inside that hand-back, while the worker still holds the checkout and its claim; the others act on the
+// engine's passes.
 //
 // Each node's params are its limits, today's values by default; a param left unset follows the person's setting that
-// mirrors it (gateScope, stepBackSkip, prOpen, prShepherdOn), as the code does. Every decision a node makes is also
-// answered by the code's rule beside it, so `radar flow shadow` keeps comparing the two.
+// mirrors it (gateScope, stepBackSkip, prOpen, prShepherdOn). Every decision a node makes is kept (`loop_decided`).
 
 import { type TSchema, Type } from "typebox";
 import { event } from "../../data/db.ts";
@@ -200,9 +199,9 @@ export const ticketReadyNode = node({
   kind: "trigger",
   title: "A ticket is ready",
   summary:
-    "Where a development workflow starts: the conductor starts one run per ticket that reaches todo, when the switch says the workflow runs its loop.",
+    "Where a development workflow starts: every development ticket (a build in a repo, or a PR's round) gets one run, when it's queued, hands back, or its followed PR needs a round.",
   keywords: ["development", "ticket", "conductor", "loop"],
-  use: "As the trigger of a development workflow (the one a stream or repo runs its tickets' loop with). It never fires by itself: the conductor starts its runs.",
+  use: "As the trigger of a development workflow (the one a stream or repo runs its tickets' loop with). It never fires by itself: Radar starts its runs.",
   examples: [{ about: "the loop's start", node: { type: `${TICKET_READY}@1` } }],
   params: Type.Object({}, { additionalProperties: false }),
   outputs: [
@@ -210,7 +209,7 @@ export const ticketReadyNode = node({
     { name: "lands", type: "bool", about: "whether its work lands locally rather than opening a PR" },
     { name: "pr", type: "bool", about: "whether its PR is open already: the run follows it rather than building" },
   ],
-  outcomes: [{ name: "fired", about: "the conductor started the ticket's loop" }],
+  outcomes: [{ name: "fired", about: "Radar started the ticket's loop" }],
   effects: ["reads"],
   trigger: {},
 });
@@ -464,13 +463,13 @@ export const prWatchNode = node({
   ],
   effects: ["reads"],
   validate: needsTicket,
-  start: (x) => watch(x, x.now) ?? { job: { waiting: "pr", since: x.now } },
-  poll: (x, job) => watch(x, Number(job.since ?? 0)),
+  start: (x) => watch(x) ?? { job: { waiting: "pr" } },
+  poll: (x) => watch(x),
 });
 
-/** What the PR's latest read says, once the follower has read it since the watch began (`since`): findings read before a
- *  round's push are that round's. */
-function watch(x: ExecCtx, since: number): Ended | null {
+/** What the PR's latest read says, once the follower has decided on a full read since the ticket's last run ended:
+ *  findings decided before a round ended are that round's, and a read that found nothing changed decides nothing. */
+function watch(x: ExecCtx): Ended | null {
   const id = ticketOf(x);
   const t = id ? getTicket(x.db, id) : null;
   if (!t || t.status === "cancelled") return { outcome: "closed", error: "its ticket was cancelled" };
@@ -485,7 +484,7 @@ function watch(x: ExecCtx, since: number): Ended | null {
   if (row.state === "MERGED") return { outcome: "merged", outputs: { ...pr, findings: 0 } };
   if (row.state === "CLOSED") return { outcome: "closed", outputs: { ...pr, findings: 0 } };
   const s = prStatus(row);
-  if (!row.shepherd || !s?.items.length || s.readAt <= since || openStepBack(x.db, row.key)) return null;
+  if (!row.shepherd || !s?.items.length || s.hold || (s.decidedAfter ?? 0) < t.claim_epoch || openStepBack(x.db, row.key)) return null;
   if (!roundCanQueue(x.db, row, s.snap) || t.status === "todo") return null;
   return { outcome: "findings", outputs: { ...pr, findings: s.items.length } };
 }
@@ -588,7 +587,7 @@ export const DEVELOPMENT_DOC: Doc = {
   radar: FORMAT,
   title: "The development loop",
   about:
-    "How a ticket becomes landed or merged work: its worker builds, Radar's checks and the review gate read each hand-back, then it lands locally or opens a PR, and the PR gets rounds until it merges. The conductor starts a run of it for each ticket that reaches todo; change a node's params to change that limit for the next ticket, or its shape to change the loop.",
+    "How a ticket becomes landed or merged work: its worker builds, Radar's checks and the review gate read each hand-back, then it lands locally or opens a PR, and the PR gets rounds until it merges. A step-back on the PR waits for its decision, then the PR is followed again. Every development ticket gets a run of it; change a node's params to change that limit for the next ticket, or its shape to change the loop.",
   nodes: {
     ticket: { type: `${TICKET_READY}@1` },
     start: {
@@ -662,16 +661,24 @@ export const DEVELOPMENT_DOC: Doc = {
       exits: {
         merged: ["watch.merged"],
         closed: ["watch.closed", "fix.dropped"],
-        "step-back": ["decide.finding-back", "decide.check-failing", "decide.budget", "fix.step-back"],
         held: ["fix.held", "fix.limit"],
-        again: ["fix.pushed", "fix.closed", "round.nothing"],
+        // A step-back filed: the watch waits while it's open, then follows the PR again from its decision.
+        again: [
+          "fix.pushed",
+          "fix.closed",
+          "round.nothing",
+          "decide.finding-back",
+          "decide.check-failing",
+          "decide.budget",
+          "fix.step-back",
+        ],
       },
     },
   },
   ends: {
     landed: ["build.landed"],
     merged: ["pr.merged"],
-    "stepped-back": ["build.step-back", "pr.step-back"],
+    "stepped-back": ["build.step-back"],
     held: ["build.held", "build.limit", "pr.held", "pr.limit"],
     closed: ["build.closed"],
     dropped: ["build.dropped", "pr.closed"],

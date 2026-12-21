@@ -19,10 +19,9 @@ export type When = Static<typeof When>;
 export const Rule = Type.Object({ role: Type.String(), when: Type.Optional(When) });
 export type Rule = Static<typeof Rule>;
 
-/** Who runs the development loop for the workflow's streams and repos, and which development workflow (a flow) its
- *  tickets run; unset: the next workflow that says, else the graph and `development`. */
+/** Which development workflow (a flow) the workflow's streams' and repos' tickets run; unset: the next workflow that
+ *  says, else `development`. A `mode` kept by an older version is ignored. */
 export const Loop = Type.Object({
-  mode: Type.Optional(Type.Union([Type.Literal("code"), Type.Literal("shadow"), Type.Literal("graph")])),
   development: Type.Optional(Type.String()),
 });
 export type Loop = Static<typeof Loop>;

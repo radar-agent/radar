@@ -40,7 +40,7 @@ import { checkChange, escalate, movesUp, routeOfRun, specOf } from "./small.ts";
 export const gateReviewers: { make: (c: WorkerCtx, t: Ticket, limits?: LoopLimits<"gate">) => Reviewers } = { make: realReviewers };
 
 /** Where a workflow node decides, for each of the loop's decisions a step makes (a review's blocked round asks the
- *  checks' rule too). Undefined: the code's own limits. */
+ *  checks' rule too). Undefined: today's limits. */
 export type StepGraph = (at: LoopAt) => GraphAt | undefined;
 
 /** The ticket and repo a hand-back is of, while its claim is the place's. */
@@ -236,17 +236,14 @@ export function deliverStep(
   return { delivered: opened.why && !opened.why.startsWith("none:") ? "failed" : "none" };
 }
 
-/** The code's steps in order on a gated hand-back: checks, review, then delivering, and landing when the lead lands it.
- *  Returns false when there was nothing to do (the claim moved on before it got there). */
-export function runGate(c: WorkerCtx, p: LoopPlace): boolean {
-  const checks = checksStep(c, p);
-  if (checks === "lost") return false;
-  if (checks !== "passed") return true;
-  if (reviewStep(c, p) !== "pass") return true;
-  const d = deliverStep(c, p);
-  if (d.delivered === "local" && d.lands?.by === "lead")
-    landPassed(c, p.ticket, findRepo(c.db, getTicket(c.db, p.ticket)?.repo ?? "") as Repo, d.lands.from);
-  return true;
+/** A gated hand-back no runner of the loop settled (none is loaded, or its run couldn't take it): nothing checks,
+ *  reviews or delivers it, so it waits in review for the person, saying why, and the lead hears (`loop_unsettled`). */
+export function unsettled(c: WorkerCtx, p: LoopPlace, why: string): void {
+  if (!placed(c, p)) return;
+  handOn(c, p, "review", {
+    handoff: `${p.handoff}\n\n## Not checked, reviewed or delivered\n${why}. Nothing was pushed or landed. Once the development loop runs again, queue it (\`radar status ${p.ticket} todo\`) and its worker hands the same change back through it.`,
+  });
+  event(c.db, "radar", "loop_unsettled", p.ticket, { epoch: p.epoch, why: why.slice(0, 1000) });
 }
 
 /** Each conductor pass: a ticket waiting in review because no reviewer could run goes back to its worker once one can,
@@ -275,9 +272,6 @@ export function retryWaitingReviews(c: WorkerCtx): string[] {
   }
   return queued;
 }
-
-/** Rebase rounds a ticket gets when its passed work doesn't apply on its trunk, before the lead takes it. */
-export const LAND_ROUNDS = LOOP_DEFAULTS.land.rounds;
 
 /** Local work that passed review, where land_by is the lead's: Radar lands it on its trunk at once, and fast-forwards
  *  the remote's trunk when the repo's trunk_push allows. Work that doesn't apply goes back to its worker to rebase

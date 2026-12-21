@@ -24,7 +24,13 @@ export type PrStatus = {
   unworked?: Item[];
   settled: boolean;
   waiting: string;
+  /** Why no round starts on its items now (a decision waited on, nothing beyond its base); unset: one may. */
+  hold?: string;
+  /** When it was last read; a read that found nothing changed moves only this. */
   readAt: number;
+  /** The last run of its ticket that had ended when a full read last decided on its items (0: none). A decision
+   *  made before a round ended is that round's to answer; a read that found nothing changed decides nothing. */
+  decidedAfter?: number;
   asked?: boolean;
   awaits?: Awaits;
   rereview?: { reviewer: string; requested: boolean }[];

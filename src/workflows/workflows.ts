@@ -49,8 +49,8 @@ export type WorkflowInput = {
   stages?: Record<string, Rule[]>;
   clear?: string[];
   off?: boolean;
-  /** The development loop's switch and workflow for its streams and repos; a field set to null goes back to unset. */
-  loop?: { mode?: Loop["mode"] | null; development?: string | null };
+  /** The development workflow for its streams and repos; null goes back to unset. */
+  loop?: { development?: string | null };
 };
 
 /** The parts of a workflow a version keeps. */
@@ -62,7 +62,7 @@ const bodyOf = (w: Body): Body => ({
   repos: w.repos,
   stages: w.stages,
   off: w.off,
-  loop: w.loop ?? {},
+  loop: w.loop?.development ? { development: w.loop.development } : {},
 });
 
 export const getWorkflow = (db: Db, name: string): Workflow | null => getRow(db, name) ?? null;
@@ -159,31 +159,18 @@ export function setWorkflow(db: Db, home: Home, actor: Actor, name: string, inpu
   return write(db, actor, name, body, why.trim(), was);
 }
 
-/** The loop's switch after a change: each field given replaces it, null drops it. */
+/** The loop's choice after a change: a workflow given replaces it, null drops it. */
 function loopOf(was: Loop, change: WorkflowInput["loop"]): Loop {
-  const out: Loop = { ...was };
-  for (const k of ["mode", "development"] as const) {
-    const v = change?.[k];
-    if (v === undefined) continue;
-    if (v === null) delete out[k];
-    else (out as Record<string, unknown>)[k] = v;
-  }
-  return out;
+  const v = change?.development;
+  if (v === null) return {};
+  if (v !== undefined) return { development: v };
+  return was.development ? { development: was.development } : {};
 }
 
-/** The development loop's switch for this work: the most specific workflow that sets each of its fields. */
-export function loopChoiceFor(
-  db: Db,
-  q: { stream: string | null; repo: string | null },
-): { mode?: Loop["mode"]; workflow?: string; by?: string } | null {
-  const ws = workflowsFor(db, q);
-  const m = ws.find((w) => w.loop?.mode);
-  const d = ws.find((w) => w.loop?.development);
-  if (!m && !d) return null;
-  return {
-    ...(m?.loop.mode ? { mode: m.loop.mode, by: `workflow ${m.name}` } : {}),
-    ...(d?.loop.development ? { workflow: d.loop.development } : {}),
-  };
+/** The development workflow for this work: the most specific workflow that names one. */
+export function loopChoiceFor(db: Db, q: { stream: string | null; repo: string | null }): { workflow: string; by: string } | null {
+  const d = workflowsFor(db, q).find((w) => w.loop?.development);
+  return d?.loop.development ? { workflow: d.loop.development, by: `workflow ${d.name}` } : null;
 }
 
 function write(db: Db, actor: Actor, name: string, body: Body, why: string, was: Workflow | null): Workflow {

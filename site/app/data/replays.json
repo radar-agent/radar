@@ -218,263 +218,263 @@
       }
     ]
   },
-  "shadow": {
+  "compare": {
     "2": [
       {
         "pr": "Saved carts on every device",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Saved carts on every device",
         "round": 2,
-        "code": "round",
-        "graph": "budget"
+        "live": "round",
+        "version": "budget"
       },
       {
         "pr": "Retry failed card payments",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Retry failed card payments",
         "round": 2,
-        "code": "round",
-        "graph": "budget"
+        "live": "round",
+        "version": "budget"
       },
       {
         "pr": "Retry failed card payments",
         "round": 3,
-        "code": "check-failing",
-        "graph": "check-failing"
+        "live": "check-failing",
+        "version": "check-failing"
       },
       {
         "pr": "Search by product code",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Gift messages at checkout",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Gift messages at checkout",
         "round": 2,
-        "code": "finding-back",
-        "graph": "finding-back"
+        "live": "finding-back",
+        "version": "finding-back"
       },
       {
         "pr": "Faster order history",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Faster order history",
         "round": 2,
-        "code": "round",
-        "graph": "budget"
+        "live": "round",
+        "version": "budget"
       },
       {
         "pr": "Faster order history",
         "round": 3,
-        "code": "budget",
-        "graph": "budget"
+        "live": "budget",
+        "version": "budget"
       },
       {
         "pr": "VAT on invoices, per country",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "VAT on invoices, per country",
         "round": 2,
-        "code": "round",
-        "graph": "budget"
+        "live": "round",
+        "version": "budget"
       },
       {
         "pr": "VAT on invoices, per country",
         "round": 3,
-        "code": "budget",
-        "graph": "budget"
+        "live": "budget",
+        "version": "budget"
       }
     ],
     "3": [
       {
         "pr": "Saved carts on every device",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Saved carts on every device",
         "round": 2,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Retry failed card payments",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Retry failed card payments",
         "round": 2,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Retry failed card payments",
         "round": 3,
-        "code": "check-failing",
-        "graph": "check-failing"
+        "live": "check-failing",
+        "version": "check-failing"
       },
       {
         "pr": "Search by product code",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Gift messages at checkout",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Gift messages at checkout",
         "round": 2,
-        "code": "finding-back",
-        "graph": "finding-back"
+        "live": "finding-back",
+        "version": "finding-back"
       },
       {
         "pr": "Faster order history",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Faster order history",
         "round": 2,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Faster order history",
         "round": 3,
-        "code": "budget",
-        "graph": "budget"
+        "live": "budget",
+        "version": "budget"
       },
       {
         "pr": "VAT on invoices, per country",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "VAT on invoices, per country",
         "round": 2,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "VAT on invoices, per country",
         "round": 3,
-        "code": "budget",
-        "graph": "budget"
+        "live": "budget",
+        "version": "budget"
       }
     ],
     "4": [
       {
         "pr": "Saved carts on every device",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Saved carts on every device",
         "round": 2,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Retry failed card payments",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Retry failed card payments",
         "round": 2,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Retry failed card payments",
         "round": 3,
-        "code": "check-failing",
-        "graph": "check-failing"
+        "live": "check-failing",
+        "version": "check-failing"
       },
       {
         "pr": "Search by product code",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Gift messages at checkout",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Gift messages at checkout",
         "round": 2,
-        "code": "finding-back",
-        "graph": "finding-back"
+        "live": "finding-back",
+        "version": "finding-back"
       },
       {
         "pr": "Faster order history",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Faster order history",
         "round": 2,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "Faster order history",
         "round": 3,
-        "code": "budget",
-        "graph": "round"
+        "live": "budget",
+        "version": "round"
       },
       {
         "pr": "VAT on invoices, per country",
         "round": 1,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "VAT on invoices, per country",
         "round": 2,
-        "code": "round",
-        "graph": "round"
+        "live": "round",
+        "version": "round"
       },
       {
         "pr": "VAT on invoices, per country",
         "round": 3,
-        "code": "budget",
-        "graph": "round"
+        "live": "budget",
+        "version": "round"
       }
     ]
   },

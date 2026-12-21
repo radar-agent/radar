@@ -528,7 +528,7 @@ The next task Radar starts runs on that version. Tasks already under way finish 
 Each task gets a run of its own, started when the task is first claimed. The run is two loops:
 
 - **The build loop**: `work` waits for the agent to hand its code back. Then `checks` runs Radar's checks, `review` runs the review gate, and `deliver` opens the pull request. For work that lands locally, `land` puts it onto its base. A failed check or a blocked review goes back to `work` for another round.
-- **The pull request loop**: `watch` waits for the pull request to change. When there's something a round can fix, `decide` chooses another round or a step-back, and `round` queues it. The round's own work, checks, review and push run in `fix`. The loop ends when the pull request merges or closes.
+- **The pull request loop**: `watch` waits for the pull request to change. When there's something a round can fix, `decide` chooses another round or a step-back, and `round` queues it. The round's own work, checks, review and push run in `fix`. After a step-back, `watch` waits for its decision, then follows the pull request again. The loop ends when the pull request merges or closes.
 
 The nodes do exactly what Radar's code does, through the same code. They start agents, review changes, push and land the same way.
 
@@ -560,54 +560,38 @@ The round's own nodes in `fix` (`round-checks`, `round-review`, `push`) take the
 
 On a pull request, only rounds a model ran count toward the round limit. A round run by a script role, such as a rebase, doesn't count. Nor does a round you or Radar queued by hand.
 
-### Who runs the loop
+### Which workflow runs the loop
 
-Radar can still run the loop from its own code. You choose per workstream or repo, with a [stage rule](/docs/automation/workflows) workflow:
-
-```sh
-radar workflow set shop --repos shop --loop code --why "the code runs the shop's loop for now"
-radar workflow set shop --loop default --why "back to the workflow"
-```
-
-`--loop` takes one of these:
-
-- `graph`: a run of the development workflow does the loop. This is the default.
-- `code`: Radar's code does it.
-- `shadow`: Radar's code does it, and the development workflow answers beside it.
-
-A workstream or repo can also run its own copy of the loop. Save a copy under another name, change it, and point the workflow at it:
+Every task that builds code in a repo, and every round on a pull request, runs the loop as a run of the development workflow. A workstream or repo can run its own copy of it. Save a copy under another name, change it, and point a [stage rule](/docs/automation/workflows) workflow at it:
 
 ```sh
 radar flow show development --json > strict.json
 radar flow set development-strict --file strict.json --why "a stricter loop for the shop"
 radar workflow set shop --repos shop --development development-strict --why "the shop's own loop"
+radar workflow set shop --development default --why "back to the shipped loop"
 ```
 
-A task keeps the choice it had when it was first claimed. A change applies to tasks claimed after it. Tasks Radar had already started before the loop moved to workflows finish on the code. To move one task now, use `radar flow loop`:
+A task keeps the workflow it had when it was first claimed. A change applies to tasks claimed after it.
+
+A task Radar was already working on when its loop had no run gets one where it is. That happens when its agent hands the work back, when it's claimed, or when its pull request needs a round. To see each task's loop, or to start one again:
 
 ```sh
-radar flow loop                 # who runs each task's loop
-radar flow loop rd-a1b2 code    # this task goes on with the code
+radar flow loop                   # each task's workflow and its run
+radar flow loop rd-a1b2 restart   # stop this task's run, and start a new one from where the task is
 ```
 
-Moving a task to the code stops its run. The task stays where it is, and the code goes on from there. Sometimes a run gets stuck, or the chosen workflow can't run tasks. A workflow can run them when it starts from `core/ticket-ready` and has a `core/work` node. In either case the code runs the task instead and records why.
+Restarting helps when a run is stuck. If the chosen workflow can't run tasks, Radar runs the shipped `development` instead and records why. A workflow can run tasks when it starts from `core/ticket-ready` and has a `core/work` node.
 
-### Check the workflow against the code
+### See what the loop decided
 
-While Radar's code can still run the loop, every decision gets two answers. When the workflow runs the loop, the code's rule answers beside it. When the code runs it, the workflow answers beside it. `radar flow shadow` shows both, and every place they differ:
-
-```sh
-radar flow shadow --days 14
-```
-
-A decision is recorded once for each new set of facts. A pull request read again with nothing new isn't a new decision. Decisions come from:
+Radar records each decision the loop makes, with the facts it decided on and the limit it used. A pull request read again with nothing new isn't a new decision. Decisions come from:
 
 - **Radar's checks**: each time a change fails them.
 - **The review gate**: each time a review blocks. A review that passes decides nothing, so it isn't counted.
 - **A pull request**: each time Radar reads it after a round, whether to run another round or step back.
 - **Landing**: each time work doesn't apply cleanly, whether to run a rebase round.
 
-`radar flow shadow --json` lists every decision. Each has the task, the node, the facts, both answers, and which one ran the loop.
+`radar flow why <run>` shows a run's path: each node, and how it ended. `radar flow numbers development` counts every node's outcomes across runs.
 
 To see what a changed version would have done with a real task, dry-run it on that task's history:
 
@@ -615,7 +599,11 @@ To see what a changed version would have done with a real task, dry-run it on th
 radar flow dry-run development --ticket rd-a1b2
 ```
 
-The dry run hands each node what that task's loop actually did, in order. Each decision is made again with the version's own limits, on the facts the task's loop decided on. The dry run says whether the version walks the same path, and where it would leave it. A task run with `--loop code` keeps no decisions, so its outcomes are taken as they were. Nothing is run or sent. `radar flow numbers development` and `radar flow why <run>` read the loop's runs like any other workflow's.
+The dry run hands each node what that task's loop actually did, in order. Each decision is made again with the version's own limits, on the facts the task's loop decided on. The dry run says whether the version walks the same path, and where it would leave it. Nothing is run or sent.
+
+### When nothing runs the loop
+
+The loop runs in the flows module. Without it, nothing checks, reviews or delivers an agent's work. A task an agent hands back waits for you in review, marked as unchecked, and Radar only reads pull requests. `radar doctor` warns about this.
 
 ### Use the loop's nodes elsewhere
 
@@ -623,7 +611,7 @@ The loop's node types work in other workflows too. Each one acts on a task, so t
 
 ### When Radar saves it
 
-Radar saves the development workflow the first time the conductor runs. If your `development` is the earlier one that only ran in shadow, Radar saves the new one as its next version. It goes live unless you locked the workflow. If you wrote your own `development`, Radar leaves it alone.
+Radar saves the development workflow the first time the conductor runs. If your `development` is an earlier version Radar shipped, Radar saves the new one as its next version. It goes live unless you locked the workflow. If you wrote your own `development`, Radar leaves it alone.
 
 ## Workflows in the old step format
 
@@ -631,7 +619,7 @@ Workflows saved in the older step format are converted the first time the conduc
 
 ## What workflows don't do yet
 
-- After a pull request steps back, the task's run ends, and Radar's code follows the pull request until the task is queued again. Stage rules still choose the loop's roles.
+- Stage rules still choose the loop's roles.
 - Slack and Intercom messages arrive when Radar next reads the service, not through their own webhooks. Each service's schedule is on the **Services** page.
 - The canvas lays itself out. You can't move nodes by hand, and positions aren't saved.
 

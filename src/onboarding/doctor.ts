@@ -15,6 +15,7 @@ import { moduleStatus, point } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
 import { git } from "../pool/git.ts";
 import { health, listRepos, type PoolCtx, reclaimBorrowed, releaseSlot, repairSlot, slotsOf } from "../pool/pool.ts";
+import { loopRuns } from "../tasks/loop.ts";
 import { prerequisites } from "./onboarding.ts";
 
 /** A module's checks (each a line: whether it's a problem, what it found, how to fix it). */
@@ -41,6 +42,11 @@ export function doctor(c: AttendedCtx, fix: boolean, write: (line: string) => vo
     );
   }
   for (const m of moduleStatus().skipped) say(true, `module ${m.id} isn't loaded: ${m.why}`);
+  if (loopRuns()) say(false, "the development loop runs");
+  else {
+    say(true, "nothing runs the development loop: workers' hand-backs wait in review unchecked, and PRs are only read");
+    write("    fix: load a module that runs it (the flows module, src/cli/modules.ts), so work is checked, reviewed and delivered\n");
+  }
   for (const check of DOCTOR_CHECKS.list()) {
     let lines: { bad: boolean; what: string; fix?: string }[];
     try {

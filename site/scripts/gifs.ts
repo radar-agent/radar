@@ -1,7 +1,7 @@
 // The README's animations, recorded from the site's own interactive components, so they show what the site shows:
 //
 //   pnpm --dir site dev                      # in another terminal
-//   pnpm --dir site gifs [--url http://localhost:5173] [--only replay,shadow] [--out <dir>]
+//   pnpm --dir site gifs [--url http://localhost:5173] [--only replay,compare] [--out <dir>]
 //
 // Each GIF is one component on the landing page (found by its data-capture attribute), driven on Playwright's fake
 // clock: the page's timers move only when the script moves them, so every frame is the same on every machine. Frames
@@ -201,8 +201,8 @@ const SHOTS: Record<string, Shot> = {
     }
     return rec;
   },
-  async shadow(page) {
-    const el = await open(page, "shadow");
+  async compare(page) {
+    const el = await open(page, "compare");
     const rec = new Recorder(page, el);
     await rec.snap(2200);
     for (const [v, ms] of [
@@ -210,8 +210,8 @@ const SHOTS: Record<string, Shot> = {
       ["4", 3200],
       ["3", 2200],
     ] as const) {
-      await el.locator("#shadow-limit").fill(v);
-      await el.locator("#shadow-limit").blur();
+      await el.locator("#compare-limit").fill(v);
+      await el.locator("#compare-limit").blur();
       await settle(page, 400);
       await rec.snap(ms);
     }

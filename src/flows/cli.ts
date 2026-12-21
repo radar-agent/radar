@@ -8,14 +8,13 @@ import { bool, flag, need, UsageError } from "../cli/args.ts";
 import { defineCommand } from "../cli/command.ts";
 import { out } from "../cli/output.ts";
 import { isPerson } from "../lib/actor.ts";
-import { local, nowMs } from "../lib/time.ts";
+import { local } from "../lib/time.ts";
 import { DocError, parseDoc } from "../lib/workflow-doc.ts";
 import { problemText } from "../nodes/check.ts";
 import { eventType, eventTypes } from "../nodes/events.ts";
 import { diffDocs, parseOps } from "../nodes/ops.ts";
 import { newestType, nodeType, nodeTypes, parseTypeRef, readNodeSources } from "../nodes/types.ts";
 import { viewDoc } from "../nodes/view.ts";
-import { LOOP_MODES, type LoopMode } from "../tasks/loop.ts";
 import * as execs from "./data/wf-execs.ts";
 import * as inbox from "./data/wf-inbox.ts";
 import type { RunRow } from "./data/wf-runs.ts";
@@ -24,11 +23,9 @@ import { open as openTry, of as triesOf } from "./data/wf-tries.ts";
 import { dryRun, dryRunText } from "./dry-run.ts";
 import { syncInbox } from "./events.ts";
 import { guideText, typeJson, typesText, typeText } from "./guide.ts";
-import { loopRows, loopWords, setTicketLoop } from "./loop.ts";
-import { DEVELOPMENT } from "./nodes/development.ts";
+import { loopRows, restartLoop } from "./loop.ts";
 import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
 import { resumeRun, runNow, startRun, stopRun } from "./run.ts";
-import { shadowByNode, shadowNodesText, shadowReport, shadowText } from "./shadow.ts";
 import { STARTERS, starter } from "./starters.ts";
 import {
   checkDoc,
@@ -468,10 +465,7 @@ export const flowNumbers = defineCommand({
     const days = Number(flag(a, "days") ?? 30);
     const live = liveVersion(c.db, name, version);
     const n = numbersOf(c.db, name, live?.doc ?? null, { days, ...(version !== undefined ? { version } : {}) });
-    // The development workflow decides in shadow beside the loop's code: its decisions are its only numbers so far.
-    const shadow = name === DEVELOPMENT ? shadowByNode(shadowReport(c.db, nowMs() - days * 86_400_000), version) : [];
-    if (bool(a, "json")) return out(JSON.stringify(shadow.length ? { ...n, shadow } : n, null, 2));
-    return out([numbersText(n), shadowNodesText(shadow, days)].filter(Boolean).join("\n\n"));
+    return out(bool(a, "json") ? JSON.stringify(n, null, 2) : numbersText(n));
   },
 });
 
@@ -505,47 +499,33 @@ export const flowWhy = defineCommand({
   },
 });
 
-export const flowShadow = defineCommand({
-  name: "flow shadow",
-  group: G,
-  flags: ["days", "json"],
-  help: "radar flow shadow [--days 14] [--json]          the development loop's decisions beside what the development workflow would choose",
-  context: CTX,
-  tool: {
-    doc: "The development loop in shadow: each decision Radar's code made (checks, the review gate, a PR's step-back, landing) beside what the live development workflow's params would have chosen, with every difference. Use before changing the development workflow, and to see what a changed limit would have done.",
-    params: Type.Object({ days: Type.Optional(Type.String()) }),
-  },
-  run: (c, a) => {
-    const days = num(flag(a, "days"), "--days") ?? 14;
-    const r = shadowReport(c.db, nowMs() - days * 86_400_000);
-    return out(bool(a, "json") ? JSON.stringify(r, null, 2) : shadowText(r, days));
-  },
-});
-
 export const flowLoop = defineCommand({
   name: "flow loop",
   group: G,
   flags: ["json"],
-  help: "radar flow loop [<ticket> [graph|shadow|code]] [--json]   who runs each ticket's development loop, or switch one ticket's",
+  help: "radar flow loop [<ticket> [restart]] [--json]   each ticket's development loop: its workflow and its run; restart starts one again from where the ticket is",
   context: CTX,
   tool: {
-    doc: "Who runs each ticket's development loop: the graph (a run of its development workflow), the code, or the code with the workflow compared in shadow. With a ticket and a mode, switches that ticket: to code mid-flight stops its run and the code goes on from where the ticket is. New tickets follow radar workflow set --loop.",
-    params: Type.Object({ ticket: Type.Optional(Type.String()), mode: Type.Optional(Type.String()) }),
-    pos: ["ticket", "mode"],
+    doc: "Each ticket's development loop: the development workflow it runs (chosen at its first claim by radar workflow set --development) and its current run. With a ticket and restart: its run (running or stuck) stops, and a new one starts on the workflow's live version from where the ticket is.",
+    params: Type.Object({ ticket: Type.Optional(Type.String()), action: Type.Optional(Type.String()) }),
+    pos: ["ticket", "action"],
   },
   run: (c, a) => {
-    const [id, mode] = a.pos;
-    if (id && mode) {
-      if (!(LOOP_MODES as readonly string[]).includes(mode)) throw new UsageError(`graph, shadow or code, not "${mode}"`);
-      const r = setTicketLoop(c, id, mode as LoopMode, c.actor);
-      return out(`${id}'s loop: ${loopWords(r.mode)}${r.run ? ` (run ${r.run})` : ""}.\n`);
+    const [id, action] = a.pos;
+    if (id && action) {
+      if (action !== "restart") throw new UsageError(`radar flow loop <ticket> restart, not "${action}"`);
+      const run = restartLoop(c, id, c.actor);
+      return out(
+        run
+          ? `${id}'s loop starts again: run ${run.id}.\n`
+          : `${id}'s loop stopped; no run could start (radar flow check ${loopRows(c.db).find((r) => r.ticket === id)?.workflow ?? "development"}).\n`,
+      );
     }
     const rows = loopRows(c.db).filter((r) => !id || r.ticket === id);
     if (bool(a, "json")) return out(JSON.stringify(rows, null, 2));
-    if (!rows.length)
-      return out(id ? `${id} has no development loop pinned yet: it pins when first claimed.\n` : "No ticket's loop pinned yet.\n");
+    if (!rows.length) return out(id ? `${id} has no development loop yet: it gets one when first claimed.\n` : "No ticket's loop yet.\n");
     return out(
-      `${rows.map((r) => `  ${r.ticket.padEnd(10)} ${loopWords(r.mode).padEnd(22)} ${r.workflow}${r.run ? `  run ${r.run} (${r.status})` : ""}${r.why ? `\n${" ".repeat(13)}${r.why}` : ""}`).join("\n")}\n`,
+      `${rows.map((r) => `  ${r.ticket.padEnd(10)} ${r.workflow.padEnd(16)}${r.run ? `  run ${r.run} (${r.status})` : "  no run"}${r.why ? `\n${" ".repeat(13)}${r.why}` : ""}`).join("\n")}\n`,
     );
   },
 });
@@ -807,7 +787,6 @@ export const FLOW_COMMANDS = [
   flowNumbers,
   flowWhy,
   flowDryRun,
-  flowShadow,
   flowLoop,
   flowStart,
   flowRuns,
