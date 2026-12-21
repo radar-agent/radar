@@ -15,6 +15,7 @@ import { eventType, eventTypes } from "../nodes/events.ts";
 import { diffDocs, parseOps } from "../nodes/ops.ts";
 import { newestType, nodeType, nodeTypes, parseTypeRef, readNodeSources } from "../nodes/types.ts";
 import { viewDoc } from "../nodes/view.ts";
+import { LOOP_MODES, type LoopMode } from "../tasks/loop.ts";
 import * as execs from "./data/wf-execs.ts";
 import * as inbox from "./data/wf-inbox.ts";
 import type { RunRow } from "./data/wf-runs.ts";
@@ -23,6 +24,7 @@ import { open as openTry, of as triesOf } from "./data/wf-tries.ts";
 import { dryRun, dryRunText } from "./dry-run.ts";
 import { syncInbox } from "./events.ts";
 import { guideText, typeJson, typesText, typeText } from "./guide.ts";
+import { loopRows, loopWords, setTicketLoop } from "./loop.ts";
 import { DEVELOPMENT } from "./nodes/development.ts";
 import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
 import { resumeRun, runNow, startRun, stopRun } from "./run.ts";
@@ -520,18 +522,47 @@ export const flowShadow = defineCommand({
   },
 });
 
+export const flowLoop = defineCommand({
+  name: "flow loop",
+  group: G,
+  flags: ["json"],
+  help: "radar flow loop [<ticket> [graph|shadow|code]] [--json]   who runs each ticket's development loop, or switch one ticket's",
+  context: CTX,
+  tool: {
+    doc: "Who runs each ticket's development loop: the graph (a run of its development workflow), the code, or the code with the workflow compared in shadow. With a ticket and a mode, switches that ticket: to code mid-flight stops its run and the code goes on from where the ticket is. New tickets follow radar workflow set --loop.",
+    params: Type.Object({ ticket: Type.Optional(Type.String()), mode: Type.Optional(Type.String()) }),
+    pos: ["ticket", "mode"],
+  },
+  run: (c, a) => {
+    const [id, mode] = a.pos;
+    if (id && mode) {
+      if (!(LOOP_MODES as readonly string[]).includes(mode)) throw new UsageError(`graph, shadow or code, not "${mode}"`);
+      const r = setTicketLoop(c, id, mode as LoopMode, c.actor);
+      return out(`${id}'s loop: ${loopWords(r.mode)}${r.run ? ` (run ${r.run})` : ""}.\n`);
+    }
+    const rows = loopRows(c.db).filter((r) => !id || r.ticket === id);
+    if (bool(a, "json")) return out(JSON.stringify(rows, null, 2));
+    if (!rows.length)
+      return out(id ? `${id} has no development loop pinned yet: it pins when first claimed.\n` : "No ticket's loop pinned yet.\n");
+    return out(
+      `${rows.map((r) => `  ${r.ticket.padEnd(10)} ${loopWords(r.mode).padEnd(22)} ${r.workflow}${r.run ? `  run ${r.run} (${r.status})` : ""}${r.why ? `\n${" ".repeat(13)}${r.why}` : ""}`).join("\n")}\n`,
+    );
+  },
+});
+
 export const flowDryRun = defineCommand({
   name: "flow dry-run",
   group: G,
-  flags: ["version", "replay", "assume", "input", "title", "json"],
-  help: "radar flow dry-run <name> [--version n] [--replay <run>] [--assume node=outcome]… [--input k=v]…   the path a version takes, with nothing filed, asked, run or sent",
+  flags: ["version", "replay", "ticket", "assume", "input", "title", "json"],
+  help: "radar flow dry-run <name> [--version n] [--replay <run> | --ticket <id>] [--assume node=outcome]… [--input k=v]…   the path a version takes, with nothing filed, asked, run or sent",
   context: CTX,
   tool: {
-    doc: "Run a version (the newest unless given) with every node that reaches outside Radar ended at once: by what it ended by in a replayed run, by an assumed outcome, or by its first result. Shows the path a change would take before it spends anything.",
+    doc: "Run a version (the newest unless given) with every node that reaches outside Radar ended at once: by what it ended by in a replayed run, by what a ticket's development loop did (its events, whoever ran it), by an assumed outcome, or by its first result. Shows the path a change would take before it spends anything; with a ticket, whether a development workflow walks the path that ticket took.",
     params: Type.Object({
       name: Type.String(),
       version: Type.Optional(Type.String()),
       replay: Type.Optional(Type.String()),
+      ticket: Type.Optional(Type.String()),
       assume: Type.Optional(Type.Array(Type.String())),
     }),
     pos: ["name"],
@@ -544,6 +575,7 @@ export const flowDryRun = defineCommand({
       dryRun(c, c.actor, name, {
         ...(version !== undefined ? { version } : {}),
         ...(replay ? { replay } : {}),
+        ...(flag(a, "ticket") ? { ticket: flag(a, "ticket") as string } : {}),
         assume: pairs(a, "assume"),
         input: pairs(a, "input"),
         ...(flag(a, "title") ? { title: flag(a, "title") as string } : {}),
@@ -776,6 +808,7 @@ export const FLOW_COMMANDS = [
   flowWhy,
   flowDryRun,
   flowShadow,
+  flowLoop,
   flowStart,
   flowRuns,
   flowRun,

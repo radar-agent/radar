@@ -3,11 +3,11 @@
 // counts rounds only against it, so a PR waiting on a person (a re-review) or on the merge queue is never "not
 // converging". Pure: no database, no forge.
 
-import type { PrSnap, Review, Thread } from "../forge/forge.ts";
+import type { PrSnap, QueueRemoval, Review, Thread } from "../forge/forge.ts";
 import { fails } from "../forge/forge.ts";
 import type { Config, ShepherdTrigger } from "../lib/config.ts";
 
-export type Item = { key: string; kind: "conflict" | "behind" | "check" | "thread" | "review"; text: string; fp?: string };
+export type Item = { key: string; kind: "conflict" | "behind" | "check" | "thread" | "review" | "queue"; text: string; fp?: string };
 /** A conflict with the base the git host doesn't see, found by a module (PR_CLASHES): the two merge cleanly, but can't
  *  both go as they are (a migration that now sorts before one the base gained). `key` names it, stable while it stands. */
 export type Clash = { key: string; text: string };
@@ -19,9 +19,20 @@ export const conflicts = (p: Read): boolean => p.mergeable === "CONFLICTING" || 
 /** What became of each finding handed to rounds, by item key (the `pr_items` table). */
 export type Ledger = Map<string, { rounds: number; disposition: string | null }>;
 
-/** The shepherd trigger (prShepherdOn) a finding's kind belongs to. */
-export const triggerOf = (kind: Item["kind"]): ShepherdTrigger =>
-  kind === "check" ? "checks" : kind === "thread" || kind === "review" ? "reviews" : kind === "behind" ? "behind" : "conflicts";
+/** The shepherd trigger (prShepherdOn) a finding belongs to. A merge queue's removal is a conflict's when it didn't
+ *  merge with what was ahead of it, and a check's otherwise. */
+export const triggerOf = (i: Pick<Item, "kind" | "fp">): ShepherdTrigger =>
+  i.kind === "queue"
+    ? i.fp?.startsWith("queue:merge_conflict")
+      ? "conflicts"
+      : "checks"
+    : i.kind === "check"
+      ? "checks"
+      : i.kind === "thread" || i.kind === "review"
+        ? "reviews"
+        : i.kind === "behind"
+          ? "behind"
+          : "conflicts";
 /** What starts a round on the PR: its own list, or the prShepherdOn setting. */
 export const triggersOf = (row: { shepherd_on: string | null }, cfg: Pick<Config, "prShepherdOn">): ShepherdTrigger[] =>
   row.shepherd_on ? (JSON.parse(row.shepherd_on) as ShepherdTrigger[]) : cfg.prShepherdOn;
@@ -50,6 +61,15 @@ export const clip = (s: string, n: number) => {
 
 /** Whether a comment or review may become work: not one the forge says came from an outside account. */
 export const counts = (c: { trusted?: boolean }) => c.trusted !== false;
+/** The merge queue's removal of the PR, while it stands and a round can act on it: the PR is out of the queue, on the
+ *  head the queue tested, and was taken out because a merge-group check failed or it didn't merge (not by hand). */
+export const queueRejected = (p: Read): QueueRemoval | null => {
+  const d = p.dequeued;
+  return d && p.state === "OPEN" && !p.queued && d.reason !== "other" && d.head === p.headSha ? d : null;
+};
+/** The merge group's checks that failed, by name. */
+export const queueFailing = (d: QueueRemoval): string[] => d.checks.filter((c) => c.state === "fail").map((c) => c.name);
+
 /** A thread's latest comment that counts: what its key follows, so a stranger's reply doesn't bring it back. */
 export const lastCounted = (t: Thread) => t.comments.filter(counts).at(-1);
 
@@ -133,6 +153,27 @@ export function workItems(p: Read, viewer: string): Item[] {
       kind: "behind",
       text: `Behind ${p.baseRef}, which must be up to date to merge: rebase onto it.`,
     });
+  const removed = queueRejected(p);
+  if (removed) {
+    // The removal is the finding, whatever head it lands on: the same reason and failing jobs again, after a round on
+    // it, is that finding coming back.
+    const failing = removed.checks.filter((c) => c.state === "fail");
+    const fp = `queue:${removed.reason}${failing.length ? `:${queueFailing(removed).sort().join(",")}` : ""}`;
+    const why =
+      removed.reason === "merge_conflict"
+        ? `it doesn't merge with ${p.baseRef} and the PRs ahead of it in the queue. Rebase onto ${p.baseRef} (never merge it in) and resolve.`
+        : `${
+            failing.length
+              ? failing
+                  .map(
+                    (c) =>
+                      `${c.name} failed on the merge group${c.url ? ` (${c.url})` : ""}${c.summary ? `: ${clip(c.summary, 400)}` : ""}`,
+                  )
+                  .join("; ")
+              : "a check failed on the merge group (the git host didn't say which)"
+          }. The merge group is this PR merged onto ${p.baseRef} with anything ahead of it: fix it here so it passes there too.`;
+    items.push({ key: `${fp}@${removed.at}`, fp, kind: "queue", text: `The merge queue removed it: ${why}` });
+  }
   for (const c of p.checks.filter(fails))
     items.push({
       key: `check:${c.name}:${p.headSha}`,
@@ -257,10 +298,10 @@ export function actionable(
     const w = where(i);
     if (w) upstream.set(i.fp?.slice("check:".length) ?? "", w);
   }
-  const due = open.filter((i) => triggers.includes(triggerOf(i.kind)) && !where(i));
+  const due = open.filter((i) => triggers.includes(triggerOf(i)) && !where(i));
   const items = p.queued ? [] : due;
   const unworked = open
-    .filter((i) => !triggers.includes(triggerOf(i.kind)) || where(i))
+    .filter((i) => !triggers.includes(triggerOf(i)) || where(i))
     .map((i) => (where(i) ? { ...i, text: `${i.text}: it fails on ${where(i)}, so no round here can fix it` } : i));
   let awaits: Awaits | null = null;
   if (p.queued) awaits = { on: "merge-queue" };

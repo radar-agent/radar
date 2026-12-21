@@ -19,10 +19,20 @@ import { allStages, stageDef } from "../tasks/stages.ts";
 import { GENERAL } from "../tasks/streams.ts";
 import { isLead } from "../tasks/tickets.ts";
 import * as versions from "./data/workflow-versions.ts";
-import { get as getRow, insert, list as listRows, patch, type Rule, remove, type When, type WorkflowRow } from "./data/workflows.ts";
+import {
+  get as getRow,
+  insert,
+  type Loop,
+  list as listRows,
+  patch,
+  type Rule,
+  remove,
+  type When,
+  type WorkflowRow,
+} from "./data/workflows.ts";
 
 export type Workflow = WorkflowRow;
-export type { Rule, When };
+export type { Loop, Rule, When };
 
 export class WorkflowError extends Error {
   override name = "WorkflowError";
@@ -39,11 +49,21 @@ export type WorkflowInput = {
   stages?: Record<string, Rule[]>;
   clear?: string[];
   off?: boolean;
+  /** The development loop's switch and workflow for its streams and repos; a field set to null goes back to unset. */
+  loop?: { mode?: Loop["mode"] | null; development?: string | null };
 };
 
 /** The parts of a workflow a version keeps. */
-type Body = Pick<Workflow, "title" | "about" | "streams" | "repos" | "stages" | "off">;
-const bodyOf = (w: Body): Body => ({ title: w.title, about: w.about, streams: w.streams, repos: w.repos, stages: w.stages, off: w.off });
+type Body = Pick<Workflow, "title" | "about" | "streams" | "repos" | "stages" | "off"> & { loop?: Loop };
+const bodyOf = (w: Body): Body => ({
+  title: w.title,
+  about: w.about,
+  streams: w.streams,
+  repos: w.repos,
+  stages: w.stages,
+  off: w.off,
+  loop: w.loop ?? {},
+});
 
 export const getWorkflow = (db: Db, name: string): Workflow | null => getRow(db, name) ?? null;
 export const listWorkflows = (db: Db): Workflow[] => listRows(db);
@@ -102,6 +122,8 @@ export function problems(db: Db, home: Home, w: Body): string[] {
       if (!conditional(r) && i < rules.length - 1) out.push(`${stage}: ${r.role} applies always, so the rules after it never would`);
     });
   }
+  if (w.loop?.development !== undefined && !/^[a-z][a-z0-9-]{0,39}$/.test(w.loop.development))
+    out.push(`the development workflow ${w.loop.development} isn't a workflow's name (radar flow)`);
   for (const s of w.streams) if (s !== GENERAL && !streamsTable.exists(db, { name: s })) out.push(`no stream ${s} (radar stream)`);
   for (const r of w.repos) if (!reposTable.exists(db, { name: r })) out.push(`no repo ${r} (radar repo list)`);
   return out;
@@ -129,11 +151,39 @@ export function setWorkflow(db: Db, home: Home, actor: Actor, name: string, inpu
     repos: input.repos ?? was?.repos ?? [],
     stages,
     off: input.off !== undefined ? (input.off ? 1 : 0) : (was?.off ?? 0),
+    loop: loopOf(was?.loop ?? {}, input.loop),
   };
   if (was && JSON.stringify(bodyOf(was)) === JSON.stringify(body)) throw new WorkflowError(`that's ${name} as it is already`);
   const bad = problems(db, home, body);
   if (bad.length) throw new WorkflowError(`${name} not saved: ${bad.join("; ")}`);
   return write(db, actor, name, body, why.trim(), was);
+}
+
+/** The loop's switch after a change: each field given replaces it, null drops it. */
+function loopOf(was: Loop, change: WorkflowInput["loop"]): Loop {
+  const out: Loop = { ...was };
+  for (const k of ["mode", "development"] as const) {
+    const v = change?.[k];
+    if (v === undefined) continue;
+    if (v === null) delete out[k];
+    else (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
+}
+
+/** The development loop's switch for this work: the most specific workflow that sets each of its fields. */
+export function loopChoiceFor(
+  db: Db,
+  q: { stream: string | null; repo: string | null },
+): { mode?: Loop["mode"]; workflow?: string; by?: string } | null {
+  const ws = workflowsFor(db, q);
+  const m = ws.find((w) => w.loop?.mode);
+  const d = ws.find((w) => w.loop?.development);
+  if (!m && !d) return null;
+  return {
+    ...(m?.loop.mode ? { mode: m.loop.mode, by: `workflow ${m.name}` } : {}),
+    ...(d?.loop.development ? { workflow: d.loop.development } : {}),
+  };
 }
 
 function write(db: Db, actor: Actor, name: string, body: Body, why: string, was: Workflow | null): Workflow {

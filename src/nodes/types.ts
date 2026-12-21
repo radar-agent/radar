@@ -11,6 +11,7 @@ import type { Home } from "../lib/home.ts";
 import { point } from "../lib/modules.ts";
 import type { Doc, Node, Problem } from "../lib/workflow-doc.ts";
 import type { WorkerCtx } from "../tasks/finish.ts";
+import type { LoopPlace } from "../tasks/loop.ts";
 
 /** The version of this contract a node type is written against, apart from Radar's own. */
 export const NODE_API = 1;
@@ -65,6 +66,8 @@ export type ExecCtx = {
   now: number;
   /** The conductor's, when the engine runs inside it: lets a node stop a running worker. */
   wc?: WorkerCtx;
+  /** A gated hand-back being settled now, when the engine runs inside one (the development loop's nodes act on it). */
+  place?: LoopPlace;
 };
 
 /** A node that ended: by which outcome, with what outputs, what it hands on in words, and what it cost. */

@@ -2,7 +2,7 @@
 // the branch being pushed, finds the tools that checkout installed, and when it refuses, everything it printed is
 // kept.
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { nowMs } from "../src/lib/time.ts";
@@ -30,7 +30,7 @@ afterEach(() => w.cleanup());
 function hook(): void {
   const hooks = g(w.clone, "rev-parse", "--path-format=absolute", "--git-path", "hooks");
   mkdirSync(hooks, { recursive: true });
-  writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\nexec checker\n");
+  writeFileSync(join(hooks, "pre-push"), '#!/bin/sh\nexec checker "$@"\n');
   chmodSync(join(hooks, "pre-push"), 0o755);
 }
 
@@ -69,6 +69,7 @@ test("the pre-push hook runs in a checkout of the branch being pushed, with that
 test("a refused push says the hook stopped it, shows the end of what it printed, and keeps all of it", () => {
   hook();
   const t = ticketOn("radar/broken");
+  const log = watchConnections();
   let err: unknown;
   withCheckout(w.pc, t.id, (s) => {
     install(s.path, false);
@@ -88,6 +89,64 @@ test("a refused push says the hook stopped it, shows the end of what it printed,
   assert.match(kept, /checking radar\/broken/);
   assert.match(kept, /test 1\n/);
   assert.throws(() => g(w.upstream, "rev-parse", "--verify", "radar/broken"), "nothing reached the remote");
+  assert.ok(!existsSync(log), "no connection to the remote was opened");
+});
+
+/** Every connection a push opens to the remote, through its receive-pack. One opened while the hook hadn't finished
+ *  (no `hook-done` yet) is refused, as a host closes one left idle through a long hook. Returns the log both write. */
+function watchConnections(): string {
+  const log = join(w.dir, "push-log");
+  const wrapper = join(w.dir, "receive-pack");
+  writeFileSync(
+    wrapper,
+    `#!/bin/sh\nif [ -e ${log}.hook-done ]; then echo connected >> ${log}; else echo "connected before the hook finished" >> ${log}; exit 1; fi\nexec git receive-pack "$@"\n`,
+  );
+  chmodSync(wrapper, 0o755);
+  g(w.clone, "config", "remote.origin.receivepack", wrapper);
+  return log;
+}
+
+/** A checker that takes its time and records what git would have handed it, then says it's done. */
+function slowChecker(cwd: string, log: string): void {
+  mkdirSync(join(cwd, "node_modules", ".bin"), { recursive: true });
+  writeFileSync(
+    join(cwd, "node_modules", ".bin", "checker"),
+    `#!/bin/sh\necho "hook $1 $2 in $(pwd)" >> ${log}\nwhile read -r l; do echo "ref $l" >> ${log}; done\nsleep 1\necho "checked"\ntouch ${log}.hook-done\n`,
+  );
+  chmodSync(join(cwd, "node_modules", ".bin", "checker"), 0o755);
+}
+
+test("the pre-push hook runs once, before the push opens its connection, so a long hook can't outlast the connection", () => {
+  hook();
+  const t = ticketOn("radar/slow");
+  const log = watchConnections();
+  const lines = () => readFileSync(log, "utf8").split("\n").filter(Boolean);
+  withCheckout(w.pc, t.id, (s) => {
+    slowChecker(s.path, log);
+    const first = g(s.path, "rev-parse", "HEAD");
+    const r = forgePush({ db: w.db, home: w.home }, s.path, ["origin", "refs/heads/radar/slow:refs/heads/radar/slow"], "radar/slow");
+    assert.match(`${r.stdout}${r.stderr}`, /checked/, "what the hook printed is still in what the push said");
+    assert.deepEqual(lines(), [
+      `hook origin ${w.upstream} in ${s.path}`,
+      `ref refs/heads/radar/slow ${first} refs/heads/radar/slow ${"0".repeat(40)}`,
+      "connected",
+    ]);
+    assert.equal(g(w.upstream, "rev-parse", "radar/slow"), first);
+
+    // A PR round's push: a rewritten HEAD, with a lease on what Radar last saw, which is the remote's side for the hook.
+    rmSync(log);
+    rmSync(`${log}.hook-done`);
+    g(s.path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--amend", "--allow-empty", "-qm", "rewritten");
+    const second = g(s.path, "rev-parse", "HEAD");
+    forgePush(
+      { db: w.db, home: w.home },
+      s.path,
+      [`--force-with-lease=refs/heads/radar/slow:${first}`, "origin", "HEAD:refs/heads/radar/slow"],
+      "radar/slow",
+    );
+    assert.deepEqual(lines(), [`hook origin ${w.upstream} in ${s.path}`, `ref HEAD ${second} refs/heads/radar/slow ${first}`, "connected"]);
+    assert.equal(g(w.upstream, "rev-parse", "radar/slow"), second);
+  });
 });
 
 test("a running ticket's push isn't borrowed: its run pushes from its own checkout", () => {

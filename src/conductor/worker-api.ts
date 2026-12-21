@@ -8,7 +8,9 @@
 // The run loop (runAgent in worker.ts) depends only on this. Every mutating call is fenced by the run's epoch: a run
 // whose claim has moved on changes nothing. Over HTTP each call also carries an idempotency key, so a retry is safe.
 
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { compile } from "../context/compile.ts";
 import { event } from "../data/db.ts";
 import { handedBack as handedBackRun, releasedBy as lastReleasedBy } from "../data/queries/conductor.ts";
@@ -23,6 +25,8 @@ import { accountOf, isScriptRoute, parseRoute, type Route, routesFor, routeText,
 import type { Tier } from "../lib/config.ts";
 import type { EffortLevel } from "../lib/effort.ts";
 import { readLayered } from "../lib/layers.ts";
+import { BIN } from "../lib/self.ts";
+import { codeStamp } from "../lib/version.ts";
 import { markHealthy } from "../machines/health.ts";
 import { packSkills, type ShippedSkill } from "../node/skills.ts";
 import { decide } from "../policy/policy.ts";
@@ -142,10 +146,14 @@ export class LocalWorkerApi implements WorkerApi {
   private role = "";
   private tokens = 0;
   private effort: EffortLevel | null = null;
-  constructor(c: WorkerCtx, ticket: string, epoch: number) {
+  /** The code on disk when the worker started (codeStamp), when it runs as its own process: a hand-back after the code
+   *  changed runs in a fresh process on the new code. */
+  private readonly stamp: string | null;
+  constructor(c: WorkerCtx, ticket: string, epoch: number, o: { stamp?: string | null } = {}) {
     this.c = c;
     this.ticket = ticket;
     this.epoch = epoch;
+    this.stamp = o.stamp ?? null;
   }
 
   async start(o: { cwd: string; inSlot: boolean; draftPath: string }): Promise<StartInfo> {
@@ -179,6 +187,35 @@ export class LocalWorkerApi implements WorkerApi {
     recordLedger(this.c.db, this.ticket, this.epoch, l, tags);
   }
 
+  /** Settles the hand-back in a fresh process (`radar node finish-run --here`), so the review gate, the push and the
+   *  PR run on the code on disk, whose database may have moved on under this process. False when it didn't run there and
+   *  the run is still this worker's to settle. */
+  private finishOnNewCode(e: RunEnd & { quick: boolean }): boolean {
+    const log = this.c.log.with({ task: this.ticket });
+    const dir = join(this.c.home.root, "tmp", "finish");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${this.ticket}-${this.epoch}.json`);
+    writeFileSync(file, JSON.stringify(e));
+    log.info("worker.finish_on_new_code", "Radar's code changed since this worker started: its hand-back runs on the new code");
+    const r = spawnSync(
+      process.execPath,
+      [BIN, "node", "finish-run", this.ticket, "--epoch", String(this.epoch), "--end", file, "--here"],
+      {
+        stdio: "inherit",
+        env: { ...process.env, RADAR_HOME: this.c.home.root },
+      },
+    );
+    rmSync(file, { force: true });
+    if (r.status === 0) return true;
+    const t = getTicket(this.c.db, this.ticket);
+    const ours = t?.status === "in_progress" && t.claim_epoch === this.epoch;
+    log.warn(
+      "worker.finish_on_new_code_failed",
+      `the hand-back on the new code exited ${r.status ?? r.signal}${ours ? ": settling it here" : ""}`,
+    );
+    return !ours;
+  }
+
   async live(s: LiveSnapshot): Promise<void> {
     recordLive(this.c.db, this.ticket, this.epoch, s);
   }
@@ -188,6 +225,7 @@ export class LocalWorkerApi implements WorkerApi {
   }
 
   async finish(e: RunEnd & { quick: boolean }): Promise<void> {
+    if (this.stamp && codeStamp() !== this.stamp && this.finishOnNewCode(e)) return;
     // The hand-back (the review gate, the push) runs synchronously, so the run's heartbeat timer can't fire meanwhile:
     // it renews the claim itself before each long step.
     finishRun(this.c, this.ticket, this.epoch, e, (ms) => {
@@ -411,6 +449,6 @@ export async function runWorker(c: WorkerCtx, id: string, epoch: number): Promis
   const t = mustGet(c.db, id);
   if (t.status !== "in_progress" || t.claim_epoch !== epoch)
     throw new TicketError(`${id} isn't claimed under epoch ${epoch} (it's ${t.status}, epoch ${t.claim_epoch}); not starting`);
-  const api = new LocalWorkerApi(c, id, epoch);
+  const api = new LocalWorkerApi(c, id, epoch, { stamp: codeStamp() });
   return runAgent(c, api, { slot: slotOfTicket(c.db, id), draftPath: draftPath(c.home, id) });
 }

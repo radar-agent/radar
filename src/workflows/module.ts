@@ -13,12 +13,13 @@ import { isPerson } from "../lib/actor.ts";
 import { DEFAULT_DIRS } from "../lib/layers.ts";
 import type { Module } from "../lib/modules.ts";
 import { BASH_RULES } from "../policy/policy.ts";
+import { LOOP_CHOICE } from "../tasks/loop.ts";
 import { STAGE_ROLES } from "../tasks/stage-roles.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { WORKFLOW_COMMANDS } from "./cli.ts";
 import { WORKFLOWS_MIGRATIONS } from "./data/schema.ts";
 import { flowRoute, lockRoute, setRoute } from "./web.ts";
-import { bindStage, listWorkflows } from "./workflows.ts";
+import { bindStage, listWorkflows, loopChoiceFor } from "./workflows.ts";
 
 export default {
   id: "workflows",
@@ -28,6 +29,8 @@ export default {
     DEFAULT_DIRS.add(join(dirname(fileURLToPath(import.meta.url)), "defaults"));
     MODULE_SCHEMA.add(WORKFLOWS_MIGRATIONS, new URL("./data/migrations/", import.meta.url));
     STAGE_ROLES.add({ id: "workflows", bind: bindStage });
+    // Who runs the development loop, and which development workflow, for a stream or repo: its `loop` field.
+    LOOP_CHOICE.add(loopChoiceFor);
     MODULE_COMMANDS.add(...WORKFLOW_COMMANDS);
     UI_ROUTES.add(flowRoute, setRoute, lockRoute);
     CAPABILITIES.add({

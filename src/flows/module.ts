@@ -11,6 +11,7 @@ import { INVARIANT_RULES } from "../audit/invariant.ts";
 import { MODULE_COMMANDS } from "../cli/command.ts";
 import { argsProblem, argvOf, judgeTooled, tooledNamed } from "../cli/tooled.ts";
 import { CONDUCTOR_JOBS } from "../conductor/jobs.ts";
+import { checksStep, deliverStep, landPassed, reviewStep } from "../conductor/steps.ts";
 import { GLANCE } from "../context/briefing.ts";
 import { CAPABILITIES } from "../context/capabilities.ts";
 import { FIND_SOURCES } from "../context/find.ts";
@@ -25,7 +26,7 @@ import { EVENT_TYPES } from "../nodes/events.ts";
 import { NODE_TYPES, nodeTypes, readNodeSources } from "../nodes/types.ts";
 import { BASH_RULES } from "../policy/policy.ts";
 import { streamAutonomy } from "../tasks/autonomy.ts";
-import { LOOP_DECISIONS } from "../tasks/loop.ts";
+import { LOOP_DECISIONS, LOOP_RUNNERS } from "../tasks/loop.ts";
 import { UI_ROUTES } from "../ui/routes.ts";
 import { FLOW_COMMANDS } from "./cli.ts";
 import { FLOWS_MIGRATIONS } from "./data/schema.ts";
@@ -34,8 +35,9 @@ import { syncInbox } from "./events.ts";
 import { guardLive } from "./guard.ts";
 import { FLOWS_INVARIANTS } from "./invariants.ts";
 import { convertLegacy } from "./legacy.ts";
+import { isLoopRun, loopRunner } from "./loop.ts";
 import { useCommandKit } from "./nodes/command.ts";
-import { DEVELOPMENT_NODE_TYPES } from "./nodes/development.ts";
+import { DEVELOPMENT_NODE_TYPES, useLoopKit } from "./nodes/development.ts";
 import { CORE_NODE_TYPES } from "./nodes/index.ts";
 import { advanceAll, forgetSensitive } from "./run.ts";
 import { shadowDecision, shipDevelopment } from "./shadow.ts";
@@ -71,6 +73,14 @@ export default {
     MODULE_SCHEMA.add(FLOWS_MIGRATIONS, new URL("./data/migrations/", import.meta.url));
     NODE_TYPES.add(...CORE_NODE_TYPES, ...DEVELOPMENT_NODE_TYPES);
     LOOP_DECISIONS.add(shadowDecision);
+    // The development loop runs as a workflow: its nodes act through the conductor's own steps, handed to them here.
+    useLoopKit({
+      checks: checksStep,
+      review: reviewStep,
+      deliver: (c, p, limits) => deliverStep(c, p, limits),
+      land: (c, id, repo, from, graph) => landPassed(c, id, repo, from, graph),
+    });
+    LOOP_RUNNERS.add(loopRunner());
     EVENT_TYPES.add(...RADAR_EVENT_TYPES);
     MODULE_COMMANDS.add(...FLOW_COMMANDS);
     UI_ROUTES.add(...FLOW_ROUTES);
@@ -114,7 +124,8 @@ export default {
         }
         syncInbox(c.db);
         fireTriggers(ctx);
-        advanceAll(ctx);
+        // A ticket's development run moves on the loop's pass in the conductor's tick, minding its hand-backs.
+        advanceAll(ctx, { skip: (run) => isLoopRun(c.db, run) });
         if (nowMs() - forgotAt > HOUR) {
           forgetSensitive(c.db);
           guardLive(ctx);

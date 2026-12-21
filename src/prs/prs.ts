@@ -9,7 +9,7 @@
 //     or kept as a draft for the person to post from their inbox (config postReviews).
 // Workers act on GitHub only through `radar pr …`, which checks in code that the PR is their ticket's own.
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type Actor, type Db, event, openDb } from "../data/db.ts";
@@ -51,6 +51,7 @@ import { AI_ATTRIBUTION } from "../policy/policy.ts";
 import { slotAt, slotEnv } from "../pool/pool.ts";
 import { findRepo, ignoresCheck, landing, listRepos, type Repo } from "../pool/repos.ts";
 import { resolveEnv, stepEnv } from "../pool/steps.ts";
+import { LOOP_RUNNERS, limitsFor, loopOwner } from "../tasks/loop.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import { STAGE, stageOf } from "../tasks/stages.ts";
 import type { Ticket } from "../tasks/tickets.ts";
@@ -70,6 +71,8 @@ import {
   type Ledger,
   lastCounted,
   openThread,
+  queueFailing,
+  queueRejected,
   type Read,
   signedOff,
   triggerOf,
@@ -169,10 +172,11 @@ const mergeFailing = (p: Read): boolean =>
 const mergeGreen = (p: Read): boolean =>
   p.mergeable === "MERGEABLE" && !conflicts(p) && !mergeFailing(p) && !p.checks.some((c) => c.state === "pending" && holdsMerge(p)(c));
 
-/** Whether the forge would merge it now: approved, no conflict, every required check passed, and no branch rule in the
- *  way. An open review thread doesn't stop it, unless a branch rule says so. */
+/** Whether the forge would merge it now: approved, no conflict, every required check passed, no branch rule in the
+ *  way, and not just taken out of the merge queue on this head (the queue would only take it out again). An open review
+ *  thread doesn't stop it, unless a branch rule says so. */
 export const canMerge = (p: Read): boolean =>
-  !p.isDraft && p.reviewDecision === "APPROVED" && mergeGreen(p) && p.mergeState !== "BLOCKED" && !behind(p);
+  !p.isDraft && p.reviewDecision === "APPROVED" && mergeGreen(p) && p.mergeState !== "BLOCKED" && !behind(p) && !queueRejected(p);
 
 /** Failing checks that don't hold up the merge, by name. */
 export const optionalFailing = (p: PrSnap): string[] => p.checks.filter((c) => fails(c) && !holdsMerge(p)(c)).map((c) => c.name);
@@ -193,6 +197,16 @@ function waitingOn(
   // The queue runs its own checks and merges it: nothing here may touch it.
   if (p.queued) return { settled: true, waiting: "in the merge queue", awaits: { on: "merge-queue" } };
   if (pending) return { settled: false, waiting: "checks still running" };
+  // A removal reaches here only once it's out of rounds, as a failing check does below.
+  const removed = queueRejected(p);
+  if (removed)
+    return {
+      settled: true,
+      waiting:
+        removed.reason === "merge_conflict"
+          ? `the merge queue took it out: it doesn't merge with ${p.baseRef} and what's ahead of it, left to you`
+          : `the merge queue took it out: ${queueFailing(removed).join(", ") || "a check"} failed on the merge group, left to you`,
+    };
   if (mergeUnknown(p) && before?.settled && before.snap.headSha === p.headSha)
     return { settled: true, waiting: before.waiting, ...(before.awaits ? { awaits: before.awaits } : {}) };
   // A conflict reaches here only once it's out of rounds, as a failing check does below.
@@ -235,7 +249,7 @@ function waitingOn(
 /** Where a PR stands on its way to merging, for sorting PRs (the PRs page's tabs), checked in this order:
  *  - ready: the forge would merge it (canMerge), and no open feedback: it can go into the merge queue;
  *  - approved_blocked: approved, but a required check fails, it conflicts, it's behind a base it must be up to date
- *    with, or (nothing else open) the forge blocks it for a rule of its own;
+ *    with, the merge queue took it out on this head, or (nothing else open) the forge blocks it for a rule of its own;
  *  - feedback: changes requested, or an unresolved review thread (a bot's too) from someone with standing in the repo
  *    that its opener hasn't signed off (approved after it was answered);
  *  - needs_review: required checks passed, mergeable, nothing open, and no approval yet: it needs a reviewer;
@@ -245,7 +259,7 @@ export type PrStage = (typeof PR_STAGES)[number];
 /** Each stage in a few words, for the CLI and the lead's briefing. */
 export const STAGE_WORDS: Record<PrStage, string> = {
   ready: "ready to merge",
-  approved_blocked: "approved but blocked (required check, conflict or branch rule)",
+  approved_blocked: "approved but blocked (required check, conflict, merge queue or branch rule)",
   feedback: "waiting on feedback (changes requested or open threads)",
   needs_review: "required checks passed, needing a reviewer",
   other: "not ready for review: failing without approval, a draft, or checks running",
@@ -260,7 +274,7 @@ export function prStage(p: Read): PrStage {
     feedbackThreads(p).length > 0;
   const approved = p.reviewDecision === "APPROVED";
   if (canMerge(p) && !feedback) return "ready";
-  if (approved && (mergeFailing(p) || conflicts(p) || behind(p))) return "approved_blocked";
+  if (approved && (mergeFailing(p) || conflicts(p) || behind(p) || queueRejected(p))) return "approved_blocked";
   if (feedback) return "feedback";
   if (!green) return "other";
   return approved ? "approved_blocked" : "needs_review";
@@ -292,6 +306,7 @@ export function prStates(row: Pick<PrRow, "state" | "status">): string[] {
   if (stage !== "other") out.push(stage.replace("_", "-"));
   if (s.awaits?.on === "rereview") out.push("awaiting-rereview");
   if (s.awaits?.on === "merge-queue" || p.queued) out.push("merge-queue");
+  if (queueRejected(p)) out.push("dequeued");
   if (s.settled) out.push("settled");
   return out;
 }
@@ -464,6 +479,13 @@ export function syncPrs(c: PrCtx): SyncReport {
   }
   // Merged PRs waiting on the base build of their merge commit.
   followBaseBuilds(c, actor);
+  // A workflow that runs a PR's ticket's loop reads what was just read now, as the code's rounds are queued in the read.
+  for (const r of LOOP_RUNNERS.list())
+    try {
+      r.pass?.(c);
+    } catch (e) {
+      c.log.warn("loop_runner_failed", `${r.id}: ${(e as Error).message}`);
+    }
   return report;
 }
 
@@ -495,8 +517,13 @@ function leftRed<T extends PrSnap>(snap: T, repo: Repo): T {
 
 function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: string, repo: Repo, report: SyncReport) {
   const done = handled(c.db, row.key);
+  // A workflow that runs the PR's ticket's loop decides its step-backs and queues its rounds (its nodes call stepBack
+  // and queueFollowerRound); its limits say what starts a round and when a finding goes to the lead.
+  const owned = row.shepherd && row.ticket ? loopOwner(c.db, row.ticket) !== null : false;
+  const limits = limitsFor(c.db, row.ticket, "pr", { on: triggersOf(row, c.cfg) });
+  const on = (limits.on.length ? limits.on : triggersOf(row, c.cfg)) as ShepherdTrigger[];
   // Findings of kinds that don't start rounds on this PR are shown, and nothing is spent on them.
-  const a = actionable(snap, viewer, done, triggersOf(row, c.cfg), failingUpstream(c.db, row));
+  const a = actionable(snap, viewer, done, on, failingUpstream(c.db, row));
   const { unworked } = a;
   const worked = a.items;
   const items: Item[] = [];
@@ -546,7 +573,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   const over: Item[] = [];
   const steppingBack = openStepBack(c.db, row.key) !== null;
   for (const i of worked) {
-    if (!steppingBack && (done.get(i.key)?.rounds ?? 0) >= 2) over.push(i);
+    if (!steppingBack && (done.get(i.key)?.rounds ?? 0) >= limits.escalateAfter) over.push(i);
     else items.push(i);
   }
   if (over.length) escalate(c, actor, row, snap, over, report);
@@ -558,7 +585,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   // rounds run meanwhile never count toward a step-back once the label comes off.
   const held = (snap.labels ?? []).filter((l) => c.cfg.stepBackSkip.includes(l));
   noteHeld(c.db, actor, row, snap, held);
-  const back = items.length ? stepBack(c.db, actor, row, snap, items, repo, c.cfg.stepBackSkip) : null;
+  const back = items.length && !owned ? stepBack(c.db, actor, row, snap, items, repo, c.cfg.stepBackSkip) : null;
   // A round the follower queued that no worker has run has nothing left to work on: back to the backlog.
   if (
     !items.length &&
@@ -574,7 +601,7 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   const rereview = rerequestAddressed(c, actor, row, snap, a, { act: !items.length && !back });
   // Checks failing upstream wait on a fix there (waitingOn says so); the rest are left to the person.
   const own = unworked.filter((i) => !(i.kind === "check" && a.upstream.has(i.fp?.slice("check:".length) ?? "")));
-  const left = [...new Set(own.map((i) => triggerOf(i.kind)))];
+  const left = [...new Set(own.map((i) => triggerOf(i)))];
   const calm = settled && !items.length && !own.length;
   const status: PrStatus = {
     snap,
@@ -600,11 +627,33 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
     if (status.awaits) noteWaiting(c.db, actor, row, snap, status.awaits, a);
     return;
   }
-  // Queue a round, unless one is already queued or running (it'll pick up the rest next time), on this ticket or on
-  // any other working the PR's branch.
+  if (owned) return;
+  queueFollowerRound(c.db, actor, row, snap, items, repo, report);
+}
+
+/** Whether a round could be queued on the PR now: nothing works its branch. */
+export function roundCanQueue(db: Db, row: PrRow, snap: PrSnap): boolean {
+  const t = row.ticket ? getTicket(db, row.ticket) : null;
+  if (t && t.status === "in_progress") return false;
+  return !tickets.exists(db, { status: "in_progress", branch: snap.headRef, repo: row.repo ?? "" });
+}
+
+/** Queues the follower's round on `items` (the PR's latest read), unless one is already queued or running (it'll pick
+ *  up the rest next time), on the PR's ticket or on any other working its branch. Returns the round's ticket, or null
+ *  when one runs already. */
+export function queueFollowerRound(
+  db: Db,
+  actor: Actor,
+  row: PrRow,
+  snap: PrSnap,
+  items: Item[],
+  repo: Repo,
+  report?: Pick<SyncReport, "queued">,
+): Ticket | null {
+  const c = { db };
   let t = row.ticket ? getTicket(c.db, row.ticket) : adoptExisting(c.db, row, repo);
-  if (t && t.status === "in_progress") return;
-  if (tickets.exists(c.db, { status: "in_progress", branch: snap.headRef, repo: repo.name })) return;
+  if (t && t.status === "in_progress") return null;
+  if (tickets.exists(c.db, { status: "in_progress", branch: snap.headRef, repo: repo.name })) return null;
   const alreadyQueued = t?.status === "todo";
   const round = roundsRun(c.db, row.key) + 1;
   const text = brief(snap, items, round);
@@ -649,8 +698,9 @@ function shepherdRound(c: PrCtx, actor: Actor, row: PrRow, snap: Read, viewer: s
   for (const i of items) prItems.markPending(c.db, row.key, i.key, nowMs(), i.fp ?? null);
   if (!alreadyQueued) {
     event(c.db, actor, "pr_round_queued", t.id, { pr: row.key, round, items: items.map((i) => i.key) });
-    report.queued.push(row.key);
+    report?.queued.push(row.key);
   }
+  return getTicket(c.db, t.id);
 }
 
 /** Findings that survived two rounds, set aside and put to the lead in one ask: "try once more" (any guidance goes to
@@ -1082,6 +1132,57 @@ function repoEnv(db: Db, repo: string, cwd: string, slotVars: Record<string, str
   return resolveEnv(env, cwd, stepEnv(cwd, slotVars, pass), consoleLogger("push", "warn"));
 }
 
+/** A push described the way git describes it to its pre-push hook, worked out from this clone alone: the hook's
+ *  arguments (the remote and its push URL), its stdin (`<local ref> <local sha> <remote ref> <remote sha>` per ref, the
+ *  remote's side being a lease's own sha, else what this clone last fetched of it, else zeros for a new ref), and the
+ *  push itself with each local side pinned to the commit the hook checked. Null for a push this can't describe (no
+ *  refspec, a pattern, a delete, a short destination, or a flag that pushes more refs, like --tags or --all). */
+function describePush(cwd: string, args: string[]): { argv: string[]; stdin: string; push: string[] } | null {
+  const git = (...a: string[]) => run("git", ["-C", cwd, ...a]);
+  const flags = args.filter((a) => a.startsWith("-"));
+  const [remote, ...specs] = args.filter((a) => !a.startsWith("-"));
+  if (!remote || !specs.length) return null;
+  if (!flags.every((f) => /^(-f|--force|-q|--quiet|--atomic|--porcelain|--force-with-lease(=.*)?)$/.test(f))) return null;
+  const leases = new Map(
+    flags
+      .map((f) => /^--force-with-lease=([^:]+):([0-9a-f]+)$/.exec(f))
+      .filter((m) => m !== null)
+      .map((m) => [m[1]?.startsWith("refs/") ? m[1] : `refs/heads/${m[1]}`, m[2] as string]),
+  );
+  const named = git("remote", "get-url", "--push", remote);
+  const url = named.ok ? named.stdout.trim() : remote;
+  const lines: string[] = [];
+  const push: string[] = [];
+  for (const spec of specs) {
+    const force = spec.startsWith("+") ? "+" : "";
+    const [src, dst, ...rest] = spec.slice(force.length).split(":");
+    if (!src || !dst || rest.length || !dst.startsWith("refs/") || /\*/.test(spec)) return null;
+    const sha = git("rev-parse", "--verify", "--quiet", src).stdout.trim();
+    if (!sha) return null;
+    const name =
+      src === "HEAD" || src.startsWith("refs/") || /^[0-9a-f]{40,64}$/.test(src)
+        ? src
+        : git("rev-parse", "--symbolic-full-name", src).stdout.trim() || src;
+    const tracked =
+      named.ok && dst.startsWith("refs/heads/")
+        ? git("rev-parse", "--verify", "--quiet", `refs/remotes/${remote}/${dst.slice("refs/heads/".length)}`).stdout.trim()
+        : "";
+    const theirs = leases.get(dst) ?? (tracked || "0".repeat(sha.length));
+    lines.push(`${name} ${sha} ${dst} ${theirs}\n`);
+    push.push(`${force}${sha}:${dst}`);
+  }
+  return { argv: [remote, url], stdin: lines.join(""), push: [...flags, "--no-verify", remote, ...push] };
+}
+
+const executable = (path: string) => {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export function forgePush(
   c: { db: Db; home?: Home; cfg?: { agentEnvPass?: string[] } },
   cwd: string,
@@ -1098,7 +1199,9 @@ export function forgePush(
   const fromRepo = slot ? repoEnv(c.db, slot.repo, cwd, fromSlot, c.cfg?.agentEnvPass) : {};
   const hookEnv = agentEnv("custom", { ...fromRepo, ...fromSlot, GIT_TERMINAL_PROMPT: "0" }, { pass: c.cfg?.agentEnvPass });
   if (existsSync(bin)) hookEnv.PATH = `${bin}${delimiter}${hookEnv.PATH ?? ""}`;
-  const hookPath = prePushHook(cwd) ?? "";
+  const found = prePushHook(cwd);
+  // Git skips a hook that isn't executable, and so does Radar.
+  const hookPath = found && !args.includes("--no-verify") && executable(found) ? found : null;
   // Nothing internal goes out: a new branch named with one of Radar's ids, or new commits that mention one
   // (src/forge/outbound.ts). Checked before the repo's hook runs, so a refusal costs nothing.
   const [remote, ...specs] = args.filter((a) => !a.startsWith("-"));
@@ -1114,7 +1217,33 @@ export function forgePush(
     throw new PrError(
       `push of ${what} refused: Radar's internal ids in ${leaks.join("; ")}. Radar's ids stay inside Radar: rewrite those commit messages to refer to the issue or say what the change is (git commit --amend for the last one; for several, git reset --soft <the last commit without one> and commit again), then push again`,
     );
-  const hooked = hookPath && existsSync(hookPath) ? hookWithoutGitDir(hookPath, hookEnv) : null;
+  // The hook runs before git opens a connection to the remote: run inside git push, a long hook (type-checks, tests)
+  // leaves the connection idle until the host closes it. It runs as git would run it, in the checkout's top folder
+  // with the remote's name and URL and the refs on stdin, and without GIT_DIR, so hook managers (husky, lefthook,
+  // pre-commit) find the repo from where they run; then the push skips it. A push describePush can't describe has git
+  // run the hook itself (hookWithoutGitDir), connection open.
+  const plan = hookPath ? describePush(cwd, args) : null;
+  if (hookPath && plan) {
+    const top = run("git", ["-C", cwd, "rev-parse", "--show-toplevel"]).stdout.trim() || cwd;
+    // Git sends a hook's stdout to its stderr: one stream, in the order the hook printed.
+    const hook = run("/bin/sh", ["-c", 'exec "$0" "$@" 2>&1', hookPath, ...plan.argv], {
+      cwd: top,
+      env: hookEnv,
+      input: plan.stdin,
+      timeoutMs: PUSH_TIMEOUT_MS,
+    });
+    const said = `${hook.stdout}${hook.stderr}`;
+    if (!hook.ok)
+      pushFailed(c, cwd, what, `${hookPath} (pre-push, before git push ${args.join(" ")})`, said, {
+        by: hook.status === null ? `timed out after ${PUSH_TIMEOUT_MS / 60_000} minutes` : "stopped by the repo's pre-push hook",
+      });
+    // The hook's time counts against the push's: the push gets what's left, and at least two minutes.
+    const r = run("git", ["-C", cwd, "push", ...plan.push], { env, timeoutMs: Math.max(PUSH_TIMEOUT_MS - hook.ms, 2 * 60_000) });
+    const out = { ...r, stderr: `${said}${r.stderr}`, ms: hook.ms + r.ms };
+    if (r.ok) return out;
+    pushFailed(c, cwd, what, `git push ${plan.push.join(" ")}`, `${out.stdout}\n${out.stderr}`, { timedOut: r.status === null });
+  }
+  const hooked = hookPath ? hookWithoutGitDir(hookPath, hookEnv) : null;
   let r: RunResult;
   try {
     r = run("git", ["-C", cwd, "-c", `core.hooksPath=${hooked ?? "/dev/null"}`, "push", ...args], { env, timeoutMs: PUSH_TIMEOUT_MS });
@@ -1122,22 +1251,35 @@ export function forgePush(
     if (hooked) rmSync(hooked, { recursive: true, force: true });
   }
   if (r.ok) return r;
-  const all = redact(`${r.stdout}\n${r.stderr}`.replace(ANSI, "")).trim();
-  const byRemote = /\[(remote )?rejected\]|remote: /.test(all);
-  const timedOut = r.status === null;
-  const by = timedOut
-    ? `timed out after ${PUSH_TIMEOUT_MS / 60_000} minutes`
-    : byRemote
-      ? "refused by the remote"
-      : hookPath && existsSync(hookPath)
-        ? "stopped by the repo's pre-push hook"
-        : "failed";
+  pushFailed(c, cwd, what, `git push ${args.join(" ")}`, `${r.stdout}\n${r.stderr}`, { timedOut: r.status === null, hooked: !!hookPath });
+}
+
+/** Throws the PrError for a push that failed: why (`by`, else read from what it printed), the end of the output, and
+ *  all of it kept under logs/push. "stopped by the repo's pre-push hook" is what hookRound looks for. */
+function pushFailed(
+  c: { home?: Home },
+  cwd: string,
+  what: string,
+  ran: string,
+  printed: string,
+  o: { by?: string; timedOut?: boolean; hooked?: boolean },
+): never {
+  const all = redact(printed.replace(ANSI, "")).trim();
+  const by =
+    o.by ??
+    (o.timedOut
+      ? `timed out after ${PUSH_TIMEOUT_MS / 60_000} minutes`
+      : /\[(remote )?rejected\]|remote: /.test(all)
+        ? "refused by the remote"
+        : o.hooked
+          ? "stopped by the repo's pre-push hook"
+          : "failed");
   let file = "";
   if (c.home) {
     const dir = join(c.home.logs, "push");
     mkdirSync(dir, { recursive: true });
     file = join(dir, `${what.replace(/[^\w.-]+/g, "-")}-${nowMs()}.log`);
-    writeFileSync(file, `git push ${args.join(" ")}\n(in ${cwd})\n\n${all}\n`);
+    writeFileSync(file, `${ran}\n(in ${cwd})\n\n${all}\n`);
   }
   const tail = all
     .split("\n")

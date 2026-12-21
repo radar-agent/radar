@@ -73,6 +73,7 @@ export const PR_WORK: WorkType = {
     { id: "changes-requested", about: "a reviewer requested changes that aren't all addressed yet" },
     { id: "awaiting-rereview", about: "every change reviewers requested is addressed: waiting only on them to look again" },
     { id: "merge-queue", about: "in its base's merge queue" },
+    { id: "dequeued", about: "the merge queue took it out (a merge-group check failed, or it didn't merge), and nothing was pushed since" },
     { id: "approved", about: "approved" },
     { id: "can-merge", about: "the git host would merge it now, open threads or not" },
     { id: "blocked", about: "approved and green, but the git host blocks it (a branch rule, a required check that never reported)" },

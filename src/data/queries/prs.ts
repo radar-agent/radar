@@ -36,16 +36,17 @@ export const openStepBack = (db: Db, pr: string): string | null =>
   )?.id ?? null;
 
 /** When the PR's step-back window starts: its last step-back, the decision on (or cancelling of) one, or the last time
- *  it waited only on people or the merge queue (`pr_waiting`); 0 if never. */
-export const stepBackSince = (db: Db, pr: string): number =>
+ *  it waited only on people or the merge queue (`pr_waiting`); 0 if never. `queue: false`: a wait on the merge queue
+ *  doesn't start it (the window for the queue's own removals, which come back only after the PR goes back in). */
+export const stepBackSince = (db: Db, pr: string, o: { queue?: boolean } = {}): number =>
   (
     stmt(
       db,
-      `SELECT MAX(COALESCE((SELECT MAX(at) FROM events WHERE kind IN ('pr_stepback', 'pr_waiting') AND json_extract(payload, '$.pr') = ?), 0),
+      `SELECT MAX(COALESCE((SELECT MAX(at) FROM events WHERE (kind = 'pr_stepback' OR (kind = 'pr_waiting' AND (? OR json_extract(payload, '$.on') IS NOT 'merge-queue'))) AND json_extract(payload, '$.pr') = ?), 0),
                 COALESCE((SELECT MAX(e.at) FROM events e JOIN tickets t ON t.id = e.ticket
                           WHERE t.stage = 'stepback' AND t.labels LIKE ?
                             AND (e.kind = 'proposal_decided' OR (e.kind IN ('status', 'released') AND json_extract(e.payload, '$.to') = 'cancelled'))), 0)) AS at`,
-    ).get(pr, `%"pr:${pr}"%`) as { at: number }
+    ).get(o.queue === false ? 0 : 1, pr, `%"pr:${pr}"%`) as { at: number }
   ).at;
 
 /** The PR's last recorded wait (`pr_waiting`): its seq and what it waited on. */

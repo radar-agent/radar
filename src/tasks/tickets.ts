@@ -33,6 +33,7 @@ import { nowMs } from "../lib/time.ts";
 import { type Unshipped, unshipped, unshippedHelp } from "../pool/ship.ts";
 import { roundRan } from "../prs/rounds.ts";
 import { clearLive } from "../usage/live-context.ts";
+import { loopClaimed } from "./loop.ts";
 import { STAGE } from "./stages.ts";
 import { getStream, type StreamTicket, streamOf } from "./streams.ts";
 
@@ -678,6 +679,8 @@ export function claim(
     if (tickets.claimRow(db, id, worker, now + leaseMs, branch, now) !== 1) throw new TicketError(`${id} is already claimed`);
     const after = mustGet(db, id);
     event(db, actor, "claimed", id, { worker, epoch: after.claim_epoch, until: now + leaseMs, ...(on ?? {}) });
+    // A runner of the development loop decides here whether it runs this ticket's loop.
+    loopClaimed(db, id);
     return { ticket: after, epoch: after.claim_epoch };
   });
 }

@@ -35,7 +35,7 @@ import { nowMs } from "../lib/time.ts";
 import type { Repo } from "../pool/repos.ts";
 import { stackBase } from "../prs/prs.ts";
 import { loadRole } from "../roles/roles.ts";
-import { decide } from "../tasks/loop.ts";
+import { decide, type GraphAt, LOOP_DEFAULTS, type LoopLimits } from "../tasks/loop.ts";
 import { riskOf } from "../tasks/risk.ts";
 import { chooseRole } from "../tasks/stage-roles.ts";
 import { STAGE } from "../tasks/stages.ts";
@@ -60,8 +60,24 @@ export type GateResult =
 
 /** How long one review and one verification may take. The gate is synchronous, so a worker extends its lease past
  *  each step before it starts (runGate in src/conductor/worker.ts). */
-export const REVIEW_TIMEOUT_MS = 20 * 60_000;
-export const VERIFY_TIMEOUT_MS = 10 * 60_000;
+export const REVIEW_TIMEOUT_MS = LOOP_DEFAULTS.gate.reviewMinutes * 60_000;
+export const VERIFY_TIMEOUT_MS = LOOP_DEFAULTS.gate.verifyMinutes * 60_000;
+
+export type GateLimits = LoopLimits<"gate">;
+
+/** The gate's limits the person's settings change from LOOP_DEFAULTS (gateScope). */
+export const gateSet = (cfg: Pick<Config, "gateScope">): Partial<GateLimits> =>
+  cfg.gateScope !== "branch" ? { scope: cfg.gateScope } : {};
+
+/** The gate's limits as a review runs with them: today's, the settings', then a workflow node's own. */
+export const gateLimits = (cfg: Pick<Config, "gateScope">, graph?: Pick<GraphAt, "params">): GateLimits => ({
+  ...LOOP_DEFAULTS.gate,
+  ...gateSet(cfg),
+  ...((graph?.params ?? {}) as Partial<GateLimits>),
+});
+
+/** A review run by a workflow's node: its params and where it is, so the step-back decision is the node's. */
+export type GateOpts = { graph?: GraphAt };
 
 /** An earlier round's finding and what was decided about it. */
 export type Decided = {
@@ -92,8 +108,8 @@ export type Since = { head: string; findings: { file: string; line: number | nul
 
 /** Where this review starts reading: the last reviewed head when the person's gateScope is since-last-pass and that head
  *  is still in the branch (a rebase leaves it out, and the whole change is read again); null for the whole change. */
-export function lastPass(c: GateCtx, t: Ticket, cwd: string, head: string): Since | null {
-  if (c.cfg.gateScope !== "since-last-pass") return null;
+export function lastPass(c: GateCtx, t: Ticket, cwd: string, head: string, scope = c.cfg.gateScope): Since | null {
+  if (scope !== "since-last-pass") return null;
   const last = reviewRuns
     .list(c.db, { ticket: t.id })
     .filter((r) => (r.status === "pass" || r.status === "blocked") && r.head !== head)
@@ -210,14 +226,16 @@ export function onDefaultBranch(cwd: string, repo: Pick<Repo, "fetch_remote" | "
 }
 
 /** Reviews `ticket`'s change in `cwd` (its checkout, at the head being handed back). */
-export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: Reviewers = realReviewers(c, t)): GateResult {
+export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers?: Reviewers, o: GateOpts = {}): GateResult {
+  const limits = gateLimits(c.cfg, o.graph);
+  const who = reviewers ?? realReviewers(c, t, limits);
   const head = git(cwd, "rev-parse", "HEAD").stdout.trim();
   const seen = reviewRuns.get(c.db, { ticket: t.id, head });
   if (seen) return { status: "skipped", head, why: `head ${head.slice(0, 10)} was already reviewed (${seen.status})` };
-  const since = lastPass(c, t, cwd, head);
+  const since = lastPass(c, t, cwd, head, limits.scope);
   const base = since?.head ?? workBase(cwd, repo, t);
   const files = git(cwd, "diff", "--name-only", `${base}..HEAD`).stdout.split("\n").filter(Boolean);
-  const out = files.filter((f) => !excluded(f));
+  const out = files.filter((f) => !excluded(f) && !limits.exclude.some((p) => f.startsWith(p)));
   if (!out.length)
     return record(c, t, head, { status: "skipped", head, why: "no reviewable changes (only lockfiles, vendored or generated files)" });
   // Nothing outbound until the secret scan (vault values and token shapes) passes. A hit in what the change adds stops
@@ -234,7 +252,7 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
 
   const intent = `${t.title}\n\n${t.brief.slice(0, INTENT_CHARS)}`;
   const decided = decidedFindings(c.db, t.id);
-  const raw = reviewers.review({ cwd, diff, intent, decided, ...(since ? { since } : {}) });
+  const raw = who.review({ cwd, diff, intent, decided, ...(since ? { since } : {}) });
   if (!raw.length) return record(c, t, head, { status: "unreviewed", head, why: alone([]) });
   // Merge: the same file and nearby line from both reviewers is one finding, from both.
   const merged: (Raw & { source: string })[] = [];
@@ -249,9 +267,9 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
   const found: Finding[] = merged.map((f) => {
     const fingerprint = fingerprintOf(f);
     const earlier = decided.findLast((d) => d.fingerprint === fingerprint);
-    const v = reviewers.verify({ cwd, diff, finding: f, full, ...(earlier ? { earlier } : {}) });
+    const v = who.verify({ cwd, diff, finding: f, full, ...(earlier ? { earlier } : {}) });
     const tracked = Boolean(earlier && ELSEWHERE.has(earlier.outcome) && v.same === true);
-    const blocking = v.verdict === "confirmed" && (f.kind === "correctness" || f.kind === "security") && !tracked;
+    const blocking = v.verdict === "confirmed" && limits.blocks.includes(f.kind) && !tracked;
     const reason =
       tracked && earlier
         ? `the same claim as ${earlier.id}, ${earlier.outcome}${earlier.why ? ` (${earlier.why.slice(0, 160)})` : ""}: not blocking. ${v.reason}`
@@ -277,8 +295,7 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers: 
   const back = blocking.find((f) =>
     findings.list(c.db, { ticket: t.id, fingerprint: f.fingerprint, outcome: "fixed" }).some((x) => x.created_at >= from),
   );
-  const scope = c.cfg.gateScope !== "branch" ? { scope: c.cfg.gateScope } : {};
-  if (decide(c.db, "gate", t.id, { blockedBefore, back: Boolean(back) }, scope) === "step-back") {
+  if (decide(c.db, "gate", t.id, { blockedBefore, back: Boolean(back) }, gateSet(c.cfg), o.graph) === "step-back") {
     const why = back
       ? `a blocking finding came back where a round fixed it (${back.file}:${back.line}: ${back.summary})`
       : "a third review still has blocking findings";
@@ -420,7 +437,7 @@ export function setOutcome(db: Db, actor: Actor, id: string, outcome: string, wh
 }
 
 /** The gate's reviewers (reviewTwice) and verifier. */
-export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
+export function realReviewers(c: GateCtx, t: Ticket, limits: GateLimits = gateLimits(c.cfg)): Reviewers {
   const ac = { db: c.db, home: c.home, cfg: c.cfg, log: c.log };
   const task = (diff: string, intent: string, decided: Decided[], since?: Since) => {
     const earlier = decidedText(decided);
@@ -430,7 +447,7 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
   };
   return {
     review({ cwd, diff, intent, decided, since }) {
-      return reviewTwice(c, cwd, task(diff, intent, decided, since), t);
+      return reviewTwice(c, cwd, task(diff, intent, decided, since), t, limits);
     },
     verify({ cwd, diff, finding, full, earlier }) {
       const before = earlier
@@ -443,7 +460,7 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
         workflow: chosen.workflow,
         task: "Verify this finding.",
         cwd,
-        timeoutMs: VERIFY_TIMEOUT_MS,
+        timeoutMs: limits.verifyMinutes * 60_000,
         ticket: t,
         ...(full ? { tier: "frontier" as const } : {}),
         input: `The finding:\n${JSON.stringify(finding, null, 2)}${before}\n\nThe diff:\n\`\`\`diff\n${diff.slice(0, 200_000)}\n\`\`\``,
@@ -459,12 +476,18 @@ export function realReviewers(c: GateCtx, t: Ticket): Reviewers {
 /** A configuration's model, ignoring connection and effort. */
 const modelOf = (r: Route) => `${r.harness}/${r.model ?? "default"}`;
 
-/** Reviews on the first two models in the reviewer's routes that can run (the gate-review stage's role: code-reviewer
+/** Reviews on the first `reviewers` (two) models in the reviewer's routes that can run, of those the gate names (the gate-review stage's role: code-reviewer
  *  unless a workflow names another), each chosen as every agent start is (routeForWork): a configuration switched off,
  *  held (its connection, or its model there for its own limit) or over a cap gives its place to the next, and so does
  *  one whose review fails. A model reviews once. A model whose run stopped on the agent being down (a limit or cap hit
  *  mid-run) may still review on another connection. */
-export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | null = null): { source: string; findings: Raw[] }[] {
+export function reviewTwice(
+  c: GateCtx,
+  cwd: string,
+  input: string,
+  t: Ticket | null = null,
+  limits: GateLimits = gateLimits(c.cfg),
+): { source: string; findings: Raw[] }[] {
   const { role, workflow } = chooseRole(c, { ticket: t, stage: STAGE.gateReview, repo: t?.repo ?? null });
   const out: { source: string; findings: Raw[] }[] = [];
   const ask = (route?: Route): { got: { source: string; findings: Raw[] } | null; down: boolean } => {
@@ -475,7 +498,7 @@ export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | 
       task: "Review this change.",
       input,
       cwd,
-      timeoutMs: REVIEW_TIMEOUT_MS,
+      timeoutMs: limits.reviewMinutes * 60_000,
       ticket: t,
       ...(route ? { route } : {}),
       reply: REVIEW,
@@ -495,7 +518,10 @@ export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | 
   // Models that reviewed, or failed for a reason of their own (not their connection being down); configurations tried.
   const done = new Set<string>();
   const tried = new Set<string>();
-  while (out.length < 2) {
+  const want = Math.max(1, limits.reviewers);
+  // Only the configurations the gate names, when it names any: a prefix of `harness/connection/model@effort`.
+  const named = (r: Route) => !limits.configurations.length || limits.configurations.some((p) => routeText(r).startsWith(p));
+  while (out.length < want) {
     const p = routeForWork(
       c.cfg,
       c.home,
@@ -503,7 +529,14 @@ export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | 
       {
         installed,
         held: (_account, r) => heldWhy(c, r),
-        fits: (r) => (done.has(modelOf(r)) ? "its model had its turn" : tried.has(routeText(r)) ? "its review failed" : null),
+        fits: (r) =>
+          !named(r)
+            ? "the review gate doesn't name it"
+            : done.has(modelOf(r))
+              ? "its model had its turn"
+              : tried.has(routeText(r))
+                ? "its review failed"
+                : null,
       },
     );
     if (!p.route) {
@@ -515,6 +548,6 @@ export function reviewTwice(c: GateCtx, cwd: string, input: string, t: Ticket | 
     if (got) out.push(got);
     if (got || !down) done.add(modelOf(p.route));
   }
-  if (out.length < 2) c.log.info("gate.reviewer", `${out.length} reviewer(s): no other route can run`);
+  if (out.length < want) c.log.info("gate.reviewer", `${out.length} reviewer(s): no other route can run`);
   return out;
 }
