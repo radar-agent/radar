@@ -266,13 +266,20 @@ At level 0, Radar can't move a ticket in the stream into todo at all. What it fi
 
 At level 2, a stream that runs out of work waits for Radar to hear about it and plan. But Radar is one long conversation, and it can be busy. It might be talking with you, at a usage limit, or waiting on a message you started typing in its tab and haven't sent. Meanwhile, nothing in the stream starts. At level 3, the stream doesn't wait for Radar.
 
-When a stream has had nothing ready or running for 10 minutes, the conductor files a **plan pass**. That's a short, read-only ticket, such as "Plan next: stream catalog". It runs as the `stream-planner` role, on the stream's own workers. The planner reads the stream's goal and milestone, what's open, and its planned backlog. It also reads workers' proposals and what was done lately. Then it hands back a batch of one to six items:
+When a stream has had nothing ready or running for 10 minutes, the conductor files a **plan pass**. That's a short, read-only ticket, such as "Plan next: stream catalog". It runs as the `stream-planner` role, on the stream's own workers. The planner reads the stream's goal and milestone, what's open, and its planned backlog. It also reads workers' proposals, what was done lately, and the open pull requests in the stream's repos, whoever opened them. Then it hands back a batch of one to six items:
 
 - tickets from the stream's backlog, to queue
 - proposals it accepts
-- new tickets toward the stream's goal or milestone, filed into the stream. They start from its [default base](/docs/automation/workstreams#where-its-new-work-starts) when it has one.
+- new tickets toward the stream's goal or milestone, filed into the stream. A new ticket is in the stream's repo when the stream has one and the planner names none. It starts from the stream's [default base](/docs/automation/workstreams#where-its-new-work-starts) when it has one.
 
-Where order matters, each item says what it has to wait for. The conductor checks the batch before the pass ends. It refuses a ticket that isn't the stream's, isn't in backlog, or doesn't exist. It also refuses a new ticket without a brief. It lists every problem at once, and the planner fixes them. Then the batch goes into todo, and starts as workers come free.
+Where order matters, each item says what it has to wait for. The conductor checks the batch before the pass ends. It refuses a ticket that isn't the stream's, isn't in backlog, or doesn't exist. It also refuses a new ticket when:
+
+- it has no brief;
+- the stream has several repos and the planner didn't say which;
+- its title, brief or acceptance names one of Radar's ids, such as a task's `rd-…`. Its text becomes its tracker issue and its pull request, and those never carry Radar's ids. The planner names the report, file or pull request instead;
+- its title reads like work that's open, an open pull request, or something done in the last two weeks. The planner leaves it out, or says how it differs.
+
+It lists every problem at once, and the planner fixes them. Then the batch goes into todo, and starts as workers come free.
 
 - **Radar hears what was queued** with its next news, without being woken for it.
 - **A pass that finds nothing worth starting** hands back an empty batch, and says why. The stream isn't planned again until something changes, such as new backlog, a new proposal or a new milestone. Radar hears once that the stream needs a goal, a milestone or a decision.

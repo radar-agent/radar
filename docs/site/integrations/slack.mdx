@@ -52,7 +52,11 @@ Radar asks for your Slack email, so it knows which messages are yours. If it can
 
 ### Check it worked
 
-DM Radar in Slack. Radar reads Slack every minute in your working hours, and answers in the DM. It reads only while the conductor is running. The conductor is the part of Radar that starts work and reads services.
+At the end, `radar connect slack` offers to check that Radar hears you. Say yes, then DM Radar in Slack within two minutes. Radar says whether your message arrived, and what to change in the app if it didn't.
+
+After that, Radar reads Slack every minute in your working hours, and answers in the DM. It reads only while the conductor is running. The conductor is the part of Radar that starts work and reads services.
+
+If Radar's page in Slack has **Chat** and **History** tabs, the app is set up as an AI app. What you type there goes into threads that Radar can't read, so it never hears you. Turn it off at api.slack.com/apps → your Radar app → **Agents & AI Apps**. Then make sure **App Home → Messages Tab** is on and allows messages. Radar's own manifest leaves both as they should be. `radar doctor` warns when Radar has read Slack for three days and nothing reached it.
 
 </Step>
 </Steps>

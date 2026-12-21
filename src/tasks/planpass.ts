@@ -6,7 +6,9 @@
 // order matters. Nothing here depends on the lead's session.
 import { type Db, event, tx } from "../data/db.ts";
 import { closedSince, lastEventWith } from "../data/queries/conductor.ts";
+import * as prs from "../data/tables/prs.ts";
 import * as repos from "../data/tables/repos.ts";
+import { internalIds } from "../forge/outbound.ts";
 import { nowMs } from "../lib/time.ts";
 import { STAGE } from "./stages.ts";
 import { GENERAL, listStreams, type Stream, streamOf } from "./streams.ts";
@@ -55,6 +57,44 @@ function ticketsOf(db: Db, stream: string | null, statuses: Ticket["status"][], 
   return listTickets(db, { status: statuses }).filter((t) => streamOf(db, t, streams).stream === stream);
 }
 
+/** The repos a stream's work is in: the ones it matches by, else those its open work and backlog name. */
+function reposOf(db: Db, s: Stream | null, work: Pick<Ticket, "repo">[]): string[] {
+  if (s?.match.repos?.length) return s.match.repos;
+  const named = [...new Set(work.map((t) => t.repo).filter((r): r is string => Boolean(r)))];
+  return named.length ? named : repos.list(db).map((r) => r.name);
+}
+
+/** The open PRs in `names`, newest first. */
+const prsOf = (db: Db, names: string[]): prs.PrRow[] =>
+  names.length ? prs.list(db, { state: "OPEN", repo: names }, { order: [["number", "desc"]] }) : [];
+
+/** A title's words that say what the work is: lowercased, without tracker keys, short words and filler. */
+const FILLER = new Set(["the", "and", "for", "with", "from", "into", "that", "this", "its", "add", "fix", "make", "use", "when", "not"]);
+const words = (title: string): Set<string> =>
+  new Set(
+    title
+      .replace(/\b[A-Z][A-Z0-9]*-\d+\b/g, " ")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length > 2 && !FILLER.has(w)),
+  );
+/** Whether two titles name the same work: at least three of their words shared, and most of either's. */
+export function sameWork(a: string, b: string): boolean {
+  const x = words(a);
+  const y = words(b);
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared >= 3 && shared / Math.min(x.size, y.size) >= 0.75;
+}
+
+/** The repo a new item of the batch is in: its own (null: none); else the stream's, when it has just one. */
+function itemRepo(db: Db, stream: string | null, it: PlanItem): { repo: string | null } | { choose: string[] } {
+  if (it.repo !== undefined) return { repo: it.repo };
+  const s = stream ? (listStreams(db).find((x) => x.name === stream) ?? null) : null;
+  const names = s?.match.repos?.length ? s.match.repos : repos.list(db).map((r) => r.name);
+  if (names.length === 1) return { repo: names[0] as string };
+  return names.length ? { choose: names } : { repo: null };
+}
+
 /** Files the plan pass for a starved stream (`stream` null: General): read-only, at the stream-plan stage, in the
  *  stream so it runs on the stream's own workers. `key` is the stream's state, recorded with what it queues. */
 export function filePlanPass(db: Db, s: Stream | null, key: string, now = nowMs()): Ticket {
@@ -76,6 +116,7 @@ export function filePlanPass(db: Db, s: Stream | null, key: string, now = nowMs(
     ...ts.slice(0, max).map(entry),
     ...(ts.length > max ? [`- …and ${ts.length - max} more (radar list)`] : []),
   ];
+  const openPrs = prsOf(db, reposOf(db, s, [...open, ...backlog]));
   const label = s ? `stream ${name}` : "General (the work no stream matches)";
   const brief = [
     `${label} has had nothing ready or running for a while. Plan its next batch: what should run now, in what order.`,
@@ -100,6 +141,10 @@ export function filePlanPass(db: Db, s: Stream | null, key: string, now = nowMs(
     "",
     `Done in the last two weeks (${done.length}):`,
     ...(done.length ? done.map((t) => `- ${t.id} ${t.title}`) : ["- (none)"]),
+    "",
+    `Open pull requests in its repos (${openPrs.length}), whoever opened them: work these cover is taken`,
+    ...(openPrs.length ? openPrs.slice(0, 40).map((p) => `- ${p.key} ${p.title}`) : ["- (none)"]),
+    ...(openPrs.length > 40 ? [`- …and ${openPrs.length - 40} more (radar pr list)`] : []),
   ].join("\n");
   return tx(db, () => {
     const t = createTicket(db, ACTOR, {
@@ -127,6 +172,8 @@ export type PlanItem = {
   priority?: number;
   acceptance?: string[];
   after?: string[];
+  /** How a new item differs from open or recent work whose title reads the same. */
+  differs?: string;
 };
 export type Plan = { why: string; batch: PlanItem[] };
 
@@ -149,6 +196,23 @@ export function parsePlan(handoff: string): Plan {
   if (!p || typeof p !== "object" || !Array.isArray(p.batch)) throw new PlanError(`the plan has no "batch" list: ${FORMAT}`);
   if (typeof p.why !== "string" || !p.why.trim()) throw new PlanError('say why this batch, now, in "why"');
   return { why: p.why.trim(), batch: p.batch as PlanItem[] };
+}
+
+/** Open work (any stream), open PRs in the stream's repos and the stream's work done in the last two weeks whose title
+ *  reads like `title`. */
+function duplicates(db: Db, stream: string | null, streams: Stream[], title: string, now = nowMs()): string[] {
+  const open = listTickets(db, { status: ["backlog", "todo", "in_progress", "review"] }).filter((t) => !isPlanPass(t));
+  const done = closedSince(db, now - 14 * 86_400_000)
+    .map((r) => getTicket(db, r.id))
+    .filter((t): t is Ticket => t?.status === "done" && streamOf(db, t, streams).stream === stream);
+  const s = stream ? (streams.find((x) => x.name === stream) ?? null) : null;
+  return [
+    ...open.filter((t) => sameWork(title, t.title)).map((t) => `${t.id} (${t.status}): ${t.title}`),
+    ...prsOf(db, reposOf(db, s, open))
+      .filter((p) => sameWork(title, p.title))
+      .map((p) => `${p.key} (open PR): ${p.title}`),
+    ...done.filter((t) => sameWork(title, t.title)).map((t) => `${t.id} (done lately): ${t.title}`),
+  ];
 }
 
 /** What a batch would do, checked against the database, or why it can't: every problem at once, so one fix does. */
@@ -175,6 +239,21 @@ function check(db: Db, stream: string | null, plan: Plan): { problems: string[];
     } else if (it.title?.trim()) {
       if (!it.brief?.trim()) problems.push(`${at}: a new ticket needs a "brief" a worker can act on alone`);
       if (it.repo && !repos.exists(db, { name: it.repo })) problems.push(`${at}: no repo named ${it.repo}`);
+      const where = itemRepo(db, stream, it);
+      if ("choose" in where)
+        problems.push(`${at}: say which repo it's in ("repo": one of ${where.choose.join(", ")}), or "repo": null for work outside one`);
+      const ids = internalIds([it.title, it.brief, ...(it.acceptance ?? [])].join("\n"));
+      if (ids.length)
+        problems.push(
+          `${at}: ${ids.join(", ")} ${ids.length === 1 ? "is a Radar id" : "are Radar ids"}, which never go into the tracker issue and PR filed from it: name the report, file, PR or issue instead, and use "after" for order`,
+        );
+      if (!it.differs?.trim()) {
+        const same = duplicates(db, stream, streams, it.title as string);
+        if (same.length)
+          problems.push(
+            `${at}: it reads like ${same.slice(0, 3).join("; ")}. Leave it out if that covers it, or say how it differs in "differs"`,
+          );
+      }
       if (it.priority !== undefined && !(Number.isInteger(it.priority) && it.priority >= 0 && it.priority <= 4))
         problems.push(`${at}: priority is 0..4`);
       if (it.key) {
@@ -226,7 +305,10 @@ export function applyPlan(db: Db, t: Ticket, handoff: string, key: string): { qu
         const n = createTicket(db, ACTOR, {
           title: (it.title as string).trim(),
           brief: it.brief?.trim() ?? "",
-          repo: it.repo ?? null,
+          repo: (() => {
+            const where = itemRepo(db, stream, it);
+            return "repo" in where ? where.repo : null;
+          })(),
           role: it.role ?? null,
           priority: it.priority ?? 2,
           acceptance: it.acceptance ?? [],

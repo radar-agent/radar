@@ -15,6 +15,17 @@ export function lastOkJobNote(db: Db, job: string): { note: string } | undefined
     | undefined;
 }
 
+/** A job's successful runs since `since`: how many, what they found in all (each note's `found`), and its first
+ *  successful run ever. */
+export function okRunsSince(db: Db, job: string, since: number): { runs: number; found: number; first: number | null } {
+  const r = stmt(
+    db,
+    "SELECT COUNT(*) AS runs, COALESCE(SUM(json_extract(note, '$.found')), 0) AS found FROM job_runs WHERE job = ? AND status = 'ok' AND at > ?",
+  ).get(job, since) as { runs: number; found: number };
+  const first = (stmt(db, "SELECT MIN(at) AS at FROM job_runs WHERE job = ? AND status = 'ok'").get(job) as { at: number | null }).at;
+  return { ...r, first };
+}
+
 /** How many items a service found since `since` (its service_found events, summed). */
 export function serviceFoundSince(db: Db, service: string, since: number): number {
   return (

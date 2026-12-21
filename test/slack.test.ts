@@ -15,6 +15,7 @@ import { setSecret } from "../src/secrets/vault.ts";
 import { runAction } from "../src/services/actions.ts";
 import { waitingOutbox } from "../src/services/outbox.ts";
 import { sourceCtx } from "../src/services/pipelines.ts";
+import { pollServices, quietSources } from "../src/services/service.ts";
 import { setSlackState, slackState } from "../src/services/slack/api.ts";
 import { slackService } from "../src/services/slack/index.ts";
 import { slackMessages } from "../src/services/slack/messages.ts";
@@ -140,6 +141,25 @@ test("Slack: no history on first sight; the person's DM is direction, a colleagu
   // Three days on, the thread is let go.
   await slackMessages.poll(ctx(), third.cursor, T0 + 4 * 86_400_000);
   assert.deepEqual(slackState(w.db).threads, {});
+});
+
+test("radar doctor: Slack read for three days without an error, and nothing said to Radar, is named with what to check", async () => {
+  connect();
+  const { history } = fakeSlack();
+  const day = 86_400_000;
+  const poll = (at: number) => pollServices(ctx(), [slackService], at, { force: true });
+  for (let d = 0; d <= 3; d++) await poll(T0 + d * day);
+  assert.equal(quietSources(w.db, [slackService], T0 + 2 * day).length, 0, "not yet three days");
+  const quiet = quietSources(w.db, [slackService], T0 + 3 * day + 1);
+  assert.deepEqual(
+    quiet.map((q) => [q.service.id, q.source.id, q.days]),
+    [["slack", "messages", 3]],
+  );
+  assert.match(quiet[0]?.source.quiet?.hint ?? "", /Agents & AI Apps: turn it off/);
+  // Once the person's DM comes through, it isn't quiet.
+  history.D1?.push({ ts: ts(3 * 86_400 + 60), user: "UME", text: "hello?" });
+  await poll(T0 + 3 * day + 120_000);
+  assert.equal(quietSources(w.db, [slackService], T0 + 3 * day + 180_000).length, 0);
 });
 
 test("Slack: a conversation Slack lists but won't open is skipped, and the rest are still read", async () => {
