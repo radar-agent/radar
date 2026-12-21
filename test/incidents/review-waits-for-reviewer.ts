@@ -68,8 +68,10 @@ export default {
     catalog: { models: { "grok/cursor/grok-4.7": { enabled: false } } },
   },
   // The reviewer's only model is switched off here rather than at its limit: either way no configuration of the code
-  // reviewer can start (routeForWork), which is what the gate and the retry ask.
+  // reviewer can start (routeForWork), which is what the gate and the retry ask. Its harness counts as installed, so
+  // switching it back on is all a reviewer needs, on any machine.
   async run(sim) {
+    sim.installHarnesses();
     const t = sim.ticket("Dashboard: export the orders table as CSV");
     assert.deepEqual(await sim.tick(), [t.id]);
     await handsBack(sim, t.id, "export const toCsv = (rows: string[][]) => rows.map((r) => r.join(',')).join('\\n');", false);
