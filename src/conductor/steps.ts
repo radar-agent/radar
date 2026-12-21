@@ -8,6 +8,7 @@
 import type { Db } from "../data/db.ts";
 import { event } from "../data/db.ts";
 import { eventCount } from "../data/queries/conductor.ts";
+import { waitingForReviewer } from "../data/queries/review.ts";
 import { forgeRepo } from "../forge/hosts.ts";
 import { forgeAdapter } from "../forge/registry.ts";
 import { forgeFor } from "../forge/router.ts";
@@ -18,9 +19,20 @@ import { PoolFull, withCheckout } from "../pool/pool.ts";
 import { findRepo, landedBy, landing, type Repo } from "../pool/repos.ts";
 import { pushFastForward } from "../pool/trunk.ts";
 import { openTicketPr, PUSH_TIMEOUT_MS } from "../prs/prs.ts";
-import { type GateResult, gate, gateLimits, passNote, type Reviewers, realReviewers, roundBrief, workBase } from "../review/gate.ts";
+import {
+  type GateResult,
+  gate,
+  gateLimits,
+  gateSet,
+  passNote,
+  type Reviewers,
+  realReviewers,
+  reviewerBlocked,
+  roundBrief,
+  workBase,
+} from "../review/gate.ts";
 import { finish, type WorkerCtx } from "../tasks/finish.ts";
-import { decide, type GraphAt, LOOP_DEFAULTS, type LoopAt, type LoopLimits, type LoopPlace } from "../tasks/loop.ts";
+import { decide, type GraphAt, LOOP_DEFAULTS, type LoopAt, type LoopLimits, type LoopPlace, limitsFor } from "../tasks/loop.ts";
 import { getTicket, patchTicket, setStatus, type Ticket } from "../tasks/tickets.ts";
 import { checkChange, escalate, movesUp, routeOfRun, specOf } from "./small.ts";
 
@@ -140,6 +152,13 @@ export function reviewStep(c: WorkerCtx, p: LoopPlace, graph?: StepGraph): "pass
     handOn(c, p, "review", { handoff: p.handoff });
     return "unreviewed";
   }
+  if (r.status === "unreviewed" && r.waits) {
+    handOn(c, p, "review", {
+      handoff: `${p.handoff}\n\n## Not reviewed yet: no reviewer can run now (${r.why})\nNothing was pushed or landed. Radar queues it again by itself once a reviewer can run, and the change goes through review then.`,
+    });
+    event(c.db, "radar", "review_waiting", p.ticket, { head: r.head, why: r.why });
+    return "unreviewed";
+  }
   if (r.status === "unreviewed") {
     handOn(c, p, "review", {
       handoff: `${p.handoff}\n\n## Not reviewed: ${r.why}\nNothing was pushed or landed. Once a code-reviewer can run, \`radar status ${p.ticket} todo\` hands it back through review again; or check the change yourself.`,
@@ -222,6 +241,33 @@ export function runGate(c: WorkerCtx, p: LoopPlace): boolean {
   if (d.delivered === "local" && d.lands?.by === "lead")
     landPassed(c, p.ticket, findRepo(c.db, getTicket(c.db, p.ticket)?.repo ?? "") as Repo, d.lands.from);
   return true;
+}
+
+/** Each conductor pass: a ticket waiting in review because no reviewer could run goes back to its worker once one can,
+ *  to hand its unchanged work back through review. */
+export function retryWaitingReviews(c: WorkerCtx): string[] {
+  const queued: string[] = [];
+  for (const id of waitingForReviewer(c.db)) {
+    const t = getTicket(c.db, id);
+    if (!t || reviewerBlocked(c, t, limitsFor(c.db, id, "gate", gateSet(c.cfg)))) continue;
+    patchTicket(
+      c.db,
+      "radar",
+      id,
+      {
+        status: "todo",
+        handoff: appendNote(
+          c.db,
+          id,
+          "## A reviewer can run now\nYour change wasn't reviewed because no reviewer could run. Nothing in it needs to change: hand it back as it is (`radar done`), and it goes through review.",
+        ),
+      },
+      { reason: "a reviewer can run now: its change goes through review" },
+    );
+    event(c.db, "radar", "review_retry", id, {});
+    queued.push(id);
+  }
+  return queued;
 }
 
 /** Rebase rounds a ticket gets when its passed work doesn't apply on its trunk, before the lead takes it. */

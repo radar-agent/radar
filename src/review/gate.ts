@@ -56,8 +56,9 @@ export type GateResult =
   | { status: "stepback"; head: string; why: string; ticket: string; blocking: Finding[] }
   | { status: "secret"; head: string; hits: string[] }
   | { status: "skipped"; head: string; why: string }
-  /** No reviewer could run: nothing passed, and the head isn't recorded as reviewed, so a later hand-back reviews it. */
-  | { status: "unreviewed"; head: string; why: string };
+  /** Nothing passed, and the head isn't recorded as reviewed, so a later hand-back reviews it. `waits`: no reviewer
+   *  could run (each held, switched off or failing), so it waits for one. */
+  | { status: "unreviewed"; head: string; why: string; waits?: true };
 
 /** How long one review and one verification may take. The gate is synchronous, so a worker extends its lease past
  *  each step before it starts (runGate in src/conductor/worker.ts). */
@@ -252,7 +253,7 @@ export function gate(c: GateCtx, t: Ticket, repo: Repo, cwd: string, reviewers?:
   const intent = `${t.title}\n\n${t.brief.slice(0, INTENT_CHARS)}`;
   const decided = decidedFindings(c.db, t.id);
   const raw = who.review({ cwd, diff, intent, decided, ...(since ? { since } : {}) });
-  if (!raw.length) return record(c, t, head, { status: "unreviewed", head, why: alone([]) });
+  if (!raw.length) return record(c, t, head, { status: "unreviewed", head, why: alone([]), waits: true });
   // Merge: the same file and nearby line from both reviewers is one finding, from both.
   const merged: (Raw & { source: string })[] = [];
   for (const r of raw)
@@ -540,6 +541,21 @@ export function realReviewers(c: GateCtx, t: Ticket, limits: GateLimits = gateLi
       return { verdict: r.reply.verdict, reason: r.reply.reason, ...(earlier ? { same: r.reply.same_as_earlier === true } : {}) };
     },
   };
+}
+
+/** Why no reviewer of the gate could start on `t`'s change now (each held, switched off or not named), or null: one
+ *  can. */
+export function reviewerBlocked(c: GateCtx, t: Ticket, limits: GateLimits = gateLimits(c.cfg)): string | null {
+  const { role } = chooseRole(c, { ticket: t, stage: STAGE.gateReview, repo: t.repo ?? null });
+  if (routesFor(c.cfg, role, loadRole(c.home, role).tier, installed).from.startsWith("harness ")) return null;
+  const named = (r: Route) => !limits.configurations.length || limits.configurations.some((p) => routeText(r).startsWith(p));
+  const p = routeForWork(
+    c.cfg,
+    c.home,
+    { role, stage: STAGE.gateReview },
+    { installed, held: (_account, r) => heldWhy(c, r), fits: (r) => (named(r) ? null : "the review gate doesn't name it") },
+  );
+  return p.route ? null : p.why;
 }
 
 /** A configuration's model, ignoring connection and effort. */

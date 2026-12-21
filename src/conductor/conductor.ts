@@ -97,6 +97,7 @@ import { clockTick } from "./clock.ts";
 import { runJobs } from "./jobs.ts";
 import { askLogin, settlePersonAsks } from "./person-asks.ts";
 import { prepareFirst } from "./small.ts";
+import { retryWaitingReviews } from "./steps.ts";
 
 /** label: a short id (the ticket); title: what it's doing, shown on its pane; group: share a tab with others of the
  * group ("workers"), each in a pane, instead of a tab of its own; owner: what must end before the pane may close. */
@@ -211,6 +212,12 @@ export async function tick(c: ConductorCtx, now = nowMs()): Promise<TickReport> 
     policy,
     now,
   );
+  // Work that waited in review for a reviewer goes back through review once one can run.
+  try {
+    retryWaitingReviews(c);
+  } catch (e) {
+    c.log.warn("review_retry_failed", (e as Error).message);
+  }
   // The development loop's runners (a workflow per ticket, the flows module) move first, so what they queue starts now.
   loopPass(c);
   // Docker's disk, checked while runs fill it, not only when one ends (detached; once in ten minutes: src/pool/docker.ts).

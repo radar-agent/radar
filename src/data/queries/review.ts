@@ -162,3 +162,15 @@ export const roleRestarts = (db: Db, role: string, since: number): number =>
     role,
     since,
   );
+
+/** Tickets in review whose last word is that no reviewer could run (`review_waiting`): nothing has moved them since. */
+export function waitingForReviewer(db: Db): string[] {
+  return (
+    stmt(
+      db,
+      `SELECT t.id FROM tickets t WHERE t.status = 'review' AND (
+         SELECT kind FROM events e WHERE e.ticket = t.id AND e.kind IN ('review_waiting', 'review_retry', 'status', 'claimed', 'released')
+         ORDER BY e.seq DESC LIMIT 1) = 'review_waiting'`,
+    ).all() as { id: string }[]
+  ).map((r) => r.id);
+}
