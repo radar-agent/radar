@@ -19,13 +19,13 @@ export default {
       match: { repos: ["clone"] },
       reserve: 1,
       checkouts: { clone: 1 },
-      goal: "Scales on the floor",
-      milestone: "Weighing a lot on the floor scale",
+      goal: "Invoices customers can export",
+      milestone: "Exporting an invoice as CSV",
     });
     // An open PR someone opened by hand, and a ticket done this morning.
-    sim.pr(48, { title: "Scales: weigh a lot on the floor scale" });
+    sim.pr(48, { title: "Invoices: export an invoice as CSV" });
     await sim.sync();
-    const report = createTicket(sim.db, "human:sim", { title: "Coverage report for the scales module", repo: "clone", stream: "ui" });
+    const report = createTicket(sim.db, "human:sim", { title: "Coverage report for the invoices module", repo: "clone", stream: "ui" });
 
     const tickFor = async (span: number) => {
       const end = sim.now() + span;
@@ -45,22 +45,24 @@ export default {
     // The planner's first batch, as plan passes wrote them.
     const first = sim.handBack(pass.id, {
       handoff: json([
-        { title: "Raise coverage of the tare logic", brief: `Cover the gaps in ${report.id}'s coverage report.` },
-        { title: "Weigh a lot on the floor scale", brief: "Add the floor scale to the weigh step." },
+        { title: "Raise coverage of the totals logic", brief: `Cover the gaps in ${report.id}'s coverage report.` },
+        { title: "Export an invoice as CSV", brief: "Add a CSV download to the invoice page." },
       ]),
     });
     assert.equal(first.done, "refused", "the batch goes back to the planner while its run can fix it");
     const why = "why" in first ? String(first.why) : "";
     assert.match(why, new RegExp(`item 1: ${report.id} is a Radar id, which never go into the tracker issue`));
-    assert.match(why, /item 2: it reads like acme\/app#48 \(open PR\): Scales: weigh a lot on the floor scale/);
+    assert.match(why, /item 2: it reads like acme\/app#48 \(open PR\): Invoices: export an invoice as CSV/);
     assert.doesNotMatch(why, /say which repo/, "one repo: the stream's");
 
-    // Fixed: the report named by its file, and the floor scale left to the open PR.
+    // Fixed: the report named by its file, and the CSV export left to the open PR.
     const second = sim.handBack(pass.id, {
-      handoff: json([{ title: "Raise coverage of the tare logic", brief: "Cover the gaps docs/coverage.md lists for the tare logic." }]),
+      handoff: json([
+        { title: "Raise coverage of the totals logic", brief: "Cover the gaps docs/coverage.md lists for the totals logic." },
+      ]),
     });
     assert.equal(second.done, "finished");
-    const { id } = sim.db.prepare("SELECT id FROM tickets WHERE title = 'Raise coverage of the tare logic'").get() as { id: string };
+    const { id } = sim.db.prepare("SELECT id FROM tickets WHERE title = 'Raise coverage of the totals logic'").get() as { id: string };
     const filed: Ticket = sim.get(id);
     assert.equal(filed.repo, "clone", "it takes the stream's repo");
     assert.equal(filed.status, "todo");
