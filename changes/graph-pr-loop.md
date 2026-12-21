@@ -1,3 +1,0 @@
-### Fixed
-
-- A development run follows the PR its ticket opened until it merges or closes. The run found its PR by ticket only, and a PR opened by a ticket was never tied to it, so the run sat at the PR loop's watch after the PR merged. Radar now ties a PR to the ticket that opened it on the first read, its rounds go to that same ticket (as a PR round, on the PR's branch) instead of a new "PR #N" ticket, and one run follows it. A round's work pushes itself as rounds always have; `core/work` ends `ended` when such a run finishes, and the shipped `development` (revision 3) goes back to watching the PR. A `development` workflow still as Radar shipped it takes revision 3 on the next pass, with its params, and runs that were only watching a PR move to it.

@@ -4,6 +4,48 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
+### Added
+
+- `radar doctor` warns when nothing runs the development loop, such as when the flows module is removed. An agent's work then waits in review, marked as unchecked, and pull requests are only read.
+- Every limit in the loop is a setting on its node, with today's value when unset: reviewers and which models review, what blocks a review, review timeouts, draft pull requests, pre-push hook retries and which findings start a round, beside the limits that were already there. `gateScope`, `stepBackSkip`, `prShepherdOn` and `prOpen` stay the defaults.
+- `radar workflow set <name> --development <flow>` chooses, per workstream or repo, which development workflow new tasks run. `radar flow loop` shows each task's workflow and run, and `radar flow loop <task> restart` starts a stuck run again from where its task is.
+- `radar flow dry-run <name> --ticket <id>` walks a version on what a recorded task's loop did, and says whether it takes the same path.
+- The loop's node types work in other workflows that give them a task: from `core/ticket-ready`, or a `ticket` input.
+- The stream planner reads the open pull requests in its stream's repos.
+- `radar connect slack` offers to check that Radar hears your DMs, and says what to change in the app when it doesn't.
+- `radar doctor` warns when Radar has read Slack for three days without an error and nothing was said to it, with what to check.
+- `core/ticket-status`, a node type that sets its run's task to `review`, `done`, `backlog` or `cancelled`, with a reason. The shipped `development` workflow uses one to hand a task to you when its loop stops short.
+- If a run ends while it still holds its task, the task goes to review and Radar hears why.
+- Reviewers report a fourth kind of finding, `tests`: a test that wouldn't catch what it's there for (it still passes with the code it checks deliberately broken, or doesn't test what it says). It blocks by default, as such findings did when they were reported as correctness. To make them advisory in a development workflow, take `tests` out of the review node's `blocks` param.
+
+### Changed
+
+- Every task's development loop is now a run of its development workflow, `development` unless you choose another. Its nodes check, review, open the pull request, land and queue rounds through the same code as before. Edit `development` (`radar flow edit development …`) and the next task runs that way. Tasks Radar was already working on are taken up where they are: when their agent hands back, when they're claimed, or when their pull request needs a round. After a pull request steps back, its run waits for the step-back's decision and then follows the pull request again. See [Radar's own development loop](/docs/automation/flows#radars-own-development-loop).
+- A failing check the git host says failed on its runner before any of the code ran (it never started, or failed checking out or setting up) runs again once on its commit before Radar spends a round on it (`pr_rerun`). A second failure on the same commit is a round as before. The watch node's new `rerun` param sets which failures run again first: `infra` (the default), `all` (every failing check, once, which covers flaky specs and cancelled shards), or `none`.
+- When the repo's pre-push hook refuses a push after the review passed, Radar runs the push (and the hook) again once before sending the change back to its worker (`push_hook_rerun`), so a flaky spec costs a minute instead of a round. The deliver node's new `hookRerun` param sets how many times (default 1; 0 for none).
+- A task stays `in_progress` while its workflow run has it, including while Radar watches its pull request or waits for a reviewer. Only tasks an agent is on count as running. A run asks for its next agent without moving the task back to `todo`.
+- A merged pull request's task waits for its base build in `backlog`, not in review.
+- Every workflow save prints each value it changed, with what it was and is, read from the stored version, and which version is live now. `radar flow history` shows the same.
+
+### Removed
+
+- Radar's built-in code no longer runs the loop beside the workflow, so `radar flow shadow` is gone. Each decision the loop makes is still recorded with its facts and limits, and `radar flow dry-run <name> --ticket <id>` says whether a version takes the path a task took.
+
+### Fixed
+
+- A development run follows the PR its ticket opened until it merges or closes. The run found its PR by ticket only, and a PR opened by a ticket was never tied to it, so the run sat at the PR loop's watch after the PR merged. Radar now ties a PR to the ticket that opened it on the first read, its rounds go to that same ticket (as a PR round, on the PR's branch) instead of a new "PR #N" ticket, and one run follows it. When a round's run finishes, `core/work` ends `ended` and the shipped `development` goes back to watching the PR. Runs that were only watching a PR move to the new revision.
+- A worker that started before Radar's code changed on disk hands back on the new code. Its review, push and pull request run in a fresh process, so a database change made by the upgrade no longer breaks them (a worker couldn't open its pull request after a migration renamed a table).
+- `radar intercom conversations` now ties nearly every conversation to its company. When a conversation isn't tied to one in Intercom, Radar reads its customer's companies (one read per customer) and fills `company`, with `company_from` saying where it came from and `companies` listing them all when the customer is in several. Each conversation also carries its customer's Intercom id (`customer`) and their id in your own app (`customer_external_id`, masked when it looks like an email address), so a report can match conversations to your own users and accounts.
+- A pull request the merge queue takes out is no longer shown as ready. When a check fails on the merge group (a lockfile out of date, a check that only fails once merged onto the latest base) or the pull request doesn't merge with what's ahead of it, the removal is a finding: the pull request shows as approved but blocked, and Radar queues a round whose brief names the merge group's failing checks, with a link to each and what its output says. The finding clears once the round pushes; if the queue takes it out again for the same reason, it comes back, and after two rounds on it Radar steps back. GitHub only: Forgejo and Gitea have no merge queue.
+- A plan pass no longer files work that can't ship. The conductor refuses a new ticket in its batch whose title, brief or acceptance names Radar's ids, since those never go into its tracker issue or pull request. It also refuses one that reads like open work, an open pull request or something done in the last two weeks, unless the planner says how it differs. A new ticket with no repo takes the stream's, when the stream has one.
+- A push to open or update a pull request no longer fails with "Connection to github.com closed by remote host" when the repo's pre-push hook runs for several minutes. Radar runs the hook first, the way git would (the same arguments, the refs on stdin, the checkout's tools and variables), and connects to your git host only once it passes, so the hook runs once and the connection never sits idle through it.
+- Work that couldn't be reviewed because no reviewer could run (every configuration of the code reviewer at its usage limit, held or switched off) no longer sits in review unnoticed. Its handoff says it's waiting for a reviewer, and once one can run Radar sends it back to its worker to hand the unchanged change back, so it goes through review by itself (`review_waiting`, then `review_retry` in the event log).
+- A round handed back with no new commit no longer leaves its ticket in review with no PR. When the head already passed review (the repo's pre-push hook refused the push, and the worker found nothing to change), it goes straight to the push again, with no second review. When the worker answered every blocking finding (refuted, filed or a duplicate) without changing the code, the verifier reads each finding again beside the worker's answer: if none still holds, the change passes; if one does, another round would change nothing, so it steps back instead.
+- `radar flow edit` no longer reports success for a `set` it didn't make. A path through a loop (`build.review.params.scope`) now reaches the node inside it, as `review.params.scope` does. A field no node has is refused, and so is an edit that changes nothing. Saving a workflow with a stray field on a node is refused too.
+- A new revision of the shipped `development` workflow no longer skips a `development` someone has changed. Radar saves it as a draft with the live version's params, keeps the live version, tells Radar what the draft changes, and `radar doctor` names it until it's promoted.
+
 ## [0.7.0] - 2026-12-18
 
 ### Added
