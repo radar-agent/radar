@@ -174,7 +174,6 @@ export const improveAccept = defineCommand({
   name: "improve accept",
   group: "agents",
   flags: [],
-  help: 'radar improve accept|reject <id> [--why "…"]     decide a change Radar proposed (at level propose); yours to decide',
   context: { proc: "cli", console: "info" },
   run: (c, a) => {
     const id = a.pos[0];
@@ -188,6 +187,7 @@ export const improveReject = defineCommand({
   name: "improve reject",
   group: "agents",
   flags: ["why"],
+  help: 'radar improve accept <id> | reject <id> [--why "…"]   decide a change Radar proposed (at level propose); yours to decide',
   context: { proc: "cli", console: "info" },
   run: (c, a) => {
     const id = a.pos[0];

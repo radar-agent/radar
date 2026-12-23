@@ -151,7 +151,7 @@ An agent node's `outputs` name values its agent must hand back, each with a type
 
 An agent node can file its task under another with `parent` (a template, such as `"{file-case.text}"`), and give it a `story` for people. Its tracker issue then sits under the parent's.
 
-Expressions are small on purpose. They have `and`, `or`, `not`, comparisons, `in` and arithmetic. They also have a short list of functions, such as `length`, `contains`, `matches`, `coalesce`, `if`, `join`, `sum` and `days`. `radar flow guide` lists them all. Expressions can't call anything outside the workflow. A value's type is `text`, `number`, `bool`, `json`, or a list of one, written `list<number>`.
+Expressions are small on purpose. They have `and`, `or`, `not`, comparisons, `in` and arithmetic. They also have a short list of functions, such as `length`, `contains`, `matches`, `coalesce`, `if`, `join`, `sum` and `days`. `radar flow guide` lists them all. Expressions can't call anything outside the workflow. A value's type is `text`, `number`, `bool`, `json`, or a list of one, written `list<number>`. `radar flow types --values` lists every type, including those modules add.
 
 Radar refuses to save a workflow where a node reads one that doesn't come before it on any path. If the node it reads comes before it on some paths but not all, the value may be missing. That's a warning, and `coalesce(…)` gives it a fallback. If a value is still missing when a node starts, the run stops as stuck and says which one. Radar never files a task with a blank in its title.
 

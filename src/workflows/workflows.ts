@@ -188,7 +188,7 @@ function write(db: Db, actor: Actor, name: string, body: Body, why: string, was:
 /** Removes a workflow: its stages go back to whatever else applies. Its versions stay, so it can be restored. */
 export function removeWorkflow(db: Db, actor: Actor, name: string, why: string): Workflow {
   const w = getWorkflow(db, name);
-  if (!w) throw new WorkflowError(`no workflow ${name} (radar workflow list)`);
+  if (!w) throw new WorkflowError(`no workflow ${name} (the workflows there are: radar workflow)`);
   const refused = mayChange(actor, w);
   if (refused) throw new WorkflowError(refused);
   if (!why.trim()) throw new WorkflowError('say why (--why "…")');
@@ -217,7 +217,7 @@ export function restoreWorkflow(db: Db, home: Home, actor: Actor, name: string, 
 export function setLocked(db: Db, actor: Actor, name: string, locked: boolean): Workflow {
   if (!isPerson(actor)) throw new WorkflowError("locking a workflow is the person's: tell them what you'd lock, and why");
   const w = getWorkflow(db, name);
-  if (!w) throw new WorkflowError(`no workflow ${name} (radar workflow list)`);
+  if (!w) throw new WorkflowError(`no workflow ${name} (the workflows there are: radar workflow)`);
   patch(db, name, { locked: locked ? 1 : 0, updated_by: actor, updated_at: nowMs() });
   event(db, actor, locked ? "workflow_locked" : "workflow_unlocked", null, { name });
   return getWorkflow(db, name) as Workflow;

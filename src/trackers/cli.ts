@@ -189,6 +189,9 @@ const issueShow = defineCommand({
     "                              state, parent, children, description and latest comments",
     'radar new … --issue <key>|new [--issue-body "…"]   link the ticket to an issue, or file one where its repo says',
     'radar new … --internal "why"  internal work: no issue, and its PR opens without one',
+    'radar new … --issue-team <key> [--issue-project "…"] [--issue-milestone "…"]\n' +
+      "                              where its issue goes, over what its parent, stream and repo say; an epic outside any\n" +
+      "                              repo with --issue-team is a customer's case, filed in that team",
   ],
   context: { proc: "cli" },
   run: async (c, a) => {

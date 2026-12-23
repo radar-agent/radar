@@ -101,7 +101,7 @@ export const workflowShow = defineCommand({
   run: (c, a) => {
     const name = need(a.pos[0], "a workflow's name");
     const w = getWorkflow(c.db, name);
-    if (!w) throw new WorkflowError(`no workflow ${name} (radar workflow list)`);
+    if (!w) throw new WorkflowError(`no workflow ${name} (the workflows there are: radar workflow)`);
     if (bool(a, "json")) return out(JSON.stringify(w, null, 2));
     const lines = [
       `${w.name}: ${w.title}  (v${w.version}, ${scope(w)}${w.off ? ", off" : ""}${w.locked ? ", locked: only the person changes it" : ""})`,

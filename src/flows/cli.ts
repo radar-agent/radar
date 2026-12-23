@@ -13,7 +13,7 @@ import { DocError, parseDoc } from "../lib/workflow-doc.ts";
 import { problemText } from "../nodes/check.ts";
 import { eventType, eventTypes } from "../nodes/events.ts";
 import { diffDocs, parseOps } from "../nodes/ops.ts";
-import { newestType, nodeType, nodeTypes, parseTypeRef, readNodeSources } from "../nodes/types.ts";
+import { newestType, nodeType, nodeTypes, parseTypeRef, readNodeSources, valueTypes } from "../nodes/types.ts";
 import { viewDoc } from "../nodes/view.ts";
 import * as execs from "./data/wf-execs.ts";
 import * as inbox from "./data/wf-inbox.ts";
@@ -22,7 +22,7 @@ import * as runs from "./data/wf-runs.ts";
 import { open as openTry, of as triesOf } from "./data/wf-tries.ts";
 import { dryRun, dryRunText } from "./dry-run.ts";
 import { syncInbox } from "./events.ts";
-import { guideText, typeJson, typesText, typeText } from "./guide.ts";
+import { guideText, typeJson, typesText, typeText, valuesText } from "./guide.ts";
 import { loopRows, restartLoop } from "./loop.ts";
 import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
 import { resumeRun, runNow, startRun, stopRun } from "./run.ts";
@@ -143,11 +143,21 @@ export const flowGuide = defineCommand({
 export const flowTypes = defineCommand({
   name: "flow types",
   group: G,
-  flags: ["json"],
-  help: "radar flow types [--json]                       the node types a workflow can use, by category",
+  flags: ["json", "values"],
+  help: "radar flow types [--values] [--json]            the node types a workflow can use, by category; --values the kinds of value a port carries",
   context: CTX,
   run: (c, a) => {
     readNodeSources(c.home);
+    if (bool(a, "values"))
+      return out(
+        bool(a, "json")
+          ? JSON.stringify(
+              valueTypes().map(({ id, about, sensitive }) => ({ id, about, sensitive: !!sensitive })),
+              null,
+              2,
+            )
+          : valuesText(),
+      );
     return out(bool(a, "json") ? JSON.stringify(nodeTypes().map(typeJson), null, 2) : typesText());
   },
 });
@@ -156,7 +166,7 @@ export const flowStarters = defineCommand({
   name: "flow starters",
   group: G,
   flags: ["json"],
-  help: "radar flow starters [<starter>] [--json]        workflows to start from, and what each shows; one in full as JSON to save (flow set <name> --from <starter>)",
+  help: "radar flow starters [<starter>] [--json]        workflows to start from, and what each shows; one in full as JSON to save (radar flow set <name> --from <starter>)",
   context: CTX,
   run: (_c, a) => {
     const id = a.pos[0];

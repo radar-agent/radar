@@ -125,6 +125,13 @@ export function typesText(): string {
     .join("\n\n")}\n\nradar flow type <type> shows one in full: its params, ports, outcomes and examples.\n`;
 }
 
+/** The kinds of value a port or an input can carry, the base ones and those modules add. */
+export function valuesText(): string {
+  const types = valueTypes();
+  const w = Math.max(...types.map((t) => t.id.length)) + 2;
+  return `${types.map((t) => `  ${t.id.padEnd(w)} ${t.about}${t.sensitive ? " (sensitive)" : ""}`).join("\n")}\n\nlist<type> is a list of any of them (plain list is list<text>).\n`;
+}
+
 /** The params of a type, from its schema: name, whether it's needed, and what it is. */
 function paramLines(t: NodeType): string[] {
   const s = t.params as { properties?: Record<string, { description?: string; type?: string; anyOf?: unknown[] }>; required?: string[] };

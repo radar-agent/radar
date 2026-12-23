@@ -28,7 +28,7 @@ export const INBOUND_EVENT: EventType = {
     text: S("what was said (for a conversation, its latest messages)"),
     toRadar: Type.Boolean({ description: "it was said to Radar (a DM, a mention), so the lead heard it at once" }),
     private: Type.Boolean({ description: "a customer's words, triaged only where they aren't trained on" }),
-    source: S("the source it's kept as: radar source show <id>"),
+    source: S("the source it's kept as: radar get source <id>"),
     meta: Type.Record(Type.String(), Type.Unknown(), { description: "what the service adds: a conversation's id and state" }),
   }),
   map(db, e) {

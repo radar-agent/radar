@@ -40,7 +40,7 @@ export default defineCommand({
   },
   help: [
     `radar new "<title>" [--repo R] [--priority 0-4] [--type task|bug|epic|chore] [--brief "..."]
-          [--accept "..."]... [--blocked-by id,id] [--parent id] [--discovered-from id]
+          [--story "<markdown>"] [--label a,b] [--accept "..."]... [--blocked-by id,id] [--parent id] [--discovered-from id]
           [--backlog --why "…"] [--context file.md]
                               file a new ticket (a task for an agent): it goes in todo and starts once its blockers
                               are done; --backlog parks it, saying
@@ -50,6 +50,7 @@ export default defineCommand({
     "radar new … --stream <name>   put a ticket in a stream by hand",
     "radar new … --skills a,b   skills the work needs (skill:<name> labels): its run gets them on top of its role's, and starts where they can run (radar skill list)",
     "radar new … --<field> <value>   a field a module adds to tickets (radar schema ticket lists them)",
+    "radar new … [--role <role>] [--model <configuration>] [--assignee <who>]   who works it: a role other than its stage's, a configuration to run it on (radar models brief), a person or agent it's assigned to",
   ],
   get tool() {
     const extra = Object.fromEntries(

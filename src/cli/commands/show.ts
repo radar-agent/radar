@@ -13,7 +13,7 @@ import { recordOp } from "../records.ts";
 
 export default defineCommand({
   name: "show",
-  help: "radar show <id>               a ticket's fields, story, relations, context, notes, history; any other id (ask-, src-, ru-, d-…) as radar get shows it",
+  help: "radar show <id>               a ticket's fields, story, relations, context, notes, history; any other id (ask-, src-, ru-, d-…) as radar get <kind> <id> shows it",
   context: { proc: "cli" },
   run: (c, a) => {
     const id = need(a.pos[0], "an id");

@@ -121,7 +121,7 @@ export const STARTERS: Starter[] = [
           params: {
             title: "Triage: {run.title}",
             brief:
-              "A customer wrote in through {on-request.event.data.service}: read the conversation (radar source show {on-request.event.data.source}). Decide what they need: bug (something doesn't work as it should), feature (something it doesn't do yet), other (a question, an account change, anything a reply settles) or noise (spam, a thank-you, nothing to do). Give what they ask as `ask`, one plain sentence, and a short title for it as `title`. Leave out their name and contact details.",
+              "A customer wrote in through {on-request.event.data.service}: read the conversation (radar get source {on-request.event.data.source}). Decide what they need: bug (something doesn't work as it should), feature (something it doesn't do yet), other (a question, an account change, anything a reply settles) or noise (spam, a thank-you, nothing to do). Give what they ask as `ask`, one plain sentence, and a short title for it as `title`. Leave out their name and contact details.",
             stage: "research",
             repo: null,
           },
@@ -134,7 +134,7 @@ export const STARTERS: Starter[] = [
           params: {
             title: "Root cause: {triage.title}",
             brief:
-              "A customer reports a bug: {triage.ask} (their words: radar source show {on-request.event.data.source}). Find its root cause from the code, logs and data you can read: what's at fault, why, who else it hits, and the fix you'd make, with your evidence. Give it as `findings`, in plain words for people outside the team.",
+              "A customer reports a bug: {triage.ask} (their words: radar get source {on-request.event.data.source}). Find its root cause from the code, logs and data you can read: what's at fault, why, who else it hits, and the fix you'd make, with your evidence. Give it as `findings`, in plain words for people outside the team.",
             stage: "research",
             repo: null,
           },
@@ -207,7 +207,7 @@ export const STARTERS: Starter[] = [
           params: {
             title: "Answer: {triage.title}",
             brief:
-              "A customer asks: {triage.ask} (their words: radar source show {on-request.event.data.source}). Find the answer from the product, its docs and its data. Give a reply to them as `reply`: plain, friendly, complete, with no internal names.",
+              "A customer asks: {triage.ask} (their words: radar get source {on-request.event.data.source}). Find the answer from the product, its docs and its data. Give a reply to them as `reply`: plain, friendly, complete, with no internal names.",
             stage: "research",
             repo: null,
           },
