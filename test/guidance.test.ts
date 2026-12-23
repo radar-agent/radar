@@ -3,18 +3,22 @@
 // words people use, and a run is pointed at the skills that fit its task without being handed all of them.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
-import { MODULE_COMMANDS, resolve } from "../src/cli/command.ts";
+import { type Command, MODULE_COMMANDS, resolve } from "../src/cli/command.ts";
 import { findables } from "../src/cli/commands/find.ts";
 import { commands } from "../src/cli/commands/index.ts";
+import { helpFor, sections } from "../src/cli/help.ts";
 import { MODULES } from "../src/cli/modules.ts";
 import { GLANCE, OPERATING } from "../src/context/briefing.ts";
 import { compile, operatingSection, skillHints, skillsIndex, tokens } from "../src/context/compile.ts";
 import { rank } from "../src/context/find.ts";
 import { listSkills } from "../src/context/skills.ts";
+import { STARTERS } from "../src/flows/starters.ts";
 import { loadModules } from "../src/lib/modules.ts";
-import { loadRole } from "../src/roles/roles.ts";
+import { fieldsOf, RESOURCES } from "../src/resources/registry.ts";
+import { listRoles, loadRole } from "../src/roles/roles.ts";
 import { createTicket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -45,23 +49,127 @@ test("the lead's map is short: a line per area naming its skill, the detail in t
     assert.ok(said.has(m), `module ${m} adds commands but no line on the lead's map`);
 });
 
-test("every radar command the lead's manual and the built-in skills name exists", () => {
-  const all = commands();
-  const texts = [
-    { from: "the lead's manual", text: operatingSection(w.home) },
-    ...listSkills(w.home)
-      .filter((s) => s.origin === "built-in")
-      .map((s) => ({ from: `skill ${s.name}`, text: s.body })),
+/** What every agent reads that names commands: the lead's manual, every skill (modules' too), every role, the prompts
+ *  Radar starts sessions with, and the briefs of the starter workflows' agent nodes. */
+function guidanceTexts(home: World["home"]): { from: string; text: string }[] {
+  return [
+    { from: "the lead's manual", text: operatingSection(home) },
+    ...listSkills(home).map((s) => ({ from: `skill ${s.name}`, text: s.body })),
+    ...listRoles(home).map((r) => ({ from: `role ${r}`, text: loadRole(home, r).body })),
+    ...readdirSync(join(import.meta.dirname, "../defaults/prompts")).map((f) => ({
+      from: `prompt ${f}`,
+      text: readFileSync(join(import.meta.dirname, "../defaults/prompts", f), "utf8"),
+    })),
   ];
-  for (const { from, text } of texts)
+}
+
+/** The flags `radar <command>` takes, as far as its definition says: those it declares, else those its help shows
+ *  (its own entries and the lines others give it, `radar new … --issue`); null when it takes any (`--<field>`). */
+function flagsOf(all: readonly Command[], c: Command): Set<string> | null {
+  if (c.flags) return new Set([...c.flags, "help", "profile"]);
+  // A section's notes can give every command in it a flag ("in a PR ticket's worker (or with --pr)").
+  const section = sections().find((s) => c.group === s.id || s.entries.some((e) => typeof e === "string" && e.split("#")[0] === c.name));
+  const notes = (section?.entries ?? []).flatMap((e) => (typeof e === "string" ? [] : [e.note])).join("\n");
+  const help = `${helpFor(all, c.name)}\n${notes}`;
+  if (/--<field>|--<flag>/.test(help) && !["new"].includes(c.name)) return null;
+  return new Set(["help", "profile", "json", ...[...help.matchAll(/--([A-Za-z][A-Za-z0-9_-]*)/g)].map((m) => m[1] as string)]);
+}
+
+/** Why `radar <line>` doesn't fit a command and its flags, or null. */
+function misfit(all: readonly Command[], line: string): string | null {
+  const words: string[] = [];
+  for (const raw of line.trim().split(/\s+/)) {
+    const word = raw.replace(/[,.:)\\]+$/, "");
+    if (!/^[a-z][a-z0-9-]*(\|[a-z0-9-]+)*$/.test(word)) break;
+    words.push(word.split("|")[0] as string);
+    if (word !== raw) break;
+  }
+  const r = resolve(all, words);
+  if (!r) return `no command is ${words.join(" ")}`;
+  const given = [...line.matchAll(/(?:^|\s|\[)--([A-Za-z][A-Za-z0-9_-]*)/g)].map((m) => m[1] as string);
+  if (["get", "create", "patch", "delete", "list"].includes(r.command.name)) {
+    const res = RESOURCES.find((x) => x.name === r.pos[0] || x.plural === r.pos[0]);
+    if (!res && r.command.name !== "list") return r.pos[0] && !r.pos[0].startsWith("<") ? `no resource ${r.pos[0]}` : null;
+    if (!res) return null;
+    const fields = new Set(Object.keys(fieldsOf(res)).flatMap((k) => [k, k.replace(/_/g, "-")]));
+    const bad = given.filter((f) => !["json", "accept"].includes(f) && !fields.has(f.replace(/^append-/, "")));
+    return bad.length ? `${res.name} has no field ${bad.map((f) => `--${f}`).join(", ")}` : null;
+  }
+  const takes = flagsOf(all, r.command);
+  const bad = takes ? given.filter((f) => !takes.has(f)) : [];
+  return bad.length ? `radar ${r.command.name} doesn't take ${bad.map((f) => `--${f}`).join(", ")}` : null;
+}
+
+test("every radar command an agent is told about exists, with the flags it's told to give", () => {
+  const all = commands();
+  const wrong: string[] = [];
+  for (const { from, text } of guidanceTexts(w.home))
     for (const m of text.matchAll(/`radar ([a-z][^`]*)`/g)) {
-      const words: string[] = [];
-      for (const word of (m[1] as string).split(/\s+/)) {
-        if (!/^[a-z][a-z-]*(\|[a-z-]+)*$/.test(word)) break;
-        words.push(word.split("|")[0] as string);
-      }
-      assert.ok(resolve(all, words), `${from} names \`radar ${m[1]}\`, and no command is ${words.join(" ")}`);
+      const why = misfit(all, m[1] as string);
+      if (why) wrong.push(`${from}: \`radar ${m[1]}\`: ${why}`);
     }
+  // A starter's agent brief names commands in prose: its words up to the first that isn't one.
+  for (const s of STARTERS)
+    for (const m of JSON.stringify(s.doc).matchAll(/\bradar ((?:[a-z][a-z-]* ?)+)/g)) {
+      const words = (m[1] as string).trim().split(" ");
+      if (!resolve(all, words.slice(0, 2)) && !resolve(all, words.slice(0, 1)))
+        wrong.push(`starter ${s.id}: radar ${m[1]}: no such command`);
+    }
+  assert.deepEqual(wrong, []);
+});
+
+test("every radar command Radar's own messages name exists, with the flags they give", () => {
+  // Briefings, news, refusals and hints are built in code: each `radar <command> …` in a string, where its first word
+  // is a command (prose that only says "radar" is left alone), up to the end of its quote or clause.
+  const all = commands();
+  const top = new Set(all.flatMap((c) => [c.name, ...(c.aliases ?? [])].map((n) => n.split(" ")[0] as string)));
+  const wrong: string[] = [];
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
+      d.isDirectory() ? walk(join(dir, d.name)) : d.name.endsWith(".ts") ? [join(dir, d.name)] : [],
+    );
+  const src = join(import.meta.dirname, "../src");
+  for (const file of walk(src))
+    readFileSync(file, "utf8")
+      .split("\n")
+      .forEach((line, i) => {
+        if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+        for (const m of line.matchAll(/(?<![\w/.-])radar ([a-z][^`"'\n]*)/g)) {
+          // It ends at a quote, a bracket, a help column's gap, the next of several (` | `) or the end of a clause.
+          const said = (m[1] as string).split(/[`"';()]|\s{2,}| \| |, (?=then|or|and|so|which|to)|\. /)[0] as string;
+          // Prose that says "radar" is left alone: a command starts with one, or is written as one (`<id>`, `--flag`).
+          if (said.includes("${") || !(top.has(said.split(" ")[0] as string) || /<[a-z-]+>|(^|\s)--[a-z]/.test(said))) continue;
+          const why = misfit(all, said.replace(/[,.:]+(\s|$)/g, "$1"));
+          if (why) wrong.push(`${file.slice(src.length + 1)}:${i + 1}: radar ${said}: ${why}`);
+        }
+      });
+  assert.deepEqual(wrong, []);
+});
+
+test("a flag a command's help shows is one it takes", () => {
+  const all = commands();
+  const wrong: string[] = [];
+  for (const c of all) {
+    if (!c.flags || !c.help) continue;
+    // Its own lines: a line that documents another command (`radar new … --issue`) is that one's.
+    const own = [c.help]
+      .flat()
+      .join("\n")
+      .split(/\n(?=\s*radar )/)
+      .filter(
+        (e) =>
+          !/^\s*radar /.test(e) ||
+          e.trim().startsWith(`radar ${c.name}`) ||
+          (c.aliases ?? []).some((x) => e.trim().startsWith(`radar ${x}`)),
+      );
+    for (const e of own) {
+      const bad = [...e.matchAll(/--([a-z][a-z0-9-]*)/g)].map((m) => m[1] as string).filter((f) => !c.flags?.includes(f) && f !== "help");
+      // A flag after "(… radar <other> …" belongs to that other command.
+      const others = bad.filter((f) => !new RegExp(`radar (?!${c.name})[a-z][^\\n]*--${f}`).test(e));
+      if (others.length) wrong.push(`radar ${c.name}: its help shows ${others.map((f) => `--${f}`).join(", ")}, which it refuses`);
+    }
+  }
+  assert.deepEqual(wrong, []);
 });
 
 test("a module's skill reaches the lead without the lead naming it, and goes when the module does", () => {

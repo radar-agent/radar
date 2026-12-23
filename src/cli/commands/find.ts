@@ -15,7 +15,12 @@ import { out } from "../output.ts";
 function commandFindables(all: readonly Command[]): Findable[] {
   return all.flatMap((c) => {
     if (c.hidden || !c.help) return [];
-    return (Array.isArray(c.help) ? c.help : [c.help]).map((h) => {
+    // An entry given as lines: one that starts indented carries on the entry above it.
+    const entries: string[] = [];
+    for (const h of Array.isArray(c.help) ? c.help : [c.help])
+      if (/^\s/.test(h) && entries.length) entries[entries.length - 1] += `\n${h}`;
+      else entries.push(h);
+    return entries.map((h) => {
       // A help entry's first line is the command, then two or more spaces and what it does; lines after it indented
       // under the command carry on the command, and those indented to the description column carry on that.
       const [head = "", ...rest] = h.split("\n");

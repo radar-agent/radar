@@ -46,6 +46,7 @@ export const SECTIONS: Section[] = [
       "new#3",
       "new#5",
       "new#6",
+      "new#7",
       "done",
       "metrics",
       "finding",
@@ -266,10 +267,17 @@ export function helpFor(commands: readonly Command[], name: string): string {
       .map((s) => render({ section: { ...s.section, title: s.section.title ?? "" }, entries: s.entries }).replace(/^\n/, ""))
       .join("\n\n");
   const mine = (owner: string | null, n: string) => owner !== null && (owner === n || owner.startsWith(`${n} `));
+  // A line another command gives this one (`radar new … --issue`, from the trackers module) is this command's too.
+  const extends_ = (text: string) => new RegExp(`^\\s*radar ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} …`).test(text);
   const named = new RegExp(`radar ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
   const noun = name.split(" ").slice(0, -1).join(" ");
+  // A verb documented on its noun's line with the others: `radar repo list | show <name> | set <name> …`.
+  const verb = name.split(" ").at(-1) ?? "";
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const verbOn = noun ? new RegExp(`radar ${esc(noun)}\\b[^\\n]*(?:\\| |\\|)${esc(verb)}(?![\\w-])`) : null;
   return (
-    pick((e) => mine(e.owner, name)) ||
+    pick((e) => mine(e.owner, name) || (e.owner !== null && extends_(e.text))) ||
+    (verbOn ? pick((e) => e.owner !== null && verbOn.test(e.text)) : "") ||
     pick((e) => named.test(e.text)) ||
     (noun ? pick((e) => mine(e.owner, noun)) : "") ||
     `radar ${name} isn't in radar help: Radar runs it itself. radar help lists every command.`

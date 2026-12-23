@@ -15,7 +15,7 @@ const INSTALLERS = new Set(["pnpm", "npm", "yarn", "bun"]);
 
 export default defineCommand({
   name: "deps",
-  help: "radar deps [-- pnpm add <pkg>]   (in a worker) install with the registry credentials Radar holds",
+  help: "radar deps [--ticket <id>] [-- pnpm add <pkg>]   (in a worker, or for --ticket) install with the registry credentials Radar holds",
   context: { proc: "deps", console: "info" },
   run: (c, a) => {
     const ticket = process.env.RADAR_TICKET ?? flag(a, "ticket") ?? null;

@@ -451,7 +451,7 @@ export const workflowNode: NodeType = {
               code: "workflow",
               message: `there's no workflow ${p.workflow}`,
               level: "error",
-              fix: "radar flow lists them",
+              fix: "the workflows there are: radar flow",
             },
           ]
         : [];

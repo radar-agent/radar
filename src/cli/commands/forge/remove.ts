@@ -7,7 +7,7 @@ import { FORGE_CONTEXT, forgeErrors, hostArg } from "./shared.ts";
 
 export default defineCommand({
   name: "forge remove",
-  help: "radar forge remove <host> [--user U] forget it (its token stays in the vault: radar secret rm NAME)",
+  help: "radar forge remove <host> [--user U]\n                                     forget it (its token stays in the vault: radar secret rm NAME)",
   context: FORGE_CONTEXT,
   run: (c, a) =>
     forgeErrors(() => {
