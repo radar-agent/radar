@@ -21,7 +21,7 @@ export const NODE_API = 1;
 export type Effect = "pure" | "reads" | "writes" | "external" | "spends";
 
 /** A named, typed input or output. */
-export type PortSpec = { name: string; type: string; about: string; required?: boolean; sensitive?: boolean };
+export type PortSpec = { name: string; type: string; about: string; required?: boolean; sensitive?: boolean; fields?: string[] };
 
 /** A way a node can end. An error outcome is one a run shouldn't leave unhandled. */
 export type OutcomeSpec = { name: string; about: string; error?: boolean };
@@ -278,6 +278,7 @@ export const outputsOf = (t: NodeType, n: Node): PortSpec[] => [
         type: d.type,
         about: d.about ?? "declared by the node",
         ...(d.sensitive ? { sensitive: true } : {}),
+        ...(d.fields?.length ? { fields: d.fields } : {}),
       }))
     : []),
 ];

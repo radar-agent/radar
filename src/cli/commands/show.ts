@@ -3,6 +3,7 @@ import { local } from "../../lib/time.ts";
 import { slotOfTicket } from "../../pool/pool.ts";
 import { resourceForId, ticketFacts } from "../../resources/registry.ts";
 import { contextPath, readContext } from "../../tasks/context.ts";
+import { notesOf, renderStory, storyOf } from "../../tasks/story.ts";
 import { listStreams, streamOf } from "../../tasks/streams.ts";
 import { eventsOf, mustGet, relationsOf } from "../../tasks/tickets.ts";
 import { need } from "../args.ts";
@@ -12,7 +13,7 @@ import { recordOp } from "../records.ts";
 
 export default defineCommand({
   name: "show",
-  help: "radar show <id>               a ticket's fields, relations, context, history; any other id (ask-, src-, ru-, d-…) as radar get shows it",
+  help: "radar show <id>               a ticket's fields, story, relations, context, notes, history; any other id (ask-, src-, ru-, d-…) as radar get shows it",
   context: { proc: "cli" },
   run: (c, a) => {
     const id = need(a.pos[0], "an id");
@@ -30,6 +31,10 @@ export default defineCommand({
       t.claimed_by ? `claimed by ${t.claimed_by} (epoch ${t.claim_epoch}) until ${local(t.lease_expires_at ?? 0, "time")}` : "",
       ...ticketFacts(c, t).map((f) => `${f.label.toLowerCase()} ${f.text}${f.url ? ` (${f.url})` : ""}`),
       t.attempts ? `attempts ${t.attempts}${t.last_error ? ` · last error: ${t.last_error}` : ""}` : "",
+      (() => {
+        const story = renderStory(storyOf(c.db, t.id), []);
+        return story ? `\nstory (radar story ${t.id}):\n${story}` : "";
+      })(),
       t.brief ? `\nbrief:\n${t.brief}` : "",
       t.acceptance.length ? `\nacceptance:\n${t.acceptance.map((x) => `  [${x.done ? "x" : " "}] ${x.text}`).join("\n")}` : "",
       t.handoff ? `\nhandoff:\n${t.handoff}` : "",
@@ -40,6 +45,8 @@ export default defineCommand({
     if (slot) lines.push(`\ncheckout: ${slot.path}`);
     const ctxText = readContext(c.home, id);
     if (ctxText) lines.push(`\ncontext (${contextPath(c.home, id)}):\n${ctxText}`);
+    const notes = notesOf(c.db, id);
+    if (notes.length) lines.push("\nnotes:", ...notes.map((n) => `  ${local(n.at)}  ${n.by}  ${n.text.replace(/\n/g, "\n    ")}`));
     lines.push("\nhistory:");
     for (const e of eventsOf(c.db, id, 30).reverse())
       lines.push(`  ${local(e.at)}  ${e.actor}  ${e.kind}  ${e.payload === "{}" ? "" : e.payload}`);

@@ -22,13 +22,26 @@ roles: [lead]
 - Record links that aren't order: `radar relate <a> related <b>`, `duplicates`, `supersedes`.
 - Planned work goes to todo: it starts on its own as blockers finish. Backlog is only for work that waits on something, with `--backlog --why "<what>"`.
 
-## 3. Write each brief
+## 3. Write each story and brief
 
-The brief is the worker's whole world. It holds:
+Every ticket has two texts, and a worker reads both.
 
-- **What and why**: the change, and the outcome it serves (quote the person where it matters).
+**The story** (`--story "<markdown>"`, later `radar story <id> set|write`) is the change's description for people outside Radar: it becomes the team's tracker issue, and it's what anyone auditing the work reads. Write it for someone who knows the product but not this conversation:
+
+- **Summary** (the text before the first heading): what the change is, in a paragraph.
+- **## Why**: the problem, who it affects, and the impact of leaving it. Quote the person or the customer where it matters.
+- **## Context**: how it connects to the rest of the software: the systems and code involved, related work and issues, what depends on it.
+- **## Scope**: what's in, and what's deliberately out.
+- **## Approach**: how it will be done and the decisions taken, with why (when you know; a planner or the worker writes it otherwise).
+- **## Risk**: what could break, who would notice, how it's guarded.
+- **## Root cause**, for a bug, once known.
+
+The story is always the current picture: when something changes it (a research answer, a step-back's decision, a changed scope), rewrite the sections it changes, as they now stand, never as history. Evidence that backs the picture without changing it is a note (`radar story <id> note "…"`). No Radar ids in it: name the issue, PR or file instead.
+
+**The brief** is the worker's directions. It holds what the story doesn't:
+
 - **Where to look**: files, functions, the PR or issue, the research ticket's findings (paste the parts it needs; don't make it re-research).
-- **Done looks like**: `--accept` lines a reviewer can check, one per behaviour. Tests that prove it.
+- **Done looks like**: `--accept` lines a reviewer can check, one per behaviour. Tests that prove it. These are the story's requirements too, ticked as each is shown to be met.
 - **What we believe**: the premises the plan rests on, so a worker that finds one false stops and says so instead of building on it.
 - **Out of scope**: what it must not change.
 
@@ -44,4 +57,5 @@ The brief is the worker's whole world. It holds:
 
 - Check the graph reads right: `radar list --status todo`, `radar show <epic>`.
 - Change a ticket with `radar patch ticket <id> --brief|--accept …|--priority|--role|--model|--land|--assignee …`: it applies all of it or none. `--append-brief "…"` adds a paragraph instead of retyping the brief.
-- When a ticket hands back, decide what follows: the next batch, a re-brief, or a follow-up. Proposals workers file (`proposed`, in backlog) are yours to queue or cancel: queue what moves the core forward or fixes something real (security, data loss, a broken flow); cancel polish and nits with a reason.
+- When a ticket hands back, decide what follows: the next batch, a re-brief, or a follow-up.
+- When research, a step-back or a hand-back changes the plan for a ticket, rewrite the sections of its story that changed (`radar story <id> set approach|scope|risk|cause …`), and its brief and acceptance to match: nothing in either may contradict what's being done. Proposals workers file (`proposed`, in backlog) are yours to queue or cancel: queue what moves the core forward or fixes something real (security, data loss, a broken flow); cancel polish and nits with a reason.

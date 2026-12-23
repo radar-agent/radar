@@ -11,7 +11,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { peek, TellError, tell } from "../conductor/tell.ts";
-import { event } from "../data/db.ts";
+import { type Db, event } from "../data/db.ts";
 import { machinesLastSeen } from "../data/queries/home.ts";
 import { lastEventSeq, machineWorkers, slotCounts, usageByHarnessRole } from "../data/queries/ui.ts";
 import type { ForgeKind } from "../forge/forge.ts";
@@ -51,6 +51,7 @@ import { GROUPS, SETTINGS } from "../settings/catalog.ts";
 import { listStyles, loadTokens, toCss, toThemeCss } from "../styles/tokens.ts";
 import { resumeStream } from "../tasks/autonomy.ts";
 import { roleShown } from "../tasks/stage-roles.ts";
+import { notesOf, renderStory, storyOf } from "../tasks/story.ts";
 import { GENERAL, listStreams, StreamError, streamOf } from "../tasks/streams.ts";
 import { blockersOf, listTickets, readyTickets, type Ticket } from "../tasks/tickets.ts";
 import { InsightScopeError, insights, parseInsightScope, topRuns } from "../usage/insights.ts";
@@ -161,9 +162,15 @@ function usage(c: Ctx) {
 }
 
 /** Adds rendered HTML for the markdown fields a page shows, so the page never renders untrusted markdown itself. */
-function withHtml(resource: string, rec: Record_): Record_ {
+function withHtml(db: Db, resource: string, rec: Record_): Record_ {
   const md = (v: unknown) => (typeof v === "string" && v ? markdown(v) : null);
-  if (resource === "ticket") return { ...rec, _html: { brief: md(rec.brief), handoff: md(rec.handoff), context: md(rec.context) } };
+  if (resource === "ticket") {
+    const id = String(rec.id);
+    // The story (its description for people) and its notes: src/tasks/story.ts.
+    const notes = notesOf(db, id).map((n) => ({ ...n, html: markdown(n.text) }));
+    const story = md(renderStory(storyOf(db, id), []));
+    return { ...rec, _notes: notes, _html: { story, brief: md(rec.brief), handoff: md(rec.handoff), context: md(rec.context) } };
+  }
   if (resource === "note") return { ...rec, _html: { body: md(rec.body) } };
   if (resource === "journal") return { ...rec, _html: { body: md(rec.body), context: md(rec.context), why: md(rec.why) } };
   if (resource === "draft") return { ...rec, _html: { text: md(rec.text) } };
@@ -743,10 +750,10 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
             rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => keep(k)))),
           );
         }
-        if (req.method === "GET") return json(res, 200, withHtml(r.name, perform(c, r.name, "get", { id }) as Record_));
+        if (req.method === "GET") return json(res, 200, withHtml(c.db, r.name, perform(c, r.name, "get", { id }) as Record_));
         if (req.method === "POST") return json(res, 201, perform(uc, r.name, "create", { input: await body(req) }));
         if (req.method === "PATCH")
-          return json(res, 200, withHtml(r.name, perform(uc, r.name, "patch", { id, input: await body(req) }) as Record_));
+          return json(res, 200, withHtml(c.db, r.name, perform(uc, r.name, "patch", { id, input: await body(req) }) as Record_));
         if (req.method === "DELETE") return json(res, 200, perform(uc, r.name, "delete", { id }));
       }
       if (path.startsWith("/api/")) throw new HttpError(404, "no such endpoint");

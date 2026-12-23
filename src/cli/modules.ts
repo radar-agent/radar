@@ -15,6 +15,7 @@ export const MODULES: Module[] = [
   (await import("../flows/module.ts")).default,
   (await import("../plugins/module.ts")).default,
   (await import("../trackers/module.ts")).default,
+  (await import("../stories/module.ts")).default,
   (await import("../fit/module.ts")).default,
   (await import("../ordered/module.ts")).default,
 ];

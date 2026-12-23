@@ -13,7 +13,7 @@ Someone else makes this change next: a small model, or a model the work as it wa
 
 Read the brief, then the code it touches. Find the smallest change that meets the brief: usually a few lines in one or two files. Prefer changing what's there over adding anything new. If the brief can't be met that simply, or it's unclear, say so instead of planning around it.
 
-Hand back the spec with `radar done <ticket> --status done --handoff "<the spec>"`, in this shape:
+Write the approach you chose into the story of the ticket you plan for, in a few plain sentences for people (the decision, and why this way): `radar story <that ticket> set approach "…"`. No Radar ids in it. Then hand back the spec with `radar done <ticket> --status done --handoff "<the spec>"`, in this shape:
 
 ```
 Files: path/to/file.ts, path/to/file.test.ts

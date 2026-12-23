@@ -173,6 +173,7 @@ import skill from "./skill.ts";
 import sleep from "./sleep.ts";
 import status from "./status.ts";
 import stop from "./stop.ts";
+import story from "./story.ts";
 import streamHold from "./stream/hold.ts";
 import streamList from "./stream/list.ts";
 import streamNew from "./stream/new.ts";
@@ -300,6 +301,7 @@ export const COMMANDS: Command[] = [
   nodeStatus,
   nodeWorkRun,
   note,
+  story,
   autonomy,
   now,
   patch,

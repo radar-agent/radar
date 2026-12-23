@@ -12,18 +12,21 @@ import { pidAlive } from "../lib/lock.ts";
 import { iso, nowMs } from "../lib/time.ts";
 import { PrError, type PrOpening } from "../prs/prs.ts";
 import { STAGE, stageOf } from "../tasks/stages.ts";
-import { getStream, streamOf } from "../tasks/streams.ts";
+import { renderStory, storyOf } from "../tasks/story.ts";
+import { getStream } from "../tasks/streams.ts";
 import { canQueue, getTicket, mustGet, type Ticket } from "../tasks/tickets.ts";
 import * as claims from "./data/issue-claims.ts";
 import * as issueLinks from "./data/issue-links.ts";
 import * as moves from "./data/issue-moves.ts";
 import * as internal from "./data/ticket-internal.ts";
 import * as links from "./data/ticket-links.ts";
+import * as places from "./data/ticket-places.ts";
 import * as prIssues from "./data/tracker-prs.ts";
 import * as repoTrackers from "./data/tracker-repos.ts";
 import * as streamTrackers from "./data/tracker-streams.ts";
 import { allTrackers, trackerByName } from "./index.ts";
-import { type Issue, issueBody, linkFor, type Place, type Tracker, titleFor } from "./tracker.ts";
+import { changeFor, followers, placedOf, resolvePlace } from "./place.ts";
+import { type Issue, issueBody, linkFor, type Place, type PlaceChange, type Tracker, titleFor } from "./tracker.ts";
 
 export class IssueError extends Error {
   override name = "IssueError";
@@ -46,6 +49,8 @@ export type TrackerSetting = {
   project?: string | null;
   milestone?: string | null;
   labels?: string[];
+  /** The label each type of ticket's issue gets, over the defaults (TYPE_LABELS); an empty name: none. */
+  typeLabels?: Record<string, string>;
   required?: boolean;
   moves?: "radar" | "tracker";
 };
@@ -72,6 +77,7 @@ export function setRepoTracker(db: Db, actor: Actor, repo: string, s: TrackerSet
     milestone: pick(s.milestone, was?.milestone),
     required: s.required === undefined ? (keep ? (was?.required ?? 0) : 0) : s.required ? 1 : 0,
     labels: s.labels ?? (keep ? (was?.labels ?? []) : []),
+    type_labels: { ...(keep ? (was?.type_labels ?? {}) : {}), ...(s.typeLabels ?? {}) },
     moves: s.moves ?? (keep ? (was?.moves ?? "radar") : "radar"),
     by: actor,
     at: nowMs(),
@@ -85,6 +91,7 @@ export function setRepoTracker(db: Db, actor: Actor, repo: string, s: TrackerSet
     project: row.project,
     milestone: row.milestone,
     labels: row.labels,
+    typeLabels: row.type_labels,
     required: row.required === 1,
     moves: row.moves,
   });
@@ -121,17 +128,149 @@ export function setStreamTracker(db: Db, actor: Actor, stream: string, s: Stream
   return row;
 }
 
-/** Where a ticket's new issue goes: the repo's team, the stream's project and milestone over the repo's, and both
- *  their labels. */
-export function placeFor(db: Db, t: Ticket, row: repoTrackers.TrackerRepoRow): Place {
-  const name = streamOf(db, t).stream;
-  const s = name ? streamTrackers.get(db, name) : undefined;
-  return {
-    team: row.team ?? "",
-    project: s?.project ?? row.project,
-    milestone: s?.project ? s.milestone : row.milestone,
-    labels: [...new Set([...row.labels, ...(s?.labels ?? [])])],
+/** Where a ticket's new issue goes: src/trackers/place.ts. */
+export const placeFor = (db: Db, t: Ticket, row: repoTrackers.TrackerRepoRow): Place => resolvePlace(db, t, row).place;
+
+export type PlaceSetting = { team?: string | null; project?: string | null; milestone?: string | null; labels?: string[] };
+
+/** Where this ticket's issue goes, over what its parent, stream, source and repo say (src/trackers/place.ts). Unsaid
+ *  parts keep what they were; an empty setting takes it off. Its filed issues, and those of the work whose place
+ *  follows it, are moved to match (the place move). */
+export function setTicketPlace(db: Db, actor: Actor, ticket: string, s: PlaceSetting): places.TicketPlaceRow | null {
+  const t = mustGet(db, ticket);
+  const was = places.get(db, t.id);
+  const pick = (v: string | null | undefined, old: string | null | undefined) => (v === undefined ? (old ?? null) : v?.trim() || null);
+  const row: places.TicketPlaceRow = {
+    ticket: t.id,
+    team: pick(s.team, was?.team),
+    project: pick(s.project, was?.project),
+    milestone: pick(s.milestone, was?.milestone),
+    labels: s.labels ?? was?.labels ?? [],
+    by: actor,
+    at: nowMs(),
   };
+  const empty = !row.team && !row.project && !row.milestone && !row.labels.length;
+  tx(db, () => {
+    if (empty) places.remove(db, t.id);
+    else places.put(db, row);
+    event(db, actor, "ticket_placed", t.id, { team: row.team, project: row.project, milestone: row.milestone, labels: row.labels });
+  });
+  return empty ? null : row;
+}
+
+export type Placing = {
+  ticket: string;
+  key: string;
+  /** What named its project: "stream billing", "its parent's (…)"; null when nothing does. */
+  from: string | null;
+  want: Place;
+  /** What Radar changes (or would, dry): null when it's where it belongs. */
+  change: PlaceChange | null;
+  /** What a person set that Radar leaves: "project Payments". */
+  kept: string[];
+};
+
+/** Puts the issue Radar filed for a ticket (`key`) where its place says, as far as a person hasn't moved it; `dry`
+ *  only reads it and says what would change. */
+export async function placeIssue(c: IssueCtx, ticket: string, key: string, o: { dry?: boolean } = {}): Promise<Placing> {
+  const t = mustGet(c.db, ticket);
+  const rt = ticketTracker(c.db, t);
+  const l = rt ? links.get(c.db, t.id, rt.tracker.name, key) : undefined;
+  if (!rt || !l) throw new IssueError(`${key} isn't an issue of ${t.id}'s tracker`);
+  if (!l.filed) throw new IssueError(`${key} was linked, not filed by Radar: it stays where people put it`);
+  const { place: want, from } = resolvePlace(c.db, t, rt.row);
+  const issue = await rt.tracker.lookup(c, key);
+  const { change, kept } = changeFor(want, issue, l.placed);
+  const out = { ticket: t.id, key, from, want, change, kept };
+  if (o.dry || !change) return out;
+  if (!rt.tracker.place) throw new IssueError(`${rt.tracker.label} can't move issues here`);
+  const after = await rt.tracker.place(c, key, change);
+  const last = l.placed ? (JSON.parse(l.placed) as { project: string | null; milestone: string | null }) : null;
+  const placed = JSON.stringify({
+    project: change.project ? (after.project ?? null) : (last?.project ?? null),
+    milestone: change.project || change.milestone ? (after.milestone ?? null) : (last?.milestone ?? null),
+  });
+  links.patch(c.db, l, { placed });
+  event(c.db, c.actor, "issue_placed", t.id, {
+    tracker: rt.tracker.name,
+    key,
+    project: change.project,
+    milestone: change.milestone,
+    labels: [...change.labels, ...change.optional],
+    from,
+    ...(kept.length ? { kept } : {}),
+  });
+  return out;
+}
+
+/** The repo whose tracker a ticket's issue is in: its own, or for work outside a repo (an epic), its first child's
+ *  that has a tracker. */
+export function trackerRepoOf(db: Db, t: Ticket): string | null {
+  if (t.repo || t.type !== "epic") return t.repo;
+  for (const r of relations.list(db, { src: t.id, kind: "parent_of" }, { order: [["created_at", "asc"]] })) {
+    const c = getTicket(db, r.dst);
+    if (c?.repo && repoTrackers.get(db, c.repo)) return c.repo;
+  }
+  return null;
+}
+
+/** The tracker a ticket's issue is in, and the setting it's filed by: its repo's (for an epic outside a repo, its first
+ *  child's); for work outside a repo whose own place names a team (a customer's case), that team in the tracker its
+ *  children's repos use, or the one tracker Radar's repos use, with none of a repo's project or labels. */
+export function ticketTracker(db: Db, t: Ticket): { row: repoTrackers.TrackerRepoRow; tracker: Tracker } | null {
+  return ownTracker(db, t) ?? (t.repo ? null : blockTracker(db, t));
+}
+
+/** For work with no repo (research, a plan) that blocks or is blocked by work with an issue: that work's tracker, so
+ *  the block shows there. */
+function blockTracker(db: Db, t: Ticket): { row: repoTrackers.TrackerRepoRow; tracker: Tracker } | null {
+  const others = [
+    ...relations.list(db, { src: t.id, kind: "blocks" }).map((r) => r.dst),
+    ...relations.list(db, { dst: t.id, kind: "blocks" }).map((r) => r.src),
+  ];
+  for (const id of others) {
+    const o = getTicket(db, id);
+    const l = o ? mainLink(db, o.id) : undefined;
+    const rt = o && l ? ownTracker(db, o) : null;
+    if (rt && rt.tracker.name === l?.service) return rt;
+  }
+  return null;
+}
+
+function ownTracker(db: Db, t: Ticket): { row: repoTrackers.TrackerRepoRow; tracker: Tracker } | null {
+  const team = t.repo ? null : places.get(db, t.id)?.team;
+  const repo = trackerRepoOf(db, t);
+  if (!team) return repoTracker(db, repo);
+  const names = repo ? [repoTrackers.get(db, repo)?.tracker] : [...new Set(repoTrackers.list(db).map((r) => r.tracker))];
+  const tracker = names.length === 1 && names[0] ? trackerByName(names[0]) : undefined;
+  if (!tracker) return null;
+  return {
+    tracker,
+    row: {
+      repo: "",
+      tracker: tracker.name,
+      team,
+      project: null,
+      milestone: null,
+      required: 0,
+      labels: [],
+      type_labels: {},
+      moves: "radar",
+      by: "radar",
+      at: 0,
+    },
+  };
+}
+
+/** Queues the place move for each issue Radar filed for this ticket and for the work whose place follows it (its
+ *  children, the work found from it), once each. */
+export function queuePlace(db: Db, ticket: string, why: string, seen = new Set<string>()): void {
+  if (seen.has(ticket) || seen.size > 200) return;
+  seen.add(ticket);
+  for (const l of links.ofTicket(db, ticket))
+    if (l.filed && l.role !== "context" && trackerByName(l.service)?.place)
+      enqueue(db, { tracker: l.service, key: l.key, action: "place", other: ticket, why });
+  for (const f of followers(db, ticket)) queuePlace(db, f, why, seen);
 }
 
 const RANK: Record<links.Role, number> = { finishes: 0, "part-of": 1, context: 2 };
@@ -162,14 +301,14 @@ export function mayFile(actor: Actor): void {
 }
 
 function trackerFor(db: Db, t: Ticket): { row: repoTrackers.TrackerRepoRow; tracker: Tracker } {
-  const rt = repoTracker(db, t.repo);
+  const rt = ticketTracker(db, t);
   if (!rt)
     throw new IssueError(
       t.repo
         ? `${t.repo} has no tracker: radar tracker set ${t.repo} --tracker <${allTrackers()
             .map((x) => x.name)
             .join("|")}> …`
-        : `${t.id} isn't in a repo, so it has no tracker: name the service (--service <name>)`,
+        : `${t.id} isn't in a repo, so it has no tracker: name the service (--service <name>), or the team its issue goes in (radar issue place ${t.id} --team <key>)`,
     );
   return rt;
 }
@@ -216,13 +355,17 @@ function record(db: Db, actor: Actor, t: Ticket, tracker: Tracker, issue: Issue,
     ticket: t.id,
     service: tracker.name,
     key: issue.key,
-    kind: o.kind ?? "work-item",
+    // An epic outside any repo that names its own team is a customer's case (docs/plans/customer-requests.md).
+    kind: o.kind ?? (t.type === "epic" && !t.repo && places.get(db, t.id)?.team ? "case" : "work-item"),
     role,
     url: issue.url,
     title: issue.title,
     filed: filed ? 1 : 0,
     snapshot: snapshotOf(issue),
     read_at: nowMs(),
+    described: filed ? issue.description : null,
+    kept: 0,
+    placed: filed ? placedOf(issue) : null,
     by: actor,
     at: nowMs(),
   };
@@ -303,19 +446,22 @@ export const firstParagraph = (brief: string): string =>
     .split(/\n\s*\n/)[0]
     ?.trim() ?? "";
 
-/** What Radar would file for a ticket: its title, and a description with a summary for people (`summary`, or the
- *  brief's first paragraph), what done looks like, and the brief under Agent notes (left out when it names Radar's
- *  ids). Null `problem` when it can go out. */
+/** What Radar would file for a ticket, or write over the description of an issue it filed: its title, and a
+ *  description telling the ticket's story (src/tasks/story.ts: its summary, or `summary`, or the brief's first
+ *  paragraph; its sections; its requirements, ticked as met), with the brief under Agent notes (left out when it names
+ *  Radar's ids). Null `problem` when it can go out. */
 export function issueDraft(
+  db: Db,
   t: Tracker,
   ticket: Ticket,
   summary?: string | null,
 ): { title: string; description: string; problem: string | null } {
-  const sum = summary?.trim() || firstParagraph(ticket.brief) || ticket.title;
-  const acceptance = ticket.acceptance.map((a) => a.text);
-  const problem = issueTextProblem(ticket.title, [sum, ...acceptance].join("\n"));
+  const story = storyOf(db, ticket.id);
+  const sum = story.summary?.trim() || summary?.trim() || firstParagraph(ticket.brief) || ticket.title;
+  const body = renderStory(story, ticket.acceptance, { summary: sum });
+  const problem = issueTextProblem(ticket.title, body);
   const notes = internalIds(ticket.brief).length ? null : ticket.brief;
-  return { title: ticket.title, description: issueBody(t, { summary: sum, acceptance, notes }), problem };
+  return { title: ticket.title, description: issueBody(t, { story: body, notes }), problem };
 }
 
 /** Files a new issue for a ticket where its repo's and stream's settings say. Refused when the ticket already has an
@@ -327,12 +473,12 @@ export async function createIssue(c: IssueCtx, ticket: string, o: { summary?: st
     throw new IssueError(
       `${t.repo}'s tracker files no new issues (no team set): link one that exists (radar issue link ${t.id} <key>), or set one: radar tracker set ${t.repo} --team <${tracker.team}>`,
     );
-  const has = workLinks(c.db, t).filter((l) => l.role === "finishes");
+  const has = links.ofTicket(c.db, t.id).filter((l) => l.service === tracker.name && l.role === "finishes");
   if (has.length)
     throw new IssueError(
       `${t.id} already has ${has.map((l) => l.key).join(", ")}: its work finishes that. To file another instead, radar issue unlink ${t.id} ${has[0]?.key} first`,
     );
-  const draft = issueDraft(tracker, t, o.summary);
+  const draft = issueDraft(c.db, tracker, t, o.summary);
   if (draft.problem)
     throw new IssueError(`${draft.problem} Give the issue its own summary with --issue-body "…", or link one that exists.`);
   return holding(c.db, c.actor, t.id, async () => {
@@ -386,7 +532,7 @@ export function enqueue(
   });
 }
 
-/** Queues the ticket's relations (blocks, parent) to tickets that have issues in the same tracker, as relations
+/** Queues the ticket's relations (blocks, parent, related, found from) to tickets that have issues in the same tracker, as relations
  *  between the issues, each once. */
 export function queueRelations(db: Db, ticket: string): void {
   const touching = [...relations.list(db, { src: ticket }), ...relations.list(db, { dst: ticket })];
@@ -399,14 +545,36 @@ const mainLink = (db: Db, ticket: string): LinkRow | undefined => {
   return own.find((l) => l.role === "finishes") ?? own[0];
 };
 
+/** The issue of the parent ticket (an epic, a customer's case) of the work whose issue is `key`, in the same tracker:
+ *  for settling it when the tracker closes `key` itself. */
+export function parentIssueOf(db: Db, service: string, key: string): string | null {
+  for (const l of links.ofRecord(db, service, key)) {
+    const parent = relations.list(db, { dst: l.ticket, kind: "parent_of" })[0]?.src;
+    const p = parent ? mainLink(db, parent) : undefined;
+    if (p && p.service === service && p.key !== key) return p.key;
+  }
+  return null;
+}
+
+/** A block between tickets taken away: queued to come off their issues, when Radar put it there. */
+export function queueUnblock(db: Db, src: string, dst: string): void {
+  const a = mainLink(db, src);
+  const b = mainLink(db, dst);
+  if (!a || !b || a.service !== b.service || !issueLinks.exists(db, { tracker: a.service, a: a.key, kind: "blocks", b: b.key })) return;
+  enqueue(db, { tracker: a.service, key: a.key, action: "unblock", other: b.key, why: `${src} no longer blocks ${dst}` });
+}
+
 /** One relation between tickets, mirrored when both ends have issues in the same tracker. */
 export function queueRelation(db: Db, src: string, kind: string, dst: string): void {
-  const k = kind === "blocks" ? "blocks" : kind === "parent_of" ? "parent" : null;
+  const k =
+    kind === "blocks" ? "blocks" : kind === "parent_of" ? "parent" : kind === "related" || kind === "discovered_from" ? "related" : null;
   if (!k) return;
   const a = mainLink(db, src);
   const b = mainLink(db, dst);
   if (!a || !b || a.service !== b.service || a.key === b.key) return;
   if (issueLinks.exists(db, { tracker: a.service, a: a.key, kind: k, b: b.key })) return;
+  // Related runs both ways: one link is enough.
+  if (k === "related" && issueLinks.exists(db, { tracker: a.service, a: b.key, kind: k, b: a.key })) return;
   enqueue(db, { tracker: a.service, key: a.key, action: k, other: b.key, why: `${src} ${kind} ${dst}` });
 }
 
@@ -511,6 +679,11 @@ export function keyInTitle(t: Tracker, title: string): string | null {
   return first ? t.parse(first) : null;
 }
 
+/** The tracker's issue keys a text names anywhere (`… (ENG-12)`): an epic that names one is that issue's, to link. */
+export const keysIn = (t: Tracker, text: string): string[] => [
+  ...new Set([...text.matchAll(/\b[A-Za-z][A-Za-z0-9]{0,9}-\d+\b/g)].flatMap((m) => t.parse(m[0]) ?? [])),
+];
+
 /** Adds a comment to a record linked to a ticket, through the tracker and Radar's credential. A worker may comment only
  *  on its own ticket's records; anyone else on any ticket's. */
 export async function commentOn(c: IssueCtx, key: string, text: string, o: { ownTicket: string | null }): Promise<LinkRow> {
@@ -535,4 +708,36 @@ export async function commentOn(c: IssueCtx, key: string, text: string, o: { own
   await tracker.comment(c, l.key, text.trim());
   event(c.db, c.actor, "issue_commented", l.ticket, { tracker: l.service, key: l.key, chars: text.trim().length });
   return l;
+}
+
+/** What `describeIssue` did: wrote the story over the description, found it already said that, or left a description a
+ *  person edited since Radar last wrote it (kept). */
+export type Described = "written" | "same" | "kept";
+
+/** Rewrites the description of an issue Radar filed for `ticket` from the ticket's story, as it is now. A description a
+ *  person changed since Radar last wrote it is theirs: it's left as it is, and Radar leaves it from then on, unless
+ *  `force` (radar issue describe --force). Throws an IssueError when the story can't go out, or the tracker can't. */
+export async function describeIssue(c: IssueCtx, ticket: string, key: string, o: { force?: boolean } = {}): Promise<Described> {
+  const t = mustGet(c.db, ticket);
+  const l = links.ofTicket(c.db, t.id).find((x) => x.key === key);
+  if (!l?.filed) throw new IssueError(`${key} isn't an issue Radar filed for ${t.id}: Radar only comments on it`);
+  const tracker = trackerByName(l.service);
+  if (!tracker?.update) throw new IssueError(`Radar can't change an issue's description in ${tracker?.label ?? l.service}`);
+  if (l.kept && !o.force) return "kept";
+  const draft = issueDraft(c.db, tracker, t);
+  if (draft.problem) throw new IssueError(draft.problem);
+  const now = await tracker.lookup(c, l.key);
+  if (!o.force && l.described !== null && now.description.trim() !== l.described.trim()) {
+    links.patch(c.db, l, { kept: 1 });
+    event(c.db, c.actor, "issue_description_kept", t.id, { tracker: l.service, key: l.key });
+    return "kept";
+  }
+  if (now.description.trim() === draft.description.trim()) {
+    links.patch(c.db, l, { described: now.description, kept: 0 });
+    return "same";
+  }
+  const after = await tracker.update(c, l.key, { description: draft.description });
+  links.patch(c.db, l, { described: after.description, kept: 0, snapshot: snapshotOf(after), read_at: nowMs() });
+  event(c.db, c.actor, "issue_described", t.id, { tracker: l.service, key: l.key });
+  return "written";
 }

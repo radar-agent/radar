@@ -38,7 +38,9 @@ import { getTicket, patchTicket, runHeld, setStatus, type Ticket } from "../task
 import { checkChange, escalate, movesUp, routeOfRun, specOf } from "./small.ts";
 
 /** Who reviews a worker's change in the gate: the real reviewers; incident replays put their own here. */
-export const gateReviewers: { make: (c: WorkerCtx, t: Ticket, limits?: LoopLimits<"gate">) => Reviewers } = { make: realReviewers };
+export const gateReviewers: {
+  make: (c: WorkerCtx, t: Ticket, limits?: LoopLimits<"gate">, starting?: () => void) => Reviewers;
+} = { make: realReviewers };
 
 /** Where a workflow node decides, for each of the loop's decisions a step makes (a review's blocked round asks the
  *  checks' rule too). Undefined: today's limits. */
@@ -105,11 +107,12 @@ export function reviewStep(c: WorkerCtx, p: LoopPlace, graph?: StepGraph): "pass
   const g = graph?.("gate");
   const limits = gateLimits(c.cfg, g);
   // The gate runs synchronously, so the worker's heartbeat timer can't fire while it does: promise the lease past each
-  // step before it starts (the reviewers, then each verification), however many findings there are.
+  // step before it starts (each reviewer, a replacement for one that failed included, then each verification), however
+  // many reviewers fail or findings there are.
   const margin = 5 * 60_000;
   const reviewMs = limits.reviewMinutes * 60_000;
   p.beat(limits.reviewers * reviewMs + margin);
-  const real = gateReviewers.make(c, t, limits);
+  const real = gateReviewers.make(c, t, limits, () => p.beat(reviewMs + margin));
   const reviewers: Reviewers = {
     review: (o) => {
       p.beat(limits.reviewers * reviewMs + margin);

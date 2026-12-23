@@ -146,7 +146,9 @@ export type Ticket = {
   updated_at: number;
   /** What modules know about it (its tracker issue). */
   facts?: { label: string; text: string; url?: string | null }[];
-  _html?: { brief?: string | null; handoff?: string | null; context?: string | null };
+  _html?: { story?: string | null; brief?: string | null; handoff?: string | null; context?: string | null };
+  /** Its story's notes (evidence that backs the story without changing it), oldest first. */
+  _notes?: { by: string; at: number; kind: string; text: string; html: string }[];
 };
 export type Event = { seq: number; at: number; actor: string; kind: string; ticket: string | null; payload: unknown };
 export type Relation = { src: string; dst: string; kind: string };

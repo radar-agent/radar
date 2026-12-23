@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { storyOf } from "../../src/tasks/story.ts";
 import { createStream } from "../../src/tasks/streams.ts";
 import { createTicket, type Ticket } from "../../src/tasks/tickets.ts";
 import type { Incident } from "../sim.ts";
@@ -58,7 +59,11 @@ export default {
     // Fixed: the report named by its file, and the CSV export left to the open PR.
     const second = sim.handBack(pass.id, {
       handoff: json([
-        { title: "Raise coverage of the totals logic", brief: "Cover the gaps docs/coverage.md lists for the totals logic." },
+        {
+          title: "Raise coverage of the totals logic",
+          brief: "Cover the gaps docs/coverage.md lists for the totals logic.",
+          story: "Tests for the invoice totals.\n\n## Why\nA wrong total reaches the customer's invoice.",
+        },
       ]),
     });
     assert.equal(second.done, "finished");
@@ -66,5 +71,10 @@ export default {
     const filed: Ticket = sim.get(id);
     assert.equal(filed.repo, "clone", "it takes the stream's repo");
     assert.equal(filed.status, "todo");
+    assert.deepEqual(
+      storyOf(sim.db, id),
+      { summary: "Tests for the invoice totals.", why: "A wrong total reaches the customer's invoice." },
+      "a new item is filed with its story",
+    );
   },
 } satisfies Incident;

@@ -110,6 +110,7 @@ const READ_ONLY = new Set([
   "radar models list",
   // Reporting back changes Radar's records, not files: every worker needs these, read-only or not.
   "radar note",
+  "radar story",
   "radar done",
   "radar handoff",
   "radar ask",

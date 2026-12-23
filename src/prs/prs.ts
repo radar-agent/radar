@@ -56,6 +56,7 @@ import { resolveEnv, stepEnv } from "../pool/steps.ts";
 import { LOOP_RUNNERS, limitsFor, loopOwner, loopRuns } from "../tasks/loop.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import { STAGE, stageOf } from "../tasks/stages.ts";
+import { noteFromRadar } from "../tasks/story-notes.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import {
   createTicket,
@@ -1507,6 +1508,7 @@ export function createPr(
   if (known?.kind === "ours" && known.state === "OPEN" && !known.shepherd) prs.patch(c.db, prKey(ref), { shepherd: 0 });
   prs.recordOpened(c.db, prKey(ref), { head_ref: branch, head_sha: head.stdout.trim(), url: pr.url, title, node_id: nodeId });
   event(c.db, actor, "pr_created", o.ticket.id, { pr: prKey(ref), url: pr.url, branch, base, draft: o.draft, existing: Boolean(gh.open) });
+  if (!gh.open) noteFromRadar(c.db, o.ticket.id, "pr", [`Pull request opened${o.draft ? " as a draft" : ""}: ${pr.url}`]);
   return { key: prKey(ref), url: pr.url, created: !gh.open };
 }
 

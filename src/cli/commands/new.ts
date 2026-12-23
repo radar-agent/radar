@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { Type } from "typebox";
 import { SKILL_LABEL } from "../../context/compile.ts";
 import { listSkills } from "../../context/skills.ts";
+import { internalIds } from "../../forge/outbound.ts";
 import { fieldsOf, perform, type Record_, resource } from "../../resources/registry.ts";
+import { parseStory, type Story, setStory } from "../../tasks/story.ts";
 import { bool, flag, flags, need, pickFlags, UsageError } from "../args.ts";
 import { defineCommand } from "../command.ts";
 import { out } from "../output.ts";
@@ -13,6 +15,12 @@ import { NEW_TICKET_OPTIONS } from "../ticket-options.ts";
 const PARAMS = {
   title: Type.String(),
   brief: Type.Optional(Type.String({ description: "What to do and why, for whoever picks it up." })),
+  story: Type.Optional(
+    Type.String({
+      description:
+        "Its story for people, as markdown: a summary, then ## Why, ## Context, ## Scope, ## Approach, ## Root cause, ## Risk (radar story).",
+    }),
+  ),
   repo: Type.Optional(Type.String({ description: "The repository it's in, by Radar's name for it." })),
   type: Type.Optional(Type.Union(["task", "bug", "epic", "chore"].map((k) => Type.Literal(k)))),
   priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 4, description: "0 is most urgent." })),
@@ -28,7 +36,7 @@ export default defineCommand({
   name: "new",
   // Getters, here and `tool`: the modules' options (NEW_TICKET_OPTIONS) are known only once they're loaded.
   get text() {
-    return { pos: 0, flags: ["accept", ...NEW_TICKET_OPTIONS.list().flatMap((o) => o.text ?? [])] };
+    return { pos: 0, flags: ["accept", "story", ...NEW_TICKET_OPTIONS.list().flatMap((o) => o.text ?? [])] };
   },
   help: [
     `radar new "<title>" [--repo R] [--priority 0-4] [--type task|bug|epic|chore] [--brief "..."]
@@ -63,6 +71,19 @@ export default defineCommand({
       const known = new Set(listSkills(c.home).map((s) => s.name));
       const unknown = skills.filter((s) => !known.has(s));
       if (unknown.length) throw new UsageError(`no skill ${unknown.join(", ")} (radar skill list)`);
+    }
+    let story: Story | null = null;
+    if (flag(a, "story")) {
+      try {
+        story = parseStory(flag(a, "story") as string);
+      } catch (e) {
+        throw new UsageError((e as Error).message);
+      }
+      const ids = internalIds(Object.values(story).join("\n"));
+      if (ids.length)
+        throw new UsageError(
+          `--story names Radar's ids (${ids.join(", ")}): it goes out to the team's tracker, so say what each is instead`,
+        );
     }
     const labels = [...flags(a, "label"), ...skills.map((s) => `${SKILL_LABEL}${s}`)];
     const input: Record_ = {
@@ -100,6 +121,7 @@ export default defineCommand({
     const options = NEW_TICKET_OPTIONS.list();
     for (const o of options) o.check?.(c, a, input);
     const t = perform(c, "ticket", "create", { input }) as Record_;
+    if (story) setStory(c.db, c.actor, String(t.id), story);
     c.log.info("ticket.new", `${t.id} ${t.title}`, { task: String(t.id) });
     out(String(t.id));
     // What the modules did with it goes to stderr: stdout stays the id alone, for scripts.

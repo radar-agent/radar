@@ -34,10 +34,18 @@ export type Issue = {
   /** Its parent's key, when it has one. */
   parent: string | null;
   children: Child[];
+  /** The project it's in, its milestone and its labels, by name: left out by a tracker that has none of them. */
+  project?: string | null;
+  milestone?: string | null;
+  labels?: string[];
 };
 
-/** Where a new issue goes: the repo's tracker setting, with its stream's over it (radar tracker set). */
-export type Place = { team: string; project: string | null; milestone: string | null; labels: string[] };
+/** Where an issue goes (src/trackers/place.ts): its team, project, a milestone of that project, and labels. `optional`
+ *  labels are left off where the tracker has none by that name; a missing project or label is an error. */
+export type Place = { team: string; project: string | null; milestone: string | null; labels: string[]; optional: string[] };
+
+/** What to change of an issue already filed: the project and milestone to set (null: leave it), and labels to add. */
+export type PlaceChange = { project: string | null; milestone: string | null; labels: string[]; optional: string[] };
 
 /** What an adapter is given: the vault (Radar's credentials) is read through these. */
 export type TrackerCtx = { db: Db; home: Home };
@@ -54,12 +62,24 @@ export type Tracker = {
   parse(ref: string): string | null;
   /** The issue, through Radar's credential. Throws when it can't be read. */
   lookup(c: TrackerCtx, key: string): Promise<Issue>;
-  /** Files a new issue at `place`. */
+  /** Files a new issue at `place`, making its milestone in the project when the project has none by that name. */
   create(c: TrackerCtx, place: Place, o: { title: string; description: string }): Promise<Issue>;
-  /** Records a relation between two of its issues: `a` blocks `b`, or `a` is `b`'s parent. */
-  relate(c: TrackerCtx, a: string, kind: "blocks" | "parent", b: string): Promise<void>;
+  /** Records a relation between two of its issues: `a` blocks `b`, `a` is `b`'s parent, or they're related. */
+  relate(c: TrackerCtx, a: string, kind: "blocks" | "parent" | "related", b: string): Promise<void>;
+  /** Takes away the relation that `a` blocks `b`, when there is one. Optional: without it a block Radar's work no longer
+   *  has stays in the tracker. */
+  unblock?(c: TrackerCtx, a: string, b: string): Promise<void>;
+  /** Moves an issue to another project or milestone (made as `create` makes one) and adds labels, never taking one off;
+   *  returns the issue as the tracker then holds it. Without it, Radar places an issue only when it files it. */
+  place?(c: TrackerCtx, key: string, p: PlaceChange): Promise<Issue>;
   /** Moves an issue forward (never back: one already finished stays as it is). */
   move(c: TrackerCtx, key: string, to: Move): Promise<void>;
+  /** Makes a project in the team (`team`, as `--team` names it). Only the person asks for one (radar tracker project);
+   *  without it, they make projects in the tracker. */
+  createProject?(c: TrackerCtx, o: { name: string; team: string; about: string | null }): Promise<{ name: string; url: string | null }>;
+  /** Replaces an issue's description, and returns the issue as the tracker then holds it. Without it, Radar never
+   *  rewrites a description there, and the story reaches the issue only as comments. */
+  update?(c: TrackerCtx, key: string, o: { description: string }): Promise<Issue>;
   /** Adds a comment to an issue. Without it, nothing comments there. */
   comment?(c: TrackerCtx, key: string, text: string): Promise<void>;
   /** Marks `key` a duplicate of `of` and closes it. Without it, the lead is told to close it by hand. */
@@ -83,11 +103,10 @@ export const linkFor = (t: Tracker, key: string, closes: boolean): string =>
 const collapsedFor = (t: Tracker, title: string, body: string): string =>
   t.collapsed ? t.collapsed(title, body) : `<details>\n<summary>${title}</summary>\n\n${body}\n\n</details>`;
 
-/** An issue's description as Radar writes it: a summary for people, what done looks like as a checklist, and the
- *  worker's brief collapsed under "Agent notes". */
-export function issueBody(t: Tracker, o: { summary: string; acceptance: string[]; notes: string | null }): string {
-  const parts = [o.summary.trim()];
-  if (o.acceptance.length) parts.push(`## Done looks like\n\n${o.acceptance.map((a) => `- [ ] ${a}`).join("\n")}`);
+/** An issue's description as Radar writes it: the ticket's story for people (its summary, sections and requirements:
+ *  src/tasks/story.ts renderStory), and the worker's brief collapsed under "Agent notes". */
+export function issueBody(t: Tracker, o: { story: string; notes: string | null }): string {
+  const parts = [o.story.trim()];
   if (o.notes?.trim()) parts.push(collapsedFor(t, "Agent notes", o.notes.trim()));
   return parts.filter(Boolean).join("\n\n");
 }

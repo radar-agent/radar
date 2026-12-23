@@ -97,6 +97,14 @@ export function eventsOf(db: Db, id: string | null, limit: number): StoredEvent[
   ) as StoredEvent[];
 }
 
+/** A ticket's events of these kinds, oldest first. */
+export function ticketEventsOfKinds(db: Db, id: string, kinds: readonly string[]): StoredEvent[] {
+  return stmt(db, "SELECT * FROM events WHERE ticket = ? AND kind IN (SELECT value FROM json_each(?)) ORDER BY seq").all(
+    id,
+    JSON.stringify(kinds),
+  ) as StoredEvent[];
+}
+
 /** Events matching every filter given, newest first, at most `limit`: the filters are applied before the limit, so a
  *  rare kind is found however far back it is. `actor` matches any part of it (`via ui`, `human:`). */
 export function searchEvents(

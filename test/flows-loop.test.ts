@@ -45,8 +45,8 @@ const bug = (line: number): Raw => ({
 });
 
 /** The worker on `id` commits and hands back (`radar done`), then its run ends: the hub settles the hand-back with the
- *  given reviewers' findings (none: a pass). */
-async function handsBack(s: Sim, id: string, findings: Raw[] = [], file = "cart.ts") {
+ *  given reviewers' findings (none: a pass), or with `review` in their place. */
+async function handsBack(s: Sim, id: string, findings: Raw[] = [], file = "cart.ts", review?: () => { source: string; findings: Raw[] }[]) {
   const slot = slotOfTicket(s.db, id);
   assert.ok(slot, `${id} runs in a checkout`);
   writeFileSync(join(slot.path, file), `export const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0); // ${Math.random()}\n`);
@@ -66,7 +66,7 @@ async function handsBack(s: Sim, id: string, findings: Raw[] = [], file = "cart.
   assert.equal(r.done, "pending", `the hand-back goes through the loop: ${JSON.stringify(r)}`);
   const real = gateReviewers.make;
   gateReviewers.make = () => ({
-    review: () => [{ source: "claude/subscription/opus", findings }],
+    review: review ?? (() => [{ source: "claude/subscription/opus", findings }]),
     verify: () => ({ verdict: "confirmed", reason: "traced it" }),
   });
   try {
@@ -208,6 +208,34 @@ test("a run starts again by hand from where its ticket is; a hand-back no run ca
     eventsOf(s.db, t.id, 1000).some((e) => e.kind === "loop_unsettled"),
     "the lead hears",
   );
+});
+
+test("a review cut off with its process leaves no run stuck: the next hand-back goes round again from there", async () => {
+  const s = (sim = new Sim({ start: "2026-12-18T09:00:00Z", maxWorkers: 1 }));
+  g(s.w.clone, "branch", TRUNK, "main");
+  const t = await localTicket(s, "Cart: keep the coupon on reload");
+  assert.deepEqual(await s.tick(), [t.id]);
+  // The hub's process dies inside the review (the machine slept, and its reviewer never came back): nothing it would
+  // have written after that moment happened.
+  await handsBack(s, t.id, [], "cart.ts", () => {
+    s.db.exec("SAVEPOINT died");
+    throw new Error("spawnSync claude ETIMEDOUT");
+  });
+  s.db.exec("ROLLBACK TO died");
+  s.db.exec("RELEASE died");
+  const run = loops.get(s.db, t.id)?.run as string;
+  assert.equal(execs.ofRun(s.db, run).find((e) => e.node === "review")?.status, "running", "its review was left running");
+
+  // Its claim runs out, and the next worker hands the same work back.
+  s.silent.add(t.id);
+  s.advance(s.wc.cfg.leaseMs + 60_000);
+  assert.deepEqual(await s.nextStart("2h"), [t.id]);
+  s.silent.delete(t.id);
+  await handsBack(s, t.id);
+  assert.ok(!eventsOf(s.db, t.id, 1000).some((e) => e.kind === "loop_unsettled"), "its run took the hand-back");
+  assert.equal(s.get(t.id).status, "done", "checked, reviewed and landed");
+  assert.equal(loops.get(s.db, t.id)?.run, run, "by the same run");
+  assert.deepEqual(path(s, run).slice(-6), ["review.lost", "work.done", "checks.passed", "review.pass", "deliver.local", "land.landed"]);
 });
 
 test("a repo's workflow picks its development workflow; default goes back to the shipped one", async () => {

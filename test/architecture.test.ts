@@ -165,6 +165,8 @@ const LAYERS: { name: string; why: string; folders: string[] }[] = [
       "plugins",
       // the issue tracker each repo's team uses: tickets' issues, what PRs say, issues moved as the work moves (a module)
       "trackers",
+      // each ticket's story rewritten as one current account when the picture changes (a module: the story stage)
+      "stories",
       // each ticket's kind, difficulty and size, and how its work went (a module: profiles, outcomes, the reference set)
       "fit",
       // folders whose entries must land in the order of their names, and the conflict a PR has with them (a module)

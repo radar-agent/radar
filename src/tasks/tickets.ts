@@ -35,6 +35,7 @@ import { roundRan } from "../prs/rounds.ts";
 import { clearLive } from "../usage/live-context.ts";
 import { loopClaimed, loopOwner } from "./loop.ts";
 import { isGated, STAGE, stageOf } from "./stages.ts";
+import { noteFromRadar } from "./story-notes.ts";
 import { getStream, type StreamTicket, streamOf } from "./streams.ts";
 
 export const STATUSES = ["backlog", "todo", "in_progress", "review", "done", "cancelled"] as const;
@@ -423,6 +424,18 @@ function releaseStepBackTarget(db: Db, actor: Actor, s: Ticket, to: Status, reas
       : `## Step-back ${s.id} ${to}${reason ? `: ${reason}` : ""}\nCarry on from ${pr ? "what the PR needs now" : "the last review's findings"}.`;
   tickets.patch(db, t.id, { handoff: [t.handoff.trim(), note].filter(Boolean).join("\n\n"), updated_at: nowMs() });
   event(db, actor, "stepback_decided", t.id, { stepback: s.id, to });
+  noteFromRadar(
+    db,
+    t.id,
+    "stepback",
+    to === "done"
+      ? [
+          "A step-back looked again at the approach, and decided:",
+          "",
+          ...(s.handoff.trim() || "(it left no account)").slice(0, 2000).split("\n"),
+        ]
+      : [`A step-back was ${to === "cancelled" ? "cancelled" : to}${reason ? `: ${reason}` : ""}; the work carries on from where it was.`],
+  );
   if (pr) return;
   setStatusIn(db, canQueue(actor) ? actor : "radar", t.id, "todo", { reason: `step-back ${s.id} ${to === "done" ? "decided" : to}` });
 }

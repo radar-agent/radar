@@ -28,11 +28,14 @@ type Node = {
   state: State;
   team: Team;
   parent: { identifier: string } | null;
+  project?: { name: string } | null;
+  projectMilestone?: { name: string } | null;
+  labels?: { nodes: { name: string }[] };
   children: { nodes: { identifier: string; state: State; team: Team }[] };
   comments: { nodes: { body: string; createdAt: string; user: { name: string } | null }[] };
 };
 const TEAM = "team { id states { nodes { name } } }";
-const ISSUE = `id identifier title url description state { name type } ${TEAM} parent { identifier } children { nodes { identifier state { name type } ${TEAM} } } comments(last: 5) { nodes { body createdAt user { name } } }`;
+const ISSUE = `id identifier title url description state { name type } ${TEAM} parent { identifier } project { name } projectMilestone { name } labels { nodes { name } } children { nodes { identifier state { name type } ${TEAM} } } comments(last: 5) { nodes { body createdAt user { name } } }`;
 
 async function gql<T>(c: TrackerCtx, query: string, variables: Record<string, unknown> = {}): Promise<T> {
   const key = readSecret(c, KEY, { touch: true }).value;
@@ -75,7 +78,63 @@ const toIssue = (n: Node): Issue => ({
   tracksDeploys: tracksDeploys(n.team),
   parent: n.parent?.identifier ?? null,
   children: n.children.nodes.map((x) => ({ key: x.identifier, state: stateOf(x.state), tracksDeploys: tracksDeploys(x.team) })),
+  project: n.project?.name ?? null,
+  milestone: n.projectMilestone?.name ?? null,
+  labels: (n.labels?.nodes ?? []).map((x) => x.name),
 });
+
+async function teamIdOf(c: TrackerCtx, key: string): Promise<string> {
+  const teams = await gql<{ teams: { nodes: { id: string }[] } }>(
+    c,
+    "query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id } } }",
+    { key },
+  );
+  const id = teams.teams.nodes[0]?.id;
+  if (!id) throw new TrackerError(`Linear has no team with the key ${key}`);
+  return id;
+}
+
+/** The ids of the labels named that the team may use: every one of `labels` (an error when one is missing), and
+ *  those of `optional` that exist. */
+async function labelIds(c: TrackerCtx, teamId: string, team: string, labels: string[], optional: string[]): Promise<string[]> {
+  const names = [...labels, ...optional];
+  if (!names.length) return [];
+  const l = await gql<{ issueLabels: { nodes: { id: string; name: string; team: { id: string } | null }[] } }>(
+    c,
+    "query($names: [String!]) { issueLabels(filter: { name: { in: $names } }) { nodes { id name team { id } } } }",
+    { names },
+  );
+  const usable = l.issueLabels.nodes.filter((x) => !x.team || x.team.id === teamId);
+  const missing = labels.filter((n) => !usable.some((x) => x.name === n));
+  if (missing.length) throw new TrackerError(`Linear has no label ${missing.join(", ")} for the team ${team}`);
+  return names.flatMap((n) => usable.find((x) => x.name === n)?.id ?? []);
+}
+
+/** The project's id, and its milestone's, made when the project has none by that name. */
+async function projectIds(
+  c: TrackerCtx,
+  name: string,
+  milestone: string | null,
+): Promise<{ projectId: string; milestoneId: string | null }> {
+  const p = await gql<{ projects: { nodes: { id: string; projectMilestones: { nodes: { id: string; name: string }[] } }[] } }>(
+    c,
+    "query($name: String!) { projects(filter: { name: { eq: $name } }) { nodes { id projectMilestones { nodes { id name } } } } }",
+    { name },
+  );
+  const project = p.projects.nodes[0];
+  if (!project) throw new TrackerError(`Linear has no project named ${name}`);
+  if (!milestone) return { projectId: project.id, milestoneId: null };
+  const found = project.projectMilestones.nodes.find((x) => x.name === milestone);
+  if (found) return { projectId: project.id, milestoneId: found.id };
+  const m = await gql<{ projectMilestoneCreate: { success: boolean; projectMilestone: { id: string } | null } }>(
+    c,
+    "mutation($project: String!, $name: String!) { projectMilestoneCreate(input: { projectId: $project, name: $name }) { success projectMilestone { id } } }",
+    { project: project.id, name: milestone },
+  );
+  const id = m.projectMilestoneCreate.projectMilestone?.id;
+  if (!m.projectMilestoneCreate.success || !id) throw new TrackerError(`Linear didn't make the milestone ${milestone} in ${name}`);
+  return { projectId: project.id, milestoneId: id };
+}
 
 async function idOf(c: TrackerCtx, key: string): Promise<string> {
   const d = await gql<{ issue: { id: string } | null }>(c, "query($id: String!) { issue(id: $id) { id } }", { id: key });
@@ -101,39 +160,14 @@ export const linear: Tracker = {
     return toIssue(d.issue);
   },
   async create(c, place, o) {
-    const teams = await gql<{ teams: { nodes: { id: string }[] } }>(
-      c,
-      "query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id } } }",
-      { key: place.team },
-    );
-    const teamId = teams.teams.nodes[0]?.id;
-    if (!teamId) throw new TrackerError(`Linear has no team with the key ${place.team}`);
+    const teamId = await teamIdOf(c, place.team);
     const input: Record<string, unknown> = { teamId, title: o.title, description: o.description };
-    if (place.labels.length) {
-      const l = await gql<{ issueLabels: { nodes: { id: string; name: string; team: { id: string } | null }[] } }>(
-        c,
-        "query($names: [String!]) { issueLabels(filter: { name: { in: $names } }) { nodes { id name team { id } } } }",
-        { names: place.labels },
-      );
-      const usable = l.issueLabels.nodes.filter((x) => !x.team || x.team.id === teamId);
-      const missing = place.labels.filter((n) => !usable.some((x) => x.name === n));
-      if (missing.length) throw new TrackerError(`Linear has no label ${missing.join(", ")} for the team ${place.team}`);
-      input.labelIds = place.labels.map((n) => usable.find((x) => x.name === n)?.id);
-    }
+    const labels = await labelIds(c, teamId, place.team, place.labels, place.optional);
+    if (labels.length) input.labelIds = labels;
     if (place.project) {
-      const p = await gql<{ projects: { nodes: { id: string; projectMilestones: { nodes: { id: string; name: string }[] } }[] } }>(
-        c,
-        "query($name: String!) { projects(filter: { name: { eq: $name } }) { nodes { id projectMilestones { nodes { id name } } } } }",
-        { name: place.project },
-      );
-      const project = p.projects.nodes[0];
-      if (!project) throw new TrackerError(`Linear has no project named ${place.project}`);
-      input.projectId = project.id;
-      if (place.milestone) {
-        const m = project.projectMilestones.nodes.find((x) => x.name === place.milestone);
-        if (!m) throw new TrackerError(`${place.project} has no milestone named ${place.milestone}`);
-        input.projectMilestoneId = m.id;
-      }
+      const ids = await projectIds(c, place.project, place.milestone);
+      input.projectId = ids.projectId;
+      if (ids.milestoneId) input.projectMilestoneId = ids.milestoneId;
     } else if (place.milestone) throw new TrackerError("a milestone belongs to a project: name the project too");
     const d = await gql<{ issueCreate: { success: boolean; issue: Node | null } }>(
       c,
@@ -145,14 +179,78 @@ export const linear: Tracker = {
   },
   async relate(c, a, kind, b) {
     const [ida, idb] = [await idOf(c, a), await idOf(c, b)];
-    if (kind === "blocks")
+    if (kind === "blocks" || kind === "related")
       await gql(
         c,
-        "mutation($a: String!, $b: String!) { issueRelationCreate(input: { issueId: $a, relatedIssueId: $b, type: blocks }) { success } }",
+        `mutation($a: String!, $b: String!) { issueRelationCreate(input: { issueId: $a, relatedIssueId: $b, type: ${kind} }) { success } }`,
         { a: ida, b: idb },
       );
     else
       await gql(c, "mutation($a: String!, $b: String!) { issueUpdate(id: $b, input: { parentId: $a }) { success } }", { a: ida, b: idb });
+  },
+  async unblock(c, a, b) {
+    const [ida, idb] = [await idOf(c, a), await idOf(c, b)];
+    const d = await gql<{ issue: { relations: { nodes: { id: string; type: string; relatedIssue: { id: string } }[] } } | null }>(
+      c,
+      "query($a: String!) { issue(id: $a) { relations(first: 100) { nodes { id type relatedIssue { id } } } } }",
+      { a: ida },
+    );
+    for (const r of d.issue?.relations.nodes ?? [])
+      if (r.type === "blocks" && r.relatedIssue.id === idb)
+        await gql(c, "mutation($id: String!) { issueRelationDelete(id: $id) { success } }", { id: r.id });
+  },
+  async createProject(c, o) {
+    const teamId = await teamIdOf(c, o.team);
+    const d = await gql<{ projectCreate: { success: boolean; project: { name: string; url: string } | null } }>(
+      c,
+      "mutation($input: ProjectCreateInput!) { projectCreate(input: $input) { success project { name url } } }",
+      { input: { name: o.name, teamIds: [teamId], ...(o.about ? { description: o.about } : {}) } },
+    );
+    if (!d.projectCreate.success || !d.projectCreate.project) throw new TrackerError(`Linear didn't make the project ${o.name}`);
+    return d.projectCreate.project;
+  },
+  async place(c, key, p) {
+    const d = await gql<{ issue: { id: string; team: { id: string; key: string } } | null }>(
+      c,
+      "query($id: String!) { issue(id: $id) { id team { id key } } }",
+      { id: key },
+    );
+    if (!d.issue) throw new TrackerError(`Linear has no issue ${key}`);
+    const input: Record<string, unknown> = {};
+    const labels = await labelIds(c, d.issue.team.id, d.issue.team.key, p.labels, p.optional);
+    if (labels.length) input.addedLabelIds = labels;
+    if (p.project) {
+      const ids = await projectIds(c, p.project, p.milestone);
+      input.projectId = ids.projectId;
+      input.projectMilestoneId = ids.milestoneId;
+    } else if (p.milestone) {
+      const cur = await gql<{ issue: { project: { name: string } | null } | null }>(
+        c,
+        "query($id: String!) { issue(id: $id) { project { name } } }",
+        {
+          id: key,
+        },
+      );
+      const project = cur.issue?.project?.name;
+      if (!project) throw new TrackerError(`${key} is in no project, so it can't take the milestone ${p.milestone}`);
+      input.projectMilestoneId = (await projectIds(c, project, p.milestone)).milestoneId;
+    }
+    const u = await gql<{ issueUpdate: { success: boolean; issue: Node | null } }>(
+      c,
+      `mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { ${ISSUE} } } }`,
+      { id: d.issue.id, input },
+    );
+    if (!u.issueUpdate.success || !u.issueUpdate.issue) throw new TrackerError(`Linear didn't move ${key}`);
+    return toIssue(u.issueUpdate.issue);
+  },
+  async update(c, key, o) {
+    const d = await gql<{ issueUpdate: { success: boolean; issue: Node | null } }>(
+      c,
+      `mutation($id: String!, $description: String!) { issueUpdate(id: $id, input: { description: $description }) { success issue { ${ISSUE} } } }`,
+      { id: await idOf(c, key), description: o.description },
+    );
+    if (!d.issueUpdate.success || !d.issueUpdate.issue) throw new TrackerError(`Linear didn't update ${key}`);
+    return toIssue(d.issueUpdate.issue);
   },
   async comment(c, key, text) {
     await gql(c, "mutation($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } }", {

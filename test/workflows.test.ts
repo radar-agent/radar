@@ -6,7 +6,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { MODULES } from "../src/cli/modules.ts";
-import { chance, MIN_JUDGED, mayTry, settleExperiments } from "../src/evals/experiments.ts";
+import * as workersTable from "../src/data/tables/workers.ts";
+import { chance, MIN_JUDGED, mayTry, settleExperiments, TUNER } from "../src/evals/experiments.ts";
 import { listImprovements } from "../src/evals/improve.ts";
 import { tryStage } from "../src/evals/stages.ts";
 import { loadModules } from "../src/lib/modules.ts";
@@ -211,6 +212,14 @@ test("stage experiments: a challenger role runs some of a stage's work, and a wi
     /no hand-back or failure of its own.*radar usage --by stage/,
   );
   assert.throws(() => tryStage(s.db, s.w.home, "agent:worker-rd-9", { stage: "build", challenger: "shepherd", hypothesis: "x", mayTry }));
+  // The tuner working its own ticket runs its commands as that ticket's worker: its run's role lets it start a trial.
+  const tune = s.ticket("tune: the planner");
+  s.start(tune.id);
+  const tuner = `agent:worker-${tune.id}`;
+  workersTable.insert(s.db, { ticket: tune.id, epoch: s.get(tune.id).claim_epoch, cwd: s.w.dir, started_at: nowMs(), role: "coder" });
+  assert.equal(mayTry(tuner, s.db), false, "a worker of another role may not");
+  workersTable.patch(s.db, { ticket: tune.id, epoch: s.get(tune.id).claim_epoch }, { role: TUNER });
+  assert.equal(mayTry(tuner, s.db), true, "the tuner's run may");
   const build = async (draw: number, minutes: number, labels: string[] = []) => {
     chance.draw = () => draw;
     const t = s.ticket(`fix: thing ${nowMs()}`);

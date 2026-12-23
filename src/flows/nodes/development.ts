@@ -13,6 +13,7 @@ import { type TSchema, Type } from "typebox";
 import { event } from "../../data/db.ts";
 import { openStepBack } from "../../data/queries/prs.ts";
 import * as prsTable from "../../data/tables/prs.ts";
+import { renderTemplate } from "../../lib/expr.ts";
 import type { Node } from "../../lib/workflow-doc.ts";
 import { type Doc, FORMAT, walk } from "../../lib/workflow-doc.ts";
 import { type CheckCtx, type Ended, type ExecCtx, NODE_API, type NodeType, type OutcomeSpec, type Started } from "../../nodes/types.ts";
@@ -167,6 +168,11 @@ function handBackNode(act: (x: ExecCtx, p: LoopPlace) => Ended): Pick<NodeType, 
       return act(x, p);
     }
     if (p) return { outcome: "lost", error: `the hand-back it was for ended before it ran; claim ${p.epoch} handed back since` };
+    // A hand-back no work node took: this node was left running by a process that died inside it (a review cut off),
+    // so no work node waits, and only this node's ending lets the loop go round to one that takes it.
+    const fresh = x.place;
+    if (fresh && fresh.ticket === t.id && fresh.taken === undefined && !fresh.spent)
+      return { outcome: "lost", error: `the hand-back it was for never finished; claim ${fresh.epoch} handed back since` };
     if (t.status === "cancelled") return { outcome: "lost", error: "its ticket was cancelled" };
     return null;
   };
@@ -260,7 +266,12 @@ function askWorker(x: ExecCtx): void {
   const id = ticketOf(x);
   const t = id ? getTicket(x.db, id) : null;
   if (t && runHeld(t) && !t.wants_worker)
-    wantWorker(x.db, "radar", t.id, `${x.node.title ?? x.node.id} in ${x.run.workflow} (${x.run.id})`);
+    wantWorker(
+      x.db,
+      "radar",
+      t.id,
+      `${x.node.title ? renderTemplate(x.node.title, x.lookup).text : x.node.id} in ${x.run.workflow} (${x.run.id})`,
+    );
 }
 
 /** The work the node waits for: a gated hand-back it takes, or, for a ticket whose stage isn't gated (a PR round), a

@@ -14,6 +14,7 @@ import { PR_WORK, statesOf, TICKET_WORK } from "../../prs/work-types.ts";
 import { loadRole } from "../../roles/roles.ts";
 import { handBackClaimed } from "../../tasks/finish.ts";
 import { stageDef } from "../../tasks/stages.ts";
+import { parseStory, setStory } from "../../tasks/story.ts";
 import { createTicket, setStatus } from "../../tasks/tickets.ts";
 
 /** A result a worker reported: the last `Result: <name>` line of its handoff that names one of `results`. */
@@ -68,6 +69,10 @@ const AgentParams = Type.Object(
       Type.Union([Type.String(), Type.Null()], { description: "its repo (a template); null: none; without it, the run's" }),
     ),
     labels: Type.Optional(Type.Array(Type.String())),
+    parent: Type.Optional(Type.String({ description: "the ticket it's part of (a template): an epic, a customer's case" })),
+    story: Type.Optional(
+      Type.String({ description: "its story for people (a template): a summary, then ## Why, ## Scope… (radar story)" }),
+    ),
     on: Type.Optional(
       Type.Array(Type.String(), {
         description: "ticket or PR states that end it early, tried in order (handed-back, conflict, failing, …)",
@@ -107,7 +112,7 @@ function briefFor(x: ExecCtx, own: string): string {
       ? `How this comes out decides where the workflow goes next. End your handoff with one line naming it: \`Result: <${results.join(" | ")}>\`.`
       : "",
     output.length
-      ? `Later steps read values from you. Put them in your handoff as one JSON block:\n\n\`\`\`json\n{${output.map(([k]) => `"${k}": …`).join(", ")}}\n\`\`\`\n\n${output.map(([k, d]) => `- \`${k}\`: ${WORDS[d.type] ?? d.type}${d.about ? ` (${d.about})` : ""}`).join("\n")}`
+      ? `Later steps read values from you. Put them in your handoff as one JSON block:\n\n\`\`\`json\n{${output.map(([k]) => `"${k}": …`).join(", ")}}\n\`\`\`\n\n${output.map(([k, d]) => `- \`${k}\`: ${WORDS[d.type] ?? d.type}${d.fields?.length ? `, each an object with ${d.fields.map((f) => `"${f}"`).join(", ")}` : ""}${d.about ? ` (${d.about})` : ""}`).join("\n")}`
       : "",
   ]
     .filter(Boolean)
@@ -143,7 +148,7 @@ export const agentNode: NodeType = {
     },
   ],
   params: AgentParams,
-  templates: ["title", "brief", "repo"],
+  templates: ["title", "brief", "repo", "parent", "story"],
   outputs: [
     { name: "ticket", type: "text", about: "its ticket's id" },
     { name: "result", type: "text", about: "the result its worker named, when it names one" },
@@ -183,7 +188,16 @@ export const agentNode: NodeType = {
     return out;
   },
   start(x) {
-    const p = x.params as { title: string; brief?: string; role?: string; stage?: string; repo?: string | null; labels?: string[] };
+    const p = x.params as {
+      title: string;
+      brief?: string;
+      role?: string;
+      stage?: string;
+      repo?: string | null;
+      labels?: string[];
+      parent?: string;
+      story?: string;
+    };
     const repo = p.repo === undefined ? x.run.repo : p.repo === null || p.repo === "" ? null : p.repo;
     const t = createTicket(x.db, x.actor, {
       title: p.title,
@@ -194,7 +208,13 @@ export const agentNode: NodeType = {
       stage: p.stage ?? null,
       labels: [...new Set([`flow:${x.run.workflow}`, ...(p.labels ?? [])])],
       status: "todo",
+      ...(p.parent?.trim() ? { parent: p.parent.trim() } : {}),
     });
+    // A story that can't be kept (one naming Radar's ids) leaves the ticket to its brief: the work still runs.
+    if (p.story?.trim())
+      try {
+        setStory(x.db, x.actor as Actor, t.id, parseStory(p.story));
+      } catch {}
     event(x.db, x.actor, "flow_ticket", t.id, { run: x.run.id, node: x.node.id });
     return { job: { ticket: t.id } };
   },

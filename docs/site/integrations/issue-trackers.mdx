@@ -8,6 +8,8 @@ If your team tracks its work in an issue tracker, that's where people look to se
 - Each task is linked to an issue, or Radar files one.
 - Each pull request names its issue, so the tracker links the two.
 - The issue moves to In Review when the pull request opens, and to Done when it merges.
+- The issue's description stays current as the work learns more, and the evidence piles up in its comments.
+- Each issue sits in the right project and milestone, with its labels, under its parent, next to the issues that block it.
 
 A repo can also require an issue. Then no pull request for its work opens without one.
 
@@ -21,11 +23,15 @@ Sam's team works on `my-app` and tracks everything in Linear. They use the team 
 radar tracker set my-app --tracker linear --team ENG --project "Sign-in" --milestone "Beta" --require
 ```
 
-Then Sam asks Radar to fix sessions that expire too soon. Radar files the task with `radar new "Keep sessions for a day" --repo my-app --brief "…"`. Because `my-app` requires issues, Radar files one in Linear, in ENG, "Sign-in" and "Beta". The task is linked to it as `ENG-124`.
+Then Sam asks Radar to fix sessions that expire too soon. Radar files the task with `radar new "Keep sessions for a day" --repo my-app --brief "…" --story "…"`. Because `my-app` requires issues, Radar files one in Linear, in ENG, "Sign-in" and "Beta". The task is linked to it as `ENG-124`. The issue's description says why sessions matter, what the change touches, what's out of scope and the risk.
+
+The worker finds the cause: the token's lifetime was set in two places. It writes that into the story's root cause, and Radar rewrites the issue's description to match. The worker's test results arrive as comments, and so does each round of review.
 
 A worker does the work and opens its pull request. The title is `ENG-124: Keep sessions for a day`, and the description ends with `Closes ENG-124`. Linear shows the pull request on the issue, and Radar moves the issue to In Review. When Sam merges the pull request, Radar moves `ENG-124` to Done.
 
 A customer's report, `ENG-120`, was split into three issues under it. Radar closes `ENG-120` only once all three are done.
+
+Later, Radar plans the next batch of the "billing" workstream, whose project is "Invoicing". Two of the new tasks only make sense once both ship, so they share a release, "Invoices by email". Their issues go in "Invoicing", in a milestone called "Invoices by email" that Radar makes, labelled Feature.
 
 Sam's teammate Alex splits a bigger issue, `ENG-130`, into two tasks. Both are linked to `ENG-130`. The first task's pull request says `Part of ENG-130`, so merging it leaves the issue open. The second one's says `Closes ENG-130`.
 
@@ -55,7 +61,10 @@ Then, as the work moves, Radar moves the issue:
 | The pull request opens | The issue goes to In Review. That's the team's state with "review" in its name, or else its first started state. |
 | The pull request merges | The issue goes to Done. Closed issues stay as they are. |
 | The last child of an issue is done | The parent goes to Done. Radar looks at a waiting parent again every hour, for 30 days, so children that people close in the tracker count too. If the team's workflow has a state for deployed work, a child counts once it's deployed, not when it's done. |
-| A ticket blocks another, or is its parent, and both have issues | Radar makes the same relation between the issues. |
+| A ticket blocks another, is its parent, or is related to it or was found from it, and both have issues | Radar makes the same relation between the issues: blocks, parent, or related. |
+| A ticket blocks work that has an issue, or waits on it, but has no issue of its own | Radar files one, so the tracker shows the block. Research and other work outside any repo files in the tracker of the work it blocks. Proposals and work marked internal get none. |
+| A block is taken away (`radar unblock`) | Radar takes the block off the issues, if Radar put it there. A block a person made in the tracker stays. |
+| A ticket's project, milestone or labels change | Radar moves the issues it filed to match. See [Where each issue sits](#where-each-issue-sits). |
 
 Some trackers already move their issues as pull requests open, merge and deploy. Linear's GitHub integration does. In that case, set `--moves tracker`. Radar then moves none of them and only reads them.
 
@@ -63,13 +72,32 @@ Radar makes each change on its own, in the background. If one fails, Radar tries
 
 ## What an issue Radar files says
 
-An issue Radar files takes the ticket's title. Its description has three parts:
+An issue Radar files takes the ticket's title. Its description is the ticket's **story**, the change told for someone who wasn't there:
 
-1. A summary for people. That's what you give with `--issue-body` (or `--body`), or else the first paragraph of the brief.
-2. **Done looks like**: the ticket's acceptance lines, as a checklist.
-3. **Agent notes**: the whole brief, in a section that starts collapsed.
+1. A summary. That's the story's own, or what you give with `--issue-body` (or `--body`), or else the first paragraph of the brief.
+2. Each part of the story written so far, under its heading: **Why**, **Context**, **Scope**, **Approach**, **Root cause**, **Risk** and **Outcome**.
+3. **Requirements**: the ticket's acceptance lines, as a checklist. Each is ticked once a worker shows it's met.
+4. **Agent notes**: the whole brief, in a section that starts collapsed.
 
-Radar's own ticket ids never go into an issue, just as they never go into a pull request. If a summary or acceptance line names one, Radar refuses it, and you give the issue a summary of its own. If the brief names one, the brief is left out of the issue.
+Radar's own ticket ids never go into an issue, just as they never go into a pull request. Radar refuses a story or note that names one. If a summary or acceptance line names one, you give the issue a summary of its own. If the brief names one, the brief is left out of the issue.
+
+## How the issue stays current
+
+The description is always the current picture. When someone changes the story, Radar rewrites the description. So does a change to the ticket's title, brief or acceptance. Several changes close together become one rewrite. Notes go into comments instead, because they add evidence without changing the picture.
+
+| What happens | What the issue gets |
+|---|---|
+| A part of the story is rewritten (`radar story <ticket> set …`), an acceptance line is met, or the brief changes | Its description is rewritten from the story |
+| A note on the story (`radar story <ticket> note "…"`) | A comment |
+| A round of review | A comment: what each reviewer found, or, when it passes, how each finding was settled |
+| A step-back's decision | A comment |
+| The pull request opens, merges or closes | A comment |
+
+Agents rewrite one part of the story at a time, as they learn things. So Radar also rewrites the whole story at each turning point. Those are when the ticket is filed, a step-back changes the plan, the pull request opens or merges, and the work is done. Between those, it waits for 30 minutes with no change. It reads everything recorded about the ticket, takes out what's no longer true, and the description follows. `radar story rewrite <ticket>` does it now. This uses one model run each time, on the `storyteller` role.
+
+Radar rewrites only descriptions it wrote. An issue a person filed, and you linked, gets the comments, and its description stays theirs.
+
+People can edit a description Radar wrote. When Radar sees that someone has, it stops rewriting that description and tells Radar, the agent you talk to. `radar issue describe <ticket> --force` writes the story over it again.
 
 A ticket gets one issue filed for it, never two. Here's how Radar makes sure:
 
@@ -78,18 +106,63 @@ A ticket gets one issue filed for it, never two. Here's how Radar makes sure:
 - When a ticket's title starts with an issue's key, like `ENG-45: …`, the filer links that issue instead of filing one.
 - Sometimes you link an issue in place of one Radar filed for the ticket. Radar then marks its own as a duplicate of yours and closes it.
 
+## Where each issue sits
+
+Someone who only looks at the tracker should see the whole web of work. Each issue sits in its project and milestone, with its labels, under its parent. Radar works out where each issue goes, and keeps it there as the work changes.
+
+**The project** comes from the first of these that names one:
+
+1. The ticket's own, set with `radar issue place <ticket> --project "…"`.
+2. Its parent's. So an epic's tasks sit with it.
+3. Its [workstream](/docs/automation/workstreams)'s, set with `radar tracker set --stream`.
+4. The work it was found from.
+5. Its repo's.
+
+**The milestone** comes with the project. A ticket can name its own instead, with `radar issue place <ticket> --milestone "…"` or a `release:<name>` label. When Radar plans a workstream's next batch, tasks that ship together share a release, and so a milestone. If the project has no milestone by that name, Radar makes one.
+
+**The labels** add up: the repo's, the workstream's, the ticket's own and its parents' own. Each issue also gets a label for its type of work: Bug for a bug, Feature for a task, Improvement for a chore. Radar skips it when your tracker has no label by that name. `--type-labels` on `radar tracker set` changes those.
+
+**The parent.** When one of an epic's tasks has an issue, Radar files the epic's issue too, and its tasks' issues go under it.
+
+Radar moves only issues it filed, and only from where it put them. If a person moves an issue to another project or milestone, it stays there. Radar adds labels and never takes one off.
+
+```sh
+radar issue place <ticket>                                   # where its issue goes, and why
+radar issue place <ticket> [--team <key>] [--project "…"] [--milestone "…"] [--labels "a,b"]
+radar tracker place --all --dry-run                          # what would move, and which work has no project
+radar tracker place --all                                    # move them, and mirror their relations
+radar tracker project "<name>" --team <key> [--about "…"]    # make a project: you only
+```
+
+`radar tracker place` puts the issues Radar already filed for open work where they belong now. It's how you catch up older issues. Run it with `--dry-run` first. It lists each issue that would move, and the work that no project names.
+
+Only you can make a project. When work has nowhere to go, Radar asks you for one, with its name, its team and why.
+
+## A customer's case
+
+A customer's request that needs work becomes a **case**: an epic that isn't in any repo, filed in the team that handles customers. Its story says what the customer asked and what was found. That's the root cause of a bug, or the options for a new feature. Its tasks go under it. Each task's issue is filed in its repo's team, under the case's issue and in the case's project. The case closes once all of its tasks' issues have, even when the tracker closes them itself.
+
+```sh
+radar new "Customers can export their audit trail" --type epic --backlog --why "its work is its tasks" \
+  --issue-team CX --issue-project "Customer requests" --story "…"
+radar new "Export the audit trail as CSV" --repo my-app --parent <case> --story "…"
+```
+
+The [customer-request starter](/docs/automation/flows#start-from-a-starter) runs this for each new conversation in Intercom.
+
 ## Set a repo's tracker
 
 ```sh
-radar tracker set <repo> --tracker linear [--team <key>] [--project "…"] [--milestone "…"] [--labels "a,b"] [--require|--optional] [--moves radar|tracker]
+radar tracker set <repo> --tracker linear [--team <key>] [--project "…"] [--milestone "…"] [--labels "a,b"] [--type-labels "bug=Bug,…"] [--require|--optional] [--moves radar|tracker]
 radar tracker set <repo> --tracker none
 radar tracker set --stream <name> [--project "…"] [--milestone "…"] [--labels "a,b"]
 radar tracker
 ```
 
 - `--team` is the team new issues are filed in, by its key (`ENG`). Without a team, Radar links issues that exist and never files one.
-- `--project` and `--milestone` file new issues in that project, and that milestone of it, by name. A milestone needs its project.
+- `--project` and `--milestone` file new issues in that project, and that milestone of it, by name. A milestone needs its project. Radar makes a milestone the project doesn't have yet. A project it doesn't have stops the filing.
 - `--labels` gives every new issue those labels, by name. `none` takes them off. If the tracker doesn't have a label, Radar stops the filing and says which label.
+- `--type-labels` names the label each type of work gets: `bug=Bug,task=Feature,chore=Improvement` unless you say otherwise. `bug=` gives bugs none. Radar leaves the label off when the tracker doesn't have it.
 - `--require` means no pull request for the repo's own work opens without an issue, unless the work is marked internal. `--optional` turns that off. Rounds of fixes on a pull request, reviews and step-backs aren't the repo's own work, and never need an issue.
 - `--moves tracker` means the tracker moves its own issues as pull requests move, and Radar only reads them. With `--moves radar`, the default, Radar moves them.
 - Anything you leave out keeps its current value. `--tracker none` takes the tracker off.
@@ -110,6 +183,7 @@ radar new "Speed up the test setup" --repo my-app --internal "our CI, not produc
 - `--issue new` files one where the repo's and the stream's settings say, laid out as above. `--issue-body` is its summary.
 - In a repo that requires issues, `radar new` files one by itself when you name none, if the repo has a team to file in. Without a team, it refuses and asks for `--issue <key>` or `--internal`.
 - `--internal "why"` marks work that isn't the team's to track. It has no issue, and its pull request opens as written. Radar keeps the reason on the ticket.
+- `--issue-team`, `--issue-project` and `--issue-milestone` set where its issue goes, over what its repo and workstream say. Work in no repo gets an issue only when it names a team. That's how a [customer's case](#a-customers-case) is filed.
 - A worker's own proposal gets no issue until Radar queues it. Then Radar files one in the background.
 
 `radar new` still prints the ticket's id. What happened with the issue goes to the error output on the next line. So scripts that read the id keep working.
@@ -123,6 +197,8 @@ radar issue create <ticket> [--body "…"]
 radar issue exempt <ticket> --why "…"
 radar issue unlink <ticket> [<key>]        # one issue, or all of them
 radar issue comment <key> "…"              # a comment on a linked issue
+radar issue describe <ticket> [--force]    # rewrite the description of each issue Radar filed for it, from its story now
+radar issue place <ticket> [--project "…"] …  # where its issue goes (see "Where each issue sits")
 ```
 
 `radar issue create` refuses a ticket whose work already finishes an issue. Unlink that issue first.

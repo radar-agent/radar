@@ -77,6 +77,221 @@ export const STARTERS: Starter[] = [
     },
   },
   {
+    id: "customer-request",
+    title: "A customer's request, from their conversation to shipped work and a reply",
+    about:
+      "Each new customer conversation is triaged. A bug gets its root cause found; a feature request gets its options researched. Either way it's filed as a case in your tracker (in the team and project you set), planned into parts, and each part runs through the development loop as work under the case, so its pull requests and issues sit beneath it. Once they've shipped, a reply is drafted and queued for your OK. Anything else gets its answer researched and a reply drafted; noise is closed.",
+    shows: [
+      "an outside event (a customer's conversation)",
+      "an agent that names its result",
+      "inputs with defaults",
+      "a Radar command with no model",
+      "a list of parts as typed output",
+      "a map over agents that build",
+      "a question for Radar",
+    ],
+    doc: {
+      radar: "workflow/1",
+      title: "A customer's request: triaged, investigated, filed as a case, built in parts, and answered",
+      goal: {
+        about: "Customers' requests end shipped and answered, or answered, and only real work reaches a coding agent.",
+        metric: { name: "answered", ends: ["shipped", "answered"], want: "high", target: 0.8 },
+      },
+      inputs: {
+        case_team: {
+          type: "text",
+          about: "the team in your tracker a customer's case is filed in, by its key; empty: the case has no issue of its own",
+          default: "",
+        },
+        case_project: { type: "text", about: "the project in your tracker cases go in; empty: none", default: "" },
+      },
+      nodes: {
+        "on-request": {
+          type: "core/event@1",
+          params: {
+            event: "service.inbound",
+            where: "event.data.kind == 'conversation' and not event.data.person",
+            title: "Customer request {event.data.key}",
+            max: 20,
+          },
+        },
+        triage: {
+          type: "core/agent@1",
+          after: ["on-request.fired"],
+          params: {
+            title: "Triage: {run.title}",
+            brief:
+              "A customer wrote in through {on-request.event.data.service}: read the conversation (radar source show {on-request.event.data.source}). Decide what they need: bug (something doesn't work as it should), feature (something it doesn't do yet), other (a question, an account change, anything a reply settles) or noise (spam, a thank-you, nothing to do). Give what they ask as `ask`, one plain sentence, and a short title for it as `title`. Leave out their name and contact details.",
+            stage: "research",
+            repo: null,
+          },
+          outcomes: ["bug", "feature", "other", "noise"],
+          outputs: { ask: { type: "text" }, title: { type: "text" } },
+        },
+        rca: {
+          type: "core/agent@1",
+          after: ["triage.bug"],
+          params: {
+            title: "Root cause: {triage.title}",
+            brief:
+              "A customer reports a bug: {triage.ask} (their words: radar source show {on-request.event.data.source}). Find its root cause from the code, logs and data you can read: what's at fault, why, who else it hits, and the fix you'd make, with your evidence. Give it as `findings`, in plain words for people outside the team.",
+            stage: "research",
+            repo: null,
+          },
+          outputs: { findings: { type: "text" } },
+        },
+        research: {
+          type: "core/agent@1",
+          after: ["triage.feature"],
+          params: {
+            title: "Options: {triage.title}",
+            brief:
+              "A customer asks for something the product doesn't do yet: {triage.ask}. Research the best way to give it to them: what the product does today and could build on, how others solve it, and accepted practice for this kind of thing. Recommend one option and say why, with what it costs and risks. Give it as `findings`, in plain words for people outside the team.",
+            stage: "research",
+            repo: null,
+          },
+          outputs: { findings: { type: "text" } },
+        },
+        found: {
+          type: "core/compute@1",
+          after: ["rca.done", "research.done"],
+          params: { values: { findings: { expr: "coalesce(rca.findings, research.findings, '')", type: "text" } } },
+        },
+        "file-case": {
+          type: "core/command@1",
+          after: ["found.done"],
+          params: { command: "new", args: { type: "epic", backlog: true, why: "a customer's case: its work is its parts" } },
+          inputs: {
+            title: { from: "triage.title" },
+            brief: { template: "A customer asked: {triage.ask}\n\n{found.findings}" },
+            story: { template: "{triage.ask}\n\n## Context\n\n{found.findings}" },
+            issue_team: { expr: "input.case_team" },
+            issue_project: { expr: "input.case_project" },
+          },
+        },
+        plan: {
+          type: "core/agent@1",
+          after: ["file-case.done"],
+          params: {
+            title: "Plan: {triage.title}",
+            brief:
+              "A customer's case is filed: {triage.ask} What was found: radar story {file-case.text}. Break the work it needs into parts that can each be built, reviewed and shipped as one pull request, in the repos it touches (radar repo list). Give them as `parts`, in order: for each, a title, a brief a builder can act on alone, its repo, and a story for people (a summary, then ## Why and ## Scope). No Radar ids in any of it.",
+            stage: "research",
+            repo: null,
+          },
+          outputs: { parts: { type: "list<json>", fields: ["title", "brief", "repo", "story"] } },
+        },
+        build: {
+          type: "core/map@1",
+          after: ["plan.done"],
+          params: { concurrency: 3 },
+          inputs: { items: { from: "plan.parts" } },
+          nodes: {
+            part: {
+              type: "core/agent@1",
+              params: {
+                title: "{item.title}",
+                brief: "{item.brief}",
+                story: "{item.story}",
+                stage: "build",
+                repo: "{item.repo}",
+                parent: "{file-case.text}",
+              },
+            },
+          },
+          exits: { done: ["part.done"], failed: ["part.cancelled"] },
+        },
+        answer: {
+          type: "core/agent@1",
+          after: ["triage.other"],
+          params: {
+            title: "Answer: {triage.title}",
+            brief:
+              "A customer asks: {triage.ask} (their words: radar source show {on-request.event.data.source}). Find the answer from the product, its docs and its data. Give a reply to them as `reply`: plain, friendly, complete, with no internal names.",
+            stage: "research",
+            repo: null,
+          },
+          outputs: { reply: { type: "text" } },
+        },
+        shipped: {
+          type: "core/agent@1",
+          after: ["build.done"],
+          params: {
+            title: "Reply: {triage.title}",
+            brief:
+              "What a customer asked for has shipped: {triage.ask} (the case: radar story {file-case.text}). Write a reply to them as `reply`: what changed and what they do now, plain and friendly, with no internal names.",
+            stage: "research",
+            repo: null,
+          },
+          outputs: { reply: { type: "text" } },
+        },
+        "reply-shipped": {
+          type: "core/ask@1",
+          after: ["shipped.done"],
+          params: {
+            for: "lead",
+            question:
+              "Queue this reply to the customer in {on-request.event.data.service} conversation {on-request.event.data.key} ({on-request.event.data.link}) for the person's OK",
+            why: "{shipped.reply}",
+            options: [
+              { outcome: "queued", choice: "Queued it" },
+              { outcome: "skip", choice: "Not sent: say why" },
+            ],
+            recommend: "queued",
+          },
+        },
+        "reply-answer": {
+          type: "core/ask@1",
+          after: ["answer.done"],
+          params: {
+            for: "lead",
+            question:
+              "Queue this reply to the customer in {on-request.event.data.service} conversation {on-request.event.data.key} ({on-request.event.data.link}) for the person's OK",
+            why: "{answer.reply}",
+            options: [
+              { outcome: "queued", choice: "Queued it" },
+              { outcome: "skip", choice: "Not sent: say why" },
+            ],
+            recommend: "queued",
+          },
+        },
+      },
+      ends: {
+        shipped: ["reply-shipped.queued"],
+        answered: ["reply-answer.queued"],
+        unsent: [
+          "reply-shipped.skip",
+          "reply-shipped.answered",
+          "reply-shipped.withdrawn",
+          "reply-shipped.timed-out",
+          "reply-answer.skip",
+          "reply-answer.answered",
+          "reply-answer.withdrawn",
+          "reply-answer.timed-out",
+        ],
+        closed: ["triage.noise"],
+        dropped: [
+          "triage.cancelled",
+          "triage.done",
+          "triage.no-output",
+          "rca.cancelled",
+          "rca.no-output",
+          "research.cancelled",
+          "research.no-output",
+          "found.failed",
+          "file-case.failed",
+          "plan.cancelled",
+          "plan.no-output",
+          "build.failed",
+          "answer.cancelled",
+          "answer.no-output",
+          "shipped.cancelled",
+          "shipped.no-output",
+        ],
+      },
+    },
+  },
+  {
     id: "weekly-review",
     title: "A weekly review, its next steps filed when you say",
     about:

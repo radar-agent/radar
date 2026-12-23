@@ -160,6 +160,23 @@ test("the first two routes that can run review; a failed or held one gives its p
   }
 });
 
+test("the claim is extended as each reviewer starts, a replacement for one that failed included", () => {
+  const codex = capped();
+  fakeClaude(FINDING);
+  try {
+    let starts = 0;
+    const cfg = {
+      ...w.cfg,
+      routes: { "code-reviewer": ["codex/subscription/gpt-5", "claude/subscription/sonnet", "claude/subscription/opus"] },
+    };
+    const out = reviewTwice({ db: w.db, home: w.home, cfg, log }, w.clone, "Review this.", null, undefined, () => starts++);
+    assert.equal(out.length, 2, "codex failed; sonnet and opus reviewed");
+    assert.equal(starts, 3, "three reviews started, so three extensions: two reviewers' worth wouldn't outlast them");
+  } finally {
+    codex.restore();
+  }
+});
+
 test("a cap hit mid-review on one connection leaves the model to another connection, ", () => {
   // Capped on the ChatGPT plan; on the API key (CODEX_API_KEY in its environment) it reviews.
   const codex = capped();

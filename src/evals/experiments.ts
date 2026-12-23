@@ -17,6 +17,8 @@
 
 import { type Db, event, tx } from "../data/db.ts";
 import * as cursors from "../data/tables/cursors.ts";
+import * as ticketsTable from "../data/tables/tickets.ts";
+import * as workersTable from "../data/tables/workers.ts";
 import { layerOff } from "../harness/catalog.ts";
 import { type Route, type RouteAdvice, type RouteQuestion, routesFor, routeText } from "../harness/routes.ts";
 import { isPerson } from "../lib/actor.ts";
@@ -374,9 +376,17 @@ function adviseTrial(db: Db, q: RouteQuestion, e: Experiment, applied: RouteAdvi
 
 /** The role that reads a role's runs and proposes the next change to try (defaults/roles/tuner.md in this module). */
 export const TUNER = "tuner";
-/** Who may start a trial: the person, the lead, or the tuner. */
-export const mayTry = (actor: string) =>
-  isPerson(actor) || actor === "agent:lead" || / via lead$/.test(actor) || actor === `agent:${TUNER}`;
+/** Who may start a trial: the person, the lead, or the tuner, itself or as the worker of a ticket it runs (its commands
+ *  then come from `agent:worker-<ticket>`, and its run's role is the tuner). */
+export const mayTry = (actor: string, db?: Db) =>
+  isPerson(actor) || actor === "agent:lead" || / via lead$/.test(actor) || actor === `agent:${TUNER}` || (db ? tunerRun(db, actor) : false);
+
+function tunerRun(db: Db, actor: string): boolean {
+  if (!actor.startsWith("agent:worker-")) return false;
+  const t = ticketsTable.get(db, actor.slice("agent:worker-".length));
+  if (!t?.claimed_by) return false;
+  return workersTable.get(db, { ticket: t.id, epoch: t.claim_epoch })?.role === TUNER;
+}
 
 /** The version of a role on trial, if one is. */
 export const roleTrial = (db: Db, role: string): Experiment | undefined => experiments.find(db, { role, status: "running", kind: "role" });
@@ -386,7 +396,7 @@ export const roleTrial = (db: Db, role: string): Experiment | undefined => exper
  *  one that widens what the role may do unless `actor` may grant that (versions.ts, mayWiden). */
 export function tryRole(db: Db, home: Home, actor: string, o: { role: string; patch: RolePatch; hypothesis: string }): Experiment {
   const { role, patch } = o;
-  if (!mayTry(actor)) throw new ImproveError("trying a version of a role is the person's, the lead's or the tuner's");
+  if (!mayTry(actor, db)) throw new ImproveError("trying a version of a role is the person's, the lead's or the tuner's");
   if (role === TUNER) throw new ImproveError("the tuner isn't tuned by trials: change it with radar role set");
   if (!o.hypothesis.trim()) throw new ImproveError('say what it should improve, and why: --why "…"');
   if (isPinned(db, role)) throw new ImproveError(`${role} is pinned: Radar doesn't change it (radar improve unpin ${role})`);
@@ -448,7 +458,7 @@ export function tryModels(
 ): Experiment {
   const { role } = o;
   const type = o.type || ANY_TYPE;
-  if (!mayTry(actor)) throw new ImproveError("trying other configurations for a role is the person's, the lead's or the tuner's");
+  if (!mayTry(actor, db)) throw new ImproveError("trying other configurations for a role is the person's, the lead's or the tuner's");
   if (!o.hypothesis.trim()) throw new ImproveError('say what it should improve, and why: --why "…"');
   if (isPinned(db, role)) throw new ImproveError(`${role} is pinned: Radar doesn't change it (radar improve unpin ${role})`);
   if (levelFor(db, role) === 0) throw new ImproveError(`improving ${role} is off (radar improve level propose|apply --role ${role})`);

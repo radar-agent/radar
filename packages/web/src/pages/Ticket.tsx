@@ -87,6 +87,7 @@ export function TicketPage({ id }: { id: string }) {
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="flex min-w-0 flex-col gap-4">
           {x.status === "in_progress" ? <WorkerLive id={x.id} /> : null}
+          {box("Story", x._html?.story)}
           {box("Brief", x._html?.brief)}
           {x.acceptance.length ? (
             <Card>
@@ -118,6 +119,25 @@ export function TicketPage({ id }: { id: string }) {
             </Card>
           ) : null}
           {box("Context", x._html?.context)}
+          {x._notes?.length ? (
+            <Card>
+              <CardContent>
+                <CardTitle className="mb-3">Notes</CardTitle>
+                <ol className="flex flex-col gap-3">
+                  {x._notes.map((n) => (
+                    <li key={`${n.at}-${n.by}`} className="text-sm">
+                      <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                        <span>{ago(n.at)} ago</span>
+                        <span>{n.by}</span>
+                        <span>{n.kind}</span>
+                      </div>
+                      <Markdown html={n.html} />
+                    </li>
+                  ))}
+                </ol>
+              </CardContent>
+            </Card>
+          ) : null}
           <Card>
             <CardContent>
               <CardTitle className="mb-3">History</CardTitle>

@@ -75,6 +75,8 @@ Only the questions that really are yours reach your **inbox**, each with Radar's
 
 Radar calls a task a **ticket**. A ticket has a title, a brief, and checks that say when it's done. It has a priority, where 0 is the highest, and it can wait for other tickets. It moves through `backlog → todo → in_progress → review → done`.
 
+A ticket also tells its own **story**. It says why the change exists, what it touches, what's in and out, and the risk. Later it adds the decisions, a bug's root cause and how it turned out. It's written for someone who wasn't there. Everyone who works on the ticket keeps it current. When the picture changes, they rewrite that part of the story, so it never holds anything out of date. At each turning point, such as the pull request opening, Radar rewrites the whole story. It reads everything recorded about the ticket, so the story reads as one account. Evidence that backs the story, like a test result or a review round, is added as a note. `radar story <ticket>` shows both. If the repo uses an [issue tracker](/docs/integrations/issue-trackers), the story is the issue's description, and each note is a comment.
+
 A ticket is blocked while any ticket it waits for isn't done yet. Radar works that out fresh every time it looks, so the answer is never out of date.
 
 - An **epic** groups tickets under it. Make one with `--type epic`, and put tickets under it with `--parent`. An epic is a container, not work. It never starts, and it closes once its tickets are done.

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { consoleLogger } from "../src/lib/log.ts";
 import { addRepo } from "../src/pool/pool.ts";
 import { excluded, gate, openFindings, type Raw, type Reviewers, roundBrief, setOutcome } from "../src/review/gate.ts";
+import { notesOf } from "../src/tasks/story.ts";
 import { createTicket, getTicket } from "../src/tasks/tickets.ts";
 import { g, type World, world } from "./helpers.ts";
 
@@ -171,6 +172,33 @@ test("never a third round, and a finding back where a round fixed it: both step 
     gate(ctx(), t2(), repo, w.clone, fake([{ ...bug, line: 300, summary: "new bug 3" }]).r).status,
     "stepback",
     "a third blocked review steps back",
+  );
+});
+
+test("the ticket's story notes each review: what a round found, and how each finding was settled when it passes", () => {
+  const { repo, ticket } = setup();
+  change("deliver.ts", "v1\n");
+  const first = gate(ctx(), ticket(), repo, w.clone, fake([bug, style], (f) => (f.summary === bug.summary ? "confirmed" : "rejected")).r);
+  assert.equal(first.status, "blocked");
+  setOutcome(
+    w.db,
+    "agent:worker-x",
+    (first as { blocking: { id: string }[] }).blocking[0]?.id as string,
+    "fixed",
+    "redirect: manual, with a test",
+  );
+  change("deliver.ts", "v2\n");
+  assert.equal(gate(ctx(), ticket(), repo, w.clone, fake([]).r).status, "pass");
+  assert.deepEqual(
+    notesOf(w.db, ticket().id).map((n) => [n.by, n.kind, n.text]),
+    [
+      ["radar", "review", "Review round 1: 1 blocking finding.\n- deliver.ts:3 (important): follows redirects"],
+      [
+        "radar",
+        "review",
+        "Review passed.\nHow the blocking findings were settled:\n- deliver.ts:3 (important): follows redirects (fixed: redirect: manual, with a test)",
+      ],
+    ],
   );
 });
 

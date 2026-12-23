@@ -26,6 +26,8 @@ export const PortDecl = Type.Object(
     about: Type.Optional(Type.String()),
     /** Customer data or anything from outside the team: kept only for the workflow's retention, shown only to the person. */
     sensitive: Type.Optional(Type.Boolean()),
+    /** For a json value or a list of them: the fields each object has, which later nodes read (`{item.title}`). */
+    fields: Type.Optional(Type.Array(Type.String())),
   },
   { additionalProperties: true },
 );
