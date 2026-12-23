@@ -57,6 +57,10 @@ test("every starter dry-runs to an end, its main path and its other ones", () =>
   assert.equal(run("triage"), "fixed", "a trigger's event has every field its type declares, so the brief reads the report's task");
   assert.equal(run("triage", { triage: "question" }), "answered");
   assert.equal(run("triage", { triage: "noise" }), "closed");
+  assert.equal(run("customer-request"), "shipped", "a bug: its root cause, a case, its parts built under it, a reply queued");
+  assert.equal(run("customer-request", { triage: "feature" }), "shipped", "a feature request: its options researched, then the same");
+  assert.equal(run("customer-request", { triage: "other" }), "answered");
+  assert.equal(run("customer-request", { triage: "noise" }), "closed");
   assert.equal(run("weekly-review"), "filed", "a guessed list has an item, so the map files one task");
   assert.equal(run("weekly-review", { approve: "skip" }), "skipped");
   assert.equal(run("second-opinion"), "yes");

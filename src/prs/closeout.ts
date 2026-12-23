@@ -28,6 +28,7 @@ import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
 import { findRepo, ignoresCheck } from "../pool/repos.ts";
 import { STAGE, stageOf } from "../tasks/stages.ts";
+import { noteFromRadar } from "../tasks/story-notes.ts";
 import { createTicket, getTicket, runHeld, setStatus, type Ticket, working } from "../tasks/tickets.ts";
 
 type PrRow = prs.PrRow;
@@ -135,6 +136,10 @@ export function closeOutPr(db: Db, actor: Actor, pr: PrRow): CloseOut {
       ...(out.withdrawn.length ? { withdrawn: out.withdrawn } : {}),
     });
     out.announced = true;
+    if (row.ticket)
+      noteFromRadar(db, row.ticket, "pr", [
+        `Pull request ${row.state === "MERGED" ? "merged" : "closed without merging"}${row.url ? `: ${row.url}` : ""}`,
+      ]);
   }
   return out;
 }

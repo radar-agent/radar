@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Actor, type Db, event } from "../data/db.ts";
 import * as events from "../data/tables/events.ts";
+import { noteFromRadar } from "../tasks/story-notes.ts";
 import { getTicket, setStatus } from "../tasks/tickets.ts";
 import { git, refExists } from "./git.ts";
 import { getRepo, landing } from "./repos.ts";
@@ -44,6 +45,9 @@ export function landTicket(db: Db, actor: Actor, id: string, o: { onto?: string;
     `A round can rebase it: radar patch ticket ${id} --status todo --brief "rebase onto ${onto}…"`,
   );
   event(db, actor, "landed", id, { ...landed, branch: t.branch });
+  noteFromRadar(db, id, "pr", [
+    `Landed on ${onto} (${landed.commits.length} commit${landed.commits.length === 1 ? "" : "s"}, ${landed.to.slice(0, 9)}).`,
+  ]);
   if (t.status !== "done")
     setStatus(db, actor, id, "done", {
       reason: `landed on ${onto} (${landed.commits.length} commit${landed.commits.length === 1 ? "" : "s"}, ${landed.to.slice(0, 9)}); not pushed`,

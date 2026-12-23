@@ -36,11 +36,12 @@ export type DryResult = {
 };
 
 /** A value for an output nobody recorded, by its type: one a template can show. A list holds one stand-in item, so a
- *  map over it walks its graph once. */
-function stand(type: string, name: string): unknown {
+ *  map over it walks its graph once; a json object has each of the fields it declares. */
+function stand(type: string, name: string, fields: string[] = []): unknown {
   const item = itemType(type);
-  if (item !== null) return [stand(item, `${name} 1`)];
-  return type === "number" ? 0 : type === "bool" ? false : type === "json" ? {} : `(${name})`;
+  if (item !== null) return [stand(item, `${name} 1`, fields)];
+  if (type === "json") return Object.fromEntries(fields.map((f) => [f, `(${name}.${f})`]));
+  return type === "number" ? 0 : type === "bool" ? false : `(${name})`;
 }
 
 /** A trigger's outputs nobody recorded: each by its type, and for a typed event one with every field its type
@@ -48,7 +49,7 @@ function stand(type: string, name: string): unknown {
 function standTrigger(n: Node): Record<string, unknown> {
   const t = nodeType(n.type);
   if (!t) return {};
-  const outs = Object.fromEntries(outputsOf(t, n).map((p) => [p.name, stand(p.type, p.name)]));
+  const outs = Object.fromEntries(outputsOf(t, n).map((p) => [p.name, stand(p.type, p.name, p.fields)]));
   const ev = eventType(String((n.params as { event?: unknown } | undefined)?.event ?? ""));
   if (!ev || !("event" in outs)) return outs;
   const field = (k: string, sc: { type?: unknown }): unknown =>
@@ -128,7 +129,9 @@ export function dryRun(
         forced ?? was?.outcome ?? took ?? n.outcomes?.[0] ?? outcomesOf(t, n, { doc }).find((oc) => !oc.error)?.name ?? "done";
       how.set(x.node.exec, forced ? "assumed" : was || took !== undefined ? "replayed" : "guessed");
       const outputs =
-        was && !forced ? was.outputs : Object.fromEntries(outputsOf(t, n).map((p) => [p.name, stand(p.type, `${x.node.id}.${p.name}`)]));
+        was && !forced
+          ? was.outputs
+          : Object.fromEntries(outputsOf(t, n).map((p) => [p.name, stand(p.type, `${x.node.id}.${p.name}`, p.fields)]));
       return { outcome, outputs, handoff: `(dry run: ${x.node.id} ${outcome})` };
     });
     const mc = { db: mem, home: c.home };

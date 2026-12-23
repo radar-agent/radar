@@ -6,7 +6,21 @@ import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../../data/db.ts";
 import { defineTable, type InsertOf, Nullable } from "../../data/table.ts";
 
-export type Action = "review" | "done" | "settle" | "blocks" | "parent" | "duplicate";
+/** describe: rewrite the description of an issue Radar filed from its ticket's story (`other`: the ticket); comment:
+ *  add `text` as a comment (`other`: the ticket it's from); place: put an issue Radar filed where its ticket's place
+ *  says (`other`: the ticket); related: mark two issues related. */
+export type Action =
+  | "review"
+  | "done"
+  | "settle"
+  | "blocks"
+  | "parent"
+  | "related"
+  | "duplicate"
+  | "describe"
+  | "comment"
+  | "place"
+  | "unblock";
 
 export const IssueMoveRow = Type.Object({
   id: Type.Integer(),
@@ -18,7 +32,12 @@ export const IssueMoveRow = Type.Object({
     Type.Literal("settle"),
     Type.Literal("blocks"),
     Type.Literal("parent"),
+    Type.Literal("related"),
     Type.Literal("duplicate"),
+    Type.Literal("describe"),
+    Type.Literal("comment"),
+    Type.Literal("unblock"),
+    Type.Literal("place"),
   ]),
   other: Nullable(Type.String()),
   why: Type.String(),
@@ -28,6 +47,7 @@ export const IssueMoveRow = Type.Object({
   ended: Nullable(Type.Union([Type.Literal("done"), Type.Literal("dropped"), Type.Literal("failed")])),
   created_at: Type.Integer(),
   ended_at: Nullable(Type.Integer()),
+  text: Nullable(Type.String()),
 });
 export type IssueMoveRow = Static<typeof IssueMoveRow>;
 export type IssueMoveInsert = InsertOf<IssueMoveRow, "tracker" | "key" | "action" | "why" | "next_at" | "created_at">;

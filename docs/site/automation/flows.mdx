@@ -63,6 +63,7 @@ radar flow set report-triage --from triage --why "start from the starter" --draf
 | Starter | What it does | What it shows |
 |---|---|---|
 | `triage` | Each task labelled `report` is read by a research agent first. A bug goes to a coding agent with its severity in the title, a question gets an answer, and noise is closed. | an event trigger, an agent that names its result, a typed output read later, a goal |
+| `customer-request` | Each new customer conversation (from Intercom) is triaged. A bug gets its root cause found, and a feature request gets its options researched. Either way it's filed as a [customer's case](/docs/integrations/issue-trackers#a-customers-case), planned into parts, and each part runs through the development loop as a task under the case. Once they ship, a reply is drafted and queued for your OK. Anything else gets an answer researched and a reply drafted, and noise is closed. Set its `case_team` and `case_project` inputs' defaults to your tracker's team and project for cases. | an outside event, an agent that names its result, inputs with defaults, a list of objects as output, a map over agents that build, a question for Radar |
 | `weekly-review` | Every Monday a research agent looks back over the week and names what's worth doing next. You approve in your Inbox, and each suggestion is filed as a task by Radar's own `new` command, with no model. | a schedule, a list output, an approval, a map over a list, a Radar command |
 | `second-opinion` | Three research agents argue a decision side by side (for, against, how others decided). A fourth weighs them and recommends, and you choose. Start it with `--input question="…"`. | an input, agents side by side, a join that waits for all, `coalesce` for a side that didn't finish |
 | `release` | Release notes and a last check run side by side. When both are ready you're asked to release, and a `released` signal goes out for other workflows to start on. Start it with `--input version=1.4.0`. | an input, a rule that combines outcomes, an approval, a signal |
@@ -146,7 +147,9 @@ A node can read what came before it. Titles, briefs and questions are **template
 | `loop.iteration` | inside a loop: the round, from 1 |
 | `now` | the time now |
 
-An agent node's `outputs` name values its agent must hand back, each with a type (`text`, `number`, `bool`, `list`, …). Its brief asks for them as one JSON block. If they're missing, the node ends by `no-output`.
+An agent node's `outputs` name values its agent must hand back, each with a type (`text`, `number`, `bool`, `list`, …). Its brief asks for them as one JSON block. If they're missing, the node ends by `no-output`. A list of objects (`list<json>`) can name each object's `fields`, such as `{"type": "list<json>", "fields": ["title", "repo"]}`. The brief then asks for them, and a map over the list reads them as `{item.title}`.
+
+An agent node can file its task under another with `parent` (a template, such as `"{file-case.text}"`), and give it a `story` for people. Its tracker issue then sits under the parent's.
 
 Expressions are small on purpose. They have `and`, `or`, `not`, comparisons, `in` and arithmetic. They also have a short list of functions, such as `length`, `contains`, `matches`, `coalesce`, `if`, `join`, `sum` and `days`. `radar flow guide` lists them all. Expressions can't call anything outside the workflow. A value's type is `text`, `number`, `bool`, `json`, or a list of one, written `list<number>`.
 

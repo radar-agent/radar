@@ -11,10 +11,14 @@ import * as repos from "../data/tables/repos.ts";
 import { internalIds } from "../forge/outbound.ts";
 import { nowMs } from "../lib/time.ts";
 import { STAGE } from "./stages.ts";
+import { parseStory, setStory } from "./story.ts";
 import { GENERAL, listStreams, type Stream, streamOf } from "./streams.ts";
 import { createTicket, getTicket, listTickets, relate, setStatus, type Ticket } from "./tickets.ts";
 
 export const PLAN_LABEL = "plan-pass";
+/** A ticket label naming what its work rolls out with (`release:<name>`): work that ships together shares one, and a
+ *  tracker can group it (a milestone). */
+export const RELEASE_LABEL = "release:";
 /** The most a batch may hold: enough to keep a stream's workers busy, few enough to stay a plan. */
 export const MAX_BATCH = 6;
 /** Who queues and files a plan pass's batch. */
@@ -171,9 +175,14 @@ export type PlanItem = {
   role?: string | null;
   priority?: number;
   acceptance?: string[];
+  /** A new item's story for people, as markdown (src/tasks/story.ts parseStory): a summary, then ## Why, ## Context,
+   *  ## Scope… */
+  story?: string;
   after?: string[];
   /** How a new item differs from open or recent work whose title reads the same. */
   differs?: string;
+  /** What a new item rolls out with, in a few plain words: items that ship together share one (RELEASE_LABEL). */
+  release?: string;
 };
 export type Plan = { why: string; batch: PlanItem[] };
 
@@ -242,7 +251,13 @@ function check(db: Db, stream: string | null, plan: Plan): { problems: string[];
       const where = itemRepo(db, stream, it);
       if ("choose" in where)
         problems.push(`${at}: say which repo it's in ("repo": one of ${where.choose.join(", ")}), or "repo": null for work outside one`);
-      const ids = internalIds([it.title, it.brief, ...(it.acceptance ?? [])].join("\n"));
+      if (it.story?.trim())
+        try {
+          parseStory(it.story);
+        } catch (e) {
+          problems.push(`${at}: ${(e as Error).message}`);
+        }
+      const ids = internalIds([it.title, it.brief, it.story, it.release, ...(it.acceptance ?? [])].join("\n"));
       if (ids.length)
         problems.push(
           `${at}: ${ids.join(", ")} ${ids.length === 1 ? "is a Radar id" : "are Radar ids"}, which never go into the tracker issue and PR filed from it: name the report, file, PR or issue instead, and use "after" for order`,
@@ -254,6 +269,8 @@ function check(db: Db, stream: string | null, plan: Plan): { problems: string[];
             `${at}: it reads like ${same.slice(0, 3).join("; ")}. Leave it out if that covers it, or say how it differs in "differs"`,
           );
       }
+      if (it.release !== undefined && (typeof it.release !== "string" || !it.release.trim() || it.release.length > 80))
+        problems.push(`${at}: "release" is a short name for what it rolls out with, up to 80 characters`);
       if (it.priority !== undefined && !(Number.isInteger(it.priority) && it.priority >= 0 && it.priority <= 4))
         problems.push(`${at}: priority is 0..4`);
       if (it.key) {
@@ -316,7 +333,9 @@ export function applyPlan(db: Db, t: Ticket, handoff: string, key: string): { qu
           status: "todo",
           blockedBy: after,
           discoveredFrom: t.id,
+          ...(it.release?.trim() ? { labels: [`${RELEASE_LABEL}${it.release.trim()}`] } : {}),
         });
+        if (it.story?.trim()) setStory(db, ACTOR, n.id, parseStory(it.story));
         if (it.key) refs.set(it.key, n.id);
         created.push(n.id);
       }

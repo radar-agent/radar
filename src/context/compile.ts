@@ -35,6 +35,7 @@ import { search } from "../memory/search.ts";
 import { loadRole, type Role } from "../roles/roles.ts";
 import { styleSection } from "../styles/styles.ts";
 import { contextPath } from "../tasks/context.ts";
+import { renderStory, storyOf } from "../tasks/story.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import { TRANSITIONS } from "../tasks/tickets.ts";
 import { GLANCE, OPERATING, TICKET_CONTEXT } from "./briefing.ts";
@@ -340,6 +341,7 @@ export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: Com
   const taskText = t
     ? [
         `## Ticket ${t.id}: ${t.title}`,
+        storySection(c.db, t),
         t.brief ? `### Brief\n${t.brief}` : "",
         t.acceptance.length ? `### Acceptance\n${t.acceptance.map((a) => `- [${a.done ? "x" : " "}] ${a.text}`).join("\n")}` : "",
         t.handoff ? `### Handoff from the last attempt\n${t.handoff}` : "",
@@ -413,4 +415,10 @@ export function compile(c: { db: Db; home: Home; cfg?: Partial<Config> }, o: Com
       .map((s) => s.text.trim())
       .join("\n\n");
   return { role, system: join(system), prompt: join(first), sections: all, rules: rules.map((r) => r.id), tokens: total() };
+}
+
+/** The ticket's story as it stands (its description for people), above its brief: what every run on a ticket reads. */
+function storySection(db: Db, t: Ticket): string {
+  const story = renderStory(storyOf(db, t.id), [], { level: 4 });
+  return `### Story (the change's description for people outside Radar)\n${story || "(none written yet)"}`;
 }

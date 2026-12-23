@@ -17,6 +17,7 @@ import { addRepo } from "../src/pool/pool.ts";
 import { createPr, prOpening, syncPrs } from "../src/prs/prs.ts";
 import { ticketFacts } from "../src/resources/registry.ts";
 import { setSecret } from "../src/secrets/vault.ts";
+import { meetAcceptance, noteStory, setStory } from "../src/tasks/story.ts";
 import { createStream } from "../src/tasks/streams.ts";
 import { createTicket, getTicket, listTickets, relate, setStatus, type Ticket } from "../src/tasks/tickets.ts";
 import * as moves from "../src/trackers/data/issue-moves.ts";
@@ -24,6 +25,7 @@ import { addTracker } from "../src/trackers/index.ts";
 import {
   commentOn,
   createIssue,
+  describeIssue,
   exemptIssue,
   internalOf,
   linkedContext,
@@ -225,6 +227,7 @@ test("radar new links an issue, files one where the repo requires it (mirroring 
       project: "Sign-in",
       milestone: "Beta",
       labels: [],
+      optional: ["Feature"],
       title: "Refresh tokens quietly",
       description: "Refresh before expiry.\n\n<details>\n<summary>Agent notes</summary>\n\nRefresh before expiry.\n\n</details>",
     },
@@ -307,7 +310,7 @@ test("tickets that share an issue: only the last open one's PR closes it; a tick
   );
 });
 
-test("a stream's issues go in its own project and milestone with its labels, laid out as a summary, what done looks like and Agent notes", async () => {
+test("a stream's issues go in its own project and milestone with its labels, laid out as a summary, its requirements and Agent notes", async () => {
   setup();
   setRepoTracker(w.db, LEAD, "clone", { tracker: "fake", team: "ENG", project: "Platform", labels: ["radar"] });
   createStream(w.db, LEAD, 4, "inventory", { match: { titles: ["^Inventory"] } });
@@ -317,7 +320,7 @@ test("a stream's issues go in its own project and milestone with its labels, lai
     title: "Inventory: owners move with their stock",
     repo: "clone",
     brief: "Change Owner moves stock to its new owner.\n\nWhere to look: the work order's apply step.",
-    acceptance: ["Stock moves to the new owner", "Undo moves it back"],
+    acceptance: ["The invoice goes to the customer", "Undo moves it back"],
   });
   await createIssue(lc, t.id, { summary: "Moving stock to a new owner keeps who owns it right." });
   const [filed] = fake.created;
@@ -328,7 +331,7 @@ test("a stream's issues go in its own project and milestone with its labels, lai
     filed?.description,
     [
       "Moving stock to a new owner keeps who owns it right.",
-      "## Done looks like\n\n- [ ] Stock moves to the new owner\n- [ ] Undo moves it back",
+      "## Requirements\n\n- [ ] The invoice goes to the customer\n- [ ] Undo moves it back",
       "<details>\n<summary>Agent notes</summary>\n\nChange Owner moves stock to its new owner.\n\nWhere to look: the work order's apply step.\n\n</details>",
     ].join("\n\n"),
   );
@@ -357,6 +360,62 @@ test("an issue Radar filed, replaced by one the lead links, is marked a duplicat
   await sync();
   assert.deepEqual(fake.duplicates, ["ENG-200 of ENG-45"]);
   assert.equal(fake.issues.get("ENG-200")?.state, "cancelled");
+});
+
+test("an issue Radar filed tells its ticket's story: rewritten as the story changes, each note a comment, a person's edit left alone", async () => {
+  setup();
+  setRepoTracker(w.db, LEAD, "clone", { tracker: "fake", team: "ENG" });
+  await sync();
+  const lc = { db: w.db, home: w.home, actor: LEAD };
+  const t = createTicket(w.db, LEAD, {
+    title: "Exports retry when the database is busy",
+    repo: "clone",
+    brief: "Retry the export job once on SQLITE_BUSY.",
+    acceptance: ["A busy export retries once"],
+  });
+  setStory(w.db, LEAD, t.id, { summary: "Busy exports retry once.", why: "Month-end exports fail." });
+  await createIssue(lc, t.id);
+  assert.match(
+    fake.issues.get("ENG-200")?.description ?? "",
+    /^Busy exports retry once\.\n\n## Why\n\nMonth-end exports fail\.\n\n## Requirements\n\n- \[ \] A busy export retries once/,
+  );
+
+  // Three changes and two notes: one rewrite, from the story as it is then, and a comment for each note.
+  setStory(w.db, "agent:worker-x", t.id, { cause: "A lock held across the whole batch." });
+  setStory(w.db, "agent:worker-x", t.id, { approach: "Retry in the queue, so a retry can't send twice." });
+  noteStory(w.db, "agent:worker-x", t.id, "Reproduced with two concurrent exports.");
+  meetAcceptance(w.db, "agent:worker-x", t.id, 1, "the new test passes");
+  await sync();
+  assert.deepEqual(fake.updated, ["ENG-200"]);
+  const now = fake.issues.get("ENG-200")?.description ?? "";
+  assert.match(now, /## Approach\n\nRetry in the queue[\s\S]*## Root cause\n\nA lock held[\s\S]*- \[x\] A busy export retries once/);
+  assert.match(now, /<summary>Agent notes<\/summary>\n\nRetry the export job once on SQLITE_BUSY\./);
+  assert.deepEqual(fake.commented, [
+    "ENG-200: Reproduced with two concurrent exports.",
+    "ENG-200: Met: A busy export retries once\n\nthe new test passes",
+  ]);
+
+  // A person edits the description: Radar leaves it to them from then on, until --force.
+  (fake.issues.get("ENG-200") as { description: string }).description = "Sam's own words.";
+  setStory(w.db, LEAD, t.id, { risk: "A retry could send twice: guarded by an idempotency key." });
+  await sync();
+  assert.equal(fake.issues.get("ENG-200")?.description, "Sam's own words.");
+  assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'issue_description_kept'").get()?.n, 1);
+  setStory(w.db, LEAD, t.id, { scope: "The export job only." });
+  await sync();
+  assert.deepEqual(fake.updated, ["ENG-200"], "nothing more is written over a person's edit");
+  assert.equal(await describeIssue(lc, t.id, "ENG-200", { force: true }), "written");
+  assert.match(fake.issues.get("ENG-200")?.description ?? "", /## Scope\n\nThe export job only\./);
+
+  // An issue a person filed and linked only gets comments: its description is theirs.
+  fake.add("ENG-7", { title: "Imports are slow", description: "From the support call." });
+  const u = createTicket(w.db, LEAD, { title: "Imports are slow", repo: "clone" });
+  await linkIssue(lc, u.id, "ENG-7");
+  setStory(w.db, LEAD, u.id, { why: "Imports take minutes." });
+  noteStory(w.db, LEAD, u.id, "Profiled: the time is in the CSV parse.");
+  await sync();
+  assert.equal(fake.issues.get("ENG-7")?.description, "From the support call.");
+  assert.equal(fake.commented.at(-1), "ENG-7: Profiled: the time is in the CSV parse.");
 });
 
 test("a repo whose tracker moves its own issues: Radar moves none as PRs open and merge", async () => {
@@ -421,7 +480,7 @@ test("a worker reads its ticket's linked records in its prompt, and comments on 
   assert.equal(fake.commented.length, 1);
 });
 
-test("Linear: references, filing in a team's project and milestone, and In Review by the team's own state", async () => {
+test("Linear: references, filing in a team's project and milestone, In Review by the team's own state, and a description rewritten", async () => {
   assert.equal(linear.parse("eng-123"), "ENG-123");
   assert.equal(linear.parse("https://linear.app/acme/issue/ENG-123/login-fails"), "ENG-123");
   assert.equal(linear.parse("#123"), null);
@@ -463,6 +522,24 @@ test("Linear: references, filing in a team's project and milestone, and In Revie
       },
     },
     { issueUpdate: { success: true } },
+    { issue: { id: "i-1" } },
+    {
+      issueUpdate: {
+        success: true,
+        issue: {
+          id: "i-1",
+          identifier: "ENG-7",
+          title: "T",
+          url: "https://linear.app/acme/issue/ENG-7/t",
+          description: "The story, as Linear keeps it",
+          state: { name: "In Review", type: "started" },
+          team: { id: "team-1", states: { nodes: [] } },
+          parent: null,
+          children: { nodes: [] },
+          comments: { nodes: [] },
+        },
+      },
+    },
   ];
   const real = globalThis.fetch;
   globalThis.fetch = (async (_url: string, init: { body: string; headers: Record<string, string> }) => {
@@ -473,7 +550,7 @@ test("Linear: references, filing in a team's project and milestone, and In Revie
   try {
     const issue = await linear.create(
       w,
-      { team: "ENG", project: "Sign-in", milestone: "Beta", labels: [] },
+      { team: "ENG", project: "Sign-in", milestone: "Beta", labels: [], optional: [] },
       { title: "T", description: "D" },
     );
     assert.equal(issue.key, "ENG-7");
@@ -486,6 +563,9 @@ test("Linear: references, filing in a team's project and milestone, and In Revie
     });
     await linear.move(w, "ENG-7", "review");
     assert.deepEqual(sent[4]?.variables, { id: "i-1", state: "s-review" });
+    const after = await linear.update?.(w, "ENG-7", { description: "The story" });
+    assert.deepEqual(sent[6]?.variables, { id: "i-1", description: "The story" });
+    assert.equal(after?.description, "The story, as Linear keeps it", "what Linear holds after, read back");
   } finally {
     globalThis.fetch = real;
   }

@@ -39,6 +39,7 @@ import { decide, type GraphAt, LOOP_DEFAULTS, type LoopLimits } from "../tasks/l
 import { riskOf } from "../tasks/risk.ts";
 import { chooseRole } from "../tasks/stage-roles.ts";
 import { STAGE } from "../tasks/stages.ts";
+import { noteFromRadar } from "../tasks/story-notes.ts";
 import { createTicket, type Ticket } from "../tasks/tickets.ts";
 import { learnFromFindings } from "./learn.ts";
 import { type Raw, REVIEW, VERDICT } from "./replies.ts";
@@ -359,12 +360,14 @@ function answered(c: GateCtx, t: Ticket, repo: Repo, cwd: string, head: string, 
   }
   const note = `answered without a new commit: ${rows.length - still.length} of ${rows.length} answer(s) held`;
   if (!still.length) {
+    reviewNote(c.db, t, { status: "pass", head, blocking: [], advisory: [], reviewers: [] });
     reviewRuns.patch(c.db, { ticket: t.id, head }, { status: "pass", blocking: 0, note });
     event(c.db, "radar", "gate", t.id, { status: "pass", head, blocking: 0, advisory: 0, answered: rows.length });
     return { status: "pass", head, blocking: [], advisory: [], reviewers: [] };
   }
   const why = `the worker answered ${still.length} blocking finding(s) without changing the code, and the verifier still confirms them (${still[0]?.file}:${still[0]?.line}: ${still[0]?.summary})`;
   const ticket = stepBackFor(c.db, t, repo, why, still);
+  reviewNote(c.db, t, { status: "stepback", head, why, ticket, blocking: still });
   reviewRuns.patch(c.db, { ticket: t.id, head }, { status: "stepback", blocking: still.length, note: why });
   event(c.db, "radar", "gate", t.id, { status: "stepback", head, blocking: still.length, advisory: 0, answered: rows.length });
   return { status: "stepback", head, why, ticket, blocking: still };
@@ -376,6 +379,7 @@ function record(c: GateCtx, t: Ticket, head: string, r: GateResult, found: Findi
     event(c.db, "radar", "gate", t.id, { status: r.status, head, why: r.why, reviewers: [] });
     return r;
   }
+  reviewNote(c.db, t, r);
   reviewRuns.insert(c.db, {
     ticket: t.id,
     head,
@@ -423,6 +427,38 @@ function record(c: GateCtx, t: Ticket, head: string, r: GateResult, found: Findi
     ...(since ? { since } : {}),
   });
   return r;
+}
+
+const findingLine = (f: { path: string; line: number | null; severity: string; summary: string }) =>
+  `- ${f.path}${f.line ? `:${f.line}` : ""} (${f.severity}): ${f.summary}`;
+
+/** The ticket's story note for a review (src/tasks/story.ts): what a blocked round found, how the findings since the
+ *  last pass were settled when one passes, why it stepped back. Called before the review is recorded, so the last
+ *  pass it reads is an earlier one. */
+function reviewNote(db: Db, t: Ticket, r: GateResult): void {
+  if (r.status === "blocked") {
+    const adv = r.advisory.length;
+    noteFromRadar(db, t.id, "review", [
+      `Review round ${r.round}: ${r.blocking.length} blocking finding${r.blocking.length === 1 ? "" : "s"}${adv ? `, ${adv} advisory` : ""}.`,
+      ...r.blocking.map((f) => findingLine({ path: f.file, line: f.line ?? null, severity: f.severity, summary: f.summary })),
+    ]);
+  } else if (r.status === "pass" && !r.again) {
+    const since = Math.max(
+      0,
+      ...reviewRuns
+        .list(db, { ticket: t.id })
+        .filter((x) => x.status === "pass")
+        .map((x) => x.at),
+    );
+    const settled = findings.list(db, { ticket: t.id, blocking: 1 }).filter((f) => f.created_at > since && f.outcome);
+    const adv = r.advisory.length;
+    noteFromRadar(db, t.id, "review", [
+      `Review passed${adv ? ` with ${adv} advisory finding${adv === 1 ? "" : "s"}` : ""}.`,
+      ...(settled.length ? ["How the blocking findings were settled:"] : []),
+      ...settled.map((f) => `${findingLine(f)} (${f.outcome}${f.outcome_why ? `: ${f.outcome_why}` : ""})`),
+    ]);
+  } else if (r.status === "stepback")
+    noteFromRadar(db, t.id, "review", [`Review stopped converging, so a step-back is looking at the approach: ${r.why}`]);
 }
 
 /** What a review_runs note says when fewer than two reviewers ran. */
@@ -507,7 +543,9 @@ export function setOutcome(db: Db, actor: Actor, id: string, outcome: string, wh
 }
 
 /** The gate's reviewers (reviewTwice) and verifier. */
-export function realReviewers(c: GateCtx, t: Ticket, limits: GateLimits = gateLimits(c.cfg)): Reviewers {
+/** `starting`: called as each reviewer starts, replacements for one that failed included (the hand-back's claim is
+ *  extended there, since the gate runs synchronously and the worker's heartbeat can't fire). */
+export function realReviewers(c: GateCtx, t: Ticket, limits: GateLimits = gateLimits(c.cfg), starting?: () => void): Reviewers {
   const ac = { db: c.db, home: c.home, cfg: c.cfg, log: c.log };
   const task = (diff: string, intent: string, decided: Decided[], since?: Since) => {
     const earlier = decidedText(decided);
@@ -517,7 +555,7 @@ export function realReviewers(c: GateCtx, t: Ticket, limits: GateLimits = gateLi
   };
   return {
     review({ cwd, diff, intent, decided, since }) {
-      return reviewTwice(c, cwd, task(diff, intent, decided, since), t, limits);
+      return reviewTwice(c, cwd, task(diff, intent, decided, since), t, limits, starting);
     },
     verify({ cwd, diff, finding, full, earlier }) {
       const before = earlier
@@ -565,17 +603,19 @@ const modelOf = (r: Route) => `${r.harness}/${r.model ?? "default"}`;
  *  unless a workflow names another), each chosen as every agent start is (routeForWork): a configuration switched off,
  *  held (its connection, or its model there for its own limit) or over a cap gives its place to the next, and so does
  *  one whose review fails. A model reviews once. A model whose run stopped on the agent being down (a limit or cap hit
- *  mid-run) may still review on another connection. */
+ *  mid-run) may still review on another connection. `starting` is called before each review starts. */
 export function reviewTwice(
   c: GateCtx,
   cwd: string,
   input: string,
   t: Ticket | null = null,
   limits: GateLimits = gateLimits(c.cfg),
+  starting?: () => void,
 ): { source: string; findings: Raw[] }[] {
   const { role, workflow } = chooseRole(c, { ticket: t, stage: STAGE.gateReview, repo: t?.repo ?? null });
   const out: { source: string; findings: Raw[] }[] = [];
   const ask = (route?: Route): { got: { source: string; findings: Raw[] } | null; down: boolean } => {
+    starting?.();
     const r = runRole(c, {
       role,
       stage: STAGE.gateReview,

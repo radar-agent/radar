@@ -49,10 +49,10 @@ export function tryStage(
     against?: string | null;
     workflow?: string | null;
     hypothesis: string;
-    mayTry: (a: string) => boolean;
+    mayTry: (a: string, db: Db) => boolean;
   },
 ): Experiment {
-  if (!o.mayTry(actor)) throw new ImproveError("trying another role on a stage is the person's, the lead's or the tuner's");
+  if (!o.mayTry(actor, db)) throw new ImproveError("trying another role on a stage is the person's, the lead's or the tuner's");
   const s = stageDef(o.stage);
   if (!s)
     throw new ImproveError(

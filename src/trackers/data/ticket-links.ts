@@ -27,6 +27,13 @@ export const TicketLinkRow = Type.Object({
   filed: Type.Integer(),
   snapshot: Nullable(Type.String()),
   read_at: Nullable(Type.Integer()),
+  /** An issue Radar filed: its description as the tracker read it back after Radar last wrote it. */
+  described: Nullable(Type.String()),
+  /** 1: a person edited the description Radar wrote, so Radar leaves it to them. */
+  kept: Type.Integer(),
+  /** An issue Radar filed: its project and milestone as the tracker read them back after Radar last set them, as JSON
+   *  (src/trackers/place.ts). */
+  placed: Nullable(Type.String()),
   by: Type.String(),
   at: Type.Integer(),
 });

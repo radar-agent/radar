@@ -14,13 +14,15 @@ export const TrackerRepoRow = Type.Object({
   milestone: Nullable(Type.String()),
   required: Type.Integer(),
   labels: Type.Array(Type.String()),
+  /** The label each type of ticket's issue gets (bug: Bug), left off where the tracker has no such label. */
+  type_labels: Type.Record(Type.String(), Type.String()),
   moves: Type.Union([Type.Literal("radar"), Type.Literal("tracker")]),
   by: Type.String(),
   at: Type.Integer(),
 });
 export type TrackerRepoRow = Static<typeof TrackerRepoRow>;
 
-export const table = defineTable({ name: "tracker_repos", row: TrackerRepoRow, key: ["repo"], json: ["labels"] });
+export const table = defineTable({ name: "tracker_repos", row: TrackerRepoRow, key: ["repo"], json: ["labels", "type_labels"] });
 
 export const get = (db: Db, repo: string): TrackerRepoRow | undefined => table.get(db, { repo });
 export const list = (db: Db): TrackerRepoRow[] => table.list(db, {}, { order: [["repo", "asc"]] });
