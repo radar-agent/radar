@@ -388,12 +388,14 @@ export const settledRepeats = (db: Db, since: number) =>
       ORDER BY e.seq`,
   ).all(since) as { seq: number; at: number; pr: string; head: string }[];
 
-/** Asks filed since `since` while an ask with the same question on the same ticket was still open (ask-not-repeated). */
+/** Asks filed since `since` while an ask with the same question on the same ticket was still open (ask-not-repeated).
+ *  An ask that replaced the open one (withdrawn as `superseded by <id>` in the same transaction) doesn't repeat it. */
 export const repeatedAsks = (db: Db, since: number) =>
   stmt(
     db,
     `SELECT a.id, a.ticket, a.created_at AS at, o.id AS first FROM asks a JOIN asks o ON o.ticket = a.ticket AND o.id <> a.id
       AND o.question = a.question AND o.created_at <= a.created_at AND (o.answered_at IS NULL OR o.answered_at > a.created_at)
+      AND NOT (o.status = 'withdrawn' AND o.answer = 'superseded by ' || a.id)
       WHERE a.ticket IS NOT NULL AND a.created_at >= ? AND (o.created_at < a.created_at OR o.id < a.id) ORDER BY a.created_at`,
   ).all(since) as { id: string; ticket: string; at: number; first: string }[];
 
