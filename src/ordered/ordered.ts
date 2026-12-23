@@ -27,19 +27,32 @@ export function folderProblem(p: string): string | null {
   return null;
 }
 
-/** The entries `added` (names directly in the folder) that sort before the newest entry the base has there, each with
- *  that entry. Names compare as text, so numbered names need the same width (0009 before 0010). */
+/** How an entry takes part in the order: the text before its first digit (`V` in `V12__tags.sql`, empty for
+ *  `20261221_notes.ts`). Null for one with no number, such as a helpers folder or a note, which has no place in it. */
+const form = (name: string): string | null => /^(\D*)\d/.exec(name)?.[1] ?? null;
+
+/** `a` before `b`, both of one form: by the number after the form, then as text (`V2` before `V12`, `0009` before `0010`). */
+function before(a: string, b: string): number {
+  const n = (x: string) => /^\D*(\d+)/.exec(x)?.[1]?.replace(/^0+(?=\d)/, "") ?? "";
+  const [na, nb] = [n(a), n(b)];
+  return na.length - nb.length || (na < nb ? -1 : na > nb ? 1 : a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** The entries `added` (names directly in the folder) that sort before the newest entry of the same form the base has
+ *  there, each with that entry. */
 export function outOfOrder(added: string[], base: string[]): { entry: string; after: string }[] {
   const mine = new Set(added);
-  const newest = base
-    .filter((b) => !mine.has(b))
-    .sort()
-    .at(-1);
-  if (newest === undefined) return [];
-  return [...mine]
-    .filter((a) => !base.includes(a) && a < newest)
-    .sort()
-    .map((entry) => ({ entry, after: newest }));
+  const out: { entry: string; after: string }[] = [];
+  for (const entry of [...mine].sort()) {
+    const f = form(entry);
+    if (f === null || base.includes(entry)) continue;
+    const newest = base
+      .filter((b) => !mine.has(b) && form(b) === f)
+      .sort(before)
+      .at(-1);
+    if (newest !== undefined && before(entry, newest) < 0) out.push({ entry, after: newest });
+  }
+  return out;
 }
 
 const bases = new Map<string, { sha: string | null; at: number }>();

@@ -131,7 +131,7 @@ radar repo set my-app --ordered_paths db/migrations
 
 Say Sam's pull request adds `db/migrations/0005_order_notes.sql`, and then Alex's `0006_invoices.sql` merges first. Sam's pull request stops reading "ready to merge", because it now conflicts with its base. Its next round rebases it, and renames the migration to sort after `0006_invoices.sql`.
 
-Radar compares the names directly inside each folder as text. Each name can be a file, or a folder holding one migration. So numbered names need the same width, like `0009` before `0010`. Timestamps work as they are.
+Radar compares the names directly inside each folder by their number, so `V2` comes before `V12`, and `0009` before `0010`. Each name can be a file, or a folder holding one migration. Only numbered names take part, each against names written the same way before the number. A helpers folder like `utils`, a note like `README.md`, or anything else without a number is left out.
 
 Radar reads the names from the repo's clone. It fetches the base at most every 5 minutes. It fetches a pull request's branch only when the clone doesn't have its latest commit. So a newer migration on the base shows within about 5 minutes. A pull request from a fork isn't checked. To name several folders, separate them with commas. To stop, give an empty value.
 

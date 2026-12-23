@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { event } from "../src/data/db.ts";
 import { answerAsk, createAsk } from "../src/inbox/asks.ts";
+import { checkInvariants } from "../src/invariants/invariants.ts";
 import { leadEvents, takeNews } from "../src/lead/wake.ts";
-import { nowMs } from "../src/lib/time.ts";
+import { advanceClock, nowMs, setClock } from "../src/lib/time.ts";
 import { createTicket, getTicket } from "../src/tasks/tickets.ts";
 import { type World, world } from "./helpers.ts";
 
@@ -74,4 +75,40 @@ test("radar events --wait --kinds: only news of a chosen kind ends the wait; wha
   );
   const skip = await takeNews(w.db, 0, { wait: false, peek: true, until: null, skip: ["pr_settled"] });
   assert.deepEqual(skip, [], "read: nothing new");
+});
+
+test("an ask that replaces the one about its subject isn't asking it again; the same question while the first waits is", () => {
+  const t = createTicket(w.db, "human:me", { title: "a review to post" });
+  setClock(Date.parse("2026-12-22T10:00:00Z"));
+  try {
+    const draft = (head: string) =>
+      createAsk(w.db, `agent:worker-${t.id}`, {
+        ticket: t.id,
+        question: "Post Radar's review of acme/app#7?",
+        context: [`review-draft:acme/app#7|${head}`],
+        supersedes: "review-draft:acme/app#7",
+      });
+    const first = draft("a1");
+    advanceClock(60_000);
+    const second = draft("b2");
+    assert.notEqual(second.id, first.id);
+    // The old ask is withdrawn in the same transaction, a few milliseconds after the new one is filed.
+    w.db.prepare("UPDATE asks SET answered_at = answered_at + 12 WHERE id = ?").run(first.id);
+    assert.deepEqual(
+      checkInvariants(w.db, 0, ["ask-not-repeated"]).map((v) => v.what),
+      [],
+      "a redrafted review replaces its ask",
+    );
+    advanceClock(60_000);
+    const again = createAsk(w.db, `agent:worker-${t.id}`, { ticket: t.id, question: "Post Radar's review of acme/app#7?" });
+    assert.equal(again.id, second.id, "the same question while it waits is that ask");
+    w.db
+      .prepare(
+        "INSERT INTO asks (id, ticket, question, asked_by, created_at, for_whom) VALUES ('ask-dup', ?, ?, 'agent:lead', ?, 'person')",
+      )
+      .run(t.id, "Post Radar's review of acme/app#7?", nowMs());
+    assert.equal(checkInvariants(w.db, 0, ["ask-not-repeated"]).length, 1, "a second open ask with the same question still breaks it");
+  } finally {
+    setClock(null);
+  }
 });
