@@ -4,6 +4,34 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-22
+
+### Added
+
+- Each issue Radar files sits where the team looks for it: in its project, in a milestone, with its labels, under its parent. The project comes from the ticket's own place (`radar issue place <ticket> --project "…"`), then its parent's, its workstream's, the work it was found from, and its repo's. A milestone comes with it, or from a `release:<name>` label. Plan passes give tasks that ship together the same release, and Radar makes the milestone when the project has none by that name. Each issue also gets a label for its type of work (Bug, Feature, Improvement), where the tracker has one; `radar tracker set <repo> --type-labels "bug=Bug,…"` changes them.
+- An epic gets its own issue once one of its tasks has one, and its tasks' issues go under it. Related work and the work something was found from are mirrored as related issues, beside blockers and parents.
+- Blocks show in the tracker even when one side had no issue: work that blocks or waits on work with an issue gets one filed, so the issue shows as blocked. Research outside any repo files in the tracker of the work it blocks. Taking a block away with `radar unblock` takes it off the issues too.
+- When a ticket's place changes (its own, its parent's, its workstream's or its repo's), Radar moves the issues it filed to match, children included. It never moves an issue a person put somewhere else, and never takes a label off. `radar tracker place <ticket>…|--all [--dry-run]` puts the issues Radar already filed where they belong now, and lists work that no project names.
+- A customer's case: `radar new … --type epic --issue-team <key> [--issue-project "…"]` files an epic outside any repo as a case in that team. Its tasks' issues go in their repos' teams, under the case and in its project, and the case closes once all of them have, even in a tracker that closes its own issues.
+- `radar tracker project "<name>" --team <key>` makes a project in the tracker. Only you can run it: Radar asks you when work has no project to go in.
+- A `customer-request` starter workflow: each new customer conversation is triaged; a bug gets its root cause found and a feature request its options researched; either becomes a case, planned into parts that each run through the development loop under it, and a reply is drafted and queued for your OK once they ship. Anything else gets its answer researched and a reply drafted.
+- In a workflow, an agent node can file its task under another (`parent`) with a story of its own (`story`), and a declared list of objects can name each object's `fields`, which its brief asks for and a map reads as `{item.<field>}`.
+- Each ticket tells its story: why the change exists, its context, scope, approach, root cause, risk and outcome, written for someone who wasn't there and kept current as the work learns. Each part is rewritten when the picture changes, so the story never holds an outdated sentence. Evidence that backs it (a test result, a premise checked) is a note. `radar story <ticket>` shows it; `radar story <ticket> set|write|note|met` changes it; `radar new --story "<markdown>"` files a ticket with it. Workers read it above their brief, and are told to rewrite it when they learn something that changes it, note their evidence, tick acceptance as it's met, and write the outcome before they hand back. Radar notes each review round (and how each finding was settled), each step-back's decision, and the pull request opening and merging. `radar show` and the ticket's page in the web UI show the story and its notes. Plan passes file new tickets with their stories.
+- An issue Radar filed in the team's tracker carries the ticket's story as its description and rewrites it as the story changes; each note becomes a comment. A description a person edited is left to them from then on (`radar issue describe <ticket> --force` writes the story over it), and an issue a person filed only gets the comments.
+- Radar rewrites each ticket's whole story at its turning points (filed, a step-back's decision, the pull request opening or merging, done), or after 30 minutes with no change, so it reads as one current account however many agents wrote parts of it. It reads the ticket's whole record, takes out what's no longer true, and never changes the requirements. It runs in a `stories` tab, on the new `storyteller` role (the `story` stage, so a workflow can name another). `radar story rewrite <ticket>` does it now, and a workflow can do it at a step of its own with a `core/command` node. The `stories` module holds it: without it, stories are still set and synced, just not rewritten as a whole.
+
+### Changed
+
+- An issue Radar files lists the ticket's acceptance lines under **Requirements**, ticked as each is met, in place of **Done looks like**. The planning and trackers skills ask for a story with every ticket instead of a two- or three-sentence summary.
+
+### Fixed
+
+- In a repo whose tracker closes its own issues (`--moves tracker`), a parent issue now closes once all of its children have. It used to stay open.
+- A ticket whose reviewer timed out no longer loses its claim mid-review and goes back to a worker with nothing to fix: the claim is extended as each reviewer starts, a replacement for one that failed included.
+- A ticket's development workflow run no longer sticks at its review when the process reviewing it died (the machine slept, a reviewer never came back): the next hand-back goes round the loop again from there and is checked and reviewed, instead of being refused with "Its development workflow couldn't take the hand-back".
+- The tuner may start the trials it proposes while working its own ticket (its commands come from that ticket's worker), instead of being refused every time.
+- A workflow run's request for a worker names its node's title filled in (`Build: Cart: total an empty cart as zero`), not the raw `{run.title}`.
+
 ## [0.8.0] - 2026-12-21
 
 ### Added
