@@ -4,6 +4,22 @@ All notable changes to Radar. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-22
+
+### Added
+
+- `radar flow types --values` lists the kinds of value a workflow's ports and inputs can carry, including those modules add.
+
+### Fixed
+
+- Some of Radar's own messages sent agents to commands that don't exist. They now name the real ones: `radar get source <id>` (not `radar source show`), `radar workflow` (not `radar workflow list`), and `radar flow types --values`.
+- `radar find` shows the command for every entry. A command whose help runs over several lines (`radar tracker place`) used to come back with no command, only part of its description.
+- `radar help <command>` finds a command documented on its group's line (`radar help repo set`), and shows the lines other parts of Radar add to it: `radar help new` lists the trackers' `--issue`, `--internal` and `--issue-team` options.
+- `radar new`'s help lists every flag it takes: `--story`, `--label`, `--role`, `--model` and `--assignee` were missing. `radar deps` shows `--ticket`.
+- `radar improve accept`'s help no longer offers `--why`, which it refuses. `radar improve reject` takes it.
+- A migrations folder that also holds a helpers folder (`utils`), a note (`README.md`) or anything else without a number no longer marks every pull request that adds a migration as out of order. Radar compares only numbered entries, each against entries named the same way before the number, and by the number itself, so `V12` sorts after `V2`.
+- The `ask-not-repeated` invariant no longer breaks each time a review is redrafted for a new commit. The new draft's ask replaces the old one, which is withdrawn in the same step.
+
 ## [0.8.1] - 2026-12-22
 
 ### Added
