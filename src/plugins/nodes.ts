@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { TSchema } from "typebox";
 import { detachedResult, printedOutcome, startDetached, stopDetached } from "../lib/detached.ts";
 import type { Home } from "../lib/home.ts";
+import { envUnattended } from "../lib/self.ts";
 import type { Node } from "../lib/workflow-doc.ts";
 import { type ExecCtx, NODE_API, type NodeType, newestType, type OutcomeSpec, type PortSpec } from "../nodes/types.ts";
 import type { NodeDef } from "./manifest.ts";
@@ -58,7 +59,12 @@ function commandNode(p: Plugin, d: NodeDef): NodeType {
       const plugin = listPlugins(x.home).find((q) => q.name === p.name);
       if (!plugin?.enabled) return { outcome: FAILED, error: `the ${p.name} plugin is switched off or gone (radar plugin)` };
       const words = commandWords(d.run ?? "");
-      const env = pluginEnv({ db: x.db, home: x.home }, plugin);
+      let env: NodeJS.ProcessEnv;
+      try {
+        env = pluginEnv({ db: x.db, home: x.home }, plugin, envUnattended(x.actor));
+      } catch (e) {
+        return { outcome: FAILED, error: (e as Error).message };
+      }
       const argv = resolveCommand(x.home, plugin, words[0] ?? "", env);
       if (!argv) return { outcome: FAILED, error: `${p.name} has no command ${words[0]} (radar plugin show ${p.name})` };
       const dir = join(x.home.logs, "flows", x.run.id, `${x.node.id}-${x.node.exec}`);
@@ -84,14 +90,15 @@ function commandNode(p: Plugin, d: NodeDef): NodeType {
       const r = detachedResult(String(job.dir), Number(job.pid));
       if (r.state === "running") return null;
       if (r.state === "lost")
-        return { outcome: FAILED, error: "it stopped without an exit code (Radar or the machine restarted?)", handoff: r.out };
+        return { outcome: FAILED, error: "it stopped without an exit code (Radar or the machine restarted?)", handoff: r.tail };
+      if (r.tooLong) return { outcome: FAILED, error: r.tooLong, handoff: r.tail };
       const said = printedOutcome(r.out);
-      if (said && named.some((o) => o.name === said.outcome)) return { outcome: said.outcome, outputs: said.outputs, handoff: r.out };
-      if (r.code === 0 && !said && named.some((o) => o.name === "done")) return { outcome: "done", handoff: r.out };
+      if (said && named.some((o) => o.name === said.outcome)) return { outcome: said.outcome, outputs: said.outputs, handoff: r.tail };
+      if (r.code === 0 && !said && named.some((o) => o.name === "done")) return { outcome: "done", handoff: r.tail };
       return {
         outcome: FAILED,
         error: said ? `it named ${said.outcome}, which isn't one of its outcomes` : `it exited by ${r.code}`,
-        handoff: r.out,
+        handoff: r.tail,
       };
     },
     cancel: (_x, job) => stopDetached(Number(job.pid)),

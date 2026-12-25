@@ -22,6 +22,7 @@ import {
   prKey,
   type QueueRemoval,
   type RateLimit,
+  StillRunning,
 } from "../forge.ts";
 import { MEDIA_BRANCH, MEDIA_COMMIT } from "../media.ts";
 
@@ -51,12 +52,14 @@ const LIGHT = `fragment L on PullRequest {
   openThreads: reviewThreads(first: 100) { nodes { isResolved isOutdated } }
   reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } } } }
 }`;
+const CHECK =
+  "__typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt }";
 const PR = `fragment PR on PullRequest {
   ...L
   changedFiles body
   labels(first: 30) { nodes { name } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
-    __typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt } } } } } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage endCursor } nodes {
+    ${CHECK} } } } } } }
   reviewThreads(first: 100) { nodes { id isResolved isOutdated path line comments(last: 6) { nodes { id author { __typename login } authorAssociation body url createdAt } } } }
   reviews(last: 10) { nodes { id author { __typename login } authorAssociation state body submittedAt commit { oid } } }
 }
@@ -132,6 +135,16 @@ export const detailQuery = (prs: PrRef[], queue = true) => {
   const pr = (t: PrRef, i: number) =>
     `t${i}: repository(owner: ${str(t.owner)}, name: ${str(t.name)}) { pullRequest(number: ${t.number}) { ...PR ${required(t.number)}${queue ? ` ${QUEUE_EVENTS}` : ""} } }`;
   return `query {\n  ${prs.map(pr).join("\n  ")}\n}\n${PR}`;
+};
+
+/** The most pages of 100 checks a full read goes through. */
+export const CHECK_PAGES = 10;
+/** One more page of the checks on a PR's head, after the full read's 100. */
+export const checksQuery = (pr: PrRef, after: string) => {
+  const n = Math.trunc(pr.number);
+  return `query { repository(owner: ${str(pr.owner)}, name: ${str(pr.name)}) { pullRequest(number: ${n}) { headRefOid
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: ${str(after)}) { pageInfo { hasNextPage endCursor } nodes {
+    ${CHECK} ... on CheckRun { isRequired(pullRequestNumber: ${n}) } ... on StatusContext { isRequired(pullRequestNumber: ${n}) } } } } } } } } } }`;
 };
 
 /** GitHub's reason for taking a PR out of its merge queue, in Radar's words. */
@@ -525,12 +538,33 @@ export class GhCli implements Forge {
       }
     };
     return inBatches(prs, DETAIL_BATCH, read).map((n) => {
+      this.restOfChecks(n);
       const snap = toSnap(n);
       const removed = removalOf(n);
       if (!removed) return snap;
       const checks = removed.reason === "failed_checks" ? this.groupChecks(snap, removed.at) : [];
       return { ...snap, dequeued: { ...removed, checks } };
     });
+  }
+
+  /** Reads the checks past a full read's first 100 into it, so what each says is known. What can't be read (GitHub
+   *  didn't answer, the head moved, or there are more than CHECK_PAGES pages) stays unlisted, as `moreChecks`. */
+  private restOfChecks(n: Node): void {
+    const contexts = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
+    const pr = { owner: n.repository?.owner?.login, name: n.repository?.name, number: n.number };
+    for (let page = 1; page < CHECK_PAGES && contexts?.pageInfo?.hasNextPage && contexts.pageInfo.endCursor; page++) {
+      let next: Node;
+      try {
+        next = this.graphql(checksQuery(pr, contexts.pageInfo.endCursor)).repository?.pullRequest;
+      } catch (e) {
+        if (e instanceof GitHubError) return;
+        throw e;
+      }
+      const more = next?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
+      if (!more || next.headRefOid !== n.headRefOid) return;
+      contexts.nodes.push(...more.nodes);
+      contexts.pageInfo = more.pageInfo;
+    }
   }
 
   /** Each removal's merge group checks, by PR and removal: read once. */
@@ -712,7 +746,8 @@ export class GhCli implements Forge {
   rerunFailed(pr: PrRef, failed: Check[], beyondSha?: string): string[] {
     const repo = `${this.host === "github.com" ? "" : `${this.host}/`}${pr.owner}/${pr.name}`;
     const env = this.env();
-    const runs = new Set(failed.map((x) => /\/actions\/runs\/(\d+)/.exec(x.url ?? "")?.[1]).filter((x): x is string => !!x));
+    const runOf = (x: Check) => /\/actions\/runs\/(\d+)/.exec(x.url ?? "")?.[1];
+    const runs = new Set(failed.map(runOf).filter((x): x is string => !!x));
     if (beyondSha) {
       const r = run(this.bin, ["run", "list", "-c", beyondSha, "-s", "failure", "-L", "100", "--json", "databaseId", "-R", repo], {
         timeoutMs: 60_000,
@@ -721,11 +756,30 @@ export class GhCli implements Forge {
       if (!r.ok) throw new GitHubError(`run list ${beyondSha.slice(0, 10)}: ${r.stderr.trim()}`);
       for (const x of JSON.parse(r.stdout || "[]") as { databaseId: number }[]) runs.add(String(x.databaseId));
     }
+    const going = new Set<string>();
     for (const id of runs) {
       const r = run(this.bin, ["run", "rerun", id, "--failed", "-R", repo], { timeoutMs: 60_000, env });
-      if (!r.ok) throw new GitHubError(`rerun ${id}: ${r.stderr.trim()}`);
+      if (r.ok) continue;
+      if (!this.runGoing(pr, id)) throw new GitHubError(`rerun ${id}: ${r.stderr.trim()}`);
+      going.add(id);
     }
-    return [...runs];
+    const reran = [...runs].filter((id) => !going.has(id));
+    if (going.size)
+      throw new StillRunning(
+        `run ${[...going].join(", ")} is still going: GitHub re-runs a run's failed jobs only once all of it has ended`,
+        reran,
+        failed.filter((x) => going.has(runOf(x) ?? "")),
+      );
+    return reran;
+  }
+  /** Whether an Actions run is still going by itself (one waiting on someone's approval isn't). */
+  private runGoing(pr: PrRef, id: string): boolean {
+    try {
+      const status = this.rest("GET", `repos/${pr.owner}/${pr.name}/actions/runs/${id}`)?.status;
+      return ["in_progress", "queued", "pending", "requested"].includes(String(status));
+    } catch {
+      return false;
+    }
   }
   /** GitHub's "re-request review" is a review request to someone who already reviewed. */
   requestReview(pr: PrRef, logins: string[]): void {

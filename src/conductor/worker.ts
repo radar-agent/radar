@@ -32,7 +32,7 @@ import { mcpFor } from "../harness/mcp.ts";
 import { adapter } from "../harness/registry.ts";
 import { parseRoute } from "../harness/routes.ts";
 import { wrap } from "../harness/transcript.ts";
-import { type Ask, createAsk, type NewAsk } from "../inbox/asks.ts";
+import { type Ask, answersCarried, createAsk, type NewAsk } from "../inbox/asks.ts";
 import { type AgentEnvSpec, agentEnv } from "../lib/agent-env.ts";
 import type { Logger } from "../lib/log.ts";
 import { exposed, redact, setKnown } from "../lib/redact.ts";
@@ -71,7 +71,9 @@ export function askFromWorker(c: WorkerCtx, actor: Actor, a: NewAsk, run: { tick
   const handedBack = handedBackRun(c.db, id, run.epoch);
   const now = getTicket(c.db, id);
   if (handedBack || now?.status !== "in_progress" || !now.claimed_by) return ask;
-  if (finish(c, actor, id, run.epoch, "review", { handoff: `Asked: ${ask.question} (${ask.id})`, keepSlot: true, decide: true })) {
+  // What the ticket's handoff already holds stays, answers to earlier asks included: the next run starts from it.
+  const handoff = [now.handoff, `Asked: ${ask.question} (${ask.id})`].filter(Boolean).join("\n\n");
+  if (finish(c, actor, id, run.epoch, "review", { handoff, keepSlot: true, decide: true })) {
     tickets.patch(c.db, id, { outcome: "asked" });
     event(c.db, actor, "outcome", id, { outcome: "asked", ask: ask.id });
   }
@@ -131,8 +133,8 @@ export function agentRunEnv(
   return agentEnv(spec, { ...(slot ? slotEnv(slot, id) : {}), ...extra }, o);
 }
 
-/** The handoff for a run that ended cleanly without `radar done`. Its last words are kept, since they're often its
- *  report; a small model can write the `radar done` command in its reply instead of running it. `unapplied`: why
+/** The handoff for a run that ended cleanly without `radar done`. Its last words are kept whole, since they're often
+ *  its report; a small model can write the `radar done` command in its reply instead of running it. `unapplied`: why
  *  Radar didn't apply the one in its final message. */
 export function exitedWithoutDone(id: string, lastWords: string, unapplied?: string): string {
   const said = lastWords.trim();
@@ -142,10 +144,21 @@ export function exitedWithoutDone(id: string, lastWords: string, unapplied?: str
       : doneInReply(said, id)
         ? "The agent ended with a `radar done` command that never reached Radar: it wrote the command in its reply instead of running it, or running it failed. Its report is below, unchecked; check its branch and tab."
         : "The agent exited without calling `radar done`; check its branch and tab.",
-    said ? `What it last said:\n${said.slice(-2000)}` : "",
+    said ? `What it last said:\n${said}` : "",
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/** Whether a run's role has no shell, so it can't run `radar done` itself. */
+function noShell(c: Pick<WorkerCtx, "db" | "home">, id: string, epoch: number): boolean {
+  const ran = workers.get(c.db, { ticket: id, epoch });
+  if (!ran?.role) return false;
+  try {
+    return !loadRole(c.home, ran.role, ran.variant).tools.includes("bash");
+  } catch {
+    return false; // its role is gone since: read its reply as any run's
+  }
 }
 
 /** The hub's side of a run's end: the review gate when the agent handed code back (in `cwd`, a checkout of its
@@ -179,11 +192,11 @@ export function finishRun(
     cur.claimed_by &&
     cur.claim_epoch === epoch
   ) {
-    const r = handBackFromReply({ ...c, actor: `agent:worker-${id}` }, id, epoch, e.reply, e.cwd);
+    const r = handBackFromReply({ ...c, actor: `agent:worker-${id}` }, id, epoch, e.reply, e.cwd, { noShell: noShell(c, id, epoch) });
     if (r)
       log.info(
         "worker.handback_from_reply",
-        r.applied ? "applied the radar done in its reply" : `didn't apply the radar done in its reply: ${r.why}`,
+        r.applied ? "handed back from its final message" : `couldn't hand back from its final message: ${r.why}`,
       );
     if (r && !r.applied) unapplied = r.why;
     if (r?.applied) {
@@ -243,6 +256,8 @@ export function finishRun(
     if (!after) endWorker(c.db, id, epoch, "done");
     return;
   }
+  // The handoff of a run that ended without handing back: how it ended, then the answers it was given, for the next run.
+  const carrying = (...parts: string[]) => [...parts, ...answersCarried(c.db, id)].filter(Boolean).join("\n\n");
   // A small model past its time limit: its commits stay on the branch, and the ticket moves to a frontier model
   // (src/conductor/small.ts). Not the ticket's fault, so no attempt is spent.
   if (e.stopKind === "time") {
@@ -250,7 +265,8 @@ export function finishRun(
     const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", {
       error: `stopped: ${e.stopped}`,
       agentDown: true,
-      handoff: moved || `The last run was stopped (${e.stopped}). Its commits are on the branch; start from them.`,
+      overTime: true,
+      handoff: carrying(moved || `The last run was stopped (${e.stopped}). Its commits are on the branch; start from them.`),
     });
     if (!after) endWorker(c.db, id, epoch, "done");
     return;
@@ -273,7 +289,9 @@ export function finishRun(
     const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", {
       error: `stopped: ${e.stopped}`,
       agentDown: isAgentDown(e.why),
-      handoff: `The last run was stopped because ${e.stopped}. Its commits are on the branch; start from them. Don't start anything that waits for input, or runs for long without printing.`,
+      handoff: carrying(
+        `The last run was stopped because ${e.stopped}. Its commits are on the branch; start from them. Don't start anything that waits for input, or runs for long without printing.`,
+      ),
     });
     if (!after) endWorker(c.db, id, epoch, "failed");
     return;
@@ -284,7 +302,7 @@ export function finishRun(
     const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", {
       error: `stopped: ${e.stopped}`,
       agentDown: true,
-      handoff: `The last run was stopped (${e.stopped}). Its commits are on the branch; start from them.`,
+      handoff: carrying(`The last run was stopped (${e.stopped}). Its commits are on the branch; start from them.`),
     });
     if (!after) endWorker(c.db, id, epoch, "done");
     return;
@@ -301,12 +319,10 @@ export function finishRun(
     });
     const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", {
       agentDown: true,
-      handoff: [
+      handoff: carrying(
         `The ${scriptRole} script handed this on (exit ${e.scriptExit}); this run is the next role in line.`,
         e.lastWords.trim() ? `What it printed last:\n${e.lastWords.trim().slice(-1500)}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
+      ),
     });
     if (!after) endWorker(c.db, id, epoch, "done");
     return;
@@ -324,12 +340,10 @@ export function finishRun(
     const after = finish(c, `agent:worker-${id}`, id, epoch, "todo", {
       error: `the ${role} script failed: ${e.why}`,
       agentDown: true,
-      handoff: [
+      handoff: carrying(
         `The ${role} script ran first and didn't finish the job (${e.why}); this run is the next role in line.`,
         e.lastWords.trim() ? `What it printed last:\n${e.lastWords.trim().slice(-1500)}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
+      ),
     });
     if (!after) endWorker(c.db, id, epoch, "failed");
     return;
@@ -337,19 +351,17 @@ export function finishRun(
   const after = e.stopped
     ? finish(c, `agent:worker-${id}`, id, epoch, "todo", {
         error: `stopped for repeating itself: ${e.stopped}`,
-        handoff: [
+        handoff: carrying(
           `The last run was stopped because ${e.stopped}, after one warning. Don't repeat it: start from what it learned and change approach (or hand back with --outcome propose if the brief is the problem).`,
           `Its last steps:\n${e.steps.map((s) => `- ${s}`).join("\n")}`,
           e.lastWords.trim() ? `What it last said:\n${e.lastWords.trim().slice(-1200)}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
+        ),
       })
     : handBackExit(c, id, epoch, {
         code: e.code,
         why: e.why,
         quick: e.quick,
-        lastWords: e.lastWords,
+        lastWords: e.reply?.trim() || e.lastWords,
         ...(unapplied ? { unapplied } : {}),
       });
   if (!after) endWorker(c.db, id, epoch, "done");
@@ -371,9 +383,17 @@ export function howTo(
   draft: string,
   level: { risk: string; effort: string } = { risk: "standard", effort: "medium" },
   lands: Lands = { land: "pr", from: "default", onto: "the default branch", pushes: true },
-  o: { remote?: boolean } = {},
+  o: { remote?: boolean; noShell?: boolean } = {},
 ): string {
   const stale = nowMs() - t.created_at > WEEK;
+  if (o.noShell)
+    return [
+      "## How to work",
+      `- First, test the brief against what you can read: is each premise it states true, and is this the right approach?${stale ? ` This brief is more than a week old (filed ${local(t.created_at, "date")}): assume parts may be stale.` : ""} If it's wrong, or you see a clearly better way, say so in your final message, with the evidence, instead of doing it anyway.`,
+      `- Work from ${cwd}.`,
+      "- You have no shell, so there are no `radar` commands for you to run or write out. A question only the person can answer, or other work you found, goes at the end of your final message.",
+      "- Finished: your final message is your hand-back. Radar keeps it whole as this ticket's handoff, so put the finished work itself in it, not a note that it's done.",
+    ].join("\n");
   const landsLocally = lands.land === "local";
   const media = draft.replace(/\.pr\.md$/, ".media");
   return [

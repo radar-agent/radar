@@ -45,6 +45,7 @@ export function finish(
     handoff?: string;
     error?: string;
     agentDown?: boolean;
+    overTime?: boolean;
     quick?: boolean;
     handedBack?: boolean;
     retryAt?: number;
@@ -78,6 +79,7 @@ export function finish(
           handoff: handoff || undefined,
           error: o.error,
           agentDown: o.agentDown,
+          overTime: o.overTime,
           quick: o.quick,
           handedBack: o.handedBack,
           retryAt: o.retryAt,

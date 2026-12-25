@@ -316,7 +316,12 @@ export const mapNode: NodeType = {
   ),
   inputs: [{ name: "items", type: "any", about: "the list it runs over", required: true }],
   outputs: [
-    { name: "results", type: "list<json>", about: "each item's place, exit, and the outputs of the node that ended it" },
+    {
+      name: "results",
+      type: "list<json>",
+      about:
+        "one flat object an item: `index` (its place, from 1), `exit`, and beside them each output of the node that ended it, by name ({index, exit, summary}, not {index, exit, outputs: {summary}})",
+    },
     { name: "failed", type: "number", about: "how many items ended failed" },
   ],
   outcomes: [

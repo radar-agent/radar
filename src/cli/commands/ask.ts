@@ -3,9 +3,12 @@ import { Type } from "typebox";
 import { askFromWorker } from "../../conductor/worker.ts";
 import { parseOption } from "../../inbox/asks.ts";
 import { getTicket } from "../../tasks/tickets.ts";
-import { flag, need } from "../args.ts";
+import { flag, need, UsageError } from "../args.ts";
 import { defineCommand } from "../command.ts";
 import { out } from "../output.ts";
+
+/** A question that is only a command's verb, alone or before an ask's id: meant as a command, not as something to ask. */
+const VERB = /^(show|get|view|read|list|answer|escalate|withdraw|cancel|close|delete)(?:\s+ask-[a-z0-9]+\b.*)?$/is;
 
 export default defineCommand({
   name: "ask",
@@ -25,6 +28,11 @@ export default defineCommand({
   },
   context: { proc: "cli", console: "info" },
   run: (c, a) => {
+    const question = need(a.pos.join(" "), "question").trim();
+    if (VERB.test(question))
+      throw new UsageError(
+        `"${question.slice(0, 80)}" isn't a question, so nothing was asked. To read an ask: radar ask show <ask-id>, or radar ask list. To answer one: radar answer <ask-id> "…". To withdraw one: radar delete ask <ask-id>`,
+      );
     const ticket = flag(a, "ticket") ?? (process.env.RADAR_EPOCH ? process.env.RADAR_TICKET : undefined) ?? null;
     const options = (a.flags.get("option") ?? []).map(parseOption);
     const rec = flag(a, "recommend");
@@ -33,7 +41,7 @@ export default defineCommand({
       c.actor,
       {
         ticket,
-        question: need(a.pos.join(" "), "question"),
+        question,
         why: flag(a, "why") ?? "",
         options,
         recommend: rec === undefined ? null : Number(rec) - 1,

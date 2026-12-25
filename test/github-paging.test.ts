@@ -2,7 +2,8 @@
 // batch the gateway drops is read again in halves (src/forge/github/github.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DETAIL_BATCH, GhCli, GitHubError, inBatches, SEARCH_PAGE, TRACK_BATCH } from "../src/forge/github/github.ts";
+import { CHECK_PAGES, DETAIL_BATCH, GhCli, GitHubError, inBatches, SEARCH_PAGE, TRACK_BATCH } from "../src/forge/github/github.ts";
+import type { Read } from "../src/prs/findings.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: GitHub's GraphQL JSON
 type Node = Record<string, any>;
@@ -106,6 +107,58 @@ test("followed PRs and full reads go in batches, and a batch the gateway drops i
   const details = new Fake(12, [], 3).details(Array.from({ length: 12 }, (_, i) => ref(i + 1)));
   assert.equal(details.length, 12);
   assert.ok(DETAIL_BATCH <= 4, "full reads (50 checks, 50 threads each) go a few at a time");
+});
+
+test("a full read pages through every check; a page it can't read, or a head that moved, leaves the rest unlisted", () => {
+  /** One PR with `total` checks, its later pages answered by `later`. */
+  class Checks extends GhCli {
+    pages = 0;
+    private readonly total: number;
+    private readonly later: (page: number) => string;
+    constructor(total: number, later: (page: number) => string = () => "head1") {
+      super({ bin: "gh-not-run" });
+      this.total = total;
+      this.later = later;
+    }
+    protected override graphql(query: string): Node {
+      const from = Number(/contexts\(first: 100, after: "c(\d+)"\)/.exec(query)?.[1] ?? 0);
+      const headRefOid = from ? this.later(++this.pages) : "head1";
+      const nodes = Array.from({ length: Math.min(100, this.total - from) }, (_, i) => ({
+        __typename: "CheckRun",
+        name: `check-${from + i}`,
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        startedAt: "2026-12-04T10:00:00Z",
+        detailsUrl: null,
+      }));
+      const contexts = { pageInfo: { hasNextPage: from + 100 < this.total, endCursor: `c${from + 100}` }, nodes };
+      const pullRequest = {
+        ...node(1),
+        headRefOid,
+        commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS", contexts } } }] },
+      };
+      return { t0: { pullRequest }, repository: { pullRequest } };
+    }
+  }
+  const read = (gh: Checks) => {
+    const [p] = gh.details([ref(1)]) as Read[];
+    return { checks: p?.checks.length, more: p?.moreChecks, pages: gh.pages };
+  };
+  assert.deepEqual(read(new Checks(90)), { checks: 90, more: false, pages: 0 }, "nothing past the first page, nothing asked");
+  assert.deepEqual(read(new Checks(240)), { checks: 240, more: false, pages: 2 });
+  assert.deepEqual(
+    read(
+      new Checks(240, (page) => {
+        if (page === 2) throw new GitHubError("GitHub: gh: HTTP 502");
+        return "head1";
+      }),
+    ),
+    { checks: 200, more: true, pages: 2 },
+    "what was read is kept",
+  );
+  assert.deepEqual(read(new Checks(240, () => "head2")), { checks: 100, more: true, pages: 1 }, "another head's checks aren't this one's");
+  const most = 100 * CHECK_PAGES;
+  assert.deepEqual(read(new Checks(most + 50)), { checks: most, more: true, pages: CHECK_PAGES - 1 });
 });
 
 test("only a gateway error splits a batch; any other error, or one PR that still times out, is thrown", () => {

@@ -114,9 +114,10 @@ function toolNode(server: string, tool: McpTool & { reads: boolean }): NodeType 
       if (r.code !== 0)
         return {
           outcome: FAILED,
-          error: r.out.trim().split("\n").slice(-3).join(" ").slice(0, 500) || `it exited by ${r.code}`,
-          handoff: r.out,
+          error: r.tail.trim().split("\n").slice(-3).join(" ").slice(0, 500) || `it exited by ${r.code}`,
+          handoff: r.tail,
         };
+      if (r.tooLong) return { outcome: FAILED, error: r.tooLong, handoff: r.tail };
       let result: unknown = r.out;
       try {
         result = JSON.parse(r.out);

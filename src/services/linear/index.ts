@@ -6,13 +6,10 @@
 import type { Db } from "../../data/db.ts";
 import type { Home } from "../../lib/home.ts";
 import { readSecret } from "../../secrets/vault.ts";
-import { optionOf, type Service } from "../service.ts";
+import { optionOf, type Service, verbReads } from "../service.ts";
 
 export const LINEAR_KEY = "LINEAR_API_KEY";
 const MCP_URL = "https://mcp.linear.app/mcp";
-
-/** A Linear MCP tool that only reads (get_issue, list_teams, search_documentation …); anything else changes Linear. */
-const linearReads = (tool: string) => /^(get|list|search|find|read|fetch|extract)_/i.test(tool);
 
 export const linearService: Service = {
   id: "linear",
@@ -38,7 +35,7 @@ export const linearService: Service = {
   mcp: {
     name: "linear",
     roles: ["lead"],
-    reads: linearReads,
+    reads: verbReads,
     authHeader: (v) => linearAuthHeader(v),
     server(db) {
       const access = optionOf(db, linearService, "access");

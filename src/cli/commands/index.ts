@@ -4,6 +4,8 @@ import { setRadarText } from "../../policy/text.ts";
 import { type Command, MODULE_COMMANDS, textWords } from "../command.ts";
 import answer from "./answer.ts";
 import askEscalate from "./ask/escalate.ts";
+import askList from "./ask/list.ts";
+import askShow from "./ask/show.ts";
 import ask from "./ask.ts";
 import autonomy from "./autonomy.ts";
 import block from "./block.ts";
@@ -220,6 +222,8 @@ export const COMMANDS: Command[] = [
   answer,
   ask,
   askEscalate,
+  askShow,
+  askList,
   block,
   claim,
   classify,

@@ -129,8 +129,9 @@ const trackerSet = defineCommand({
     "                              --type-labels: the label each type of ticket gets, where the tracker has it (bug=Bug,",
     "                              task=Feature, chore=Improvement unless said; bug= for none)",
     'radar tracker set --stream <name> [--project "…"] [--milestone "…"] [--labels "a,b"]',
-    "                              new issues for the stream's work go in its project and milestone, over its repo's, with its",
-    "                              labels beside the repo's; none of them takes it off",
+    "                              issues for the stream's work go in its project and milestone, over its repo's, with its",
+    "                              labels beside the repo's: new ones, and at once those Radar filed for its open work (see",
+    "                              which first: radar tracker place --all --dry-run); none of them takes it off",
   ],
   context: { proc: "cli", console: "info" },
   run: (c, a) => {

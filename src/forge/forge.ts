@@ -121,6 +121,20 @@ export class ForgeError extends Error {
   override name = "ForgeError";
 }
 
+/** Failed CI that can't run again yet, because the rest of its run is still going. */
+export class StillRunning extends ForgeError {
+  override name = "StillRunning";
+  /** What was re-run all the same (run or job ids). */
+  readonly reran: string[];
+  /** The failures still waiting for their run to end. */
+  readonly waiting: Check[];
+  constructor(message: string, reran: string[], waiting: Check[]) {
+    super(message);
+    this.reran = reran;
+    this.waiting = waiting;
+  }
+}
+
 /** Everything Radar needs from a forge: the one read, and the actions. A fake in tests. */
 export interface Forge {
   readonly kind: ForgeKind;
@@ -148,7 +162,8 @@ export interface Forge {
   ): string;
   /** Re-runs the CI behind `failed` (the PR's failing checks); returns what it re-ran (run or job ids). With
    *  `beyondSha`, a failure the read didn't list (past the checks it reads) counts too: every failed CI run on that
-   *  commit is re-run, where the forge can list them. */
+   *  commit is re-run, where the forge can list them. Throws `StillRunning` when some can't run again until their CI
+   *  run ends, having re-run the rest. */
   rerunFailed(pr: PrRef, failed: Check[], beyondSha?: string): string[];
   /** Asks these reviewers (logins) to review the PR again: a reviewer who already reviewed gets the forge's own
    *  re-request. Optional: a forge without it can't, and Radar says so. */

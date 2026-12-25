@@ -57,6 +57,14 @@ test("services loaded: its commands, help, routes, outbox, news, polling and rul
   setOption(w.db, "human:me", linearService, "access", "read");
   assert.match(refused("mcp__linear__save_issue") ?? "", /Linear is set to read-only for agents: save_issue/);
   assert.equal(refused("mcp__linear__get_issue"), null, "reading is still allowed");
+  for (const read of ["ListIssues", "GetPullRequestDiff", "SearchEntities", "ReadFile", "RetrieveEntities", "QueryIssueActivity"])
+    assert.equal(refused(`mcp__linear__${read}`), null, `${read} reads`);
+  for (const read of ["DescribeEntityTypes", "AggregateProjects", "ExtractImages", "ViewImage", "list_issues"])
+    assert.equal(refused(`mcp__linear__${read}`), null, `${read} reads`);
+  for (const change of ["PostComment", "CreateIssue", "UpdateIssue", "DeleteIssue", "MergePullRequest", "SaveReviewCriterion"])
+    assert.match(refused(`mcp__linear__${change}`) ?? "", new RegExp(`read-only for agents: ${change}`), `${change} changes something`);
+  for (const change of ["GetawayPlan", "Listen", "SetReminder", "RetryPullRequestCheck", "delete_comment"])
+    assert.ok(refused(`mcp__linear__${change}`), `${change} isn't read by the start of its name`);
 
   event(w.db, "service:linear", "service_news", null, { service: "linear", text: "sent the reply" });
   assert.ok(leadEvents(w.db, 0).items.some((i) => i.text === "linear: sent the reply"));

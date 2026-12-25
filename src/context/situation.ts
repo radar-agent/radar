@@ -81,14 +81,20 @@ const alive = (pid: number) => {
 
 export type ConductorState = { running: boolean; pid?: number; since?: number; lastTick?: number };
 
-/** A `radar conductor` for this home in the process table, for when its heartbeat file is missing. The conductor runs
- * in a tab opened in the home, so its working directory says which home it serves. */
+/** Whether a process table line's command is a conductor: by the title it gives itself (src/cli/context.ts), or its
+ *  command line while it starts. */
+export const isConductor = (command: string): boolean =>
+  /^radar-conductor\s*$|\bradar(\.js|\.ts)?\s+conductor\b(?!\s+--once)/.test(command);
+
+/** A `radar conductor` for this home in the process table, for when its heartbeat is missing or old (a pass that takes
+ * minutes writes none). The conductor runs in a tab opened in the home, so its working directory says which home it
+ * serves. */
 function conductorProcess(home: Home): number | null {
   const r = spawnSync("ps", ["-Ao", "pid=,command="], { encoding: "utf8", timeout: 5_000 });
   const root = realpathOr(home.root);
   for (const line of (r.stdout ?? "").split("\n")) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (!m || Number(m[1]) === process.pid || !/\bradar(\.js|\.ts)?\s+conductor\b(?!\s+--once)/.test(m[2] ?? "")) continue;
+    if (!m || Number(m[1]) === process.pid || !isConductor(m[2] ?? "")) continue;
     const cwd = spawnSync("lsof", ["-a", "-p", m[1] as string, "-d", "cwd", "-Fn"], { encoding: "utf8", timeout: 5_000 }).stdout ?? "";
     const dir = /^n(.+)$/m.exec(cwd)?.[1];
     if (dir && realpathOr(dir) === root) return Number(m[1]);
@@ -104,13 +110,15 @@ const realpathOr = (p: string) => {
 };
 
 export function conductorState(home: Home, cfg: Pick<Config, "tickMs">): ConductorState {
+  let beat: Beat | null = null;
   try {
-    const b = JSON.parse(readFileSync(beatPath(home), "utf8")) as Beat;
-    if (nowMs() - b.at < Math.max(60_000, cfg.tickMs * 6) && alive(b.pid))
-      return { running: true, pid: b.pid, since: b.startedAt, lastTick: b.at };
+    beat = JSON.parse(readFileSync(beatPath(home), "utf8")) as Beat;
   } catch {}
+  const beating = (b: Beat) => ({ running: true, pid: b.pid, since: b.startedAt, lastTick: b.at });
+  if (beat && nowMs() - beat.at < Math.max(60_000, cfg.tickMs * 6) && alive(beat.pid)) return beating(beat);
   const pid = conductorProcess(home);
-  return pid ? { running: true, pid } : { running: false };
+  if (!pid) return { running: false };
+  return beat?.pid === pid ? beating(beat) : { running: true, pid };
 }
 
 // ------------------------------------------------------------------------------------------------- pieces

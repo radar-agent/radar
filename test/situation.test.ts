@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { commands } from "../src/cli/commands/index.ts";
 import { helpText } from "../src/cli/help.ts";
 import { operatingSection } from "../src/context/compile.ts";
-import { clearHeartbeat, conductorState, setupProblems, situation, writeHeartbeat } from "../src/context/situation.ts";
+import { clearHeartbeat, conductorState, isConductor, setupProblems, situation, writeHeartbeat } from "../src/context/situation.ts";
 import { nowMs } from "../src/lib/time.ts";
 import { addRepo } from "../src/pool/pool.ts";
 import { loadRole } from "../src/roles/roles.ts";
@@ -45,6 +47,34 @@ test("the conductor counts as running only while its heartbeat is fresh and its 
   writeFileSync(join(w.home.root, "conductor.json"), JSON.stringify({ pid: process.pid, startedAt: 0, at: nowMs() - 3_600_000 }));
   clearHeartbeat(w.home);
   assert.equal(conductorState(w.home, cfg).running, false, "cleared on the way out");
+});
+
+test("a conductor in a long pass still counts as running: its beat is old, its process is there", async () => {
+  const cfg = { ...w.cfg, tickMs: 5_000 };
+  const old = { startedAt: nowMs() - 7_200_000, at: nowMs() - 600_000 };
+  const beat = (pid: number) => writeFileSync(join(w.home.root, "conductor.json"), JSON.stringify({ pid, ...old }));
+  // Another process that has the pid since isn't the conductor.
+  beat(process.pid);
+  assert.equal(conductorState(w.home, cfg).running, false);
+
+  const titled = "process.title = 'radar-conductor'; process.stdout.write('up'); setInterval(() => {}, 1000)";
+  const child = spawn(process.execPath, ["-e", titled], { cwd: w.home.root, stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    await once(child.stdout, "data");
+    beat(child.pid as number);
+    assert.deepEqual(conductorState(w.home, cfg), { running: true, pid: child.pid, since: old.startedAt, lastTick: old.at });
+  } finally {
+    child.kill();
+    await once(child, "exit");
+  }
+  assert.equal(conductorState(w.home, cfg).running, false, "gone with its process");
+});
+
+test("a conductor is known by its title or its command line", () => {
+  for (const yes of ["radar-conductor", "radar-conductor  ", "node /opt/radar/bin/radar.js conductor", "radar conductor"])
+    assert.ok(isConductor(yes), yes);
+  for (const no of ["radar-ui", "node radar.js conductor --once", "vim radar-conductor.md", "tail -f radar-conductor.log"])
+    assert.ok(!isConductor(no), no);
 });
 
 test("the briefing says what's queued, what's waiting on the person and what's misconfigured", () => {

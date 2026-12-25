@@ -208,7 +208,8 @@ export function workItems(p: Read, viewer: string): Item[] {
     if (r.state === "CHANGES_REQUESTED" && r.body.trim())
       items.push({
         key: `review:${r.id}`,
-        fp: `review:${r.author}`,
+        // Each review is a finding of its own: a reviewer's next objection isn't their last one coming back.
+        fp: `review:${r.id}`,
         kind: "review",
         text: `${r.author} requested changes: ${clip(r.body, 900)}`,
       });
