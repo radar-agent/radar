@@ -3,13 +3,15 @@
 // exit codes to outcomes (`{"0": "done", "2": "handed-on"}`), or its last line of output is `{"outcome": …,
 // "outputs": {…}}` naming one it declares; an exit nothing maps is `failed`. The commands run detached, so the
 // conductor's pass never waits on them; a restart finds them by their exit file, or ends one whose process is gone as
-// failed.
+// failed. A `radar …` command among them runs as the run's author, or as the lead for the person's and Radar's own runs
+// (envUnattended).
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { loadConfig } from "../../lib/config.ts";
 import { detachedResult, printedOutcome, startDetached, stopDetached } from "../../lib/detached.ts";
+import { envUnattended } from "../../lib/self.ts";
 import type { Node } from "../../lib/workflow-doc.ts";
 import { NODE_API, type NodeType, type OutcomeSpec } from "../../nodes/types.ts";
 import { decide } from "../../policy/policy.ts";
@@ -114,10 +116,16 @@ export const scriptNode: NodeType = {
       });
       if (!d.allow) return { outcome: FAILED, error: `\`${command}\` was refused: ${d.reason}` };
     }
+    let env: NodeJS.ProcessEnv;
+    try {
+      env = envUnattended(x.actor);
+    } catch (e) {
+      return { outcome: FAILED, error: (e as Error).message };
+    }
     writeFileSync(join(dir, "inputs.json"), JSON.stringify(x.inputs));
     writeFileSync(join(dir, "run.sh"), `set -e\n${p.commands.join("\n")}\n`);
     const pid = startDetached(dir, ["sh", "./run.sh"], {
-      ...process.env,
+      ...env,
       RADAR_INPUTS: join(dir, "inputs.json"),
       RADAR_FLOW_RUN: x.run.id,
       RADAR_FLOW_NODE: x.node.id,
@@ -128,13 +136,14 @@ export const scriptNode: NodeType = {
     const r = detachedResult(String(job.dir), Number(job.pid));
     if (r.state === "running") return null;
     if (r.state === "lost")
-      return { outcome: FAILED, error: "its commands stopped without an exit code (Radar or the machine restarted?)", handoff: r.out };
+      return { outcome: FAILED, error: "its commands stopped without an exit code (Radar or the machine restarted?)", handoff: r.tail };
+    if (r.tooLong) return { outcome: FAILED, error: r.tooLong, handoff: r.tail };
     const named = exitsOf(x.def)[String(r.code)];
     const said = printedOutcome(r.out);
     const mine = new Set([...Object.values(exitsOf(x.def)), ...(x.def.outcomes ?? [])]);
-    if (said && mine.has(said.outcome)) return { outcome: said.outcome, outputs: said.outputs, handoff: r.out };
-    if (named) return { outcome: named, outputs: said?.outputs ?? {}, handoff: r.out };
-    return { outcome: FAILED, error: `it exited by ${r.code}, which no outcome names`, handoff: r.out };
+    if (said && mine.has(said.outcome)) return { outcome: said.outcome, outputs: said.outputs, handoff: r.tail };
+    if (named) return { outcome: named, outputs: said?.outputs ?? {}, handoff: r.tail };
+    return { outcome: FAILED, error: `it exited by ${r.code}, which no outcome names`, handoff: r.tail };
   },
   cancel: (_x, job) => stopDetached(Number(job.pid)),
 };

@@ -159,10 +159,11 @@ export const commandNode: NodeType = {
     if (r.code !== 0)
       return {
         outcome: FAILED,
-        error: r.out.trim().split("\n").slice(-3).join(" ").slice(0, 500) || `it exited by ${r.code}`,
-        handoff: r.out,
+        error: r.tail.trim().split("\n").slice(-3).join(" ").slice(0, 500) || `it exited by ${r.code}`,
+        handoff: r.tail,
       };
-    return { outcome: "done", outputs: { text: r.out.trim() }, handoff: r.out };
+    if (r.tooLong) return { outcome: FAILED, error: r.tooLong, handoff: r.tail };
+    return { outcome: "done", outputs: { text: r.out.trim() }, handoff: r.tail };
   },
   cancel: (_x, job) => stopDetached(Number(job.pid)),
 };

@@ -60,3 +60,8 @@ export function envAs(actor: string, env: NodeJS.ProcessEnv = process.env): Node
   if (!role || role.startsWith("worker-")) throw new Error(`${actor} can't run Radar's commands as their author`);
   return { ...out, RADAR_ROLE: role };
 }
+
+/** The environment of a script a workflow run of `actor`'s starts, where nobody is at the keyboard: an agent's as
+ *  envAs, and the person's or Radar's own as the lead's, so what it sends to people waits for the person's OK. */
+export const envUnattended = (actor: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
+  envAs(isPerson(actor) || actor === "radar" ? "agent:lead" : actor, env);
