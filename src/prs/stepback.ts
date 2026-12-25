@@ -3,8 +3,8 @@
 // converging, alternatives, a recommendation) as a proposal the lead decides. Until then, no more rounds go to the PR.
 //
 // Triggers, counted since the last step-back on the PR:
-//   - a review finding comes back after a round on it (the same thread has a new comment, or the same reviewer
-//     requests changes again);
+//   - a review finding comes back after a round on it (the same thread has a new comment; each review that
+//     requests changes is a finding of its own, so a reviewer's next one isn't the last coming back);
 //   - the same CI check is still failing after two rounds on it, or the merge queue takes it out again for the same
 //     reason and failing jobs after two;
 //   - the round budget is used up (3 rounds without converging).

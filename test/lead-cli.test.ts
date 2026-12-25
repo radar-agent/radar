@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { createAsk } from "../src/inbox/asks.ts";
+import { createAsk, listAsks } from "../src/inbox/asks.ts";
 import { createRule } from "../src/memory/rules.ts";
 import { findRepo } from "../src/pool/repos.ts";
 import { prDiff } from "../src/prs/diff.ts";
@@ -84,6 +84,24 @@ test("radar ask --ticket from outside the ticket's run says the ticket carries o
   const r = radar("ask", "Should this wait?", "--ticket", t.id);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /linked to rd-[a-z0-9]{6}, which carries on as it is/);
+});
+
+test("radar ask show and ask list read asks; a verb is never filed as a question", () => {
+  const t = createTicket(w.db, "human:me", { title: "Running" });
+  const a = createAsk(w.db, `agent:worker-${t.id}`, { ticket: t.id, question: "Which fixture set?" });
+  const shown = radar("ask", "show", a.id);
+  assert.equal(shown.code, 0, shown.err);
+  assert.match(shown.out, /Which fixture set\?/);
+  assert.match(radar("ask", "list").out, new RegExp(a.id));
+  assert.doesNotMatch(radar("ask", "list", "--status", "answered").out, new RegExp(a.id));
+  for (const words of [["show"], [`show ${a.id}`], ["answer", a.id, "the small one"], ["withdraw", a.id]]) {
+    const r = radar("ask", ...words);
+    assert.equal(r.code, 2, `radar ask ${words.join(" ")}`);
+    assert.match(r.err, /isn't a question, so nothing was asked.*radar ask show <ask-id>/);
+  }
+  assert.equal(listAsks(w.db).length, 1, "nothing was filed");
+  assert.equal(radar("ask", "show", "the total", "in cents?").code, 0, "a question that starts with a verb is a question");
+  assert.equal(listAsks(w.db).length, 2);
 });
 
 test("radar pr diff reads a PR's change from git in the clone; pr show --body shows its description", () => {

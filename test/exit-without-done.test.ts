@@ -5,7 +5,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import { doneInReply } from "../src/conductor/handback.ts";
 import { finishRun, howTo } from "../src/conductor/worker.ts";
 import type { RunEnd } from "../src/conductor/worker-api.ts";
+import * as workers from "../src/data/tables/workers.ts";
 import { consoleLogger } from "../src/lib/log.ts";
+import { loadRole } from "../src/roles/roles.ts";
 import { claim, createTicket, eventsOf, getTicket } from "../src/tasks/tickets.ts";
 import { NO_BUDGET, type World, world } from "./helpers.ts";
 
@@ -105,6 +107,61 @@ test("a radar done in the final message Radar can't apply: parked as before, say
   assert.equal(JSON.parse(mark!.payload).applied, false);
 });
 
+/** A run of `role` on a ticket of its own that ends with `reply` as its final message. */
+function endAs(role: string, reply: string): NonNullable<ReturnType<typeof getTicket>> {
+  const t = createTicket(w.db, "human:me", { title: "Draft the reply", role });
+  const { epoch } = claim(w.db, "conductor", t.id, `worker-${t.id}`, w.cfg.leaseMs);
+  workers.insert(w.db, { ticket: t.id, epoch, role, cwd: w.dir, started_at: 0 });
+  finishRun({ db: w.db, home: w.home, cfg: { ...w.cfg, budget: NO_BUDGET }, log }, t.id, epoch, {
+    code: 0,
+    why: "",
+    harnessError: "",
+    stopped: null,
+    lastWords: reply.slice(-4000),
+    reply,
+    steps: [],
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 },
+    model: null,
+    ms: 60_000,
+    cwd: null,
+    quick: false,
+  });
+  return getTicket(w.db, t.id) as NonNullable<ReturnType<typeof getTicket>>;
+}
+
+test("a role with no shell hands back with its final message, whole", () => {
+  assert.ok(!loadRole(w.home, "writer").tools.includes("bash"));
+  const draft = `Hi Sam,\n\n${Array.from({ length: 120 }, (_, i) => `Step ${i + 1}: open the page and check the total.`).join("\n\n")}`;
+  assert.ok(draft.length > 5000);
+  const plain = endAs("writer", draft);
+  assert.equal(plain.status, "done");
+  assert.equal(plain.handoff, draft);
+
+  const noted = endAs("writer", `${draft}\n\nNotes for Radar:\nI couldn't run \`radar done\`.`);
+  assert.equal(noted.status, "done");
+  assert.ok(noted.handoff.startsWith("Hi Sam,") && noted.handoff.includes("Notes for Radar:"));
+
+  // It wrote the command out: its handoff when that holds the work, the whole message when it only points at it.
+  assert.equal(endAs("writer", 'radar done --handoff "Hi Sam, the total is right now."').handoff, "Hi Sam, the total is right now.");
+  assert.ok(endAs("writer", `${draft}\n\nradar done --handoff "Drafted above."`).handoff.startsWith("Hi Sam,"));
+
+  assert.equal(endAs("writer", "").status, "review", "nothing said: someone looks");
+  assert.equal(endAs("coder", draft).status, "review", "a role with a shell runs radar done itself");
+});
+
+test("a run parked without radar done keeps the whole of its final message", () => {
+  const said = `Start of the report. ${"More of it. ".repeat(600)}`.trim();
+  const t = createTicket(w.db, "human:me", { title: "Report" });
+  assert.ok(endSaying(t.id, said)!.handoff.includes(said));
+});
+
+test("a role with no shell is told its final message is the hand-back, and no commands", () => {
+  const t = createTicket(w.db, "human:me", { title: "Draft" });
+  const told = howTo(t, "/tmp", false, false, "/d", undefined, undefined, { noShell: true });
+  assert.match(told, /your final message is your hand-back/);
+  assert.doesNotMatch(told, /radar (done|ask|story|new|note)/);
+});
+
 test("doneInReply reads one radar done for the run's ticket, and nothing else", () => {
   const id = "rd-abc1";
   const one = (reply: string) => {
@@ -141,7 +198,18 @@ test("doneInReply reads one radar done for the run's ticket, and nothing else", 
   };
   assert.match(String(why(`radar done ${id} --handoff "a"\nradar done ${id} --handoff "b"`)), /2 `radar done` commands/);
   assert.match(String(why(`radar done rd-other --handoff "a"`)), /for rd-other, not rd-abc1/);
-  assert.match(String(why("radar done --handoff a")), /names no ticket/);
+  assert.deepEqual(one("radar done --handoff a"), { pos: [id], handoff: "a", status: undefined }, "no ticket named: the run's own");
+  for (const prose of [
+    "The draft is above. I couldn't run `radar done`.",
+    "I have no shell for radar done, so this message is the hand-back.",
+    "Radar done.\nradar done",
+  ])
+    assert.equal(doneInReply(prose, id), null, `a mention isn't a command: ${prose}`);
+  assert.deepEqual(
+    one(`I couldn't run \`radar done\` at first.\n\nradar done ${id} --handoff "x"`),
+    { pos: [id], handoff: "x", status: undefined },
+    "a mention beside the command doesn't make two",
+  );
   assert.match(String(why(`radar done ${id} --handoff did the thing`)), /words `radar done` doesn't take \(the thing\)/);
   assert.match(String(why(`radar done ${id} --summary "x"`)), /doesn't take --summary/);
   assert.match(String(why(`git commit -qam "fix" && radar done ${id} --handoff "x"`)), /chained before it/);

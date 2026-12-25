@@ -310,7 +310,10 @@ export function startInfo(
     role: roleName,
     variant,
     ticket,
-    howTo: howTo(ticket, o.cwd, o.inSlot, c.cfg.attribution, o.draftPath, level, lands, { remote: o.remote }),
+    howTo: howTo(ticket, o.cwd, o.inSlot, c.cfg.attribution, o.draftPath, level, lands, {
+      remote: o.remote,
+      noShell: !role.tools.includes("bash"),
+    }),
     extra: {
       ...(conventions
         ? {

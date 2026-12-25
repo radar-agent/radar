@@ -74,7 +74,7 @@ The **Your review** tab lists the pull requests asking for your review right now
 
 Each pull request on the page starts with a green badge naming its repo. The badge opens the repo's home page on its git host. Next comes the pull request's number, which opens the pull request. The line above the list says when Radar last read your git host. It turns into a warning, with the reason, when reads fail or stop. Each row says when that pull request was read. `radar pr list` ends with the same line.
 
-After a push to the base branch, GitHub takes a moment to work out conflicts again. Until it has, a pull request is under Everything else, not Ready to merge.
+After a push to the base branch, GitHub takes a moment to work out conflicts again. Until it has, a pull request is under Everything else, not Ready to merge. A rebase already queued for a conflict stays queued meanwhile.
 
 <Screenshot src="prs.webp" alt="The Pull requests page: stage tabs with counts (your review, ready to merge, approved but blocked, feedback, needs review), and each pull request with what it waits on and what starts its next round" caption="The Pull requests page." />
 
@@ -101,7 +101,7 @@ Behind is off by default, because a rebase for it isn't real work. A merge queue
 
 When there are findings of the checked kinds, Radar queues the pull request's own ticket. A pull request Radar opened from a ticket belongs to that ticket. Its rounds run on the same ticket, and that ticket's development workflow follows the pull request until it merges or closes. It runs as the `shepherd` role, on the PR's branch, with a brief listing exactly what needs doing now. Its worker reproduces and fixes each failing check, and rebases. It fixes or answers each thread, pushes, and hands back. Radar's next read decides whether another round is needed. One round runs at a time. Anything new that comes in while it runs waits for the next one.
 
-A check that failed on the runner before any of the code ran isn't worth a round yet. That's one that never started, or failed checking the code out or setting up, as your git host reports it. Radar runs it again once on that commit first (`pr_rerun` in the event log). If it fails the same way again, a round starts. In a development workflow, the watch node's `rerun` param sets which failing checks run again first: `infra` (the default), `all` or `none`.
+A check that failed on the runner before any of the code ran isn't worth a round yet. That's one that never started, or failed checking the code out or setting up, as your git host reports it. Radar runs it again once on that commit first (`pr_rerun` in the event log). GitHub only allows that once the rest of the same CI run has ended, so Radar waits for it. If it fails the same way again, a round starts. In a development workflow, the watch node's `rerun` param sets which failing checks run again first: `infra` (the default), `all` or `none`.
 
 A run that stopped because the agent was down isn't a round. That covers a usage limit or a lost login. Before a worker starts on anything tied to a pull request, Radar asks your git host once whether the pull request is still open. That covers a round, a step-back, a review, and work stacked on its branch. If the pull request was merged or closed in the meantime, no worker starts. The ticket goes to Radar's backlog, and Radar decides whether to cancel it or re-brief it onto another base. No attempt is spent. If the git host doesn't answer, the work starts anyway.
 
@@ -232,7 +232,7 @@ When a round's worker reports that the work is already done, that's a proposal f
 
 Radar files a step-back when the rounds as a whole aren't converging. That happens in any of these cases:
 
-- A review finding comes back after a round on it. The same thread has a new comment, or the same reviewer requests changes again.
+- A review thread comes back after a round on it, with a new comment. When a reviewer requests changes again in a new review, that's a new finding, and it gets a round of its own.
 - The same check still fails after two rounds on it.
 - The merge queue takes it out again, for the same reason and failing checks, after two rounds on it.
 - Three rounds have run.

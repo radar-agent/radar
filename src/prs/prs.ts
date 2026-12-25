@@ -35,7 +35,7 @@ import * as jobRuns from "../data/tables/job-runs.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
-import { type Check, type Forge, ForgeError, fails, fingerprint, type PrRef, type PrSnap, prKey } from "../forge/forge.ts";
+import { type Check, type Forge, ForgeError, fails, fingerprint, type PrRef, type PrSnap, prKey, StillRunning } from "../forge/forge.ts";
 import { forgeRepo } from "../forge/hosts.ts";
 import { attachMedia, mediaProblem } from "../forge/media.ts";
 import { checkedSince, pushLeaks } from "../forge/outbound.ts";
@@ -166,6 +166,8 @@ export const BLOCKED_BY_HOST = "approved, but the git host blocks merging it: a 
 /** Whether the forge is still working out if a PR merges (GitHub resets every open PR to UNKNOWN after a push to the
  *  base), or didn't say: no news about the PR either way. */
 const mergeUnknown = (p: PrSnap) => !p.mergeable || p.mergeable === "UNKNOWN";
+/** Whether a finding (by its key) is read from mergeability, so an unknown one says nothing about it. */
+const ofMergeability = (key: string) => /^(?:conflict|behind):/.test(key);
 
 /** Whether a check can hold up the merge. Where the base requires some checks, only those do; where it requires none, or
  *  the forge doesn't say, every check does. */
@@ -448,13 +450,15 @@ export function syncPrs(c: PrCtx): SyncReport {
     // A stored read without mergeability is read again, once, in full.
     const stored = getPr(c.db, prKey(s.snap));
     const unmerged = !!stored && prStatus(stored)?.snap.mergeable === undefined;
+    const again = !!stored && prStatus(stored)?.readAgain === true;
     // A clash comes from the base moving, which changes nothing the forge says about the PR: one found or gone is a
     // change too.
     const open = s.snap.state === "OPEN";
     if (open) clashes.set(prKey(s.snap), clashesOf(c, s.repo, s.snap));
     const clashed =
       open && !!stored && !sameClashes((prStatus(stored)?.snap as Read | undefined)?.clashes, clashes.get(prKey(s.snap)) ?? []);
-    if ((upsert(c.db, s.snap, s.kind, s.repo.name, fp, shepherd).changed || unmerged || clashed) && open) changed.push(ref(s.snap));
+    if ((upsert(c.db, s.snap, s.kind, s.repo.name, fp, shepherd).changed || unmerged || again || clashed) && open)
+      changed.push(ref(s.snap));
     else if (s.snap.state !== "OPEN") prs.patch(c.db, prKey(s.snap), { fingerprint: fp });
   }
   const full = changed.length ? c.gh.details(changed) : [];
@@ -543,6 +547,10 @@ export function loopPr(db: Db, t: Pick<Ticket, "id" | "branch" | "repo">): PrRow
   return getPr(db, row.key) ?? null;
 }
 
+/** What a round's brief starts from: the ticket's own, once it works rounds. Before its first, its brief is the work it
+ *  was filed for, which the PR now holds: not guidance for a round. */
+const roundBriefOf = (t: Ticket): string => (stageOf(t) === STAGE.prRound ? t.brief : "");
+
 /** The ticket that opened a PR works its rounds as rounds: on the PR's branch. */
 function asRound(db: Db, t: Ticket, head: string) {
   if (stageOf(t) !== STAGE.prRound) tickets.patch(db, t.id, { stage: STAGE.prRound, role: null, branch: head, base: head });
@@ -569,7 +577,13 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
   // Findings of kinds that don't start rounds on this PR are shown, and nothing is spent on them.
   const a = actionable(snap, viewer, done, on, failingUpstream(c.db, row));
   const { unworked } = a;
-  const worked = a.items;
+  // While the forge works out mergeability again (after each push to the base), a rebase handed to a round still stands.
+  const pending = new Set(prItems.pendingItems(c.db, row.key));
+  const kept =
+    mergeUnknown(snap) && !snap.queued
+      ? (prStatus(row)?.items ?? []).filter((i) => ofMergeability(i.key) && i.key.endsWith(`:${snap.headSha}`) && pending.has(i.key))
+      : [];
+  const worked = [...a.items, ...kept.filter((i) => !a.items.some((x) => x.key === i.key))];
   const items: Item[] = [];
   if (!row.shepherd) {
     // Not followed: read and shown, nothing spent and nothing said. No round, no step-back, no ask, and no news to the
@@ -588,7 +602,7 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
     return;
   }
   if (snap.changedFiles === 0) return emptyPr(c, actor, row, snap, a.all);
-  withdrawCleared(c.db, actor, row.key, a.all);
+  withdrawCleared(c.db, actor, row.key, a.all, mergeUnknown(snap));
   resolveSignedOff(c, actor, row, snap, done);
   const t0 = row.ticket ? getTicket(c.db, row.ticket) : null;
   // Waiting on a decision: the person's on closing it (superseded, or nothing beyond its base), or the lead's on its
@@ -624,10 +638,12 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
   if (over.length) escalate(c, actor, row, snap, over, report);
   // Failing checks run again once on this commit before a round is spent on them (the watch's `rerun`): they wait for
   // that run instead.
-  const again = rerunFirst(c, actor, row, snap, items, limits.rerun);
-  if (again.length) items.splice(0, items.length, ...items.filter((i) => !again.includes(i)));
+  const { again, waits } = rerunFirst(c, actor, row, snap, items, limits.rerun);
+  if (again.length || waits.length) items.splice(0, items.length, ...items.filter((i) => !again.includes(i) && !waits.includes(i)));
   const before = prStatus(row);
-  const { settled, waiting, awaits } = waitingOn(snap, before, a);
+  const { settled, waiting, awaits } = waits.length
+    ? { settled: false, waiting: `${waits.length} failing check(s) run again once the rest of their CI run ends`, awaits: undefined }
+    : waitingOn(snap, before, a);
   // Not converging: no more rounds of the same; a read-only step back decides what to do instead. Only what a round
   // can act on counts: a PR waiting on a person's re-review or the merge queue has nothing here.
   // A label that holds it (stepBackSkip, e.g. blocked-upstream): it waits on something outside it, as on people; the
@@ -670,6 +686,8 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
     viewer,
     ...(calm && awaits ? { awaits } : {}),
     ...(rereview.length ? { rereview } : {}),
+    // With no check left to finish, nothing else would bring the PR's next read.
+    ...(waits.length && !snap.checks.some((x) => x.state === "pending") ? { readAgain: true } : {}),
   };
   prs.patch(c.db, row.key, { status: JSON.stringify(status) });
   if (back) return;
@@ -687,12 +705,14 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
 }
 
 /** Runs failing checks of the PR's head again once, before any round on them: those its git host says failed on its
- *  runner before the code ran (`infra`), or every one (`all`). Returns the items now running again; none when the host
- *  can't re-run them, or each already ran again on this commit. */
-function rerunFirst(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Item[], mode: string): Item[] {
-  if (mode === "none" || !snap.headSha) return [];
+ *  runner before the code ran (`infra`), or every one (`all`). Returns the items now running again (`again`), and those
+ *  that can't yet because the rest of their CI run is still going (`waits`): a later read runs them again. Both empty
+ *  when the host can't re-run them, or each already ran again on this commit. */
+function rerunFirst(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Item[], mode: string): Record<"again" | "waits", Item[]> {
+  const none = { again: [], waits: [] };
+  if (mode === "none" || !snap.headSha) return none;
   const forge = c.gh.forRepo?.(row.owner, row.name) ?? c.gh;
-  if (!forge.caps.rerunFailed) return [];
+  if (!forge.caps.rerunFailed) return none;
   const done = handled(c.db, row.key);
   const keyOf = (name: string) => `rerun:${snap.headSha}:${name}`;
   const picked = items.flatMap((i) => {
@@ -701,26 +721,33 @@ function rerunFirst(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Ite
     if (!check || done.has(keyOf(name)) || done.has(`rerun:${snap.headSha}`)) return [];
     return mode === "all" || check.infra ? [{ i, check }] : [];
   });
-  if (!picked.length) return [];
+  if (!picked.length) return none;
   let runs: string[];
+  let going: Check[] = [];
   try {
     runs = forge.rerunFailed(
       ref(row),
       picked.map((x) => x.check),
     );
   } catch (e) {
-    c.log.warn("pr.rerun_failed", `couldn't run ${row.key}'s failed checks again: ${(e as Error).message}`);
-    return [];
+    if (!(e instanceof StillRunning)) {
+      c.log.warn("pr.rerun_failed", `couldn't run ${row.key}'s failed checks again: ${(e as Error).message}`);
+      return none;
+    }
+    runs = e.reran;
+    going = e.waiting;
   }
-  if (!runs.length) return [];
-  for (const x of picked) dispose(c.db, row.key, keyOf(x.check.name), "fixed");
+  const waits = picked.filter((x) => going.includes(x.check)).map((x) => x.i);
+  const ran = picked.filter((x) => !going.includes(x.check));
+  if (!runs.length || !ran.length) return { again: [], waits };
+  for (const x of ran) dispose(c.db, row.key, keyOf(x.check.name), "fixed");
   event(c.db, actor, "pr_rerun", row.ticket, {
     pr: row.key,
     runs,
-    checks: picked.map((x) => x.check.name),
-    why: picked.map((x) => x.check.infra ?? "run again once before a round").join("; "),
+    checks: ran.map((x) => x.check.name),
+    why: ran.map((x) => x.check.infra ?? "run again once before a round").join("; "),
   });
-  return picked.map((x) => x.i);
+  return { again: ran.map((x) => x.i), waits };
 }
 
 /** Whether a round could be queued on the PR now: nothing works its branch. */
@@ -752,7 +779,7 @@ export function queueFollowerRound(
   if (!t) t = newPrTicket(c.db, actor, row, snap, repo, text, "todo");
   else {
     // The guidance waiting stays; the read is Radar's latest (src/prs/guidance.ts).
-    const next = roundBrief(c.db, actor, { pr: row.key, ticket: t.id, current: t.brief, read: text });
+    const next = roundBrief(c.db, actor, { pr: row.key, ticket: t.id, current: roundBriefOf(t), read: text });
     if (next !== t.brief) patchTicket(c.db, actor, t.id, { brief: next });
     // A new round starts with no outcome: the last round's (a decided proposal's) isn't this one's.
     if (t.outcome) tickets.patch(c.db, t.id, { outcome: null });
@@ -816,12 +843,12 @@ function prTicket(db: Db, actor: Actor, row: PrRow, snap: PrSnap, repo: Repo, it
  *  the worker) gives every one of them one more round. Unanswered within askLeadMs, it goes on to the person. */
 /** Withdraws the PR's open escalation asks none of whose findings is in its latest read (`items`): fixed, or the head
  *  moved on. A finding that survives two rounds again gets an ask of its own. */
-function withdrawCleared(db: Db, actor: Actor, key: string, items: Item[]) {
+function withdrawCleared(db: Db, actor: Actor, key: string, items: Item[], unknown: boolean) {
   const now = new Set(items.map((i) => i.key));
   const prefix = `pr-escalation:${key}|`;
   for (const a of listAsks(db, { status: "open" })) {
     const asked = a.context.filter((r) => r.startsWith(prefix)).map((r) => r.slice(prefix.length));
-    if (asked.length && !asked.some((k) => now.has(k)))
+    if (asked.length && !asked.some((k) => now.has(k) || (unknown && ofMergeability(k))))
       withdrawAsk(db, actor, a.id, "the finding it asked about is gone from the PR (fixed, or a new head)");
   }
 }
@@ -1885,8 +1912,9 @@ export function queueRound(db: Db, actor: Actor, given: PrRow, text: string): Ti
     tickets.patch(db, t.id, { branch: head });
     prs.patch(db, row.key, { ticket: t.id });
   } else {
+    const current = roundBriefOf(t);
     asRound(db, t, head);
-    patchTicket(db, actor, t.id, { brief: roundBrief(db, actor, { pr: row.key, ticket: t.id, current: t.brief, read, add }) });
+    patchTicket(db, actor, t.id, { brief: roundBrief(db, actor, { pr: row.key, ticket: t.id, current, read, add }) });
     if (runHeld(t)) wantWorker(db, actor, t.id, `${actor} queued a round on ${row.key}`);
     else if (t.status !== "todo") setStatus(db, actor, t.id, "todo", { reason: `${actor} queued a round on ${row.key}` });
   }

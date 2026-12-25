@@ -143,7 +143,7 @@ export function leadEvents(db: Db, after: number, askLeadMs = DEFAULT_CONFIG.ask
         });
       else if (to === "review" && landingAfter(db, r.ticket as string, r.seq)) {
         // It passed and Radar tried to land it: the landed, land_conflict or land_failed line says how that went.
-      } else if (to === "review" && (t?.outcome === "asked" || /^Asked: /.test(t?.handoff ?? "")))
+      } else if (to === "review" && (t?.outcome === "asked" || /(?:^|\n\n)Asked: .* \(ask-[a-z0-9]+\)$/s.test(t?.handoff ?? "")))
         items.push({
           seq: r.seq,
           at: r.at,

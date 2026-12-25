@@ -22,7 +22,7 @@ import {
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
-import { type Forge, fails, type MergeBuild, type PrSnap, prKey } from "../forge/forge.ts";
+import { type Forge, fails, type MergeBuild, type PrSnap, prKey, StillRunning } from "../forge/forge.ts";
 import { withdrawAsk } from "../inbox/asks.ts";
 import type { Logger } from "../lib/log.ts";
 import { nowMs } from "../lib/time.ts";
@@ -197,6 +197,7 @@ export function followBaseBuilds(c: { db: Db; gh: Forge; log: Logger }, actor: A
         });
         continue;
       } catch (e) {
+        if (e instanceof StillRunning) continue; // no verdict until the run ends: a later read runs it again
         c.log.warn("pr.base_build_rerun_failed", `couldn't run ${key}'s base build again: ${(e as Error).message}`);
       }
     }

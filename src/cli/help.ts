@@ -72,7 +72,7 @@ export const SECTIONS: Section[] = [
   {
     id: "asks",
     title: "asks: questions an agent can't decide (a worker's goes to the lead first; the lead's, and ones it passes on, to you)",
-    entries: ["ask", "answer", "ask escalate"],
+    entries: ["ask", "ask show", "ask list", "answer", "ask escalate"],
   },
   {
     id: "agents",

@@ -26,6 +26,8 @@ Two kinds of work skip the gate:
 
 **A hand-back written instead of run.** Smaller models sometimes type the `radar done` command in their last message, and never run it. Radar can apply it as if the worker had run it, with the same checks and then the gate. It does this when the message holds exactly one `radar done` for the worker's own task, and nothing else would have to run with it. The task's history marks it `handback_from_reply`. Radar never runs anything else from the message.
 
+Some roles have no shell, such as one that only writes. They can't run `radar done`, so Radar takes their whole last message as the hand-back.
+
 In these cases, the task waits in your inbox as before, with the reason in its handoff:
 
 - The message holds two such commands.

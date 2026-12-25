@@ -24,6 +24,9 @@ export type ScoredRun = {
   outcome: string | null;
   /** Why the run failed, when it went back to the queue having spent an attempt (its `released` event's error). */
   error: string | null;
+  /** 1 when it ended for a reason outside its model's work: a usage limit, a lost login, a checkout that couldn't be
+   *  readied, a spending limit. A run past its time limit isn't one: that's the model's. */
+  excused: number;
   tokens: number;
   cost_usd: number;
 };
@@ -38,6 +41,9 @@ export function scoredRuns(db: Db, since: number): ScoredRun[] {
             (SELECT json_extract(e.payload, '$.error') FROM events e
               WHERE e.kind = 'released' AND e.ticket = w.ticket AND json_extract(e.payload, '$.epoch') = w.epoch
               LIMIT 1) AS error,
+            EXISTS (SELECT 1 FROM events e
+              WHERE e.kind = 'released' AND e.ticket = w.ticket AND json_extract(e.payload, '$.epoch') = w.epoch
+                AND json_extract(e.payload, '$.agentDown') AND NOT COALESCE(json_extract(e.payload, '$.overTime'), 0)) AS excused,
             COALESCE((SELECT SUM(r.input + r.cache_read + r.cache_write + r.output) FROM requests r
                       WHERE r.ticket = w.ticket AND r.epoch = w.epoch), 0) AS tokens,
             COALESCE((SELECT SUM(u.cost_usd) FROM usage u

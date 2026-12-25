@@ -211,15 +211,21 @@ function raiseRisk(c: Ctx, t: Ticket, files: string[]): void {
   }
 }
 
+/** What follows `radar done` when it's a command, not a mention of it in a sentence: a ticket's id, a flag, or a
+ *  variable. */
+const TAKES = /^(?:[ \t]|\\\n)+["']?(?:rd-|--[a-z]|\$)/;
+
 /** The `radar done` an agent wrote in `reply` (its final message) instead of running it, read the way the command
  *  reads its words: null when there's none, else the one command for ticket `id`, or why there isn't exactly one Radar
  *  can apply (several, another ticket's, words or flags the command doesn't take, or anything that needs a shell: an
- *  expansion, a redirect, another command chained to it). Identical copies count once. */
+ *  expansion, a redirect, another command chained to it). One that names no ticket is for the run's own. Identical
+ *  copies count once, and a mention with nothing to run ("I couldn't run `radar done`") doesn't count. */
 export function doneInReply(reply: string, id: string): { command: string; args: Args } | { why: string } | null {
   const found = new Map<string, { command: string; args: Args } | { why: string }>();
   let end = 0;
   for (const m of reply.matchAll(/(?<![\w.-])(?:[^\s`'"]*\/)?radar[ \t]+done(?![\w-])/g)) {
     if (m.index < end) continue; // inside the command before it (its handoff naming `radar done`)
+    if (!TAKES.test(reply.slice(m.index + m[0].length))) continue;
     const read = commandAt(reply, m.index);
     end = read.end;
     found.set("why" in read ? `${m.index}` : read.command, "why" in read ? read : checkDone(read.command, id));
@@ -231,8 +237,8 @@ export function doneInReply(reply: string, id: string): { command: string; args:
 /** One `radar done` command read from its words, for ticket `id`. */
 function checkDone(command: string, id: string): { command: string; args: Args } | { why: string } {
   const args = parse(words(command).slice(2));
+  if (!args.pos.length) args.pos.push(id);
   const [named, ...extra] = args.pos;
-  if (!named) return { why: "it names no ticket" };
   if (named !== id) return { why: `it's for ${named}, not ${id}` };
   if (extra.length) return { why: `it has words \`radar done\` doesn't take (${extra.join(" ").slice(0, 80)}): a handoff without quotes?` };
   const unknown = [...args.flags.keys()].filter((k) => !(DONE_FLAGS as readonly string[]).includes(k));
@@ -278,21 +284,33 @@ function commandAt(text: string, at: number): ({ command: string } | { why: stri
   return why ? { why, end: i } : { command: out.trim(), end: i };
 }
 
+/** What the final message of a run with no shell asks for: the `radar done` it wrote (`asked`) when that holds its
+ *  report, else the whole message as the handoff, to where a plain `radar done` would put the ticket. */
+function replyRequest(db: Db, id: string, reply: string, asked: DoneRequest | { why: string } | null): DoneRequest | { why: string } {
+  const plain = asked && !("why" in asked) ? asked : doneRequest(db, { pos: [id], flags: new Map() });
+  if ("why" in plain) return plain;
+  const inside = plain.handoff?.length ?? 0;
+  return inside * 2 >= reply.length ? plain : { ...plain, handoff: reply };
+}
+
 /** Hands back a run that ended without doing so itself but wrote its `radar done` in its final message (`reply`):
  *  applied as the run's own `radar done`, with the same checks and the review gate after, and marked in the ticket's
  *  history (`handback_from_reply`). `cwd`: a checkout of the run's branch. Null when the reply holds no `radar done`;
- *  `why` when it holds one Radar doesn't apply. Never runs anything else the reply says. */
+ *  `why` when it holds one Radar doesn't apply. Never runs anything else the reply says. `noShell`: the run's role has
+ *  no shell to run `radar done` in, so its final message is its hand-back, kept whole. */
 export function handBackFromReply(
   c: Ctx,
   id: string,
   epoch: number,
   reply: string,
   cwd: string | null,
+  o: { noShell?: boolean } = {},
 ): { applied: true; result: HandBack } | { applied: false; why: string } | null {
   const said = doneInReply(reply, id);
-  if (!said) return null;
-  const req = "why" in said ? said : doneRequest(c.db, said.args);
-  const command = "command" in said ? said.command.slice(0, 2000) : undefined;
+  const command = said && "command" in said ? said.command.slice(0, 2000) : undefined;
+  const asked = said && ("why" in said ? said : doneRequest(c.db, said.args));
+  const req = o.noShell && reply.trim() ? replyRequest(c.db, id, reply.trim(), asked) : asked;
+  if (!req) return null;
   const note = (applied: boolean, why?: string) =>
     event(c.db, c.actor, "handback_from_reply", id, { epoch, applied, ...(command ? { command } : {}), ...(why ? { why } : {}) });
   if ("why" in req) {

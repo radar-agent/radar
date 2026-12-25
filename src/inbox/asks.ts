@@ -23,6 +23,7 @@ import { liftHold } from "../harness/holds.ts";
 import { loadConfig } from "../lib/config.ts";
 import { defaultHome, type Home } from "../lib/home.ts";
 import { newId } from "../lib/ids.ts";
+import { unwrapProse } from "../lib/prose.ts";
 import { nowMs } from "../lib/time.ts";
 import { recheck } from "../machines/health.ts";
 import { isRef, MemoryError } from "../memory/notes.ts";
@@ -121,6 +122,20 @@ export function createAsk(db: Db, actor: Actor, a: NewAsk): Ask {
   });
 }
 
+/** An answer as its ticket's handoff has it. */
+const answerNote = (by: string, question: string, answer: string | null) =>
+  `${by.replace(/^human:/, "").replace(/ via .*$/, "")} answered "${question}": ${answer ?? ""}`;
+
+/** The answers in a ticket's handoff now, oldest first. A run that ends without handing back leaves them for the next
+ *  one: the handoff that says how it ended carries them on. */
+export function answersCarried(db: Db, ticket: string): string[] {
+  const handoff = getTicket(db, ticket)?.handoff ?? "";
+  return listAsks(db, { ticket, status: "answered" })
+    .sort((a, b) => (a.answered_at ?? 0) - (b.answered_at ?? 0))
+    .map((a) => unwrapProse(answerNote(a.answered_by ?? "", a.question, a.answer)))
+    .filter((note) => handoff.includes(note));
+}
+
 /** Answers an ask: with option `choice` (0-based), the recommendation, or your own words. The answer is appended to the
  * ticket's handoff; a ticket that was waiting on it, and on nothing else, goes back on the queue (`requeueAnswered`). */
 export function answerAsk(
@@ -179,8 +194,7 @@ export function answerAsk(
   if (ask.ticket) {
     const t = getTicket(db, ask.ticket);
     if (t) {
-      const note = `${actor.replace(/^human:/, "").replace(/ via .*$/, "")} answered "${ask.question}": ${answer}`;
-      patchTicket(db, actor, t.id, { handoff: [t.handoff, note].filter(Boolean).join("\n\n") });
+      patchTicket(db, actor, t.id, { handoff: [t.handoff, answerNote(actor, ask.question, answer)].filter(Boolean).join("\n\n") });
     }
   }
   // Asks about pull requests act on the answer directly.

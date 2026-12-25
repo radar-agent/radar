@@ -130,7 +130,7 @@ A module that knows a task's kind can name it instead.
 | Column | What it counts |
 |---|---|
 | runs | Runs on this configuration that ended in the period |
-| handed back | Of the runs that handed their task back or failed, the percentage that handed it back. A run that was stopped, or put back on the queue without spending an attempt, counts neither way |
+| handed back | Of the runs that handed their task back or failed, the percentage that handed it back. A run counts neither way when it was stopped, put back on the queue without spending an attempt, or ended by something outside the model's work, such as a usage limit. A small model that runs past its time limit does count as failed |
 | tickets done | Of the tasks whose first run was on this configuration, how many are done |
 | rounds, step-backs | PR rounds and step-backs on those tasks |
 | tokens/run, min/run | The median run's tokens (every class, cache reads included) and minutes |

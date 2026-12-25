@@ -10,9 +10,10 @@ import { type ScoredRun, scoredRuns, ticketEventCounts } from "./data/runs.ts";
 /** A run handed its ticket back (to the person, or as done). */
 export const HANDED_BACK = new Set(["done", "review"]);
 /** A run failed: it ended so, its lease ran out, or it went back to the queue having spent an attempt. Any other end
- *  (stopped, requeued without cost, cancelled) counts neither way. */
-export const failed = (r: Pick<ScoredRun, "outcome" | "error">) =>
-  r.outcome === "failed" || r.outcome === "lease_expired" || Boolean(r.error);
+ *  (stopped, requeued without cost, cancelled, or ended by something outside its model's work, as a usage limit does)
+ *  counts neither way. */
+export const failed = (r: Pick<ScoredRun, "outcome" | "error" | "excused">) =>
+  !r.excused && (r.outcome === "failed" || r.outcome === "lease_expired" || Boolean(r.error));
 /** What happened to a ticket after its work, counted against the configuration that did its first run. */
 const TICKET_SIGNS = { rounds: "pr_round", stepBacks: "review_stepback", escalations: "escalated" } as const;
 

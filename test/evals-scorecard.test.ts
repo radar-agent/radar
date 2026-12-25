@@ -137,6 +137,21 @@ test("the scorecard folds runs per role × type × configuration: handed back, t
   assert.match(text, /docs\s+claude\/subscription\/opus@high\s+3\s+50%\s+0\/3\s+2\s+0\s+200k\s+\$1\.33\s+20/);
 });
 
+test("a run ended by a usage limit counts neither way; one past its time limit counts against its model", () => {
+  const release = (ticket: string, payload: object) =>
+    event(w.db, "agent:conductor", "released", ticket, { epoch: 1, to: "todo", attempts: 0, ...payload });
+  const at = (n: number) => ({ route: OPUS, at: T0 + n * 3600_000, minutes: 5, tokens: 1000 });
+  ran({ title: "docs: retries", ...at(0), outcome: "review" });
+  for (const n of [1, 2, 3])
+    release(ran({ title: `docs: backoff ${n}`, ...at(n), outcome: "failed" }), { error: "you've hit your limit", agentDown: true });
+  const handedBack = () => scorecard(w.db, 0).find((r) => r.route === OPUS)?.handedBack;
+  assert.equal(handedBack(), 1, "three usage limits say nothing about the model");
+  release(ran({ title: "docs: jitter", ...at(4), outcome: "failed" }), { error: "stopped: too long", agentDown: true, overTime: true });
+  assert.equal(handedBack(), 0.5);
+  release(ran({ title: "docs: timeouts", ...at(5), outcome: "failed" }), { error: "agent exited with code 1", attempts: 1 });
+  assert.equal(handedBack(), 1 / 3, "a crash of its own still counts");
+});
+
 test("evals taken out: no scorecard command and nothing about it in Radar's manual", () => {
   assert.equal(resolve(commands(), ["eval", "scorecard"])?.command.name, "eval scorecard");
   assert.match(operatingSection(w.home), /radar eval scorecard/);

@@ -167,7 +167,7 @@ radar tracker
 - `--moves tracker` means the tracker moves its own issues as pull requests move, and Radar only reads them. With `--moves radar`, the default, Radar moves them.
 - Anything you leave out keeps its current value. `--tracker none` takes the tracker off.
 
-A [workstream](/docs/automation/workstreams) might belong to a project of its own. Then set where its issues go with `--stream`. Its project and milestone win over the repo's, and its labels are added to the repo's. The team is always the repo's. Setting none of them takes the stream's setting off.
+A [workstream](/docs/automation/workstreams) might belong to a project of its own. Then set where its issues go with `--stream`. Its project and milestone win over the repo's, and its labels are added to the repo's. The team is always the repo's. Setting none of them takes the stream's setting off. The issues Radar already filed for the stream's open work move at once. To see which ones first, run `radar tracker place --all --dry-run`.
 
 Radar and you can set this. A worker can't.
 

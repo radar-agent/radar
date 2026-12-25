@@ -34,6 +34,8 @@ export type PrStatus = {
   asked?: boolean;
   awaits?: Awaits;
   rereview?: { reviewer: string; requested: boolean }[];
+  /** The next poll reads it in full again, whether or not it changed. */
+  readAgain?: boolean;
   viewer?: string;
 };
 

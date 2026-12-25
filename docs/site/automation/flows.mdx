@@ -149,6 +149,8 @@ A node can read what came before it. Titles, briefs and questions are **template
 
 An agent node's `outputs` name values its agent must hand back, each with a type (`text`, `number`, `bool`, `list`, …). Its brief asks for them as one JSON block. If they're missing, the node ends by `no-output`. A list of objects (`list<json>`) can name each object's `fields`, such as `{"type": "list<json>", "fields": ["title", "repo"]}`. The brief then asks for them, and a map over the list reads them as `{item.title}`.
 
+A map hands on `results`, a list with one object for each item. `index` is its place, from 1, and `exit` is how it ended. The outputs of the step that ended it sit beside them, at the same level. If that step handed on a `summary`, one result is `{"index": 1, "exit": "done", "summary": "…"}`.
+
 An agent node can file its task under another with `parent` (a template, such as `"{file-case.text}"`), and give it a `story` for people. Its tracker issue then sits under the parent's.
 
 Expressions are small on purpose. They have `and`, `or`, `not`, comparisons, `in` and arithmetic. They also have a short list of functions, such as `length`, `contains`, `matches`, `coalesce`, `if`, `join`, `sum` and `days`. `radar flow guide` lists them all. Expressions can't call anything outside the workflow. A value's type is `text`, `number`, `bool`, `json`, or a list of one, written `list<number>`. `radar flow types --values` lists every type, including those modules add.

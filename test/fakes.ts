@@ -1,6 +1,15 @@
 // Fakes shared by the tests and the incident replays: Forge as the PR follower sees it, and a pull request's snapshot;
 // the lead's tab as an agent's TUI, and the lead's harness process; and Herdr as Radar's launcher and pane sweep see it.
-import type { Forge, ForgeKind, MergeBuild, PollResult, PrRef, PrSnap } from "../src/forge/forge.ts";
+import {
+  type Check,
+  type Forge,
+  type ForgeKind,
+  type MergeBuild,
+  type PollResult,
+  type PrRef,
+  type PrSnap,
+  StillRunning,
+} from "../src/forge/forge.ts";
 import { GITHUB_CAPS, prKey } from "../src/forge/github/github.ts";
 import { HerdrError, type HerdrIO, type PaneInfo, type TabInfo, type WorkspaceInfo } from "../src/herdr/client.ts";
 import type { LeadIO } from "../src/lead/deliver.ts";
@@ -141,7 +150,11 @@ export class FakeGitHub implements Forge {
   reran: string[][] = [];
   /** The failed runs on each commit that `beyondSha` reruns find (a failure past the checks the read lists). */
   failedRuns = new Map<string, string[]>();
-  rerunFailed(_pr: PrRef, failed: { url: string | null }[], beyondSha?: string) {
+  /** Runs whose other jobs are still going: GitHub won't re-run their failed ones yet. */
+  stillGoing = new Set<string>();
+  rerunFailed(_pr: PrRef, failed: Check[], beyondSha?: string) {
+    const waiting = failed.filter((f) => this.stillGoing.has(/runs\/(\d+)/.exec(f.url ?? "")?.[1] ?? ""));
+    if (waiting.length) throw new StillRunning("the run is still going", [], waiting);
     const runs = failed.map((f) => /runs\/(\d+)/.exec(f.url ?? "")?.[1]).filter((x): x is string => !!x);
     for (const id of beyondSha ? (this.failedRuns.get(beyondSha) ?? []) : []) if (!runs.includes(id)) runs.push(id);
     this.reran.push(runs);

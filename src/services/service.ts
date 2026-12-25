@@ -172,8 +172,11 @@ export class ServiceError extends Error {
   override name = "ServiceError";
 }
 
-/** Whether an MCP tool reads, by its verb (get_issue, list-pages, search): the guess for a server that doesn't say. */
-export const verbReads = (tool: string) => /^(get|list|search|find|read|fetch|extract|query|view|show|describe)([-_]|$)/i.test(tool);
+const READ_VERBS = /^(get|list|search|find|read|fetch|extract|query|view|show|describe|retrieve|aggregate)$/i;
+
+/** Whether an MCP tool reads, by the verb it starts with, however its name joins its words (get_issue, list-pages,
+ *  ListIssues, getIssue, search): the guess for a server that doesn't say. */
+export const verbReads = (tool: string) => READ_VERBS.test(/^(?:[A-Z]?[a-z]+|[A-Z]+)(?=[-_A-Z]|$)/.exec(tool)?.[0] ?? "");
 
 /** News for the lead from a service (a send's outcome, a message for Radar): a `service_news` event the lead hears with
  *  the rest of its news (src/lead/wake.ts). */

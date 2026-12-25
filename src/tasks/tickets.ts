@@ -768,8 +768,18 @@ export type ReleaseOutcome =
   | { to: "cancelled"; handoff?: string }
   /** The work stopped: back to todo. With an error it's a failed attempt, unless the agent was down; `quick` says it
    *  died within seconds having spent nothing. `handedBack`: the run handed work back (the review gate ran on it).
-   *  `retryAt`: not before then, whatever else holds (a checkout its branch can't ready yet). */
-  | { to: "todo"; handoff?: string; error?: string; agentDown?: boolean; quick?: boolean; handedBack?: boolean; retryAt?: number };
+   *  `retryAt`: not before then, whatever else holds (a checkout its branch can't ready yet). `overTime`: its model ran
+   *  past its time limit, which counts against the model and not the ticket. */
+  | {
+      to: "todo";
+      handoff?: string;
+      error?: string;
+      agentDown?: boolean;
+      overTime?: boolean;
+      quick?: boolean;
+      handedBack?: boolean;
+      retryAt?: number;
+    };
 
 export type RetryPolicy = { maxAttempts: number; retryBaseMs: number };
 export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 3, retryBaseMs: 30_000 };
@@ -848,6 +858,7 @@ export function release(
       error,
       retry_at: deferUntil,
       ...(agentDown ? { agentDown } : {}),
+      ...(out.to === "todo" && out.overTime ? { overTime: true } : {}),
       ...(quick ? { quick } : {}),
       ...(handedBack ? { handedBack } : {}),
     });
