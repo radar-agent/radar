@@ -7,7 +7,7 @@ import { PlugBoard } from "@/components/plug-board";
 import { Replay } from "@/components/replay";
 import { VersionCompare } from "@/components/version-compare";
 import { baseOptions } from "@/lib/layout.shared";
-import { appName, githubUrl, siteUrl, tagline } from "@/lib/shared";
+import { appName, githubUrl, npmPackage, npmUrl, siteUrl, tagline } from "@/lib/shared";
 import type { Route } from "./+types/home";
 
 export function meta(_: Route.MetaArgs) {
@@ -25,7 +25,7 @@ export function meta(_: Route.MetaArgs) {
   ];
 }
 
-const INSTALL = "npm install -g radar-agent";
+const INSTALL = `npm install -g ${npmPackage}`;
 
 function CopyCommand() {
   const [copied, setCopied] = useState(false);
@@ -299,15 +299,21 @@ export default function Home() {
                 </Link>
                 <Link
                   to="/docs/concepts/how-radar-works"
-                  className="rounded-lg border border-radar-line px-5 py-2.5 text-sm font-medium text-[#e1e7e3] transition-colors hover:border-radar-green/60"
+                  className="rounded-lg border border-radar-line px-4 py-2.5 text-sm font-medium text-[#e1e7e3] transition-colors hover:border-radar-green/60"
                 >
                   How it works
                 </Link>
                 <a
                   href={githubUrl}
-                  className="rounded-lg border border-radar-line px-5 py-2.5 text-sm font-medium text-[#e1e7e3] transition-colors hover:border-radar-green/60"
+                  className="rounded-lg border border-radar-line px-4 py-2.5 text-sm font-medium text-[#e1e7e3] transition-colors hover:border-radar-green/60"
                 >
                   GitHub
+                </a>
+                <a
+                  href={npmUrl}
+                  className="rounded-lg border border-radar-line px-4 py-2.5 text-sm font-medium text-[#e1e7e3] transition-colors hover:border-radar-green/60"
+                >
+                  npm
                 </a>
               </div>
             </div>
@@ -487,6 +493,7 @@ export default function Home() {
             <span className="flex gap-5">
               <Link to="/docs">Docs</Link>
               <a href={githubUrl}>GitHub</a>
+              <a href={npmUrl}>npm</a>
               <Link to="/docs/changelog">Changelog</Link>
               <Link to="/docs/operating/running-radar#security">Security</Link>
             </span>

@@ -8,6 +8,8 @@
 
 <p align="center"><a href="https://radar-agent.dev"><b>radar-agent.dev</b></a> · <a href="https://radar-agent.dev/docs/quickstart">Quickstart</a> · <a href="https://radar-agent.dev/docs">Docs</a> · <a href="https://radar-agent.dev/docs/changelog">Changelog</a></p>
 
+<p align="center"><a href="https://www.npmjs.com/package/radar-agent"><img src="https://img.shields.io/npm/v/radar-agent?logo=npm&label=radar-agent&color=cb3837" alt="radar-agent on npm"></a></p>
+
 Describe the type of work you want Radar to do. Radar builds a custom workflow for you. Each step is configured for how you like to get things done, giving you control where you want it and automating the rest.
 
 Radar comes with a workflow for building software: agents write the code, other agents review it, and Radar follows each pull request until you merge it. You can add workflows for anything else, like answering customers, a weekly review or preparing a release. If there's a tool for it, a workflow can use it.

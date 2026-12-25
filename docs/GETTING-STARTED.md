@@ -39,7 +39,7 @@ npm install -g radar-agent
 radar init
 ```
 
-The npm package is called `radar-agent`, because `radar` was taken. The command is `radar`.
+The npm package is called [`radar-agent`](https://www.npmjs.com/package/radar-agent), because `radar` was taken. The command is `radar`.
 
 To run Radar from source instead, for example to work on Radar itself, clone it and link it. If you've never installed anything globally with pnpm, run `pnpm setup` once and open a new terminal first. That puts pnpm's global folder on your PATH.
 

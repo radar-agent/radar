@@ -14,6 +14,9 @@ export const gitConfig = {
   contentDir: "docs/site",
 };
 export const githubUrl = `https://github.com/${gitConfig.user}/${gitConfig.repo}`;
+/** The package people install; `radar` is the command it brings. */
+export const npmPackage = "radar-agent";
+export const npmUrl = `https://www.npmjs.com/package/${npmPackage}`;
 
 const getImageUrl = createGetUrl(docsImageRoute);
 
