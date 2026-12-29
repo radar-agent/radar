@@ -94,7 +94,7 @@ import { listStreams, StreamRoom } from "../tasks/streams.ts";
 import { claim, readyTickets, release, staleClaims, type Ticket, waitsForWorker } from "../tasks/tickets.ts";
 import { foldLead } from "../usage/lead.ts";
 import { clockTick } from "./clock.ts";
-import { runJobs } from "./jobs.ts";
+import { jobsEnded, runJobs, startJob } from "./jobs.ts";
 import { askLogin, settlePersonAsks } from "./person-asks.ts";
 import { prepareFirst } from "./small.ts";
 import { retryWaitingReviews } from "./steps.ts";
@@ -141,7 +141,7 @@ export type ConductorCtx = {
   available?: (h: HarnessName) => boolean;
   /** Tells the lead about news that needs its judgement (src/lead/wake.ts). */
   waker?: { tick(): Promise<unknown> };
-  /** Follows pull requests and files their rounds (src/prs/prs.ts). */
+  /** Follows pull requests and files their rounds (src/prs/follow.ts). */
   prWatcher?: { tick(): Promise<unknown> };
   /** The git hosts: asked whether a PR is still open before work tied to it starts (src/prs/closeout.ts). */
   gh?: Forge;
@@ -868,6 +868,9 @@ function leftoverProcessesSoon(c: ConductorCtx, now: number): void {
     .catch(() => {});
 }
 
+/** How long a stopping conductor waits for the jobs still running beside it. */
+const STOP_GRACE_MS = 10_000;
+
 /** Runs `tick` every cfg.tickMs until `signal` aborts. Logs a one-line summary whenever something happened. */
 export async function runConductor(c: ConductorCtx, signal: AbortSignal): Promise<void> {
   const startedAt = nowMs();
@@ -886,14 +889,15 @@ export async function runConductor(c: ConductorCtx, signal: AbortSignal): Promis
       if (before && seenConfig !== before) c.log.info("config.reloaded", "settings changed: using them from now on");
       writeHeartbeat(c.home, startedAt);
       const r = await tick(c);
-      await c.prWatcher?.tick().catch((e) => c.log.warn("pr.watch_failed", (e as Error).message));
-      await runJobs(c); // what modules add to the loop (src/conductor/jobs.ts)
+      // Beside the loop, which never waits on a git host or a service (src/conductor/jobs.ts).
+      void startJob(c, { name: "pr.watch", run: async () => void (await c.prWatcher?.tick()) });
+      void runJobs(c);
       try {
         foldLead(c); // Radar's own conversation into the usage ledger (src/usage/lead.ts), every few minutes
       } catch (e) {
         c.log.warn("usage.lead_fold_failed", (e as Error).message);
       }
-      await c.waker?.tick().catch((e) => c.log.warn("lead.wake_failed", (e as Error).message));
+      void startJob(c, { name: "lead.wake", run: async () => void (await c.waker?.tick()) });
       if (r.reaped.length || r.started.length || r.failed.length || r.closedTabs)
         c.log.info(
           "conductor.tick",
@@ -914,6 +918,7 @@ export async function runConductor(c: ConductorCtx, signal: AbortSignal): Promis
       );
     });
   }
+  await jobsEnded(STOP_GRACE_MS);
   clearHeartbeat(c.home);
   c.log.info("conductor.down", "stopped");
 }

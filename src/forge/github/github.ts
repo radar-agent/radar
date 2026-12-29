@@ -53,15 +53,18 @@ const LIGHT = `fragment L on PullRequest {
   reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } } } }
 }`;
 const CHECK =
-  "__typename ... on CheckRun { name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt }";
+  "__typename ... on CheckRun { id name conclusion status startedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt }";
+const PAGE = "pageInfo { hasNextPage endCursor }";
+const THREAD =
+  "id isResolved isOutdated path line comments(last: 6) { nodes { id author { __typename login } authorAssociation body url createdAt } }";
 const PR = `fragment PR on PullRequest {
   ...L
   changedFiles body
   labels(first: 30) { nodes { name } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage endCursor } nodes {
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { ${PAGE} nodes {
     ${CHECK} } } } } } }
-  reviewThreads(first: 100) { nodes { id isResolved isOutdated path line comments(last: 6) { nodes { id author { __typename login } authorAssociation body url createdAt } } } }
-  reviews(last: 10) { nodes { id author { __typename login } authorAssociation state body submittedAt commit { oid } } }
+  reviewThreads(first: 100) { ${PAGE} nodes { ${THREAD} } }
+  reviews(last: 50) { nodes { id author { __typename login } authorAssociation state body submittedAt commit { oid } } }
 }
 ${LIGHT}`;
 
@@ -137,15 +140,46 @@ export const detailQuery = (prs: PrRef[], queue = true) => {
   return `query {\n  ${prs.map(pr).join("\n  ")}\n}\n${PR}`;
 };
 
-/** The most pages of 100 checks a full read goes through. */
-export const CHECK_PAGES = 10;
-/** One more page of the checks on a PR's head, after the full read's 100. */
-export const checksQuery = (pr: PrRef, after: string) => {
-  const n = Math.trunc(pr.number);
-  return `query { repository(owner: ${str(pr.owner)}, name: ${str(pr.name)}) { pullRequest(number: ${n}) { headRefOid
-  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: ${str(after)}) { pageInfo { hasNextPage endCursor } nodes {
-    ${CHECK} ... on CheckRun { isRequired(pullRequestNumber: ${n}) } ... on StatusContext { isRequired(pullRequestNumber: ${n}) } } } } } } } } } }`;
+/** One of GitHub's paged lists. */
+type Connection = { pageInfo?: { hasNextPage: boolean; endCursor: string | null }; nodes: Node[] } | null | undefined;
+/** The most pages of 100 any of these lists is read through. */
+export const PAGES = 10;
+/** Reads the rest of a list into its first page, asking `next` for each page after a cursor. A list that couldn't be
+ *  read whole (past PAGES, or a page that isn't there) still says `hasNextPage`: no verdict may rest on it. */
+function readRest(first: Connection, next: (after: string) => Connection): void {
+  for (let page = 1; page < PAGES && first?.pageInfo?.hasNextPage && first.pageInfo.endCursor; page++) {
+    const more = next(first.pageInfo.endCursor);
+    if (!more) return;
+    first.nodes.push(...more.nodes);
+    first.pageInfo = more.pageInfo;
+  }
+}
+const whole = (c: Connection): boolean => !c?.pageInfo?.hasNextPage;
+
+type RepoRef = { owner: string; name: string };
+/** One page of what a commit's list holds. A commit's checks don't move to another commit, as a PR's head does. */
+const commitQuery = (r: RepoRef, sha: string, fields: string) =>
+  `query { repository(owner: ${str(r.owner)}, name: ${str(r.name)}) { object(oid: ${str(sha)}) { ... on Commit { ${fields} } } } }`;
+const from = (after: string | null) => `first: 100${after ? `, after: ${str(after)}` : ""}`;
+/** A page of a commit's checks; with `pr`, whether that PR needs each. */
+const contextsOf = (after: string | null, pr?: number) => {
+  const required = pr === undefined ? "" : `isRequired(pullRequestNumber: ${Math.trunc(pr)})`;
+  return `statusCheckRollup { contexts(${from(after)}) { ${PAGE} nodes { ${CHECK}${
+    required ? ` ... on CheckRun { ${required} } ... on StatusContext { ${required} }` : ""
+  } } } }`;
 };
+/** A page of the workflow runs on a commit (a check suite each; an app's own suite has no run). */
+const suitesOf = (after: string | null) =>
+  `checkSuites(${from(after)}) { ${PAGE} nodes { status conclusion createdAt workflowRun { event url workflow { name } } } }`;
+/** What GitHub says of failed check runs beyond that they failed. */
+const failuresQuery = (ids: string[]) =>
+  `query { nodes(ids: [${ids.map(str).join(", ")}]) { ... on CheckRun { id title summary steps(first: 50) { nodes { name conclusion } } annotations(first: 20) { nodes { message } } } } }`;
+/** How many failed check runs are asked about at a time. */
+const FAILURE_BATCH = 25;
+
+/** One more page of a PR's review threads. */
+const threadsQuery = (pr: string, after: string) =>
+  `query { node(id: ${str(pr)}) { ... on PullRequest { reviewThreads(${from(after)}) { ${PAGE} nodes { ${THREAD} } } } } }`;
 
 /** GitHub's reason for taking a PR out of its merge queue, in Radar's words. */
 export function queueReason(reason: unknown): QueueRemoval["reason"] {
@@ -162,24 +196,6 @@ export function removalOf(n: Node): Omit<QueueRemoval, "checks"> | null {
   const committed = n.commits?.nodes?.[0]?.commit?.committedDate;
   if (committed && at(committed) > at(e.createdAt)) return null;
   return { at: e.createdAt, reason: queueReason(e.reason), head: n.headRefOid };
-}
-
-/** A merge group's check runs, as the REST API lists them, as Checks: each failure with what its output says. */
-export function groupChecksOf(runs: Node[]): Check[] {
-  const said = new Map<string, string>();
-  for (const r of runs) {
-    const s = [r.output?.title, r.output?.summary].filter((x) => typeof x === "string" && x.trim()).join(": ");
-    if (s && r.name) said.set(r.name, s);
-  }
-  const nodes = runs.map((r) => ({
-    __typename: "CheckRun",
-    name: r.name,
-    status: String(r.status ?? "").toUpperCase(),
-    conclusion: r.conclusion ? String(r.conclusion).toUpperCase() : null,
-    startedAt: r.started_at ?? null,
-    detailsUrl: r.html_url ?? r.details_url ?? null,
-  }));
-  return checksOf(nodes).map((c) => (c.state === "fail" && said.has(c.name) ? { ...c, summary: said.get(c.name) } : c));
 }
 
 /** GitHub didn't answer in time: its gateway's 502 or 504, a body cut off, or its own "timeout" error. Asking for less
@@ -250,25 +266,62 @@ export function checksOf(contexts: Node[]): Check[] {
   return [...newest.values()].map((n) => {
     const state = checkState(n);
     const infra = state === "fail" ? infraOf(n) : null;
+    const said = state === "fail" ? [n.title, n.summary].filter((x) => typeof x === "string" && x.trim()).join(": ") : "";
     return {
       name: name(n),
       state,
       url: n.detailsUrl ?? n.targetUrl ?? null,
       ...(typeof n.isRequired === "boolean" ? { required: n.isRequired } : {}),
       ...(infra ? { infra } : {}),
+      ...(said ? { summary: said.slice(0, SUMMARY_MAX) } : {}),
     };
   });
+}
+/** How much of what a failed check says is kept. */
+const SUMMARY_MAX = 1000;
+
+/** The events whose workflow runs are the build of a commit on its base. The rest (a schedule, a comment) only run on
+ *  whatever the base's newest commit is. */
+const BUILD_EVENTS = ["push", "merge_group"];
+/** A commit's build: its checks, and the workflow runs its checks don't tell of. A run with jobs still to start, or
+ *  cancelled before they did, is pending, whatever the jobs so far or another event's run of the same workflow say; a
+ *  run that failed with no failing job listed (it never started) is a failure. */
+export function buildChecks(contexts: Node[], suites: Node[]): Check[] {
+  const checks = checksOf(contexts);
+  const red = checks.some((c) => c.state === "fail");
+  const runs = checksOf(
+    suites.flatMap((s) =>
+      BUILD_EVENTS.includes(s.workflowRun?.event)
+        ? [
+            {
+              __typename: "CheckRun",
+              name: `${s.workflowRun.workflow?.name ?? "workflow"} (${s.workflowRun.event})`,
+              status: s.status,
+              conclusion: s.conclusion,
+              startedAt: s.createdAt,
+              detailsUrl: s.workflowRun.url,
+            },
+          ]
+        : [],
+    ),
+  );
+  return [...checks, ...runs.filter((r) => r.state === "pending" || (r.state === "fail" && !red))];
 }
 
 /** Steps of an Actions job that check the code out or set the runner up: a failure there (a clone that exits 128, a
  *  toolchain download that times out) is the runner's, not the code's. */
 const SETUP_STEP = /^(set up job|initialize containers|run actions\/checkout|checkout|run actions\/setup-|set up )/i;
 
-/** Why a failed check run is the runner's, from what GitHub says of it: it never started, or its first failed step
- *  checks the code out or sets the runner up. Null for any other failure, and when the read has no steps. */
+/** What GitHub notes on a job whose runner went away, or that never got one. */
+const RUNNER_LOST = /lost communication with the server|runner has received a shutdown signal|^the job was not started/i;
+
+/** Why a failed check run is the runner's, from what GitHub says of it (failuresQuery): it never started, its runner
+ *  was lost, or its first failed step checks the code out or sets the runner up. Null for any other failure. */
 function infraOf(n: Node): string | null {
   if (n.__typename !== "CheckRun") return null;
   if (n.conclusion === "STARTUP_FAILURE") return "the run never started (a startup failure)";
+  const lost = (n.annotations?.nodes ?? []).map((a: Node) => String(a?.message ?? "")).find((m: string) => RUNNER_LOST.test(m));
+  if (lost) return `its runner was lost ("${lost.split("\n")[0]?.slice(0, 160)}")`;
   const failed = (n.steps?.nodes ?? []).find((s: Node) => s?.conclusion === "FAILURE");
   return failed && SETUP_STEP.test(String(failed.name ?? "")) ? `it failed at "${failed.name}", before any of the code ran` : null;
 }
@@ -537,8 +590,23 @@ export class GhCli implements Forge {
         return this.aliased(detailQuery(chunk, false), chunk.length);
       }
     };
-    return inBatches(prs, DETAIL_BATCH, read).map((n) => {
-      this.restOfChecks(n);
+    const nodes = inBatches(prs, DETAIL_BATCH, read);
+    for (const n of nodes) {
+      readRest(n.reviewThreads, (after) => this.graphql(threadsQuery(n.id, after)).node?.reviewThreads);
+      // Checks that can't be read stay unlisted (`moreChecks`): the overall state still says when one fails.
+      try {
+        const repo = { owner: n.repository.owner.login, name: n.repository.name };
+        this.restOfChecks(repo, n.headRefOid, n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts, n.number);
+      } catch (e) {
+        if (!(e instanceof GitHubError)) throw e;
+      }
+    }
+    try {
+      this.explain(nodes.flatMap((n) => n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []));
+    } catch (e) {
+      if (!(e instanceof GitHubError)) throw e;
+    }
+    return nodes.map((n) => {
       const snap = toSnap(n);
       const removed = removalOf(n);
       if (!removed) return snap;
@@ -547,24 +615,19 @@ export class GhCli implements Forge {
     });
   }
 
-  /** Reads the checks past a full read's first 100 into it, so what each says is known. What can't be read (GitHub
-   *  didn't answer, the head moved, or there are more than CHECK_PAGES pages) stays unlisted, as `moreChecks`. */
-  private restOfChecks(n: Node): void {
-    const contexts = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
-    const pr = { owner: n.repository?.owner?.login, name: n.repository?.name, number: n.number };
-    for (let page = 1; page < CHECK_PAGES && contexts?.pageInfo?.hasNextPage && contexts.pageInfo.endCursor; page++) {
-      let next: Node;
-      try {
-        next = this.graphql(checksQuery(pr, contexts.pageInfo.endCursor)).repository?.pullRequest;
-      } catch (e) {
-        if (e instanceof GitHubError) return;
-        throw e;
-      }
-      const more = next?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
-      if (!more || next.headRefOid !== n.headRefOid) return;
-      contexts.nodes.push(...more.nodes);
-      contexts.pageInfo = more.pageInfo;
-    }
+  /** Reads the rest of a commit's checks into its first page. */
+  private restOfChecks(repo: RepoRef, sha: string, contexts: Connection, pr?: number): void {
+    readRest(contexts, (after) => this.commit(repo, sha, contextsOf(after, pr))?.statusCheckRollup?.contexts);
+  }
+  private commit(repo: RepoRef, sha: string, fields: string): Node | undefined {
+    return this.graphql(commitQuery(repo, sha, fields)).repository?.object;
+  }
+  /** Adds what GitHub says of each failed check run to it: its output, its steps and its annotations, which only
+   *  failures are asked for. */
+  private explain(contexts: Node[]): void {
+    const failed = new Map(contexts.filter((n) => n.id && checkState(n) === "fail").map((n) => [n.id as string, n]));
+    for (const said of inBatches([...failed.keys()], FAILURE_BATCH, (ids) => (this.graphql(failuresQuery(ids)).nodes ?? []) as Node[]))
+      if (said?.id) Object.assign(failed.get(said.id) ?? {}, said);
   }
 
   /** Each removal's merge group checks, by PR and removal: read once. */
@@ -584,9 +647,10 @@ export class GhCli implements Forge {
         .sort((a, b) => at(b.created_at) - at(a.created_at));
       const sha = runs[0]?.head_sha as string | undefined;
       if (!sha) return [];
-      const checks = groupChecksOf(
-        (this.rest("GET", `${base}/commits/${sha}/check-runs?filter=latest&per_page=100`)?.check_runs ?? []) as Node[],
-      );
+      const contexts = this.commit(p, sha, contextsOf(null))?.statusCheckRollup?.contexts;
+      this.restOfChecks(p, sha, contexts);
+      this.explain(contexts?.nodes ?? []);
+      const checks = checksOf(contexts?.nodes ?? []);
       this.groups.set(key, checks);
       return checks;
     } catch {
@@ -604,14 +668,20 @@ export class GhCli implements Forge {
   }
 
   mergeBuild(pr: PrRef): MergeBuild | null {
-    const d = this.graphql(
-      `query($o: String!, $n: String!) { repository(owner: $o, name: $n) { pullRequest(number: ${Math.trunc(pr.number)}) { merged mergeCommit { oid statusCheckRollup { contexts(first: 50) { nodes {
-    __typename ... on CheckRun { name conclusion status startedAt detailsUrl steps(first: 30) { nodes { name conclusion } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } }`,
+    const p = this.graphql(
+      `query($o: String!, $n: String!) { repository(owner: $o, name: $n) { pullRequest(number: ${Math.trunc(pr.number)}) { merged mergeCommit { oid ${contextsOf(null)} ${suitesOf(null)} } } } }`,
       { o: pr.owner, n: pr.name },
-    );
-    const p = d.repository?.pullRequest;
+    ).repository?.pullRequest;
     const sha = p?.merged ? (p.mergeCommit?.oid as string | undefined) : undefined;
-    return sha ? { sha, checks: checksOf(p.mergeCommit?.statusCheckRollup?.contexts?.nodes ?? []) } : null;
+    if (!sha) return null;
+    const contexts: Connection = p.mergeCommit.statusCheckRollup?.contexts;
+    const suites: Connection = p.mergeCommit.checkSuites;
+    this.restOfChecks(pr, sha, contexts);
+    readRest(suites, (after) => this.commit(pr, sha, suitesOf(after))?.checkSuites);
+    this.explain(contexts?.nodes ?? []);
+    const checks = buildChecks(contexts?.nodes ?? [], suites?.nodes ?? []);
+    if (!whole(contexts) || !whole(suites)) checks.push({ name: "checks past those Radar could read", state: "pending", url: null });
+    return { sha, checks };
   }
 
   reply(threadId: string, body: string) {

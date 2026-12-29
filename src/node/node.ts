@@ -64,7 +64,7 @@ export function nodeOffers(d: Discovery): NodeOffers {
   return { harnesses: d.harnesses.filter((h) => h.installed).map((h) => h.name), connections };
 }
 
-import { doneRequest, LEAD_DECIDES } from "../conductor/handback.ts";
+import { doneRequest } from "../conductor/handback.ts";
 import { runAgent, type WorkerCtx } from "../conductor/worker.ts";
 import type { Beat, RunEnd, StartInfo, WorkerApi } from "../conductor/worker-api.ts";
 import type { Ledger } from "../harness/harness.ts";
@@ -80,7 +80,7 @@ import { freeCheckouts, heldComposeProjects, lease, releaseSlot, slotOfTicket } 
 import type { Repo } from "../pool/repos.ts";
 import { mergeSteps, sweepCompose } from "../pool/steps.ts";
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
-import { getTicket, type Ticket } from "../tasks/tickets.ts";
+import { getTicket, PROPOSALS, type Ticket } from "../tasks/tickets.ts";
 import type { LiveSnapshot } from "../usage/live-context.ts";
 import type { Assignment } from "./assign.ts";
 import { salvageRef, startRefName } from "./assign.ts";
@@ -808,7 +808,7 @@ export async function forwardCli(argv: string[], c: WorkerCtx | null): Promise<n
       // As `radar done` reads it (doneRequest): a code hand-back goes to review unless --status says otherwise, and the
       // lead decides an already-done or a proposal before anything is checked.
       const req = doneRequest(c.db, parse(argv.slice(1)));
-      const wantsReview = !("why" in req) && req.to === "review" && !(req.outcome && LEAD_DECIDES.includes(req.outcome));
+      const wantsReview = !("why" in req) && req.to === "review" && !PROPOSALS.includes(req.outcome ?? "");
       if (wantsReview && g("status", "--porcelain", "--untracked-files=normal").stdout.trim()) {
         process.stderr.write(
           "radar: not ready to hand back: there are uncommitted changes: commit what belongs in the change, and remove the rest\n",

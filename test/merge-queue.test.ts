@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import type { PrSnap, QueueRemoval } from "../src/forge/forge.ts";
-import { detailQuery, GhCli, GitHubError, groupChecksOf, queueReason, removalOf } from "../src/forge/github/github.ts";
+import { detailQuery, GhCli, GitHubError, queueReason, removalOf } from "../src/forge/github/github.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { setClock } from "../src/lib/time.ts";
 import { addRepo } from "../src/pool/pool.ts";
@@ -69,30 +69,7 @@ test("GitHub: the queue's latest event taking the PR out, on the head it tested,
   assert.doesNotMatch(detailQuery([{ owner: "acme", name: "app", number: 1 }], false), /MERGE_QUEUE/);
 });
 
-test("GitHub: a merge group's check runs, each failure with what its output says", () => {
-  const checks = groupChecksOf([
-    {
-      name: "lockfile",
-      status: "completed",
-      conclusion: "failure",
-      started_at: "2026-12-18T09:05:00Z",
-      html_url: "https://github.com/acme/app/actions/runs/9/job/1",
-      output: { title: "Process completed with exit code 1", summary: "pnpm-lock.yaml is not up to date" },
-    },
-    { name: "test", status: "completed", conclusion: "success", started_at: "2026-12-18T09:05:00Z", html_url: "u", output: {} },
-  ]);
-  assert.deepEqual(checks, [
-    {
-      name: "lockfile",
-      state: "fail",
-      url: "https://github.com/acme/app/actions/runs/9/job/1",
-      summary: "Process completed with exit code 1: pnpm-lock.yaml is not up to date",
-    },
-    { name: "test", state: "pass", url: "u" },
-  ]);
-});
-
-/** GitHub answering the full read and the merge group's REST reads. `queues: false`: a server without merge queues. */
+/** GitHub answering the full read, the merge group's runs (REST) and its commit's checks. `queues: false`: a server without merge queues. */
 class Fake extends GhCli {
   rests: string[] = [];
   graphqls = 0;
@@ -103,6 +80,14 @@ class Fake extends GhCli {
   }
   protected override graphql(query: string): Node {
     this.graphqls++;
+    if (query.includes('object(oid: "group1")')) {
+      const nodes = [
+        { __typename: "CheckRun", id: "CR_1", name: "lockfile", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "j1" },
+        { __typename: "CheckRun", id: "CR_2", name: "test", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "j2" },
+      ];
+      return { repository: { object: { statusCheckRollup: { contexts: { nodes } } } } };
+    }
+    if (query.includes("nodes(ids:")) return { nodes: [{ id: "CR_1", title: "exit code 1", summary: "lockfile out of date" }] };
     if (!this.queues2 && /MERGE_QUEUE/.test(query))
       throw new GitHubError("GitHub: Argument 'itemTypes' on Field 'timelineItems' has an invalid value (ADDED_TO_MERGE_QUEUE_EVENT)");
     return { t0: { pullRequest: this.queues2 ? pr() : pr({ queueEvents: undefined }) } };
@@ -117,12 +102,6 @@ class Fake extends GhCli {
           { head_branch: "gh-readonly-queue/main/pr-1-ddd", head_sha: "after", created_at: "2026-12-18T09:40:00Z" },
         ],
       };
-    if (path.includes("/commits/group1/check-runs"))
-      return {
-        check_runs: [
-          { name: "lockfile", status: "completed", conclusion: "failure", html_url: "j1", output: { summary: "lockfile out of date" } },
-        ],
-      };
     throw new Error(`unexpected ${path}`);
   }
 }
@@ -134,14 +113,14 @@ test("GitHub: the full read carries the removal with its merge group's failing j
     at: "2026-12-18T09:12:00Z",
     reason: "failed_checks",
     head: "aaa111",
-    checks: [{ name: "lockfile", state: "fail", url: "j1", summary: "lockfile out of date" }],
+    checks: [
+      { name: "lockfile", state: "fail", url: "j1", summary: "exit code 1: lockfile out of date" },
+      { name: "test", state: "pass", url: "j2" },
+    ],
   });
-  assert.deepEqual(gh.rests, [
-    "GET repos/acme/app/actions/runs?event=merge_group&per_page=100",
-    "GET repos/acme/app/commits/group1/check-runs?filter=latest&per_page=100",
-  ]);
+  assert.deepEqual(gh.rests, ["GET repos/acme/app/actions/runs?event=merge_group&per_page=100"]);
   gh.details([{ owner: "acme", name: "app", number: 1 }]);
-  assert.equal(gh.rests.length, 2, "the same removal's jobs aren't read again");
+  assert.equal(gh.rests.length, 1, "the same removal's jobs aren't read again");
 });
 
 test("GitHub: a server without merge queues is read without them", () => {

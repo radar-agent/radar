@@ -48,9 +48,8 @@ import type { Logger } from "../lib/log.ts";
 import { local, nowMs } from "../lib/time.ts";
 import { type Autonomy, approved, autonomyOf, type Hold, holdOf, holdOverdue, holdText, queuedBy } from "./autonomy.ts";
 import { filePlanPass, lastPlan, openPlanPass } from "./planpass.ts";
-import { isProposal } from "./proposals.ts";
 import { GENERAL, listStreams, type Stream, streamOf } from "./streams.ts";
-import { isLead, readyTickets } from "./tickets.ts";
+import { isLead, isProposal, readyTickets } from "./tickets.ts";
 
 /** How long a stream has nothing going before it's news. */
 export const STARVED_MS = 10 * 60_000;

@@ -13,7 +13,7 @@ import { remindedSince } from "../data/queries/lead.ts";
 import { listAsks } from "../inbox/asks.ts";
 import { nowMs } from "../lib/time.ts";
 import { STAGE } from "../tasks/stages.ts";
-import { listTickets } from "../tasks/tickets.ts";
+import { isProposal, listTickets, PROPOSALS } from "../tasks/tickets.ts";
 
 /** How long a decision waits before the lead is reminded of it. */
 export const PENDING_MS = 15 * 60_000;
@@ -28,20 +28,16 @@ export function leadPending(db: Db): Pending[] {
     (a): Pending => ({ kind: "ask", id: a.id, since: a.created_at, text: `${a.id}${a.ticket ? ` (${a.ticket})` : ""}: ${a.question}` }),
   );
   const review = listTickets(db, { status: ["review", "backlog"] });
-  const proposals = review
-    .filter((t) => t.status === "review" && (t.outcome === "propose" || t.outcome === "already-done"))
-    .map(
-      (t): Pending => ({
-        kind: "proposal",
-        id: t.id,
-        since: t.updated_at,
-        text: `${t.id}${t.stage === STAGE.stepback ? " (step-back)" : ""} ${t.outcome === "already-done" ? "says it's already done" : "proposes a change"}: ${t.title}`,
-      }),
-    );
+  const proposals = review.filter(isProposal).map(
+    (t): Pending => ({
+      kind: "proposal",
+      id: t.id,
+      since: t.updated_at,
+      text: `${t.id}${t.stage === STAGE.stepback ? " (step-back)" : ""} ${t.outcome === "already-done" ? "says it's already done" : "proposes a change"}: ${t.title}`,
+    }),
+  );
   const yours = review
-    .filter(
-      (t) => t.assignee === "lead" && (t.status === "review" || t.last_error) && t.outcome !== "propose" && t.outcome !== "already-done",
-    )
+    .filter((t) => t.assignee === "lead" && (t.status === "review" || t.last_error) && !PROPOSALS.includes(t.outcome ?? ""))
     .map((t): Pending => ({ kind: "yours", id: t.id, since: t.updated_at, text: `${t.id} (${t.status}), assigned to you: ${t.title}` }));
   return [...asks, ...proposals, ...yours].sort((a, b) => a.since - b.since);
 }

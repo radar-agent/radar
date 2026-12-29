@@ -192,18 +192,24 @@ const toolRow = (t: TelemetryTool, reqs: LedgerRequest[]): LedgerTool => ({
   resultTokens: t.resultTokens ?? 0,
 });
 
-/** A ledger read from a transcript, completed by telemetry: the requests telemetry has and the transcript doesn't
- *  (matched by request id) are added, a tool's own model calls under the tool call that made them, and everything is
- *  numbered again by when it started. The transcript's rows keep their detail (categories, output split, tool calls);
- *  telemetry only adds. A request with no id can't be matched, so none is added for it. */
+/** A ledger read from a transcript, completed by telemetry. A request both have (matched by request id) takes
+ *  telemetry's token counts: telemetry reports it once it's over, while a transcript can keep the counts it opened
+ *  with. The transcript's rows keep the rest of their detail (categories, output split, tool calls). A request only
+ *  telemetry has is added, a tool's own model calls under the tool call that made them, and everything is numbered
+ *  again by when it started. A request with no id can't be matched, so none is added for it. */
 export function mergeTelemetry(base: Ledger, records: TelemetryRecord[]): Ledger {
   const known = new Set(base.requests.map((r) => r.id).filter(Boolean));
   const tools = records.filter((r): r is TelemetryTool => r.kind === "tool");
-  const extra = records
-    .filter((r): r is TelemetryRequest => r.kind === "request" && r.id != null && !known.has(r.id))
+  const reported = new Map(records.flatMap((r) => (r.kind === "request" && r.id != null ? [[r.id, r] as const] : [])));
+  const counted = base.requests.map((r) => {
+    const t = r.id ? reported.get(r.id) : undefined;
+    return t ? { ...r, input: t.input, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite, output: t.output } : r;
+  });
+  const extra = [...reported.values()]
+    .filter((r) => !known.has(r.id))
     .map((r) => ({ ...asRequest(r), parentTool: r.parentTool ?? runningTool(tools, r.at, r.ms)?.id ?? null, seq: 0 }));
-  if (!extra.length) return base;
-  const all = [...base.requests.map((r) => ({ r, old: r.seq as number | null })), ...extra.map((r) => ({ r, old: null }))].sort(
+  if (!extra.length) return { ...base, requests: counted };
+  const all = [...counted.map((r) => ({ r, old: r.seq as number | null })), ...extra.map((r) => ({ r, old: null }))].sort(
     (a, b) => a.r.at - b.r.at,
   );
   const seqOf = new Map<number, number>();

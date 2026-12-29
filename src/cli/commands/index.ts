@@ -105,6 +105,7 @@ import prCreate from "./pr/create.ts";
 import prDiff from "./pr/diff.ts";
 import prDrop from "./pr/drop.ts";
 import prEdit from "./pr/edit.ts";
+import prFollow from "./pr/follow.ts";
 import prLabel from "./pr/label.ts";
 import prList from "./pr/list.ts";
 import prOrder from "./pr/order.ts";
@@ -339,6 +340,7 @@ export const COMMANDS: Command[] = [
   prShow,
   prSkip,
   prSync,
+  prFollow,
   prTakeover,
   proposal,
   proposalAccept,

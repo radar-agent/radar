@@ -20,7 +20,7 @@ import { first, NEWS } from "../lead/wake.ts";
 import { DEFAULT_DIRS } from "../lib/layers.ts";
 import type { Module } from "../lib/modules.ts";
 import { nowMs } from "../lib/time.ts";
-import { PR_OPENING } from "../prs/prs.ts";
+import { PR_GAPS, PR_OPENING } from "../prs/prs.ts";
 import { TICKET_FACTS } from "../resources/registry.ts";
 import { getTicket } from "../tasks/tickets.ts";
 import { HELP, NEW_OPTIONS, TRACKER_COMMANDS } from "./cli.ts";
@@ -33,6 +33,7 @@ import {
   keyInTitle,
   keysIn,
   linkedContext,
+  prsWithoutIssue,
   prText,
   repoTracker,
   ticketsWithoutIssue,
@@ -69,6 +70,7 @@ export default {
     HELP_SECTIONS.add(HELP);
     NEW_TICKET_OPTIONS.add(NEW_OPTIONS);
     PR_OPENING.add(prText);
+    PR_GAPS.add((c, rows) => prsWithoutIssue(c.db, rows));
     TICKET_FACTS.add((c, t) => issueFacts(c.db, t));
     TICKET_CONTEXT.add(linkedContext);
     INVARIANT_RULES.add(...TRACKER_INVARIANTS);

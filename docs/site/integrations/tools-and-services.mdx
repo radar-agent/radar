@@ -196,6 +196,14 @@ Radar fetches the token each time it installs dependencies. That happens when a 
 
 `radar now` checks every repo's `.npmrc` against these. It names any registry with no credentials before an install fails on it. `radar registry list` shows them, and `radar registry remove <host>` forgets one. [Worker machines](/docs/scaling/worker-machine) need nothing set up. Their installs go through the hub, which adds its own token.
 
+**Image builds.** A Docker build runs its own install, so it needs the token too. An agent asks for it by the name the build reads:
+
+```sh
+radar deps --env GITHUB_TOKEN=npm.pkg.github.com -- docker build --secret id=github_token,env=GITHUB_TOKEN .
+```
+
+Radar sets `GITHUB_TOKEN` to that registry's token for this one command, and hides it in the output. A package manager's script that runs the build works too (`-- pnpm docker:build`). Give the registry a token that can only read packages, since the build can use it for anything the token allows. This works on the computer Radar runs on. A worker machine holds no tokens, so it can't do this.
+
 `radar registry` covers only npm-style registries: npm, pnpm, yarn and bun.
 
 ## Next

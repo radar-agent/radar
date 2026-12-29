@@ -27,7 +27,7 @@ export const JOB_TABS = point<string>("job-tabs");
 export type SessionOpts = { home: Home; cfg: Config; log: Logger; radarCmd: string; env: Record<string, string> };
 
 /** The tabs Radar keeps in its workspace, and what each runs. The conductor, the web UI's server and the hub start again
- *  when they stop for new code (restartLoop, src/lib/restart.ts). `hub`: worker machines are set up (src/node/), so the
+ *  when they stop for new code, crash or are killed (restartLoop, src/lib/restart.ts). `hub`: worker machines are set up (src/node/), so the
  *  hub they reach runs too. */
 export const SESSION_TABS = (radar: string, o: { hub?: boolean } = {}) => [
   { label: "radar", command: `${radar} lead` },

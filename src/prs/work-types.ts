@@ -7,7 +7,7 @@ import * as prsTable from "../data/tables/prs.ts";
 import * as ticketsTable from "../data/tables/tickets.ts";
 import { point } from "../lib/modules.ts";
 import { stageWork } from "../tasks/stages.ts";
-import { blockersOf } from "../tasks/tickets.ts";
+import { blockersOf, isAsking, isProposal } from "../tasks/tickets.ts";
 import { prStates, prStatus } from "./prs.ts";
 
 /** One state. `ends`: the work is over once it's in it (it never leaves on its own). */
@@ -27,8 +27,6 @@ export type WorkType = {
 
 /** Work types a module adds. Its id and every state id must be new: one that repeats a core type's is ignored. */
 export const WORK_TYPES = point<WorkType>("work-types");
-
-const REVIEW_PENDING = ["already-done", "propose"];
 
 export const TICKET_WORK: WorkType = {
   id: "ticket",
@@ -52,8 +50,7 @@ export const TICKET_WORK: WorkType = {
     if (t.status === "backlog") return ["parked"];
     if (t.status === "todo") return [blockersOf(db, id).length ? "blocked" : "queued"];
     if (t.status === "in_progress") return [t.claimed_by ? "running" : t.wants_worker ? "queued" : "in-run"];
-    if (t.status === "review")
-      return [t.outcome === "asked" ? "asked" : REVIEW_PENDING.includes(t.outcome ?? "") ? "proposal" : "handed-back"];
+    if (t.status === "review") return [isAsking(t) ? "asked" : isProposal(t) ? "proposal" : "handed-back"];
     return [t.status];
   },
 };

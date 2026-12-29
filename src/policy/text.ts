@@ -3,7 +3,7 @@
 // message is never read as one. What the shell itself runs inside text stays: `$(…)` and backticks outside single
 // quotes, and a heredoc whose delimiter is unquoted and expands.
 import { PROSE_FLAGS } from "../lib/argv.ts";
-import { segments, WRAPPERS } from "./shell.ts";
+import { programWords, segments, WRAPPERS } from "./shell.ts";
 
 /** Programs that take a heredoc as text to store: its body is data. */
 const TEXT_READERS = new Set(["cat", "tee"]);
@@ -372,17 +372,7 @@ export const withoutText = (cmd: string): string => readText(cmd).code;
  *  assignments and wrappers (`sudo`, `time`, `timeout 60`, `env`), with its directory dropped. Null when there's none. */
 export function program(cmd: string): string | null {
   for (const seg of segments(withoutText(cmd))) {
-    const words = seg
-      .replace(/^[({\s]+/, "")
-      .split(/\s+/)
-      .filter(Boolean);
-    while (words.length) {
-      const w = words[0] as string;
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || ["sudo", "time", "env", "nice", "exec", "command"].includes(w)) words.shift();
-      else if (w === "timeout") words.splice(0, /^\d/.test(words[1] ?? "") ? 2 : 1);
-      else break;
-    }
-    const first = words[0];
+    const [first] = programWords(seg);
     if (!first || first === "cd" || first === "pushd" || first === "popd" || first === "export" || first === "set") continue;
     return first.replace(/^.*\//, "") || null;
   }

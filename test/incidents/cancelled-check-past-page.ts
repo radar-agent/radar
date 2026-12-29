@@ -14,6 +14,7 @@ class ManyChecks extends GhCli {
     this.conclusions = conclusions;
   }
   protected override graphql(query: string): Node {
+    if (query.includes("nodes(ids:")) return { nodes: [] };
     const n = Number(/pullRequest\(number: (\d+)\)/.exec(query)?.[1]);
     const from = Number(/contexts\(first: 100, after: "c(\d+)"\)/.exec(query)?.[1] ?? 0);
     const nodes = this.conclusions.slice(from, from + 100).map((conclusion, i) => ({
@@ -25,6 +26,7 @@ class ManyChecks extends GhCli {
       detailsUrl: "https://github.com/acme/app/actions/runs/77/job/1",
     }));
     const pageInfo = { hasNextPage: from + 100 < this.conclusions.length, endCursor: `c${from + 100}` };
+    const commit = { statusCheckRollup: { state: "FAILURE", contexts: { pageInfo, nodes } } };
     const pullRequest = {
       id: `PR_${n}`,
       number: n,
@@ -41,9 +43,9 @@ class ManyChecks extends GhCli {
       reviewDecision: null,
       changedFiles: 2,
       repository: { name: "app", owner: { login: "acme" } },
-      commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { pageInfo, nodes } } } }] },
+      commits: { nodes: [{ commit }] },
     };
-    return { t0: { pullRequest }, repository: { pullRequest } };
+    return { t0: { pullRequest }, repository: { pullRequest, object: commit } };
   }
 }
 

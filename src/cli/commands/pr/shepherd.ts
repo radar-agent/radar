@@ -1,7 +1,7 @@
 // `radar pr shepherd on|off <o/r#n|url>... | --all [--repo R] [--on reviews,checks,conflicts,behind|default]`: spend workers
 // on PRs' rounds, or only watch them; with --on, what starts a round on them.
 import { parsePrRef, prKey } from "../../../forge/forge.ts";
-import { setShepherd, setShepherdOn } from "../../../prs/prs.ts";
+import { prGaps, setShepherd, setShepherdOn } from "../../../prs/prs.ts";
 import { bool, flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";
@@ -45,6 +45,7 @@ export default defineCommand({
               : `Rounds already started on ${triggers} for every PR named.`,
           ]
         : []),
+      ...prGaps(c.db, r.changed),
     ];
     return out(lines.join("\n"));
   },

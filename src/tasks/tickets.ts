@@ -335,6 +335,18 @@ export const working = (t: { status: string; claimed_by?: string | null }): bool
 export const waitsForWorker = (t: { status: string; claimed_by?: string | null; wants_worker?: number }): boolean =>
   t.status === "todo" || (runHeld(t) && Boolean(t.wants_worker));
 
+/** Outcomes the lead decides on before anything else happens to the ticket (src/tasks/proposals.ts). */
+export const PROPOSALS: readonly string[] = ["already-done", "propose"];
+type HandedBack = Pick<Ticket, "status" | "outcome">;
+/** Whether it's a worker's proposal waiting on the lead's decision. */
+export const isProposal = (t: HandedBack): boolean => t.status === "review" && PROPOSALS.includes(t.outcome ?? "");
+/** Whether its worker stopped to ask, and waits for the answers. */
+export const isAsking = (t: HandedBack): boolean => t.status === "review" && t.outcome === "asked";
+/** Outcomes that leave a ticket to someone else's decision or answer: until it's in, nothing queues the ticket again or
+ *  closes it. */
+export const UNDECIDED: readonly string[] = ["asked", ...PROPOSALS];
+export const awaitsDecision = (t: HandedBack): boolean => t.status === "review" && UNDECIDED.includes(t.outcome ?? "");
+
 function setStatusIn(db: Db, actor: Actor, id: string, to: Status, o: StatusOpts = {}): Ticket {
   const t = mustGet(db, id);
   if (t.status === to) return t;

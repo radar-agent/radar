@@ -4,6 +4,20 @@
 import { type Static, Type } from "typebox";
 import { type Db, stmt } from "../db.ts";
 import { Nullable } from "../table.ts";
+import * as jobRuns from "../tables/job-runs.ts";
+
+/** When the PR follower last read the git hosts, and why its latest try failed, if it did (then every PR shown is as old
+ *  as `at`). `note`: what the last good read said of itself (src/prs/follow.ts). */
+export function lastPoll(db: Db): { at: number | null; note: string | null; failed: { at: number; why: string } | null } {
+  const last = (status: string) => jobRuns.find(db, { job: "pr-poll", status }, { order: [["at", "desc"]] });
+  const ok = last("ok");
+  const bad = last("error");
+  return {
+    at: ok?.at ?? null,
+    note: ok?.note ?? null,
+    failed: bad && bad.at > (ok?.at ?? 0) ? { at: bad.at, why: bad.note ?? "" } : null,
+  };
+}
 
 /** The last event's seq (0 with none). */
 export const lastSeq = (db: Db): number => (stmt(db, "SELECT COALESCE(MAX(seq), 0) AS s FROM events").get() as { s: number }).s;

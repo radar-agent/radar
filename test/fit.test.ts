@@ -202,8 +202,8 @@ test("cancelled work and work moved to a stronger model fail; a gate that sent i
   assert.equal(g(escalated)?.parts.done, 0);
   assert.deepEqual(g(escalated)?.facts, { escalated: true });
   assert.equal(g(sentBack)?.parts.gate, 0);
-  assert.equal(g(sentBack)?.grade, 0.714, "of the parts that apply (no PR: no rounds, nothing merged), the gate's 0.2 of 0.7 lost");
-  assert.equal(g(sentBack)?.pass, 0);
+  assert.equal(g(sentBack)?.grade, 0.8, "sent back once costs the gate's 0.2, whether or not a PR gives it more parts");
+  assert.equal(g(sentBack)?.pass, 1, "work that was finished after one review isn't work the configuration can't do");
   assert.equal(g(never), undefined, "work no worker ran isn't graded");
 });
 

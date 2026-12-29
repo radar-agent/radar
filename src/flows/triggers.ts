@@ -47,7 +47,9 @@ export function fireTriggers(c: Ctx): string[] {
           continue;
         }
         try {
-          started.push(startRun(c, w.live.by as Actor, w.name, { title: r.title, trigger: { node: id, outputs: r.outputs } }).id);
+          started.push(
+            startRun(c, w.live.by as Actor, w.name, { title: r.title, trigger: { node: id, outputs: r.outputs, about: r.about } }).id,
+          );
         } catch (e) {
           if (!(e instanceof FlowError || e instanceof DocError)) throw e;
           event(c.db, "conductor", "flow_trigger_skipped", null, { flow: w.name, trigger: id, why: e.message });

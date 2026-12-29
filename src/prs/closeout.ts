@@ -13,6 +13,7 @@ import {
   baseRedNoted,
   closedPrKeys,
   goneBeforeStartNoted,
+  lastPoll,
   openAsksAboutPr,
   openTiedTickets,
   prClosedNoted,
@@ -29,7 +30,7 @@ import { nowMs } from "../lib/time.ts";
 import { findRepo, ignoresCheck } from "../pool/repos.ts";
 import { STAGE, stageOf } from "../tasks/stages.ts";
 import { noteFromRadar } from "../tasks/story-notes.ts";
-import { createTicket, getTicket, runHeld, setStatus, type Ticket, working } from "../tasks/tickets.ts";
+import { createTicket, getTicket, runHeld, setStatus, type Ticket, UNDECIDED, working } from "../tasks/tickets.ts";
 
 type PrRow = prs.PrRow;
 
@@ -306,17 +307,11 @@ function noteGreenAfterRed(db: Db, actor: Actor, row: PrRow, commit: string): vo
 }
 
 /** A PR's own ticket handed back while the PR isn't shepherded closes: nothing follows it (no rounds, no waiting on
- *  the merge). A proposal (already-done, propose) stays for the lead to decide. Returns whether it closed. */
+ *  the merge). One that waits on a decision or an answer stays open for it. Returns whether it closed. */
 export function closeUnfollowedHandBack(db: Db, actor: Actor, id: string): boolean {
   const row = prs.find(db, { ticket: id });
   const t = getTicket(db, id);
-  if (
-    !t ||
-    row?.kind !== "ours" ||
-    row.shepherd ||
-    !(t.status === "review" || runHeld(t)) ||
-    ["already-done", "propose"].includes(t.outcome ?? "")
-  )
+  if (!t || row?.kind !== "ours" || row.shepherd || !(t.status === "review" || runHeld(t)) || UNDECIDED.includes(t.outcome ?? ""))
     return false;
   setStatus(db, actor, id, "done", { reason: `shepherding ${row.key} is off: its work is handed back, and nothing more follows it` });
   return true;
@@ -350,11 +345,15 @@ export function prFollowThrough(db: Db, t: Pick<Ticket, "id" | "repo" | "branch"
   return null;
 }
 
+/** How old the follower's last read may be for a PR it has open to count as open now. */
+const FRESH_READ_MS = 3 * 60_000;
+
 /** Before a worker starts on `t`: whether the PR it's tied to is gone (merged or closed). The PR's state is read live
- *  from the forge (one request) when Radar has it as open. When it's gone, nothing starts and no attempt is spent: the
- *  PR is closed out, and `t` goes to the lead in the backlog to decide (`pr_gone_before_start`). A read that fails
- *  says nothing: the work starts, and the failure is logged. A ticket the lead queued again after such a hand-back
- *  starts. */
+ *  from the forge (one request) when Radar has it as open and the follower's last read is old. When it's gone, nothing
+ *  starts and no attempt is spent: the PR is closed out, and `t` goes to the lead in the backlog to decide
+ *  (`pr_gone_before_start`). A read that fails says nothing: the work starts, and the failure is logged. While the
+ *  follower's reads fail nothing is asked at all, so a git host that isn't answering holds up no start. A ticket the
+ *  lead queued again after such a hand-back starts. */
 export function prGoneBeforeStart(
   c: { db: Db; gh?: Forge; log: Logger },
   actor: Actor,
@@ -365,7 +364,9 @@ export function prGoneBeforeStart(
   // lead's decision, so it starts.
   if (!row || goneBeforeStartNoted(c.db, t.id, row.key) || baseRedNoted(c.db, t.id, row.key)) return null;
   let state = row.state;
-  if (state === "OPEN" && c.gh) {
+  const poll = lastPoll(c.db);
+  const known = poll.failed !== null || nowMs() - (poll.at ?? 0) < FRESH_READ_MS;
+  if (state === "OPEN" && c.gh && !known) {
     try {
       const forge = c.gh.forRepo?.(row.owner, row.name) ?? c.gh;
       state = forge.prState({ owner: row.owner, name: row.name, number: row.number }) ?? "OPEN";

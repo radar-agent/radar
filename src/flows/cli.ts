@@ -24,6 +24,7 @@ import { dryRun, dryRunText } from "./dry-run.ts";
 import { syncInbox } from "./events.ts";
 import { guideText, typeJson, typesText, typeText, valuesText } from "./guide.ts";
 import { loopRows, restartLoop } from "./loop.ts";
+import { PASSED, type Reading } from "./nodes/triggers.ts";
 import { nodeNotes, numbersOf, numbersText } from "./numbers.ts";
 import { resumeRun, runNow, startRun, stopRun } from "./run.ts";
 import { STARTERS, starter } from "./starters.ts";
@@ -684,19 +685,26 @@ export const flowResume = defineCommand({
   },
 });
 
+/** What an event trigger read on the day it last read anything, and why events started no run. */
+function readingText(r: Reading | undefined): string {
+  if (!r?.read) return "";
+  const passed = (Object.keys(PASSED) as (keyof typeof PASSED)[]).flatMap((k) => (r[k] ? [`${r[k]} ${PASSED[k]}`] : []));
+  return `\n    ${r.day}: read ${r.read} event${r.read === 1 ? "" : "s"}${passed.length ? `, passed over ${passed.join(", ")}` : ""}`;
+}
+
 export const flowTriggers = defineCommand({
   name: "flow triggers",
   group: G,
   flags: ["json"],
-  help: "radar flow triggers                             what starts runs by itself: each workflow's schedules and events, and runs today",
+  help: "radar flow triggers                             what starts runs by itself: each workflow's schedules and events, its runs, and the events it passed over and why",
   context: CTX,
   run: (c, a) => {
     const all = listWorkflows(c.db).flatMap((w) => triggersOf(c, w.name).map((t) => ({ workflow: w.name, by: w.live?.by ?? "", ...t })));
     if (bool(a, "json")) return out(JSON.stringify(all, null, 2));
     if (!all.length) return out("No triggers. A core/schedule or core/event node starts runs by itself (radar flow type core/event).\n");
-    return out(
-      `${all.map((t) => `${t.workflow}.${t.node}  ${t.type}\n    ${t.today} of ${t.max} runs today; started as ${t.by}`).join("\n")}\n`,
-    );
+    const line = (t: (typeof all)[number]) =>
+      `${t.workflow}.${t.node}  ${t.type}\n    ${t.today} of ${t.max} runs in the last day; started as ${t.by}${readingText(t.state.reading as Reading | undefined)}`;
+    return out(`${all.map(line).join("\n")}\n`);
   },
 });
 

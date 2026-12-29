@@ -73,6 +73,8 @@ Agents can't push, open or change pull requests, post comments, or send data to 
 - `curl` and `wget` can fetch a page. Except to localhost, they can't send data, use a method that writes (POST, PUT, DELETE…), or build a URL from a command's output.
 - Raw network tools, like `nc`, `ssh` and `scp`, are refused.
 
+**Stopping programs.** An agent can stop a program it started, by its process id. It can't search for programs to stop. `pkill`, `killall` and `kill $(pgrep …)` are refused for every agent, because other agents, Radar and your own programs run on the same computer.
+
 Radar does the pushing itself, through its own commands that say what moves:
 
 - A task's branch, once it passes review. Its pull request opens then.

@@ -94,14 +94,47 @@ export function expandPath(word: string, base: string): string | null {
 }
 
 // --------------------------------------------------------------------------------------------- the command's words
-/** Words of a shell segment, quotes removed (`-f query='mutation …'` is one word), backslash escapes undone. */
+/** Where the parenthesis opened just before `i` closes (its index; the text's end when it doesn't). */
+function closing(cmd: string, i: number): number {
+  let quote = "";
+  for (; i < cmd.length; i++) {
+    const ch = cmd[i] as string;
+    if (quote === "'") quote = ch === "'" ? "" : quote;
+    else if (ch === "\\") i++;
+    else if (ch === "$" && cmd[i + 1] === "(") i = closing(cmd, i + 2);
+    else if (ch === '"') quote = quote ? "" : ch;
+    else if (quote) continue;
+    else if (ch === "'") quote = ch;
+    else if (ch === "(") i = closing(cmd, i + 1);
+    else if (ch === ")") return i;
+  }
+  return cmd.length;
+}
+
+/** The command substitution that starts at `i` (`$(…)`, backticks, and `<(…)` outside quotes), whole and its command. */
+function substitution(cmd: string, i: number, quoted: boolean): { whole: string; command: string } | null {
+  const ch = cmd[i] as string;
+  const tick = ch === "`";
+  if (!tick && !(cmd[i + 1] === "(" && (ch === "$" || (!quoted && (ch === "<" || ch === ">"))))) return null;
+  const from = i + (tick ? 1 : 2);
+  const next = tick ? cmd.indexOf("`", from) : closing(cmd, from);
+  const to = next < 0 ? cmd.length : next;
+  return { whole: cmd.slice(i, to + 1), command: cmd.slice(from, to) };
+}
+
+/** Words of a shell segment, quotes removed (`-f query='mutation …'` is one word, and so is `$(…)`), backslash escapes
+ *  undone. */
 export function words(seg: string): string[] {
   const out: string[] = [];
   let cur: string | null = null;
   let quote: string | null = null;
   for (let i = 0; i < seg.length; i++) {
     const ch = seg[i] as string;
-    if (quote) {
+    const sub = quote === "'" ? null : substitution(seg, i, quote !== null);
+    if (sub) {
+      cur = (cur ?? "") + sub.whole;
+      i += sub.whole.length - 1;
+    } else if (quote) {
       if (ch === quote) quote = null;
       else if (ch === "\\" && quote === '"') cur = (cur ?? "") + (seg[++i] ?? "");
       else cur = (cur ?? "") + ch;
@@ -118,39 +151,45 @@ export function words(seg: string): string[] {
   return out;
 }
 
-/** Shell segments of a command (split on ; && || | & and newlines outside quotes), each trimmed. */
+/** Every command a shell line runs, each trimmed: split on ; && || | &, newlines and subshells outside quotes, with the
+ *  ones inside `$(…)` and backticks, quoted or not, after the one that uses their output. */
 export function segments(cmd: string): string[] {
   const out: string[] = [];
   let cur = "";
+  let inner: string[] = [];
+  const end = () => {
+    out.push(cur, ...inner);
+    cur = "";
+    inner = [];
+  };
   let quote: string | null = null;
   for (let i = 0; i < cmd.length; i++) {
     const ch = cmd[i] as string;
-    if (quote) {
-      if (ch === "\\" && quote === '"') {
-        cur += ch + (cmd[i + 1] ?? "");
-        i++;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      cur += ch;
-    } else if (ch === "\\") {
+    const sub = quote === "'" ? null : substitution(cmd, i, quote !== null);
+    if (ch === "\\" && quote !== "'") {
       cur += ch + (cmd[i + 1] ?? "");
       i++;
+    } else if (sub) {
+      inner.push(...segments(sub.command));
+      cur += sub.whole;
+      i += sub.whole.length - 1;
+    } else if (quote) {
+      if (ch === quote) quote = null;
+      cur += ch;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       cur += ch;
-    } else if (ch === "\n" || ch === ";" || ch === "|" || ch === "&") {
+    } else if (/[\n;|&()]/.test(ch)) {
       // `2>&1` and `&>` are redirections, not a separator.
       if (ch === "&" && (cmd[i - 1] === ">" || cmd[i + 1] === ">")) {
         cur += ch;
         continue;
       }
-      out.push(cur);
-      cur = "";
+      end();
       if ((ch === "|" || ch === "&") && cmd[i + 1] === ch) i++;
     } else cur += ch;
   }
-  out.push(cur);
+  end();
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
@@ -192,21 +231,56 @@ export const WRAPPERS = new Set([
   "caffeinate",
   "doas",
 ]);
-/** A segment's words with environment assignments and wrappers dropped: the program first. */
+/** Words of the shell's own that come before a command: `do rm x`, `if ! grep …`. */
+const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!", "{"]);
+/** A segment's words with environment assignments, wrappers and the shell's own words dropped: the program first. */
 export function programWords(seg: string): string[] {
   const w = words(seg.replace(/^[({\s]+|[)}\s]+$/g, ""));
   while (w.length) {
     const first = w[0] as string;
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) w.shift();
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first) || KEYWORDS.has(first)) w.shift();
     else if (WRAPPERS.has(first)) {
       w.shift();
-      while (w.length && /^-/.test(w[0] as string)) w.shift();
+      while (w.length && /^(-.*|\d+|\{\})$/.test(w[0] as string)) w.shift();
     } else if (first === "timeout") w.splice(0, /^\d/.test(w[1] ?? "") ? 2 : 1);
     else break;
   }
   return w;
 }
 const base = (p: string) => p.replace(/^.*\//, "");
+
+export const SHELLS = new Set(["bash", "sh", "zsh", "dash", "eval"]);
+/** Every program a command runs, with its arguments, wherever it sits: after `&&` or `|`, in a loop, inside `$(…)`,
+ *  behind wrappers, or in another shell's string (`bash -c "…"`, `eval`). */
+export function programs(code: string): { prog: string; args: string[] }[] {
+  return segments(code).flatMap((seg) => {
+    const [first, ...args] = programWords(seg);
+    if (!first) return [];
+    const prog = base(first);
+    const at = args.findIndex((a) => /^-\w*c$/.test(a));
+    const inner = !SHELLS.has(prog) ? "" : prog === "eval" ? args.join(" ") : at < 0 ? "" : (args[at + 1] ?? "");
+    return [{ prog, args }, ...(inner ? programs(inner) : [])];
+  });
+}
+
+/** What names processes by something other than an id the caller holds. */
+const FINDERS = new Set(["pgrep", "pidof", "ps", "lsof", "fuser"]);
+/** Why a command stops processes it found instead of ones it started, or null. Ids it holds are fine: `kill 4242`,
+ *  `kill $!`, `kill $(cat server.pid)`. */
+export function killProblem(code: string): string | null {
+  const all = programs(code);
+  const finds = all.some((p) => FINDERS.has(p.prog));
+  for (const { prog, args } of all) {
+    if (prog === "pkill" || prog === "killall") return `\`${prog}\``;
+    if (prog === "fuser" && args.some((a) => /^-\w*k/.test(a) || a === "--kill")) return "`fuser -k`";
+    if (prog !== "kill") continue;
+    const signal = /^-[sn]$/.test(args[0] ?? "") ? 2 : /^-./.test(args[0] ?? "") ? 1 : 0;
+    const ids = args.slice(signal).filter((a) => a !== "--");
+    if (ids.includes("-1")) return "`kill -1` (every process there is)";
+    if (finds && (!ids.length || ids.some((a) => /[$`{]/.test(a) && a !== "$!"))) return "`kill` on what a search found";
+  }
+  return null;
+}
 
 // --------------------------------------------------------------------------------------------- paths it touches
 /** The files a segment redirects output into (`> f`, `>> f`, `2> f`, `&> f`, `>| f`, `x>f`), read outside quotes: a

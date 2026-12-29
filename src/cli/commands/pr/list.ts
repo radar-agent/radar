@@ -1,9 +1,10 @@
 // `radar pr list [--off] [--all] [--stage S] [--review] [--can-merge]`: every PR Radar follows, where it stands, whether it's
 // shepherded, and what each waits on, by stage (no GitHub call).
 
+import { lastPoll } from "../../../data/queries/prs.ts";
 import { local } from "../../../lib/time.ts";
 import { heldWaiting, prHold } from "../../../prs/hold.ts";
-import { canMerge, lastPoll, listPrs, PR_STAGES, type PrStage, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
+import { canMerge, listPrs, PR_STAGES, type PrStage, prStage, prStatus, STAGE_WORDS } from "../../../prs/prs.ts";
 import { bool, flag, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import { out } from "../../output.ts";

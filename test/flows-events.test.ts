@@ -8,15 +8,17 @@ import { createHmac } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { parse } from "../src/cli/args.ts";
 import { MODULES } from "../src/cli/modules.ts";
 import { event } from "../src/data/db.ts";
+import { flowTriggers } from "../src/flows/cli.ts";
 import * as execs from "../src/flows/data/wf-execs.ts";
 import * as inbox from "../src/flows/data/wf-inbox.ts";
 import * as runs from "../src/flows/data/wf-runs.ts";
 import { syncInbox } from "../src/flows/events.ts";
 import { advanceAll, startRun } from "../src/flows/run.ts";
 import { checkDoc, saveWorkflow } from "../src/flows/store.ts";
-import { fireTriggers } from "../src/flows/triggers.ts";
+import { fireTriggers, triggersOf } from "../src/flows/triggers.ts";
 import { FLOW_HOOK_ROUTE, setWebhook } from "../src/flows/webhooks.ts";
 import { loadModules } from "../src/lib/modules.ts";
 import { type Doc, FORMAT, type Node } from "../src/lib/workflow-doc.ts";
@@ -27,6 +29,7 @@ import { decide } from "../src/policy/policy.ts";
 import { loadRole } from "../src/roles/roles.ts";
 import { finish } from "../src/tasks/finish.ts";
 import { claim, createTicket } from "../src/tasks/tickets.ts";
+import { printed } from "./helpers.ts";
 import { Sim } from "./sim.ts";
 
 const ME = "human:sam";
@@ -99,6 +102,42 @@ test("typed events: the log is read into the inbox once each; a trigger's filter
   const named = checkDoc(s.db, s.w.home, "reports", wrong).find((p) => p.code === "event");
   assert.match(named?.message ?? "", /there's no event type radar.ticket.made/);
   assert.match(named?.fix ?? "", /radar.ticket.created/);
+});
+
+test("a trigger skips only its own workflow's work: tickets another workflow made or runs start runs, a loop doesn't", async () => {
+  const s = fresh();
+  // Each files a ticket when one with the label it looks for is made.
+  const files = (label: string, makes: string) =>
+    save(
+      s,
+      `on-${label}`,
+      doc(
+        {
+          made: {
+            type: "core/event@1",
+            params: { event: "radar.ticket.created", where: `'${label}' in event.data.labels`, title: "On {event.data.title}" },
+          },
+          file: {
+            type: "core/agent@1",
+            params: { title: `A ${makes}`, labels: [makes], repo: null },
+            after: ["made.fired", "start.fired"],
+          },
+        },
+        { filed: ["file.done", "file.cancelled"] },
+      ),
+    );
+  files("report", "fix");
+  files("fix", "note");
+  files("note", "report");
+  assert.deepEqual(fireTriggers(ctx(s)), []);
+  createTicket(s.db, ME, { title: "checkout breaks", labels: ["report"] });
+  const started: string[] = [];
+  for (let i = 0; i < 6; i++) started.push(...fireTriggers(ctx(s)).map((id) => run(s, id).workflow));
+  assert.deepEqual(started, ["on-report", "on-fix", "on-note"], "each runs on the last one's ticket, and it ends where it began");
+  const reading = triggersOf(ctx(s), "on-report")[0]?.state.reading;
+  assert.deepEqual(reading, { day: "2026-12-10", read: 4, where: 2, own: 1 }, "what it passed over is counted, by reason");
+  const shown = await printed(() => flowTriggers.run({ ...ctx(s), cfg: s.c.cfg, log: s.c.log, actor: ME } as never, parse([])));
+  assert.match(shown.text, /read 4 events, passed over 2 didn't meet `where`, 1 about this workflow's own tickets/);
 });
 
 test("a wait gets an event that came after its run started, matched by the run's own values; each event wakes one wait", () => {

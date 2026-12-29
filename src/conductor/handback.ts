@@ -25,15 +25,13 @@ import { applyPlan, isPlanPass, planKey, planProblem } from "../tasks/planpass.t
 import { draftPath, readDraft } from "../tasks/pr-draft.ts";
 import { riskOf, riskyPaths, setRisk } from "../tasks/risk.ts";
 import { isGated, STAGE, stageOf } from "../tasks/stages.ts";
-import { mustGet, type Ticket } from "../tasks/tickets.ts";
+import { mustGet, PROPOSALS, type Ticket } from "../tasks/tickets.ts";
 
 type Ctx = { db: Db; home: Home; cfg: Config; log: Logger; actor: string };
 
 /** How a worker's run can end, beyond its status (`radar done --outcome`). */
 export const OUTCOMES = ["proceed", "narrow", "already-done", "propose", "blocked"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
-/** Outcomes the lead decides on before anything else happens (it checks them against the code, and journals it). */
-export const LEAD_DECIDES: Outcome[] = ["already-done", "propose"];
 
 /** The flags `radar done` reads. */
 export const DONE_FLAGS = ["handoff", "status", "outcome", "review"] as const;
@@ -92,10 +90,10 @@ export function handBack(
   // Done means its work shipped (src/pool/ship.ts): a worker's own finished work with commits that haven't goes
   // through the review gate as a plain hand-back would, which opens its PR or lands it. Anyone else's goes to review
   // (finish).
-  const ships = own && o.to === "done" && !(outcome && LEAD_DECIDES.includes(outcome)) && !remote && unshipped(c.db, t);
+  const ships = own && o.to === "done" && !PROPOSALS.includes(outcome ?? "") && !remote && unshipped(c.db, t);
   if (ships) event(c.db, c.actor, "unshipped_to_review", id, { epoch, commits: ships.commits.length, land: ships.land });
   const to: FinishTo = ships ? "review" : o.to;
-  if (own && to === "review" && !(outcome && LEAD_DECIDES.includes(outcome))) {
+  if (own && to === "review" && !PROPOSALS.includes(outcome ?? "")) {
     if (remote) raiseRisk(c, t, o.remoteFiles);
     const problem = remote ? null : handBackProblem(c, t, o.cwd);
     if (problem) return { done: "refused", why: `not ready to hand back: ${problem}` };
