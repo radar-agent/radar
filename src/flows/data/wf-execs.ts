@@ -44,14 +44,11 @@ export const patch = (db: Db, id: number, p: Partial<Omit<ExecRow, "id">>) => ta
 /** A run's node runs, in the order they started. */
 export const ofRun = (db: Db, run: string): ExecRow[] => table.list(db, { run }, { order: [["id", "asc"]] });
 export const runningOf = (db: Db, run: string): ExecRow[] => table.list(db, { run, status: "running" }, { order: [["id", "asc"]] });
-/** The node run waiting on a ticket, if one is. */
-export const byTicket = (db: Db, ticket: string): ExecRow | undefined =>
-  (() => {
-    const r = stmt(db, "SELECT * FROM wf_execs WHERE json_extract(job, '$.ticket') = ? ORDER BY id DESC LIMIT 1").get(ticket) as
-      | Record<string, never>
-      | undefined;
-    return r ? (table.decode(r) as ExecRow) : undefined;
-  })();
+/** The runs with a node working on a ticket. */
+export const runsOfTicket = (db: Db, ticket: string): string[] =>
+  (stmt(db, "SELECT DISTINCT run FROM wf_execs WHERE json_extract(job, '$.ticket') = ?").all(ticket) as { run: string }[]).map(
+    (r) => r.run,
+  );
 /** Every node run of the given runs: what numbers are counted from. */
 export function ofRuns(db: Db, runs: string[]): ExecRow[] {
   if (!runs.length) return [];

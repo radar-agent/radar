@@ -44,8 +44,8 @@ export type RunInput = {
   input?: Record<string, unknown>;
   /** A version other than live: a dry look at a candidate, or a sub-workflow pinned to one. */
   version?: number;
-  /** The trigger node that started it, with what it hands on. */
-  trigger?: { node: string; outputs: Record<string, unknown> };
+  /** The trigger node that started it, with what it hands on and the ticket its event was about. */
+  trigger?: { node: string; outputs: Record<string, unknown>; about?: string | null };
   /** The node run (core/workflow) that started it, in another run. */
   parent?: number;
   /** Started by Radar itself (a ticket's development loop), not by someone who may start runs. */
@@ -179,6 +179,7 @@ export function startRun(c: Ctx, actor: Actor, name: string, o: RunInput): RunRo
         type: n.type,
         status: fired ? "ended" : "skipped",
         ...(fired ? { outcome: "fired", outputs: trigger?.outputs ?? {} } : {}),
+        ...(fired && trigger?.about ? { job: { about: trigger.about } } : {}),
         started_at: now,
         ended_at: now,
       });

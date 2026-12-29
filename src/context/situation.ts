@@ -39,7 +39,7 @@ import { streamStates } from "../tasks/drive.ts";
 import { roleShown } from "../tasks/stage-roles.ts";
 import { STAGE } from "../tasks/stages.ts";
 import { listStreams, streamCounts, streamOf } from "../tasks/streams.ts";
-import { listTickets, readyTickets, staleClaims, type Ticket } from "../tasks/tickets.ts";
+import { isProposal, listTickets, readyTickets, staleClaims, type Ticket } from "../tasks/tickets.ts";
 import { BRIEFING, SETUP_PROBLEMS, TICKET_NOTES } from "./briefing.ts";
 import { capabilityBrief } from "./capabilities.ts";
 
@@ -339,7 +339,7 @@ export function situation(
   }
   // Workers' proposals (a brief that should change, work that's already done, a step-back's recommendation) wait on
   // the lead's decision: listed every time, with their age, since a news line alone is easy to miss.
-  const toDecide = listTickets(db, { status: ["review"] }).filter((x) => x.outcome === "propose" || x.outcome === "already-done");
+  const toDecide = listTickets(db, { status: ["review"] }).filter(isProposal);
   if (toDecide.length) {
     const hrs = (x: Ticket) => Math.max(0, Math.round((nowMs() - x.updated_at) / 3_600_000));
     lines.push(

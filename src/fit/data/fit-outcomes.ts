@@ -36,6 +36,12 @@ export const since = (db: Db, label: string, from: number): OutcomeRow[] =>
     stmt(db, "SELECT * FROM fit_outcomes WHERE label = ? AND ended_at >= ? ORDER BY ended_at").all(label, from) as Record<string, never>[]
   ).map((r) => table.decode(r) as OutcomeRow);
 
+/** Whether tickets whose work ended are still to be graded with `label` for the first time. */
+export const ungraded = (db: Db, label: string): boolean => {
+  const [id] = toGrade(db, label, 1);
+  return id !== undefined && !get(db, id, label);
+};
+
 /** Tickets to grade with `label`: ended (done or cancelled) after a worker claimed them, and not graded with it since they
  *  last changed, or graded with a part still pending; at most `limit`, those never graded first, then oldest first. */
 export function toGrade(db: Db, label: string, limit: number): string[] {

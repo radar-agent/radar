@@ -73,7 +73,7 @@ Radar profiles every task it files, because its instructions ask it to.
 
 When a task ends, done or cancelled, after an agent worked on it, Radar grades the work. It grades from what it already recorded. Each part of the grade is kept on its own:
 
-| Part | Holds when | Counts against when | Weight |
+| Part | Holds when | Counts against when | Takes off |
 |---|---|---|---|
 | Done | the task ended done and never moved to a stronger model | it was cancelled, or moved off a small model | 0.4 |
 | Gate | the review gate passed it the first time it judged it | the gate sent it back | 0.2 |
@@ -81,11 +81,11 @@ When a task ends, done or cancelled, after an agent worked on it, Radar grades t
 | Step-backs | none was filed | any | 0.1 |
 | Held up | 14 days after it merged or landed, nothing reverted it | within 14 days, a pull request titled `Revert "…"` with its title or number, a bug task filed as found from it, or a failed build of its merge | 0.15 |
 
-A part that doesn't apply is left out. For example, with no pull request there are no rounds. The grade is the share of the remaining weight that held, from 0 to 1. A grade of 0.8 or more is a **pass**.
+The grade starts at 1, and each part that went wrong takes its number off. A part that doesn't apply takes nothing off. For example, with no pull request there are no rounds. So one review that sent the work back costs the same with a pull request and without one. A grade of 0.8 or more is a **pass**.
 
 Rounds that you or Radar queued by hand don't count. Neither does waiting on a person's review, so a pull request that's waiting gets no rounds.
 
-Until 14 days have passed, held up is **pending**. The grade counts it as held, and says so. Radar grades it again every 5 minutes until it's known. Every grade keeps the grading rules' version, `outcome-1`. So new rules grade history again, rather than changing it silently.
+Until 14 days have passed, held up is **pending**. The grade counts it as held, and says so. Radar grades it again every 5 minutes until it's known. Every grade keeps the grading rules' version, `outcome-2`. So new rules grade history again, rather than changing it silently.
 
 ## See how well the scores did
 
@@ -95,15 +95,15 @@ radar fit report --since all
 ```
 
 ```text
-Outcomes graded with outcome-1: 6.
+Outcomes graded with outcome-2: 6.
 
 By kind and difficulty:
   code       21–40      3  pass 100%  grade 1.00
-  code       61–80      2  pass   0%  grade 0.20
+  code       61–80      2  pass   0%  grade 0.40
   research   21–40      1  pass 100%  grade 1.00
 
 By size:
-  41–60   (16m–1h4m)        6  pass  67%  grade 0.73
+  41–60   (16m–1h4m)        6  pass  67%  grade 0.80
 
 How well difficulty predicts the outcome: AUC 1.00 over 6 final outcomes (2 failed). 0.5 is chance; prediction from the brief alone reaches 0.72–0.79.
 Configurations got different work by role and habit, so these numbers describe the work, not who's best at it.

@@ -16,12 +16,7 @@ import * as tickets from "../data/tables/tickets.ts";
 import { createEntry } from "../memory/journal.ts";
 import { unshipped } from "../pool/ship.ts";
 import { STAGE } from "./stages.ts";
-import { getTicket, patchTicket, setStatus, stepBackPr, stepBackTarget, type Ticket, TicketError } from "./tickets.ts";
-
-const PENDING = ["already-done", "propose"];
-
-/** Whether `t` is a worker's proposal waiting on the lead's decision. */
-export const isProposal = (t: Pick<Ticket, "status" | "outcome">) => t.status === "review" && PENDING.includes(t.outcome ?? "");
+import { getTicket, isProposal, patchTicket, setStatus, stepBackPr, stepBackTarget, type Ticket, TicketError } from "./tickets.ts";
 
 function pending(db: Db, id: string): Ticket {
   const t = getTicket(db, id);

@@ -91,7 +91,11 @@ export type TriggerCtx = {
 };
 
 /** A trigger's answer: the runs to start (each with its trigger's outputs and a title), and what to keep for next time. */
-export type Fired = { runs: { outputs: Record<string, unknown>; title: string; why: string }[]; state: Record<string, unknown> };
+export type Fired = {
+  /** `about`: the ticket the event was about, when it was about one. */
+  runs: { outputs: Record<string, unknown>; title: string; why: string; about?: string | null }[];
+  state: Record<string, unknown>;
+};
 
 export type NodeType = {
   /** `<namespace>/<name>`: `core/agent`, `intercom/reply`. */

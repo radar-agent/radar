@@ -120,3 +120,22 @@ export function world(): World {
     },
   };
 }
+
+/** What `fn` printed, with what it returned or the error it threw. */
+export async function printed(fn: () => unknown): Promise<{ text: string; result?: unknown; error?: Error }> {
+  const { stdout, stderr } = process;
+  const write = [stdout.write, stderr.write] as const;
+  let text = "";
+  stdout.write = stderr.write = ((s: string) => {
+    text += String(s);
+    return true;
+  }) as typeof stdout.write;
+  try {
+    const result = await fn();
+    return { text, result };
+  } catch (error) {
+    return { text, error: error as Error };
+  } finally {
+    [stdout.write, stderr.write] = write;
+  }
+}

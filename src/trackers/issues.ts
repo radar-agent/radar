@@ -10,7 +10,7 @@ import { internalIds, OutboundError, outbound } from "../forge/outbound.ts";
 import type { Home } from "../lib/home.ts";
 import { pidAlive } from "../lib/lock.ts";
 import { iso, nowMs } from "../lib/time.ts";
-import { PrError, type PrOpening } from "../prs/prs.ts";
+import { PrError, type PrOpening, type PrRow, prStatus } from "../prs/prs.ts";
 import { STAGE, stageOf } from "../tasks/stages.ts";
 import { renderStory, storyOf } from "../tasks/story.ts";
 import { getStream } from "../tasks/streams.ts";
@@ -630,6 +630,28 @@ export function prText(o: PrOpening): { title: string; body: string } {
     at: nowMs(),
   });
   return { title, body };
+}
+
+/** PRs Radar takes on that name no issue in a repo that requires one, and whose ticket has none and isn't internal: a
+ *  round's worker can't file one, so whoever hands the PR over does. One whose title Radar hasn't read yet isn't judged. */
+export function prsWithoutIssue(db: Db, rows: PrRow[]): string[] {
+  const missing = rows.flatMap((r) => {
+    const rt = repoTracker(db, r.repo);
+    const snap = prStatus(r)?.snap;
+    if (!rt?.row.required || !snap) return [];
+    const t = r.ticket ? getTicket(db, r.ticket) : null;
+    if (t && (workLinks(db, t).length || internal.get(db, t.id))) return [];
+    // With the repo's team known, only its keys count: `SHA-256` in a description isn't an issue.
+    const team = rt.row.team?.toUpperCase();
+    const keys = keysIn(rt.tracker, `${snap.title}\n${snap.headRef}\n${snap.body ?? ""}`).filter((k) => !team || k.startsWith(`${team}-`));
+    if (keys.length || prIssues.get(db, rt.row.repo, snap.headRef)) return [];
+    return [{ key: r.key, label: rt.tracker.label, ticket: t?.id }];
+  });
+  if (!missing.length) return [];
+  const [m] = missing as [(typeof missing)[number], ...typeof missing];
+  return [
+    `${missing.map((x) => x.key).join(", ")} ${missing.length === 1 ? "names" : "name"} no ${m.label} issue, and ${missing.length === 1 ? "its repo requires" : "their repos require"} one. Give ${missing.length === 1 ? "it" : "each"} one before its first round, whose worker can't: radar issue create|link|exempt ${missing.length === 1 && m.ticket ? m.ticket : "<the PR's ticket>"}`,
+  ];
 }
 
 const ROLE_WORDS: Record<links.Role, string> = {

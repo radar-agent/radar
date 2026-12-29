@@ -218,10 +218,12 @@ export function latestFit(db: Db): { fit: fits.FitRow; abilities: AbilityRow[] }
   return fit ? { fit, abilities: abilityRows.ofFit(db, fit.id) } : null;
 }
 
-/** Whether the fit is due: none yet, the last a day old, or a source read since it. */
+/** Whether the fit is due: none yet, the last a day old, or a source read since it. When how work is graded has changed,
+ *  as soon as history is graded the new way, and not on part of it. */
 export function fitDue(db: Db, now = nowMs()): boolean {
   const last = fits.latest(db)[0];
   if (!last) return true;
+  if (last.label !== LABEL) return !outcomes.ungraded(db, LABEL);
   return now - last.at >= DAY || sources.all(db).some((s) => (s.fetched_at ?? 0) > last.at);
 }
 

@@ -918,6 +918,23 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
+    id: "round-waits-for-answer",
+    says: "The follower queues no round on a PR whose ticket's worker stopped to ask, until the question is answered or withdrawn.",
+    incident: "2026-12-22: a round was queued over the last round's open question, ended blocked, and the answer then restarted nothing",
+    check(db, since) {
+      const asking = new Map<string, Set<string>>();
+      return events(db, ["outcome", "answered", "ask_withdrawn", "pr_round_queued"], 0).flatMap((e) => {
+        const ticket = e.ticket ?? "";
+        const ask = String(e.p.ask ?? "");
+        if (e.kind === "outcome" && e.p.outcome === "asked") asking.set(ticket, (asking.get(ticket) ?? new Set()).add(ask));
+        else if (e.kind === "answered" || e.kind === "ask_withdrawn") asking.get(ticket)?.delete(ask);
+        else if (e.kind === "pr_round_queued" && !e.p.by && e.at >= since && asking.get(ticket)?.size)
+          return [v(this.id, e, `a round was queued on ${e.p.pr} while ${ticket} waited on ${[...(asking.get(ticket) ?? [])].join(", ")}`)];
+        return [];
+      });
+    },
+  },
+  {
     id: "merged-pr-leaves-nothing-open",
     says: "A merged or closed PR leaves nothing open behind it: no ticket tied to it (its own, its step-backs and reviews, tickets on its branch) waits in backlog, todo or review, and no ask about it is open. Follow-ups (related to, or discovered from, its ticket) and tickets handed to the lead because the PR was gone before they started are left out; a run in progress finishes first.",
     incident: "2026-12-06: a merged PR's shepherd ticket sat in backlog for two days, with no pr_closed ever recorded",

@@ -31,11 +31,10 @@ import {
   ticketSummary,
   waitingNoted,
 } from "../data/queries/prs.ts";
-import * as jobRuns from "../data/tables/job-runs.ts";
 import * as prItems from "../data/tables/pr-items.ts";
 import * as prs from "../data/tables/prs.ts";
 import * as tickets from "../data/tables/tickets.ts";
-import { type Check, type Forge, ForgeError, fails, fingerprint, type PrRef, type PrSnap, prKey, StillRunning } from "../forge/forge.ts";
+import { type Check, type Forge, fails, fingerprint, type PrRef, type PrSnap, prKey, StillRunning } from "../forge/forge.ts";
 import { forgeRepo } from "../forge/hosts.ts";
 import { attachMedia, mediaProblem } from "../forge/media.ts";
 import { checkedSince, pushLeaks } from "../forge/outbound.ts";
@@ -59,8 +58,10 @@ import { STAGE, stageOf } from "../tasks/stages.ts";
 import { noteFromRadar } from "../tasks/story-notes.ts";
 import type { Ticket } from "../tasks/tickets.ts";
 import {
+  awaitsDecision,
   createTicket,
   getTicket,
+  isAsking,
   patchTicket,
   pushableBranch,
   runHeld,
@@ -98,7 +99,6 @@ import { PrError, type ReviewDraft, reviewWithMedia, stageReview } from "./revie
 import { roundsRun } from "./rounds.ts";
 import { ledgerOf, needPowers, nodeOf, ownPr, type PrRow, type PrStatus, prStatus, rereadAfterWrite } from "./row.ts";
 import { askToClose, closesAnswered, noteSuperseded, openCloseAsk, SUPERSEDED_BY } from "./superseded.ts";
-import { requestUnreviewed } from "./unreviewed.ts";
 import { failingUpstream } from "./upstream.ts";
 
 export {
@@ -605,12 +605,13 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
   withdrawCleared(c.db, actor, row.key, a.all, mergeUnknown(snap));
   resolveSignedOff(c, actor, row, snap, done);
   const t0 = row.ticket ? getTicket(c.db, row.ticket) : null;
-  // Waiting on a decision: the person's on closing it (superseded, or nothing beyond its base), or the lead's on its
-  // last round's case (already-done, propose). No round, step-back or escalation until it's made; new findings wait
-  // for it too, and the next read after it decides on them.
+  // Waiting on a decision: the person's on closing it (superseded, or nothing beyond its base), the lead's on its last
+  // round's case, or the answer to what its worker stopped to ask. No round, step-back, escalation or re-request until
+  // it's made; new findings wait for it too, and the next read after it decides on them.
   const closeAsk = openCloseAsk(c.db, row.key);
-  const proposal = t0?.status === "review" && ["already-done", "propose"].includes(t0.outcome ?? "") ? t0 : null;
-  if (closeAsk || proposal) {
+  const undecided = t0 && awaitsDecision(t0) ? t0 : null;
+  if (closeAsk || undecided) {
+    const asking = !!undecided && isAsking(undecided);
     const status: PrStatus = {
       snap,
       items: worked,
@@ -618,8 +619,14 @@ function shepherdRound(c: PrCtx, actor: Actor, read: PrRow, snap: Read, viewer: 
       settled: false,
       waiting: closeAsk
         ? `waiting on you: close it? (${closeAsk})`
-        : `waiting on the lead's decision on ${proposal?.id}'s ${proposal?.outcome}`,
-      hold: closeAsk ? "the person decides whether to close it" : "the lead decides on its last round",
+        : asking
+          ? `waiting on the answer to ${undecided.id}'s question`
+          : `waiting on the lead's decision on ${undecided?.id}'s ${undecided?.outcome}`,
+      hold: closeAsk
+        ? "the person decides whether to close it"
+        : asking
+          ? "its worker waits for an answer"
+          : "the lead decides on its last round",
       readAt: nowMs(),
       viewer,
     };
@@ -750,10 +757,11 @@ function rerunFirst(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, items: Ite
   return { again: ran.map((x) => x.i), waits };
 }
 
-/** Whether a round could be queued on the PR now: nothing works its branch. */
+/** Whether a round could be queued on the PR now: nothing works its branch, and its ticket waits on no one's decision
+ *  (the PR's last read may be older than that). */
 export function roundCanQueue(db: Db, row: PrRow, snap: PrSnap): boolean {
   const t = row.ticket ? getTicket(db, row.ticket) : null;
-  if (t && working(t)) return false;
+  if (t && (working(t) || awaitsDecision(t))) return false;
   return !tickets.workingBranch(db, row.repo ?? "", snap.headRef);
 }
 
@@ -1059,68 +1067,6 @@ function reviewRound(c: PrCtx, actor: Actor, row: PrRow, snap: PrSnap, repo: Rep
   tickets.patch(c.db, t.id, { branch: `${repo.branch_prefix}review-${snap.number}`, base: snap.headRef });
   prItems.insertOnce(c.db, row.key, key, nowMs());
   report.reviews.push(row.key);
-}
-
-/** When the PR follower last read the git hosts, and why its latest try failed, if it did (then every PR shown is as old
- *  as `at`). */
-export function lastPoll(db: Db): { at: number | null; failed: { at: number; why: string } | null } {
-  const last = (status: string) => jobRuns.find(db, { job: "pr-poll", status }, { order: [["at", "desc"]] });
-  const ok = last("ok");
-  const bad = last("error");
-  return { at: ok?.at ?? null, failed: bad && bad.at > (ok?.at ?? 0) ? { at: bad.at, why: bad.note ?? "" } : null };
-}
-
-/** After a read: requests the person's review on PRs nobody is reviewing (prUnreviewed). Apart from syncPrs, which a dry
- *  run drives against the real forge. */
-export const askForReviews = (c: PrCtx): string[] =>
-  requestUnreviewed(
-    c,
-    c.actor ?? "conductor",
-    repoSlugs(c).map((x) => x.slug),
-  );
-
-/** Runs syncPrs on its own schedule from the conductor's loop, backing off when GitHub's budget runs low. */
-export class PrWatcher {
-  private next = 0;
-  private readonly c: PrCtx;
-  constructor(c: PrCtx) {
-    this.c = c;
-  }
-  /** A webhook said a PR changed: read within a couple of seconds (several in a burst make one read), unless the
-   *  budget is low (then the next read stays where the backoff put it). */
-  soon(now = nowMs()): void {
-    if (this.next - now > this.c.cfg.prPollMs) return;
-    this.next = Math.min(this.next, now + 2000);
-  }
-  async tick(now = nowMs()): Promise<SyncReport | null> {
-    if (this.c.cfg.prWatch === "off" || now < this.next) return null;
-    this.next = now + this.c.cfg.prPollMs;
-    try {
-      const r = syncPrs(this.c);
-      if (r.rate && r.rate.remaining < r.rate.limit * 0.1) {
-        this.next = Math.max(this.next, Temporal.Instant.from(r.rate.resetAt).epochMilliseconds);
-        this.c.log.warn("pr.rate_low", `GitHub budget low (${r.rate.remaining}/${r.rate.limit}); next read at ${local(this.next, "time")}`);
-      } else askForReviews(this.c);
-      jobRuns.insert(this.c.db, {
-        job: "pr-poll",
-        at: now,
-        status: "ok",
-        note: JSON.stringify({ read: r.read, detailed: r.detailed, rate: r.rate }),
-      });
-      if (r.queued.length || r.closed.length || r.settled.length || r.escalated.length || r.reviews.length)
-        this.c.log.info(
-          "pr.sync",
-          `${r.read} PR(s): ${r.queued.length} queued for work, ${r.reviews.length} to review, ${r.settled.length} ready for you, ${r.closed.length} closed, ${r.escalated.length} escalated`,
-        );
-      return r;
-    } catch (e) {
-      const why = (e as Error).message;
-      if (e instanceof ForgeError && /rate limit/i.test(why)) this.next = now + 15 * 60_000;
-      jobRuns.insert(this.c.db, { job: "pr-poll", at: now, status: "error", note: why.slice(0, 500) });
-      this.c.log.warn("pr.sync_failed", why);
-      return null;
-    }
-  }
 }
 
 // ------------------------------------------------------------------------------------------------- acting on a PR
@@ -1442,6 +1388,16 @@ export type PrOpening = { db: Db; cfg: Config; repo: Repo; head: string; tickets
  *  that links it in the body). Each gets the title and body the one before it returned. One refuses the PR by throwing
  *  a PrError, which stops it before anything is pushed. */
 export const PR_OPENING = point<(o: PrOpening) => { title: string; body: string }>("pr-opening");
+
+/** What modules find missing on PRs Radar starts spending rounds on, that a round's worker can't add itself (the trackers
+ *  module: an issue), as lines for whoever handed them over. */
+export const PR_GAPS = point<(c: { db: Db }, rows: PrRow[]) => string[]>("pr-gaps");
+
+/** What's missing on the open PRs among `keys` that Radar shepherds, one line each (PR_GAPS). */
+export function prGaps(db: Db, keys: string[]): string[] {
+  const rows = keys.map((k) => getPr(db, k)).filter((r): r is PrRow => !!r && !!r.shepherd && r.kind !== "review" && r.state === "OPEN");
+  return rows.length ? PR_GAPS.list().flatMap((f) => f({ db }, rows)) : [];
+}
 
 /** The title and body a PR opens with, after every module's say (PR_OPENING). */
 export function prOpening(o: PrOpening): { title: string; body: string } {

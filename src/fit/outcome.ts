@@ -11,8 +11,8 @@ import * as outcomes from "./data/fit-outcomes.ts";
 import { claimsOf, eventsOf, fixesOf, prOf, revertsIn, runsOf } from "./data/work.ts";
 
 /** The label's version: every stored outcome keeps it. */
-export const LABEL = "outcome-1";
-/** Each part's weight in the grade. */
+export const LABEL = "outcome-2";
+/** What each part takes off the grade when it didn't hold. */
 export const WEIGHTS = { done: 0.4, gate: 0.2, rounds: 0.15, stepbacks: 0.1, held_up: 0.15 } as const;
 export type Part = keyof typeof WEIGHTS;
 /** A grade at or above this is a pass: what learning fits. */
@@ -88,10 +88,11 @@ export function grade(db: Db, ticket: string, now = nowMs()): Graded | null {
     facts.merged = merged ? pr?.key : "landed";
   }
 
-  const counted = (Object.keys(WEIGHTS) as Part[]).filter((k) => parts[k] !== null);
-  const total = counted.reduce((s, k) => s + WEIGHTS[k], 0);
-  const got = counted.reduce((s, k) => s + WEIGHTS[k] * (parts[k] === 0 ? 0 : 1), 0);
-  const g = total ? Math.round((1000 * got) / total) / 1000 : 0;
+  // Only what went wrong counts, so the same trouble costs the same whichever parts apply: a change the gate sent back
+  // once passes with a pull request and without one.
+  const all = Object.keys(WEIGHTS) as Part[];
+  const lost = all.reduce((s, k) => s + (parts[k] === 0 ? WEIGHTS[k] : 0), 0);
+  const g = Math.round(1000 * (1 - lost)) / 1000;
   const minutes = runs.reduce((s, r) => s + (r.ended_at !== null ? r.ended_at - r.started_at : 0), 0) / 60_000;
   return {
     ticket,
@@ -100,7 +101,7 @@ export function grade(db: Db, ticket: string, now = nowMs()): Graded | null {
     facts,
     grade: g,
     pass: g >= PASS_MARK ? 1 : 0,
-    pending: counted.some((k) => parts[k] === "pending") ? 1 : 0,
+    pending: all.some((k) => parts[k] === "pending") ? 1 : 0,
     route: runs.find((r) => r.route)?.route ?? null,
     runs: Math.max(claims, runs.length),
     minutes: runs.length ? Math.round(minutes * 10) / 10 : null,

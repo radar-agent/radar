@@ -48,8 +48,8 @@ import { createPr, settledRefs, stackBase } from "../prs/prs.ts";
 import { type Ctx, perform } from "../resources/registry.ts";
 import { readContext } from "../tasks/context.ts";
 import { readDraft } from "../tasks/pr-draft.ts";
-import { acceptProposal, isProposal } from "../tasks/proposals.ts";
-import { eventsOf, getTicket, listTickets, type Ticket } from "../tasks/tickets.ts";
+import { acceptProposal } from "../tasks/proposals.ts";
+import { eventsOf, getTicket, isAsking, isProposal, listTickets, type Ticket } from "../tasks/tickets.ts";
 import { type Ask, answerAsk, getAsk, listAsks } from "./asks.ts";
 
 /** A ticket assigned to the lead is the lead's to move on: it stays out of the person's inbox until the lead hands it
@@ -221,14 +221,11 @@ function allItems(c: Ctx): Item[] {
       .map((a) => a.ticket)
       .filter(Boolean),
   );
-  const leadDecides = (x: Ticket) =>
-    ((x.outcome === "propose" || x.outcome === "already-done") && nowMs() - x.updated_at < 86_400_000) || x.assignee === LEAD;
+  const leadDecides = (x: Ticket) => (isProposal(x) && nowMs() - x.updated_at < 86_400_000) || x.assignee === LEAD;
   // A ticket whose worker stopped to ask waits on the answers, not on a review: its asks are what's yours, and the
   // last answer puts it back on the queue (src/inbox/asks.ts).
   const heads = branchHeads();
-  for (const x of listTickets(c.db, { status: ["review"] }).filter(
-    (x) => !askedTickets.has(x.id) && !leadDecides(x) && x.outcome !== "asked",
-  )) {
+  for (const x of listTickets(c.db, { status: ["review"] }).filter((x) => !askedTickets.has(x.id) && !leadDecides(x) && !isAsking(x))) {
     const w = reviewWork(c, x, heads);
     const draft = w.kind === "code" ? readDraft(c.home, x.id) : null;
     const opening = w.kind === "code" ? openingState(c, x.id) : null;

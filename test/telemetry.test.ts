@@ -216,6 +216,18 @@ test("the transcript's ledger is completed by telemetry: what it misses is added
   assert.equal(total(l) - total(transcriptLedger()), 14363 + 703);
 });
 
+test("a request the transcript wrote down before it was over takes telemetry's counts, and keeps the transcript's detail", () => {
+  const recs = otlpEvents(claudeBody())
+    .map(claudeRecord)
+    .flatMap((r) => (r ? [r.record] : []));
+  const base = transcriptLedger();
+  const cut = { ...base, requests: base.requests.map((r) => (r.id === "req_main_1" ? { ...r, output: 2, cacheWrite: 0 } : r)) };
+  const l = mergeTelemetry(cut, recs);
+  const r = l.requests.find((x) => x.id === "req_main_1");
+  assert.deepEqual([r?.input, r?.cacheRead, r?.cacheWrite, r?.output], [2, 40673, 4285, 198]);
+  assert.equal(r?.tools, 1);
+});
+
 test("a Claude Code session is read from its telemetry alone when its transcript can't be found", () => {
   const recs = otlpEvents(claudeBody())
     .map(claudeRecord)

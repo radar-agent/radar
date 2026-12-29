@@ -311,14 +311,16 @@ test("a merged PR's build on its base, in one light request: GitHub's and Forgej
     }
     override api(method: string, path: string) {
       if (path === "/repos/team/svc/pulls/3") return this.pr;
-      assert.equal(`${method} ${path}`, "GET /repos/team/svc/commits/def456/status");
-      return { statuses: [{ context: "ci", status: "success", target_url: "" }] };
+      const page = Number(/^GET \/repos\/team\/svc\/commits\/def456\/status\?limit=50&page=(\d)$/.exec(`${method} ${path}`)?.[1]);
+      const ok = (i: number) => ({ context: `ci-${i}`, status: "success", target_url: "" });
+      return { statuses: page === 1 ? Array.from({ length: 50 }, (_, i) => ok(i)) : [{ context: "late", status: "failure" }] };
     }
   }
   const fj = { owner: "team", name: "svc", number: 3 };
-  assert.deepEqual(new Fj({ merged: true, merge_commit_sha: "def456" }).mergeBuild(fj), {
-    sha: "def456",
-    checks: [{ name: "ci", state: "pass", url: null }],
-  });
+  const build = new Fj({ merged: true, merge_commit_sha: "def456" }).mergeBuild(fj);
+  assert.equal(build?.sha, "def456");
+  assert.equal(build?.checks.length, 51);
+  assert.deepEqual(build?.checks[0], { name: "ci-0", state: "pass", url: null });
+  assert.deepEqual(build?.checks[50], { name: "late", state: "fail", url: null }, "a status past the first page");
   assert.equal(new Fj({ merged: false, merge_commit_sha: null }).mergeBuild(fj), null);
 });

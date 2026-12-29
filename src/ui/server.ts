@@ -13,6 +13,7 @@ import { extname, join, normalize } from "node:path";
 import { peek, TellError, tell } from "../conductor/tell.ts";
 import { type Db, event } from "../data/db.ts";
 import { machinesLastSeen } from "../data/queries/home.ts";
+import { lastPoll } from "../data/queries/prs.ts";
 import { lastEventSeq, machineWorkers, slotCounts, usageByHarnessRole } from "../data/queries/ui.ts";
 import type { ForgeKind } from "../forge/forge.ts";
 import { normalForgeHost } from "../forge/hosts.ts";
@@ -41,7 +42,7 @@ import { addMachine, hubAddresses, revokeMachine, TrustError } from "../machines
 import { allVitals, sampleHubSoon, vitalAlerts } from "../machines/vitals.ts";
 import { search } from "../memory/search.ts";
 import { health, listRepos, slotsOf } from "../pool/pool.ts";
-import { lastPoll, PrError, setShepherd, shepherdDefault, watchedNeedingWork } from "../prs/prs.ts";
+import { PrError, prGaps, setShepherd, shepherdDefault, watchedNeedingWork } from "../prs/prs.ts";
 import { markdown } from "../render/markdown.ts";
 import { type Ctx, fieldsOf, operations, perform, RESOURCES, type Record_, ResourceError } from "../resources/registry.ts";
 import { loopMetrics } from "../review/learn.ts";
@@ -707,7 +708,8 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
       // How old what the PRs page shows is: the last read, how often Radar reads, and why the latest try failed.
       if (path === "/api/prs/read" && req.method === "GET") {
         const cfg = loadConfig(c.home);
-        return json(res, 200, { ...lastPoll(c.db), every: cfg.prPollMs, off: cfg.prWatch === "off" });
+        const poll = lastPoll(c.db);
+        return json(res, 200, { at: poll.at, failed: poll.failed, every: cfg.prPollMs, off: cfg.prWatch === "off" });
       }
       if (path === "/api/prs/shepherd" && req.method === "POST") {
         // The PRs page's bulk switch: every open PR Radar follows (optionally one repo's), or the ones named.
@@ -723,7 +725,10 @@ export function startUi(c: Ctx, o: UiOpts): Promise<{ url: string; close: () => 
         return json(res, 200, {
           ...r,
           message: r.changed.length
-            ? `Shepherding ${on ? "on" : "off"} for ${r.changed.length} PR(s)${r.parked.length ? `; ${r.parked.length} queued round(s) back to the backlog` : ""}`
+            ? [
+                `Shepherding ${on ? "on" : "off"} for ${r.changed.length} PR(s)${r.parked.length ? `; ${r.parked.length} queued round(s) back to the backlog` : ""}`,
+                ...prGaps(c.db, r.changed),
+              ].join(". ")
             : `Already ${on ? "on" : "off"}`,
         });
       }

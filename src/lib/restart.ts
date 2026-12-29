@@ -3,7 +3,7 @@
 // pull in a checkout) a process left running would apply the old rules beside the new. Once the code has changed, has
 // stayed the same for STABLE_MS (an update or an edit in progress is never half-loaded) and loads (`radar help` runs
 // on it), the process exits with RESTART_EXIT, and the tab that runs it starts it again (SESSION_TABS,
-// src/herdr/session.ts). Started any other way, it says once that it runs old code, and keeps running.
+// src/herdr/session.ts), as it does when the process crashed or was killed. Started any other way, it says once that it runs old code, and keeps running.
 import { spawnSync } from "node:child_process";
 import type { Logger } from "./log.ts";
 import { BIN } from "./self.ts";
@@ -18,9 +18,14 @@ export const RESTARTS_ENV = "RADAR_RESTARTS";
 export const STABLE_MS = 60_000;
 const EVERY_MS = 30_000;
 
-/** The shell command a tab runs to keep `command` going across restarts for new code. */
+/** The exit code of a process that SIGTERM stopped, as a shell gives it. Closing a tab or Ctrl-C never sends one, so
+ *  something outside Radar did. */
+export const TERMINATED_EXIT = 143;
+
+/** The shell command a tab runs to keep `command` going: started again at once for new code, and after 5 seconds when it
+ *  crashed or something killed it. It stays stopped when it ended well, or by Ctrl-C (130) or its tab closing (129). */
 export const restartLoop = (command: string, again = command): string =>
-  `${RESTARTS_ENV}=1 ${command}; while [ $? -eq ${RESTART_EXIT} ]; do ${RESTARTS_ENV}=1 ${again}; done`;
+  `${RESTARTS_ENV}=1 ${command}; while r=$?; [ $r -ne 0 ] && [ $r -ne 129 ] && [ $r -ne 130 ]; do [ $r -eq ${RESTART_EXIT} ] || sleep 5; ${RESTARTS_ENV}=1 ${again}; done`;
 
 export type CodeWatch = {
   /** Looks at the code on disk now; true when the process should restart on it. */

@@ -438,7 +438,7 @@ export function howTo(
       : []),
     ...(inSlot
       ? [
-          "- Installing or adding packages: `radar deps -- pnpm add <pkg>` (or npm, yarn, bun). Radar supplies the private registries' credentials for that one command; plain installs may fail on private packages.",
+          "- Installing or adding packages: `radar deps -- pnpm add <pkg>` (or npm, yarn, bun). Radar supplies the private registries' credentials for that one command; plain installs may fail on private packages. An image build that installs them too: `radar deps --env <NAME>=<registry> -- docker build …` (or the repo's script for it, `-- pnpm <script>`) sets that registry's token as `<NAME>`, for the build secret that reads it.",
         ]
       : []),
     `- Keep the ticket's story the current picture (it's the change's description for people outside Radar, and goes to the team's tracker). Something that changes it (a decision, the approach, the scope, a root cause, a risk): rewrite that section as it now stands, never as history: \`radar story ${t.id} set summary|why|context|scope|approach|cause|risk "…"\`. Evidence that backs it without changing it (a finding, a test result, a premise checked): \`radar story ${t.id} note "…"\`. An acceptance item shown to be met: \`radar story ${t.id} met <n> --evidence "how you know"\`. Before you hand back: \`radar story ${t.id} set outcome "what changed, and how it was verified"\`. No Radar ids in any of it.`,

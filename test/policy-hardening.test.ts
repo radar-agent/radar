@@ -299,3 +299,40 @@ test("acknowledging a broken invariant is the person's: refused to every agent, 
   const d = decide(bash("radar eval ack --all"), loadRole(w.home, "lead"), w.home);
   assert.match(d.allow ? "" : d.reason, /acknowledging a broken invariant is the person's/);
 });
+
+test("an agent stops only processes it holds the id of, however the command is written", () => {
+  refused(
+    [
+      "pkill -f vite",
+      "sudo killall node",
+      "kill $(pgrep -f 'pnpm dev')",
+      'kill -9 "$(lsof -ti:3000 | head -1)"',
+      "kill `pidof node`",
+      "ps aux | grep vite | awk '{print $2}' | xargs -n 1 kill -9",
+      "pids=$(pgrep vite); kill $pids",
+      "for p in $(pgrep vite); do kill $p; done",
+      "if pgrep vite; then pkill vite; fi",
+      `bash -c "pkill vite"`,
+      "kill -9 -1",
+      "fuser -k 3000/tcp",
+      "cd web && (pkill vite || true)",
+    ],
+    ["coder", "reviewer", "lead"],
+  );
+  allowed([
+    "kill 4242",
+    "kill -TERM 4242 && ps -p 4242",
+    "pnpm dev & echo $! > dev.pid; sleep 2; kill $!",
+    "kill $(cat dev.pid)",
+    "kill -0 4242",
+    "kill %1",
+    "pgrep -fl vite",
+    "grep -rn pkill src",
+    `git commit -m "stop servers by id, not with pkill"`,
+  ]);
+});
+
+test("a command inside another's quotes is read like any other", () => {
+  refused(['echo "$(gh pr merge 1)"', 'x="$(rm -rf ~/work)"', "while true; do rm -rf ~/work; done", 'echo "at `gh pr close 2`"']);
+  allowed(['echo "$(gh pr view 1 --json title)"', `git log --format="$(printf '%s')" -1`]);
+});

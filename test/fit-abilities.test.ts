@@ -10,13 +10,23 @@ import { resolve, runIn } from "../src/cli/command.ts";
 import { commands } from "../src/cli/commands/index.ts";
 import { runJobs } from "../src/conductor/jobs.ts";
 import { event } from "../src/data/db.ts";
-import { combine, configOf, latestFit, loggedDecisions, refit, refreshSources, resolveModel, weightOf } from "../src/fit/abilities.ts";
+import {
+  combine,
+  configOf,
+  fitDue,
+  latestFit,
+  loggedDecisions,
+  refit,
+  refreshSources,
+  resolveModel,
+  weightOf,
+} from "../src/fit/abilities.ts";
 import * as factsTable from "../src/fit/data/fit-facts.ts";
 import * as outcomes from "../src/fit/data/fit-outcomes.ts";
 import * as priorsTable from "../src/fit/data/fit-priors.ts";
 import * as profiles from "../src/fit/data/fit-profiles.ts";
 import * as sources from "../src/fit/data/fit-sources.ts";
-import { LABEL } from "../src/fit/outcome.ts";
+import { gradeDue, LABEL } from "../src/fit/outcome.ts";
 import { EPOCH_URL } from "../src/fit/sources/epoch.ts";
 import { MODELS_DEV_URL } from "../src/fit/sources/models-dev.ts";
 import { OPENROUTER_URL } from "../src/fit/sources/openrouter.ts";
@@ -24,6 +34,7 @@ import { canonicalModel, type Fetch } from "../src/harness/priors.ts";
 import { leadEvents } from "../src/lead/wake.ts";
 import { csvRecords } from "../src/lib/csv.ts";
 import { nowMs } from "../src/lib/time.ts";
+import { createTicket, setStatus } from "../src/tasks/tickets.ts";
 import { Sim } from "./sim.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "fit");
@@ -179,6 +190,20 @@ function outcome(s: Sim, ticket: string, route: string, kind: string, difficulty
     graded_at: now,
   });
 }
+
+test("when how work is graded changes, abilities are learned again once all of history is graded the new way", () => {
+  sim = new Sim({ start: "2026-12-16T03:00:00Z" });
+  const s = sim;
+  const done = createTicket(s.db, "agent:lead", { title: "Done before", repo: "clone" }).id;
+  s.work(done);
+  setStatus(s.db, "agent:lead", done, "done");
+  refit(s.db, s.c.cfg);
+  assert.equal(fitDue(s.db), false, "a fit from the grades as they are is good for a day");
+  s.db.prepare("UPDATE fit_fits SET label = 'outcome-0'").run();
+  assert.equal(fitDue(s.db), false, "not on part of history");
+  gradeDue(s.db);
+  assert.equal(fitDue(s.db), true);
+});
 
 test("priors join configurations by canonical id: a role's configuration with no runs starts from its model's prior, an unknown model gets none", async () => {
   sim = new Sim({ start: "2026-12-16T03:00:00Z", routes: { coder: [OPUS, MYSTERY] } });

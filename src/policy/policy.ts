@@ -23,7 +23,20 @@ import { point } from "../lib/modules.ts";
 import type { Role } from "../roles/roles.ts";
 import { defaultRole, STAGE } from "../tasks/stages.ts";
 import { gitChange, gitCommands } from "./git.ts";
-import { canon, gitArgs, gitConfigWrites, globCouldName, netProblem, normalizeCommand, segments, touches, within, words } from "./shell.ts";
+import {
+  canon,
+  gitArgs,
+  gitConfigWrites,
+  globCouldName,
+  killProblem,
+  netProblem,
+  normalizeCommand,
+  programs,
+  SHELLS,
+  segments,
+  touches,
+  within,
+} from "./shell.ts";
 import { readText, withoutText } from "./text.ts";
 
 export type Call = { tool: Tool | "other"; name: string; input: Record<string, unknown>; cwd: string };
@@ -358,61 +371,16 @@ function ghApiProblem(args: string[]): string | null {
   return null;
 }
 
-/** Why a shell command's use of `gh` isn't a read, or null. Every place gh runs is found: after `&&` or `|`, inside
- *  `$(…)` or backticks, behind env assignments and wrappers; gh inside another shell's string (bash -c, eval) can't
- *  be read, so it's refused. */
+/** Why a shell command's use of `gh` isn't a read, or null. gh inside another shell's string (bash -c, eval) is
+ *  refused whatever it does. */
 export function ghProblem(cmd: string): string | null {
-  // Command substitutions and subshells become their own segments.
-  let flat = "";
-  let quote: string | null = null;
-  for (let i = 0; i < cmd.length; i++) {
-    const ch = cmd[i] as string;
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      flat += ch;
-      continue;
-    }
-    if (ch === "'" && !quote) {
-      quote = "'";
-      flat += ch;
-      continue;
-    }
-    if (ch === '"') {
-      quote = quote === '"' ? null : '"';
-      flat += ch;
-      continue;
-    }
-    if (ch === "$" && cmd[i + 1] === "(") {
-      flat += "\n";
-      i++;
-      continue;
-    }
-    if (ch === "`" || (!quote && (ch === "(" || ch === ")"))) {
-      flat += "\n";
-      continue;
-    }
-    flat += ch;
-  }
-  for (const seg of segments(flat)) {
-    const w = words(seg);
-    while (w.length) {
-      const first = w[0] as string;
-      if (
-        /^[A-Za-z_][A-Za-z0-9_]*=/.test(first) ||
-        ["sudo", "time", "env", "nice", "exec", "command", "xargs", "nohup"].includes(first) ||
-        /^-/.test(first)
-      )
-        w.shift();
-      else if (first === "timeout") w.splice(0, /^\d/.test(w[1] ?? "") ? 2 : 1);
-      else break;
-    }
-    const prog = (w[0] ?? "").replace(/^.*\//, "");
-    if (["bash", "sh", "zsh", "dash", "eval"].includes(prog) && /(^|[^\w-])gh\s/.test(w.slice(1).join(" ")))
+  for (const { prog, args: given } of programs(cmd)) {
+    if (SHELLS.has(prog) && /(^|[^\w-])gh\s/.test(given.join(" ")))
       return `run gh directly, not inside ${prog}'s string, so Radar can see what it does. ${GH_WRITE}`;
     if (prog !== "gh") continue;
-    const args = w
-      .slice(1)
-      .filter((a, i, all) => !(a === "-R" || a === "--repo" || /^--repo=/.test(a) || all[i - 1] === "-R" || all[i - 1] === "--repo"));
+    const args = given.filter(
+      (a, i, all) => !(a === "-R" || a === "--repo" || /^--repo=/.test(a) || all[i - 1] === "-R" || all[i - 1] === "--repo"),
+    );
     const [sub = "", sub2 = ""] = args;
     if (sub === "api") {
       const p = ghApiProblem(args.slice(1));
@@ -604,6 +572,11 @@ function judge(call: Call, role: Role, home: Home, o: PolicyOpts): Decision {
     for (const r of [...BASH_DENY, ...BASH_RULES.list()]) if (r.test.test(cmd)) return deny(r.reason);
     const gh = ghProblem(code);
     if (gh) return deny(gh);
+    const kill = killProblem(code);
+    if (kill)
+      return deny(
+        `${kill} stops processes you didn't start: other workers, the person's own programs and Radar run on this machine. Keep the id of what you start (\`cmd & echo $! > cmd.pid\`) and stop that one (\`kill $(cat cmd.pid)\`); one you didn't start stays running, so say so in your handoff`,
+      );
     for (const seg of segments(code)) {
       if (ENV_DUMP.test(seg)) return deny(`\`${seg}\` prints the environment: ${SECRETS_REASON}`);
       const net = netProblem(seg);

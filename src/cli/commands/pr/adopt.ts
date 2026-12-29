@@ -4,7 +4,7 @@
 import { parsePrRef, prKey } from "../../../forge/forge.ts";
 import { forgeRepo } from "../../../forge/hosts.ts";
 import { listRepos } from "../../../pool/repos.ts";
-import { adoptPr, getPr, PrError, prStatus } from "../../../prs/prs.ts";
+import { adoptPr, getPr, PrError, prGaps, prStatus } from "../../../prs/prs.ts";
 import { type Args, need, UsageError } from "../../args.ts";
 import { defineCommand } from "../../command.ts";
 import type { Ctx } from "../../context.ts";
@@ -23,8 +23,9 @@ export function adopt(c: Ctx, a: Args): number {
     fork?.headOwner && fork.headOwner !== fork.owner
       ? `\nIts branch is on ${fork.headOwner}'s fork: Radar can push to it only if they allow edits from maintainers.`
       : "";
+  const gaps = prGaps(c.db, [prKey(ref)]).map((l) => `\n${l}`);
   return out(
-    `${before?.kind === "review" ? `Radar stops reviewing ${prKey(ref)} and shepherds it from now on` : `Radar follows ${prKey(ref)} from now on, like its own PRs`}: rebasing onto the base, fixing checks and review findings, replying, and force-pushing with a lease to its branch (prPowers: ${c.cfg.prPowers}). Approving and merging stay yours. The next read is within a minute, or: radar pr sync${forkNote}`,
+    `${before?.kind === "review" ? `Radar stops reviewing ${prKey(ref)} and shepherds it from now on` : `Radar follows ${prKey(ref)} from now on, like its own PRs`}: rebasing onto the base, fixing checks and review findings, replying, and force-pushing with a lease to its branch (prPowers: ${c.cfg.prPowers}). Approving and merging stay yours. The next read is within a minute, or: radar pr sync${forkNote}${gaps.join("")}`,
   );
 }
 

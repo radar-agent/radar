@@ -269,14 +269,14 @@ A step can print up to 2 MB. Past that it ends by `failed`, so the next step nev
   - a message that came in through Slack or Intercom (`service.inbound`)
   - a webhook from a git host you set one up for (`forge.hook`). It carries the host, the event such as `push`, and the repo, never its contents.
 - **`where`** is an expression over `event`. It can read the event's `id`, `source`, `type`, `subject`, `time` and `data`. `radar flow events <type>` lists the fields of `data`. Radar checks every field a filter or title reads when you save. So a typo is caught then, rather than matching nothing.
-- **Each event starts at most one run.** Events of tasks a workflow filed never start one, so a workflow can't set itself off.
+- **Each event starts at most one run.** A trigger skips events about its own workflow's tasks, so a workflow can't set itself off. That covers tasks it filed, tasks it runs, and tasks another workflow filed because of them. Events about other workflows' tasks start runs as usual.
 - **A name with no dot**, such as `created` or `handoff`, is a kind straight from Radar's event log (`radar events` shows them). Its fields are flat (`event.labels`) and unchecked. Use it for a kind no typed event covers.
 - **`max`** caps how many runs a trigger starts in 24 hours. The default is 10, and the most is 200. Past it, the trigger starts no more until that count drops, and Radar hears about it once.
 - **A trigger starts nothing for what happened before it was saved.** Its runs are started as whoever saved the live version. So its tasks follow that person's or agent's autonomy.
 - **A webhook** (`core/webhook`) gives the workflow its own address, for a system outside Radar to call. That might be a form, a monitoring alert or a deploy. Its `where` and `title` read the delivery as `event`, whose `data` is the JSON body.
 
 ```sh
-radar flow triggers                      # every trigger, and how many runs it started in the last 24 hours
+radar flow triggers                      # every trigger, its runs in the last 24 hours, and the events it passed over and why
 radar flow events                        # the events a trigger or a wait can name
 radar flow events radar.ticket.created   # one event's fields, and the latest that came
 ```

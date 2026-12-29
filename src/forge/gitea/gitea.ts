@@ -91,11 +91,12 @@ export class GiteaForge implements Forge {
     }
     return data;
   }
-  private list(path: string): J[] {
+  /** Every page of a list. `of`: where the list is in the answer, when it isn't the answer itself. */
+  private list(path: string, of: (body: J | J[] | null) => J[] = (b) => (b as J[] | null) ?? [], o: { ok404?: boolean } = {}): J[] {
     const out: J[] = [];
     for (let page = 1; page <= 10; page++) {
       const sep = path.includes("?") ? "&" : "?";
-      const got = (this.api("GET", `${path}${sep}limit=50&page=${page}`) as J[] | null) ?? [];
+      const got = of(this.api("GET", `${path}${sep}limit=50&page=${page}`, undefined, o));
       out.push(...got);
       if (got.length < 50) break;
     }
@@ -206,10 +207,12 @@ export class GiteaForge implements Forge {
 
   private checks(owner: string, name: string, sha: string): Check[] {
     if (!sha) return [];
-    const st = this.api("GET", `/repos/${owner}/${name}/commits/${sha}/status`, undefined, { ok404: true }) as J | null;
+    const statuses = this.list(`/repos/${owner}/${name}/commits/${sha}/status`, (b) => ((b as J | null)?.statuses as J[]) ?? [], {
+      ok404: true,
+    });
     // One status per context, the newest (the API lists them all, newest first).
     const seen = new Set<string>();
-    return ((st?.statuses as J[]) ?? [])
+    return statuses
       .filter((x) => {
         if (seen.has(x.context)) return false;
         seen.add(x.context);

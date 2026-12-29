@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { parse } from "../src/cli/args.ts";
 import newCommand from "../src/cli/commands/new.ts";
+import shepherd from "../src/cli/commands/pr/shepherd.ts";
 import type { Ctx } from "../src/cli/context.ts";
 import { consoleLogger } from "../src/lib/log.ts";
 import { nowMs, setClock } from "../src/lib/time.ts";
@@ -40,7 +41,7 @@ import { forgetTries, MAX_TRIES, syncTrackers } from "../src/trackers/sync.ts";
 import type { IssueState } from "../src/trackers/tracker.ts";
 import { FakeTracker } from "./fake-tracker.ts";
 import { FakeGitHub, snap } from "./fakes.ts";
-import { g, type World, world } from "./helpers.ts";
+import { g, printed, type World, world } from "./helpers.ts";
 
 let w: World;
 let fake: FakeTracker;
@@ -149,6 +150,24 @@ test("a repo that requires issues opens no PR for work without one, before anyth
     ["Retry login on 502"],
   );
   assert.equal(ticketFacts(w, t)[0]?.text, "none: internal work (a fix to the team's CI, not product work)");
+});
+
+test("handing Radar a PR that names no issue, in a repo that requires one, says so while there's time to file it", async () => {
+  const { gh, c } = setup();
+  setRepoTracker(w.db, LEAD, "clone", { tracker: "fake", team: "ENG", required: true });
+  gh.set(snap(1, { title: "Bump the parser" }));
+  gh.set(snap(2, { title: "ENG-7: Bump the lexer" }));
+  gh.set(snap(3, { title: "Bump the printer" }));
+  syncPrs({ ...c, cfg: { ...c.cfg, prShepherd: "off" } });
+  const turn = async (which: string[]) => (await printed(() => shepherd.run(ctx() as never, parse(which)))).text;
+  assert.match(
+    await turn(["on", "acme/app#1", "acme/app#2"]),
+    /acme\/app#1 names no Fake issue, and its repo requires one\. .* before its first round/,
+  );
+  assert.doesNotMatch(await turn(["on", "acme/app#2"]), /issue/);
+  await turn(["off", "--all"]);
+  setRepoTracker(w.db, LEAD, "clone", { tracker: "fake", team: "ENG", required: false });
+  assert.doesNotMatch(await turn(["on", "--all"]), /issue/, "a repo that doesn't require issues is left alone");
 });
 
 test("a PR carrying several tickets' work (a trunk's) closes each one's issue, and names them in its title only when there's one", async () => {
